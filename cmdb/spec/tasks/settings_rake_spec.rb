@@ -38,10 +38,10 @@ RSpec.describe "settings rake tasks (P1-S09)" do
   end
 
   it "changes how long findings of removed packages are kept and explains invalid or missing values (#320)" do
-    expect(run("settings:show")).to include("vulnerabilities.removed_retention_days = 365")
+    expect(run("settings:show")).to include("vulnerabilities.removed_retention_days = 90")
     expect(run("settings:removed_findings_retention", "DAYS" => "180")).to include("deleted 180 days after they were resolved, unless an operator decision")
     expect(Setting.removed_findings_retention).to eq(180.days)
-    expect(AuditEntry.last.changeset).to eq("vulnerabilities.removed_retention_days" => [ 365, 180 ])
+    expect(AuditEntry.last.changeset).to eq("vulnerabilities.removed_retention_days" => [ 90, 180 ])
     expect { expect { run("settings:removed_findings_retention", "DAYS" => "3651") }.to output(/Not changed: Enter a whole number of days from 7 to 3650/).to_stderr }.to raise_error(SystemExit)
     expect { expect { run("settings:removed_findings_retention", "DAYS" => nil) }.to output(/Usage/).to_stderr }.to raise_error(SystemExit)
     expect(Setting.removed_findings_retention).to eq(180.days)

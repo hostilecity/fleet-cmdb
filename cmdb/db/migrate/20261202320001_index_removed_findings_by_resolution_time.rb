@@ -1,4 +1,4 @@
-# Retention::RemovedFindings (#320) deletes findings of removed packages a year (vulnerabilities.removed_retention_days)
+# Retention::RemovedFindings (#320) deletes findings of removed packages 90 days (vulnerabilities.removed_retention_days)
 # after they were resolved, a batch at a time in (resolved_at, id) order, each batch starting after the last one's key.
 # This partial index holds only those findings, in that order, so each batch reads exactly its own rows: no scan over
 # the open findings, the other resolutions, or the dead entries of the batches before it. Built concurrently, so

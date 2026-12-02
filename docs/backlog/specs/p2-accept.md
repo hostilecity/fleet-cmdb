@@ -6,7 +6,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ### Scope
 
-- Register config snapshots, package snapshots, rule result changes, and resolved findings with the retention job from [P1-S10](p1-operability.md); defaults per [DEC-07](../../decisions/0007-snapshots-and-retention.md); always keep the latest snapshot per host and type. Since #320 (owner decision 2026-12-02), findings of removed packages are kept `vulnerabilities.removed_retention_days` (365) after they were resolved instead (`Retention::RemovedFindings`, [VT-HOST-TAB](vt-host-tab.md)), and no resolved finding an operator decision names is pruned.
+- Register config snapshots, package snapshots, rule result changes, and resolved findings with the retention job from [P1-S10](p1-operability.md); defaults per [DEC-07](../../decisions/0007-snapshots-and-retention.md); always keep the latest snapshot per host and type. Since #320 (owner decisions 2026-12-02), findings of removed packages keep their 90 days under a setting of their own, `vulnerabilities.removed_retention_days` (`Retention::RemovedFindings`, [VT-HOST-TAB](vt-host-tab.md)), and no resolved finding an operator decision names is pruned.
 - Extend the [P1-O04](p1-verify.md) simulator to send config and package reports (realistic sizes) and re-run the 50-host load check.
 - Query review: fleet compliance view, host vulnerabilities, and package diff within the performance targets; add indexes as measured, not guessed.
 - Confirm heartbeat latency is unaffected by the new tables.

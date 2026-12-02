@@ -1,7 +1,8 @@
 require "rails_helper"
 
-# Retention of the findings of removed packages (#320, owner decision 2026-12-02): deleted a year after they were
-# resolved, in batches, never open, reopened, or kept findings, and never one an operator decision names.
+# Retention of the findings of removed packages (#320, owner decisions 2026-12-02): deleted 90 days after they were
+# resolved, as before, now with a setting of their own, in batches; never open, reopened, or kept findings, and never
+# one an operator decision names.
 RSpec.describe Retention::RemovedFindings do
   let(:now) { Time.utc(2026, 12, 2, 12, 0, 0) }
   let(:host) { create(:host) }
@@ -25,13 +26,13 @@ RSpec.describe Retention::RemovedFindings do
 
   def kept?(*rows) = rows.map { |row| VulnerabilityFinding.exists?(row.id) }
 
-  it "deletes findings of removed packages resolved more than a year ago, and nothing else" do
-    old = finding(host, days: 400)
-    recent = finding(host, days: 300)
-    just_inside = finding(host, days: 365)
+  it "deletes findings of removed packages resolved more than 90 days ago, and nothing else" do
+    old = finding(host, days: 100)
+    recent = finding(host, days: 30)
+    just_inside = finding(host, days: 90)
     open = finding(host, state: "open")
     reopened = finding(host, state: "reopened", days: 500)
-    fixed = finding(host, resolution: "fixed", days: 400)
+    fixed = finding(host, resolution: "fixed", days: 400) # the general window's (Retention.prune!), not this job's
 
     result = described_class.prune!(now:)
     expect(result).to have_attributes(deleted: 1, skipped: 0, stopped: nil)
@@ -109,7 +110,7 @@ RSpec.describe Retention::RemovedFindings do
 
     expect(described_class.prune!(now:, dry_run: true)).to have_attributes(deleted: 2, batches: 0)
     expect(kept?(*rows)).to all(be(true))
-    expect(Rails.logger).to have_received(:info).with("[retention] dry run, would delete 2 findings of removed packages resolved before 2025-12-02T12:00:00Z")
+    expect(Rails.logger).to have_received(:info).with("[retention] dry run, would delete 2 findings of removed packages resolved before 2026-09-03T12:00:00Z")
   end
 
   it "logs what it deleted, the batches left for the next run, and a stop at the time limit" do
@@ -127,7 +128,7 @@ RSpec.describe Retention::RemovedFindings do
     expect(result).to have_attributes(deleted: 1, batches: 2, skipped: 1, stopped: :time_limit)
     expect(VulnerabilityFinding.count).to eq(2)
     expect(Rails.logger).to have_received(:warn).with(/waited over 1s for a host's lock; the next run tries again/)
-    expect(Rails.logger).to have_received(:info).with("[retention] deleted 1 findings of removed packages resolved before 2025-12-02T12:00:00Z in 2 batches, " \
+    expect(Rails.logger).to have_received(:info).with("[retention] deleted 1 findings of removed packages resolved before 2026-09-03T12:00:00Z in 2 batches, " \
                                                       "1 left for the next run (lock wait); stopped at the 2 hours limit, the next run carries on")
   end
 

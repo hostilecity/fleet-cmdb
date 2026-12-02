@@ -20,9 +20,10 @@ class Setting < ApplicationRecord
     "agent.inventory_seconds" => { default: nil, range: 60..86_400 },
     # How long inventory snapshots, recent report ids, and host status events are kept (DEC-07, P1-S10).
     "retention.days" => { default: 90, range: 7..3_650 },
-    # #320 (owner decision 2026-12-02): how long a finding resolved because its package was removed (resolution
-    # "removed") is kept after it was resolved, before Retention::RemovedFindings deletes it.
-    "vulnerabilities.removed_retention_days" => { default: 365, range: 7..3_650 },
+    # #320 (owner decisions 2026-12-02): how long a finding resolved because its package was removed (resolution
+    # "removed") is kept after it was resolved, before Retention::RemovedFindings deletes it. 90 days, as when the
+    # general window pruned them (P2-S12), now with a setting of its own.
+    "vulnerabilities.removed_retention_days" => { default: 90, range: 7..3_650 },
     # Task limits (P3-S06, owner decision Q33). Read and changed only through TaskSettings, which needs the second
     # factor and audits every change. The batch cap can be lowered, never raised past 25 (DEC-14).
     "tasks.max_hosts_per_batch" => { default: 25, range: 1..25 },

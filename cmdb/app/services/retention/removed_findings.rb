@@ -1,4 +1,5 @@
-# Retention of the findings of removed packages (#320, owner decision 2026-12-02). Run daily by RetentionPruneJob.
+# Retention of the findings of removed packages (#320, owner decisions 2026-12-02). Run daily by RetentionPruneJob.
+# They keep the 90 days the general window gave them (P2-S12), now with a setting of their own.
 #
 # The rule. A finding is deleted when all of these hold:
 # - state = 'resolved' and resolution = 'removed': VulnerabilityMatcher resolved it because its binary package (name
@@ -6,7 +7,7 @@
 #   resolution, and one resolved again keeps only its last resolution, so a package reinstalled and removed again
 #   counts from its last removal. Open, reopened, and kept findings (keep_only verdicts, #274) are active, never
 #   resolved, so the rule never reaches them.
-# - resolved_at is more than `vulnerabilities.removed_retention_days` (365 by default) before the run.
+# - resolved_at is more than `vulnerabilities.removed_retention_days` (90 by default) before the run.
 # - No operator decision (FindingDecision, #261), active or ended, names its host and advisory. Decisions are never
 #   deleted, so a decision-linked finding is kept for good. Decisions and audit entries name the host, the advisory,
 #   and the decision, never a finding id, and read only active findings, so a delete leaves them intact either way.
