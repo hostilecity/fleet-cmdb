@@ -17,17 +17,26 @@ Build note 4 chose every chunk with a changed source because of a race. A host's
 
 1. **Every match records when a chunk's verdicts changed.** `chunk_evaluations.verdicts_version` is a number from that column's own sequence. A match compares each chunk's new verdicts (every column of `chunk_matches`, the base bucket included) and its not-evaluated list with what is stored, under the chunk locks. A chunk that changed is rewritten and gets a new number, drawn after the advisory data was read. An unchanged chunk keeps its rows and its number, and gets only the new stamp.
 2. **An import's run has a bound.** `VulnerabilityMatchJob.after_import` draws it from the same sequence inside the import's transaction, before the data commits (an OSV import, or a tracker import that changed backports' versions). Sequences are not transactional, so any match that can see the import's data draws a larger number, whoever runs it: the run itself, or a host's own report in between, even one that read an older stamp before the import committed.
+   - **The sequence keeps `CACHE 1`**, PostgreSQL's default, as the migration creates it. With a larger cache each session takes a block of numbers in advance, so a later draw in another session can return a smaller number, and that ordering breaks. Do not tune it.
 3. **Its hosts** are those on sets holding a chunk numbered above the bound, by the set they are on and by the set their findings were last moved from, plus the hosts with no evaluation with data.
-4. **Kills, resumes and supersession.** The number commits with the rows, and the bound is fixed in the run's scope, so a page matched again after a kill finds its rows equal and keeps its number. A run with a bound supersedes only runs with one, and splits with the lowest of their bounds.
+   - The sets are found once, as the run splits, with one probe of the sets' GIN index per changed chunk, and stored in `advisory_run_sets`. Each batch probes that table by key, so its cost follows its own hosts, not changed chunks times sets (review of #332).
+   - The hosts are read as one `IN` over a `UNION` with the hosts never evaluated, not an `OR`. PostgreSQL re-reads an OR'd subquery that is too large to hash for every host.
+4. **Kills, resumes and supersession.** The number commits with the rows, and the bound is fixed in the run's scope, so a page matched again after a kill finds its rows equal and keeps its number.
+   - **At its split,** a run supersedes the runs it covers, and splits with the lowest of their bounds. If one of them has no bound, it splits with none, under build note 4's rule, which covers both. So a failed re-match without a bound is superseded as before, and Data sources clears.
+   - **Once split,** its hosts are fixed. A fan-out that runs again (a resume, a retry, or a second fan-out) supersedes only covered runs whose bound is at or above its own. A covered run whose row became visible after the split, with a lower bound, is left to run (review of #332).
 5. **Re-matches of how packages are matched** (`vulnerabilities:rematch`, `vulnerabilities:rematch_backports`, #270's migration) have no bound and keep build note 4's rule. A change of code or configuration draws no number before reports start using it.
 
 ## Why no host is missed
 
-A host's transitions read only its set's chunk verdicts and not-evaluated lists (plus advisory data when a verdict is gone, to name the resolution). So its findings move only when one of those changes. A resolution needs its verdict to go, and a `keep_only` verdict (#274) is a verdict like any other. Every such change caused by the import's data is written by a match that drew its number after reading that data, so it is above the bound.
+A host's transitions read its set's chunk verdicts and not-evaluated lists. So its findings move only when one of those changes: a finding opens, moves, or resolves with its verdict, and a `keep_only` verdict (#274) is a verdict like any other. Every such change caused by the import's data is written by a match that drew its number after reading that data, so it is above the bound.
+
+There is one exception. When a verdict is gone, the transitions also read advisory data to decide whether to resolve the finding, not only to name the resolution. `VulnerabilityMatcher::Run#resolved` (`cmdb/app/services/vulnerability_matcher.rb:480`) leaves a backport's finding open (`next`) while a release it can be built from tracks nothing for its source. That reads `AdvisoryPackage`, and `Backports.from_versions`, which depends on the time (`versions_fresh?`).
+- **Before,** such a finding was looked at again on every import of its source. **Now** that happens only when a verdict on the host's set changes.
+- It needs the chunk's `keep_only` verdict and the resolution to disagree, which takes a freshness change between the match and the transitions. So it is rare, and it leaves the finding open, which is the cautious direction.
 
 ## Consequences
 
 - An import that changes an advisory's text, aliases, or a range no installed version is in re-matches no host. One that changes what a kernel is affected by, or its fix, still re-matches every host on that kernel's chunks, as it must.
 - An unchanged chunk is no longer rewritten when it is matched again, so a kernel import writes far less to `chunk_matches`.
-- The migration adds a column with a constant default, then attaches the sequence: no rewrite of `chunk_evaluations`. Rows from before the upgrade read 0. One index build over the table.
+- The migration adds a column with a constant default, then attaches the sequence: no rewrite of `chunk_evaluations`. Rows from before the upgrade read 0. One index build over the table. A second migration adds the empty `advisory_run_sets` table, whose rows go once a run finishes or is superseded, and with the run.
 - Measured in [upgrades.md](../operations/upgrades.md#re-matching-only-the-hosts-whose-chunk-verdicts-changed-273).

@@ -6,7 +6,7 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 
 ## Re-matching only the hosts whose chunk verdicts changed (#273)
 
-Nothing to do. The migration `AddVerdictsVersionToChunkEvaluations` adds `chunk_evaluations.verdicts_version` with a constant default, then attaches its sequence, so the table is not rewritten. Then it builds one index. On 1.8 million rows (ADR 0028's count at a million hosts) the column took 20 ms and the index 0.4 s.
+Nothing to do. The migration `AddVerdictsVersionToChunkEvaluations` adds `chunk_evaluations.verdicts_version` with a constant default, then attaches its sequence, so the table is not rewritten. Then it builds one index. On 1.8 million rows (ADR 0028's count at a million hosts) the column took 20 ms and the index 0.4 s. `CreateAdvisoryRunSets` adds an empty table.
 
 - **What changes.** An import's run re-matches only the hosts on package sets holding a chunk whose verdicts changed ([ADR 0034](../decisions/0034-rematch-only-changed-verdicts.md), P2-S11). An import that changes an advisory's text or aliases, or adds a CVE fixed before the installed kernel, re-matches no host. One that changes what a kernel is affected by, or its fix, still re-matches every host on that kernel. A run queued before the upgrade has no bound and runs as before.
 - **The re-matches of how packages are matched** (`vulnerabilities:rematch`, `vulnerabilities:rematch_backports`) are unchanged: they re-match every host holding the sources.
@@ -19,9 +19,22 @@ Nothing to do. The migration `AddVerdictsVersionToChunkEvaluations` adds `chunk_
   | A fix added that the kernels lack | 1,000, 1.6 s, 69.1 s | 1,000, 2.0 s, 79.6 s |
 
   The last row is the same work before and after: every kernel host's findings move. Its runs took 68 to 84 s before and 76 to 88 s after, which is within this machine's noise. Its preparation is 0.4 s longer, because each match now reads the chunk's stored verdicts back to compare them. In the other rows preparation is shorter, because unchanged chunks are no longer rewritten.
-- **At a million hosts.** Each import that changes no verdict saves a fleet-wide run: at this machine's 70 to 80 ms a host that is about 20 thread-hours, and at #270's 41.5 ms a host about 11.5. Finding the hosts was timed on synthetic rows at ADR 0028's shape (1,000,000 hosts, 900,000 sets of 64 chunks, 1.8 million chunk evaluations):
-  - each batch of 1,000 host ids: 5 to 14 ms, whatever changed;
-  - the split, which reads the whole fleet: 12 ms when no chunk changed, 94 ms for 30 chunks on 1,050 hosts, and 2.3 s when the kernel's chunks changed on every set.
+- **At a million hosts.** Each import that changes no verdict saves a fleet-wide run: at this machine's 70 to 80 ms a host that is about 20 thread-hours, and at #270's 41.5 ms a host about 11.5.
+- **Finding the hosts.** As a run splits, it finds the sets holding a changed chunk once, one probe of the sets' GIN index per changed chunk, and stores them in `advisory_run_sets`. Each batch then probes that table by key. Timed with the real statements, on synthetic rows at 300,000 hosts, 270,000 sets of 64 chunks (one per bucket) and 537,600 chunk evaluations, medians of 3:
+
+  | Changed chunks | Sets reached | Recording the sets | A batch of 1,500 host ids | The split's whole read |
+  | --- | --- | --- | --- | --- |
+  | 0 | 0 | under 0.01 s | 7.5 ms | 0.09 s |
+  | 30 | 961 | 0.02 s | 6.7 ms | 0.14 s |
+  | 300 | 9,572 | 0.16 s | 9.8 ms | 0.26 s |
+  | 3,000 | 81,906 | 1.1 s | 41 ms | 0.49 s |
+  | 8,400 (one bucket's chunks, so every set) | 270,000 | 3.0 s | 59 ms | 0.70 s |
+
+  - "The split's whole read" is the statement the split numbers its hosts from: the hosts on recorded sets (current and moved-from) and the hosts never evaluated, in one `IN` over a `UNION`. The never-evaluated probe of every host is about 0.1 s of it.
+  - Recording costs about 11 µs per set reached, so at ADR 0028's 900,000 sets a kernel-wide change takes about 10 s. It runs in the split's transaction, well inside the watch's 10 minutes.
+  - Batch and split times grow with the hosts they return, not with the number of changed chunks multiplied by the sets.
+  - The first version of this change probed every set with an `&&` overlap per batch, and the review measured 10 s a batch at 3,000 changed chunks and 41 to 47 s at 8,400. Its earlier figure of "12 ms" for the split timed only the changed-hosts subquery, on a run where no chunk had changed.
+- **Failed runs without a bound** (a failed `vulnerabilities:rematch`, or an import run that failed before the upgrade) are still superseded by the next import of their sources. That run then splits under the old rule, every host holding the sources, so Data sources clears as before.
 
 ## Triage buckets for every open finding (#259)
 
