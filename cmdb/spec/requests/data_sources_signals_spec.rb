@@ -80,19 +80,23 @@ RSpec.describe "Data sources: exploitation signals", :signed_in, type: :request 
   end
 
   it "says a turned-off source keeps its last data, which is still used, and offers no schedule or source" do
-    advisory_for("CVE-2026-0001")
-    import_epss(epss_file([ %w[CVE-2026-0001 0.2 0.5] ]))
-    Signals.config.epss_url = nil
-    Signals.config.kev_url = nil
-    get "/data-sources"
-    expect(panel("epss").at_css("#epss_off").text.squish).to eq("Turned off on this server. The last data, scores of 2026-11-19, is kept and still used; it shows as out of date. " \
-                                                                "Its data changes only when a file is imported on the server.")
-    expect(panel("kev").at_css("#kev_off").text.squish).to start_with("Turned off on this server. Nothing has been imported")
-    expect(facts(panel("epss").at_css("dl"))).not_to have_key("Source")
-    expect(panel("epss").at_css(".state-note").text).not_to include("Refresh now")
-    expect(page.at_css("#signal_freshness").text.squish)
-      .to eq("Known exploited (CISA KEV): turned off on this server, never imported. " \
-             "Exploit prediction (FIRST EPSS): turned off on this server; the last data, scores of 2026-11-19, is kept and still used.")
+    # The EPSS file's scores are of 2026-11-19: read the page while they are still fresh, so the freshness line's
+    # wording doesn't depend on the day the suite runs.
+    travel_to Time.utc(2026, 11, 19, 18, 0) do
+      advisory_for("CVE-2026-0001")
+      import_epss(epss_file([ %w[CVE-2026-0001 0.2 0.5] ]))
+      Signals.config.epss_url = nil
+      Signals.config.kev_url = nil
+      get "/data-sources"
+      expect(panel("epss").at_css("#epss_off").text.squish).to eq("Turned off on this server. The last data, scores of 2026-11-19, is kept and still used; it shows as out of date. " \
+                                                                  "Its data changes only when a file is imported on the server.")
+      expect(panel("kev").at_css("#kev_off").text.squish).to start_with("Turned off on this server. Nothing has been imported")
+      expect(facts(panel("epss").at_css("dl"))).not_to have_key("Source")
+      expect(panel("epss").at_css(".state-note").text).not_to include("Refresh now")
+      expect(page.at_css("#signal_freshness").text.squish)
+        .to eq("Known exploited (CISA KEV): turned off on this server, never imported. " \
+               "Exploit prediction (FIRST EPSS): turned off on this server; the last data, scores of 2026-11-19, is kept and still used.")
+    end
   end
 
   it "shows a held-back refresh with its counts and the exact allowance, keeping the previous data" do
