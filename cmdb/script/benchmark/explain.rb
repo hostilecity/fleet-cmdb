@@ -69,6 +69,19 @@ module FleetBenchmark
           ApplicationRecord.connection.select_all("SELECT * FROM host_compliance_counts(#{ids})")
           ApplicationRecord.connection.select_all("SELECT host_compliance_summaries_refresh(#{ids})")
         },
+        # VT-RISK-PAGE (#263): the Risk page's reads, a fixed number of statements whatever the fleet size: one sum over the
+        # summaries, the daily totals, the two leaderboards and their rows, the quick wins, the longest run, and the
+        # decisions due.
+        "risk /risk (one page view)" => lambda {
+          risk = FleetRisk.new
+          risk.totals
+          risk.days
+          risk.rows
+          risk.quick_wins
+          risk.longest_run
+          risk.due_counts
+          risk.due
+        },
         "task list /tasks (one page view)" => lambda {
           list = TaskList.new
           list.state_counts

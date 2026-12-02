@@ -264,7 +264,7 @@ Phase 2 starts only after Phase 1 is accepted.
 
 ### FR-2.6 Vulnerability triage and risk exposure
 
-Approved by the owner on 2026-11-19 ([VT-EPIC](backlog/specs/vt-epic.md), [ADR 0032](decisions/0032-vulnerability-triage-buckets.md), PR #265); not built yet. Built after Phase 2 acceptance (milestone "Vulnerability triage", gated by P2-ACCEPT) and does not gate Phase 3.
+Approved by the owner on 2026-11-19 ([VT-EPIC](backlog/specs/vt-epic.md), [ADR 0032](decisions/0032-vulnerability-triage-buckets.md), PR #265); built in slices #256 to #263. Built after Phase 2 acceptance (milestone "Vulnerability triage", gated by P2-ACCEPT) and does not gate Phase 3.
 
 - Every open finding is in exactly one triage bucket (fix available, needs attention, low risk, ignorable), decided by published rules over stored data, with a reason the operator can read. The bucket never changes a finding's state, its normalised severity, or the open counts, and the bucket counts add up to the open count. A kernel fix is shown as its own work (install the new kernel package, or reboot into the installed one). Stale data is still used, and missing or stale data never puts a finding in a less cautious bucket or lowers a score.
 - The server imports exploitation signals (CISA's Known Exploited Vulnerabilities catalog and FIRST's EPSS scores) on a schedule, with the same safeguards as the advisory feeds, and the agent reports what is needed to judge applicability: listening services and a pending reboot, and, where the VM enables it, which libraries are in use. Agents need no internet access and gain no new privilege in their main service.

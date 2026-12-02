@@ -73,6 +73,7 @@ module FleetBenchmark
         }, nil, true ],
         **triage_measurements(package_hosts),
         **decision_measurements(package_hosts),
+        **risk_measurements(package_hosts),
         # Row deletes: the tables that are not partitioned, and the legacy partition of a converted table (ADR 0027).
         "retention prune, row deletes (rolled back; per row deleted)" => [ retention_rows, -> { rolled_back { Retention.prune! } } ],
         # Partitions past the window detached and dropped, each host's newest row moved forward first (ADR 0027).
@@ -152,6 +153,40 @@ module FleetBenchmark
         "decisions: the form's candidates, 50 hosts (per host)" => [ FindingDecisions::MAX_HOSTS, lambda {
           FindingDecisions::Candidates.load(Advisory.find(advisory), [ package_hosts.first, *FindingDecisions::Candidates.other_host_ids(Advisory.find(advisory), except: package_hosts.first) ])
         } ]
+      }
+    end
+
+    # VT-RISK-PAGE #263: the daily totals (one sum over the summaries, and the decisions in force through their index),
+    # with no decision and with RISK_DECISIONS decisions (RISK_ADVISORIES on each of the first hosts with findings, half
+    # accepted risks and half controls) inserted in the rolled-back transaction; and the quick wins (one index-only scan
+    # of the open Fix available findings), per finding read. Both rolled back.
+    RISK_DECISIONS = 100_000
+    RISK_ADVISORIES = 50
+
+    def risk_measurements(package_hosts)
+      return {} if package_hosts.empty?
+
+      operator = Operator.first || Operator.create!(google_uid: "bench-decisions", email: "bench@example.com")
+      advisories = Advisory.where("advisory_id LIKE 'BENCH-%'").order(:id).limit(RISK_ADVISORIES).pluck(:id)
+      hosts = VulnerabilityFinding.where(advisory_id: advisories).distinct.order(:host_id).limit(RISK_DECISIONS / [ advisories.size, 1 ].max).pluck(:host_id)
+      decisions = lambda do
+        now = Time.current
+        hosts.each_slice(200) do |slice|
+          rows = slice.product(advisories).each_with_index.map do |(host_id, advisory_id), i|
+            { host_id:, advisory_id:, kind: i.even? ? "accepted" : "control", confirmed: i.odd?, reason: "benchmark decision", expires_on: Date.current + 30,
+              created_by_id: operator.id, evidence: {}, created_at: now, updated_at: now }
+          end
+          FindingDecision.insert_all(rows)
+        end
+        true
+      end
+      active = Host.active.count
+      fix = VulnerabilityFinding.where(bucket: VulnerabilityTriage::BUCKETS.fetch("fix")).count
+      {
+        "risk: daily totals, no decision (per active host)" => [ active, -> { rolled_back { VulnerabilityDailyTotals.build!(day: Date.current) } } ],
+        "risk: daily totals, #{hosts.size * advisories.size} decisions (per decision)" => [ hosts.size * advisories.size,
+                                                                                            -> { VulnerabilityDailyTotals.build!(day: Date.current) }, decisions ],
+        "risk: quick wins (per Fix available finding)" => [ fix, -> { rolled_back { VulnerabilityQuickWins.build! } } ]
       }
     end
 

@@ -30,6 +30,8 @@ The fix counts (#256) come in two migrations. `20261120256001` adds the three co
 
 The exposure scores (#262) come the same way: `20261123262001` adds the columns (metadata only) to the summaries and `vulnerability_findings.listener`, drops #256's fix counts (`vuln_fixable`, `vuln_fix_packages`, `vuln_fix_severities`: the buckets replace them on every page), replaces the functions, and adds the two `host_applicability` triggers; `20261123262002` builds the fleet list's two sort indexes concurrently, queues the transitions of the hosts with listener evidence, and recounts every host, inline when its estimate is at most 90 s, else by `bin/rails compliance_summaries:recount_scores` ([upgrades.md](upgrades.md#exposure-scores-262)). Until a host is recounted its exposure and work read "not scored".
 
+The findings on kernels that are not running (#263, rule I1) come the same way: `20261202263001` adds `vuln_kernel_not_running` (NULL until the host is recounted) and version 5 of the functions; `20261202263002` recounts every host, inline when its estimate is at most 90 s, else by `bin/rails compliance_summaries:recount_kernels` ([upgrades.md](upgrades.md#kernels-not-running-263)). The Risk page sums it for its Ignorable detail and its tidy-up row.
+
 ## Checking and rebuilding
 
 ```sh
