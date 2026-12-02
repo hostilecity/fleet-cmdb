@@ -22,7 +22,7 @@ namespace :compliance_summaries do
     end
   end
 
-  # The upgrade steps of migrations 20261120256002 (#256) and 20261123262002 (#262) on a large database
+  # The upgrade steps of migrations 20261120256002 (#256), 20261123262002 (#262), and 20261202263002 (#263) on a large database
   # (docs/operations/upgrades.md): resumable.
   recount_after_upgrade = lambda do |table|
     $stdout.sync = true # progress as it goes, also into a log file
@@ -47,5 +47,10 @@ namespace :compliance_summaries do
     $stdout.sync = true
     ListenerBackfill.new(recount: ComplianceFixRecount.new(table: "compliance_score_recounts"), log: ->(message) { puts message }).run!
     recount_after_upgrade.call("compliance_score_recounts")
+  end
+
+  desc "Recount every host's findings on kernels that are not running after the upgrade that added them (resumable); then restart the server"
+  task recount_kernels: :environment do
+    recount_after_upgrade.call("compliance_kernel_recounts")
   end
 end
