@@ -33,15 +33,16 @@
 # up to which every row is settled: deleted, or kept for good because a decision names it (decisions are never
 # deleted, and a finding resolved again gets a new resolved_at, always newer than the cutoff, so a row behind the key
 # never becomes due). It stops short of the first row left for the next run (a busy host, a batch that timed out), so
-# that row is read again. So each decision-linked row is read once, not every day. reset! (bin/rails
-# vulnerabilities:removed_findings_reset) starts the next run from the beginning, which a restore or a copy of
-# findings with old resolution times would need.
+# that row is read again. A run that went through every due row with none left behind moves it to the newest key
+# below the cutoff (tail_key), past the kept rows after the last row it deleted. So each decision-linked row is read
+# once, not every day. reset! (bin/rails vulnerabilities:removed_findings_reset) starts the next run from the
+# beginning, which a restore or a copy of findings with old resolution times would need.
 module Retention
   module RemovedFindings
     LOCK_KEY = "320, 1".freeze
     CHECKPOINT = "removed_findings".freeze
     BATCH_SIZE = 5_000
-    MAX_HOSTS = 250
+    MAX_HOSTS = 500
     LOCK_TIMEOUT = "1s".freeze
     TIME_LIMIT = 2.hours
 
@@ -112,6 +113,7 @@ module Retention
         settled = after unless held_back
         break if read.size < batch_size && keys.size == read.size
       end
+      settled = [ settled, tail_key(cutoff) ].compact.max if stopped.nil? && !held_back
       RetentionCheckpoint.move!(CHECKPOINT, *settled) if settled && settled != start
       Result.new(deleted:, batches:, skipped:, stopped:)
     end
@@ -121,6 +123,15 @@ module Retention
       scope = VulnerabilityFinding.from("vulnerability_findings f").where(sql(CANDIDATES, cutoff:))
       scope = scope.where("(f.resolved_at, f.id) > (?, ?)", after.first, after.last) if after
       scope.order(Arel.sql("f.resolved_at, f.id")).limit(batch_size).pluck(Arel.sql("f.id"), Arel.sql("f.resolved_at"), Arel.sql("f.host_id"))
+    end
+
+    # The newest key of a removed package's finding resolved before the cutoff, or nil. Once a run has gone through
+    # every due row with none left behind, every row up to it is deleted or kept for good, so the checkpoint moves
+    # there: the next run does not read again the kept rows after the last one it deleted, nor, when nothing was due,
+    # all of them.
+    def tail_key(cutoff)
+      VulnerabilityFinding.from("vulnerability_findings f").where("f.state = 'resolved' AND f.resolution = 'removed' AND f.resolved_at < ?", cutoff)
+                          .order(Arel.sql("f.resolved_at DESC, f.id DESC")).limit(1).pick(Arel.sql("f.resolved_at"), Arel.sql("f.id"))
     end
 
     # The keys before the (MAX_HOSTS + 1)th host's first: a batch never locks more than MAX_HOSTS hosts. Kernel images
@@ -150,6 +161,6 @@ module Retention
 
     def connection = ApplicationRecord.connection
 
-    private_class_method :run, :batch_keys, :within_hosts, :delete_batch, :sql, :connection
+    private_class_method :run, :batch_keys, :tail_key, :within_hosts, :delete_batch, :sql, :connection
   end
 end

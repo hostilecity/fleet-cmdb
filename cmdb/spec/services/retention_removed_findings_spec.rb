@@ -209,6 +209,17 @@ RSpec.describe Retention::RemovedFindings do
       expect(kept?(*linked)).to all(be(true))
     end
 
+    it "moves past the rows kept for good when nothing was due, so the next run does not read them again" do
+      advisory = Advisory.create!(advisory_id: "DSA-9331-1", source: "test", severity: "high", modified_at: now)
+      linked = Array.new(2) { |i| finding(host, advisory:, package: "linux-image-#{i}", days: 500 - i) }
+      decide(host, advisory)
+      not_due = finding(host, days: 10)
+
+      expect(described_class.prune!(now:)).to have_attributes(deleted: 0, batches: 0)
+      expect(checkpoint.call).to eq(keyed(linked.last)) # the newest key before the cutoff, not the one not due yet
+      expect(kept?(*linked, not_due)).to all(be(true))
+    end
+
     it "stays before the first row left for the next run, which the next run deletes" do
       first, second = finding(host, days: 400), finding(create(:host), days: 300)
       allow(Rails.logger).to receive(:warn)
