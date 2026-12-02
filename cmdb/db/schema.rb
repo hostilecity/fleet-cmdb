@@ -34,9 +34,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.string "cvss_ui", limit: 1
     t.index ["advisory_id"], name: "index_advisories_on_advisory_id", unique: true
     t.index ["aliases"], name: "index_advisories_on_aliases", using: :gin
-    t.check_constraint "(cvss_av::text = ANY (ARRAY['N'::character varying::text, 'A'::character varying::text, 'L'::character varying::text, 'P'::character varying::text])) AND (cvss_pr::text = ANY (ARRAY['N'::character varying::text, 'L'::character varying::text, 'H'::character varying::text])) AND (cvss_ui::text = ANY (ARRAY['N'::character varying::text, 'R'::character varying::text])) OR cvss_av IS NULL AND cvss_pr IS NULL AND cvss_ui IS NULL", name: "advisories_cvss_parts_valid"
-    t.check_constraint "(withdrawn_at IS NULL) = (withdrawn_reason IS NULL) AND (withdrawn_reason::text = ANY (ARRAY['withdrawn'::character varying::text, 'absent'::character varying::text]))", name: "advisories_withdrawn_reason_valid"
-    t.check_constraint "severity::text = ANY (ARRAY['critical'::character varying::text, 'high'::character varying::text, 'medium'::character varying::text, 'low'::character varying::text, 'unknown'::character varying::text])", name: "advisories_severity_valid"
+    t.check_constraint "(cvss_av::text = ANY (ARRAY['N'::character varying, 'A'::character varying, 'L'::character varying, 'P'::character varying]::text[])) AND (cvss_pr::text = ANY (ARRAY['N'::character varying, 'L'::character varying, 'H'::character varying]::text[])) AND (cvss_ui::text = ANY (ARRAY['N'::character varying, 'R'::character varying]::text[])) OR cvss_av IS NULL AND cvss_pr IS NULL AND cvss_ui IS NULL", name: "advisories_cvss_parts_valid"
+    t.check_constraint "(withdrawn_at IS NULL) = (withdrawn_reason IS NULL) AND (withdrawn_reason::text = ANY (ARRAY['withdrawn'::character varying, 'absent'::character varying]::text[]))", name: "advisories_withdrawn_reason_valid"
+    t.check_constraint "severity::text = ANY (ARRAY['critical'::character varying, 'high'::character varying, 'medium'::character varying, 'low'::character varying, 'unknown'::character varying]::text[])", name: "advisories_severity_valid"
   end
 
   create_table "advisory_imports", force: :cascade do |t|
@@ -57,9 +57,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.jsonb "changed_packages"
     t.index ["finished_at"], name: "index_advisory_imports_on_finished_at"
     t.index ["operator_id"], name: "index_advisory_imports_on_operator_id"
-    t.check_constraint "(finished_at IS NULL) = (state::text = ANY (ARRAY['queued'::character varying::text, 'importing'::character varying::text]))", name: "advisory_imports_finished_iff_done"
-    t.check_constraint "origin::text = ANY (ARRAY['feed'::character varying::text, 'file'::character varying::text])", name: "advisory_imports_origin_valid"
-    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'importing'::character varying::text, 'succeeded'::character varying::text, 'failed'::character varying::text, 'held_back'::character varying::text])", name: "advisory_imports_state_valid"
+    t.check_constraint "(finished_at IS NULL) = (state::text = ANY (ARRAY['queued'::character varying, 'importing'::character varying]::text[]))", name: "advisory_imports_finished_iff_done"
+    t.check_constraint "origin::text = ANY (ARRAY['feed'::character varying, 'file'::character varying]::text[])", name: "advisory_imports_origin_valid"
+    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'importing'::character varying, 'succeeded'::character varying, 'failed'::character varying, 'held_back'::character varying]::text[])", name: "advisory_imports_state_valid"
   end
 
   create_table "advisory_packages", force: :cascade do |t|
@@ -79,7 +79,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["operator_id"], name: "index_advisory_refresh_attempts_on_operator_id"
     t.index ["started_at"], name: "index_advisory_refresh_attempts_on_started_at"
     t.check_constraint "(kind::text = 'manual'::text) = (operator_id IS NOT NULL)", name: "advisory_refresh_attempts_operator_iff_manual"
-    t.check_constraint "kind::text = ANY (ARRAY['manual'::character varying::text, 'scheduled'::character varying::text, 'task'::character varying::text])", name: "advisory_refresh_attempts_kind_valid"
+    t.check_constraint "kind::text = ANY (ARRAY['manual'::character varying, 'scheduled'::character varying, 'task'::character varying]::text[])", name: "advisory_refresh_attempts_kind_valid"
   end
 
   create_table "advisory_uploads", force: :cascade do |t|
@@ -125,9 +125,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["created_at"], name: "index_agent_release_imports_on_created_at"
-    t.index ["version"], name: "index_agent_release_imports_one_in_flight", unique: true, where: "((state)::text = ANY (ARRAY[('queued'::character varying)::text, ('running'::character varying)::text]))"
-    t.check_constraint "(state::text = ANY (ARRAY['queued'::character varying::text, 'running'::character varying::text])) = (finished_at IS NULL)", name: "agent_release_imports_finished_at_matches_state"
-    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'running'::character varying::text, 'imported'::character varying::text, 'refused'::character varying::text, 'failed'::character varying::text])", name: "agent_release_imports_state_valid"
+    t.index ["version"], name: "index_agent_release_imports_one_in_flight", unique: true, where: "((state)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying])::text[]))"
+    t.check_constraint "(state::text = ANY (ARRAY['queued'::character varying, 'running'::character varying]::text[])) = (finished_at IS NULL)", name: "agent_release_imports_finished_at_matches_state"
+    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'running'::character varying, 'imported'::character varying, 'refused'::character varying, 'failed'::character varying]::text[])", name: "agent_release_imports_state_valid"
   end
 
   create_table "agent_releases", force: :cascade do |t|
@@ -146,10 +146,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["version"], name: "index_agent_releases_on_version", unique: true
-    t.check_constraint "key_role::text = ANY (ARRAY['current'::character varying::text, 'next'::character varying::text])", name: "agent_releases_key_role_valid"
+    t.check_constraint "key_role::text = ANY (ARRAY['current'::character varying, 'next'::character varying]::text[])", name: "agent_releases_key_role_valid"
     t.check_constraint "sha256::text ~ '^[0-9a-f]{64}$'::text", name: "agent_releases_sha256_valid"
     t.check_constraint "size >= 1 AND size <= 67108864", name: "agent_releases_size_valid"
-    t.check_constraint "source::text = ANY (ARRAY['github'::character varying::text, 'upload'::character varying::text])", name: "agent_releases_source_valid"
+    t.check_constraint "source::text = ANY (ARRAY['github'::character varying, 'upload'::character varying]::text[])", name: "agent_releases_source_valid"
   end
 
   create_table "agent_updates", force: :cascade do |t|
@@ -165,7 +165,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["host_id", "received_at"], name: "index_agent_updates_on_host_id_and_received_at"
     t.index ["host_id", "report_id"], name: "index_agent_updates_on_host_id_and_report_id", unique: true
     t.index ["rollout_id"], name: "index_agent_updates_on_rollout_id"
-    t.check_constraint "outcome::text = ANY (ARRAY['succeeded'::character varying::text, 'failed'::character varying::text, 'rolled_back'::character varying::text])", name: "agent_updates_outcome_valid"
+    t.check_constraint "outcome::text = ANY (ARRAY['succeeded'::character varying, 'failed'::character varying, 'rolled_back'::character varying]::text[])", name: "agent_updates_outcome_valid"
   end
 
   create_table "audit_entries", primary_key: ["id", "occurred_at"], options: "PARTITION BY RANGE (occurred_at)", force: :cascade do |t|
@@ -220,8 +220,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.string "from_fixed_version", limit: 256
     t.boolean "keep_only", default: false, null: false
     t.index ["advisory_id"], name: "index_chunk_matches_on_advisory_id"
-    t.check_constraint "(base_rule IS NULL) = (base_bucket IS NULL) AND (base_rule IS NULL) = (kev IS NULL) AND (base_rule IS NULL OR base_bucket =\nCASE\n    WHEN base_rule = ANY (ARRAY[3, 4, 5, 6]) THEN 1\n    WHEN base_rule = ANY (ARRAY[10, 11, 13, 14, 15]) THEN 2\n    WHEN base_rule = ANY (ARRAY[9, 16, 17, 18, 19]) THEN 3\n    WHEN base_rule = ANY (ARRAY[1, 2, 7, 8, 12]) THEN 4\n    ELSE NULL::integer\nEND)", name: "chunk_matches_base_valid"
   end
+  add_check_constraint "chunk_matches", "(base_rule IS NULL) = (base_bucket IS NULL) AND (base_rule IS NULL) = (kev IS NULL) AND (base_rule IS NULL OR base_bucket =\nCASE\n    WHEN base_rule = ANY (ARRAY[3, 4, 5, 6]) THEN 1\n    WHEN base_rule = ANY (ARRAY[10, 11, 13, 14, 15]) THEN 2\n    WHEN base_rule = ANY (ARRAY[9, 16, 17, 18, 19]) THEN 3\n    WHEN base_rule = ANY (ARRAY[1, 2, 7, 8, 12]) THEN 4\n    ELSE NULL::integer\nEND)", name: "chunk_matches_base_valid"
 
   create_table "cis_result_changes", primary_key: ["id", "occurred_at"], options: "PARTITION BY RANGE (occurred_at)", force: :cascade do |t|
     t.bigserial "id", null: false
@@ -238,9 +238,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["config_snapshot_id"], name: "index_cis_result_changes_on_config_snapshot_id"
     t.index ["host_id", "occurred_at"], name: "index_cis_result_changes_on_host_id_and_occurred_at"
     t.index ["occurred_at"], name: "index_cis_result_changes_on_occurred_at"
-    t.check_constraint "from_result IS NULL OR (from_result::text = ANY (ARRAY['pass'::character varying::text, 'fail'::character varying::text, 'not_applicable'::character varying::text, 'not_readable'::character varying::text, 'not_evaluated'::character varying::text]))", name: "cis_result_changes_from_valid"
+    t.check_constraint "from_result IS NULL OR (from_result::text = ANY (ARRAY['pass'::character varying, 'fail'::character varying, 'not_applicable'::character varying, 'not_readable'::character varying, 'not_evaluated'::character varying]::text[]))", name: "cis_result_changes_from_valid"
     t.check_constraint "from_result::text IS DISTINCT FROM to_result::text", name: "cis_result_changes_is_a_change"
-    t.check_constraint "to_result::text = ANY (ARRAY['pass'::character varying::text, 'fail'::character varying::text, 'not_applicable'::character varying::text, 'not_readable'::character varying::text, 'not_evaluated'::character varying::text])", name: "cis_result_changes_to_valid"
+    t.check_constraint "to_result::text = ANY (ARRAY['pass'::character varying, 'fail'::character varying, 'not_applicable'::character varying, 'not_readable'::character varying, 'not_evaluated'::character varying]::text[])", name: "cis_result_changes_to_valid"
   end
 
   create_table "cis_results", force: :cascade do |t|
@@ -257,7 +257,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["cis_rule_id"], name: "index_cis_results_on_cis_rule_id"
     t.index ["config_snapshot_id"], name: "index_cis_results_on_config_snapshot_id"
     t.index ["host_id", "cis_rule_id"], name: "index_cis_results_on_host_id_and_cis_rule_id", unique: true
-    t.check_constraint "result::text = ANY (ARRAY['pass'::character varying::text, 'fail'::character varying::text, 'not_applicable'::character varying::text, 'not_readable'::character varying::text, 'not_evaluated'::character varying::text])", name: "cis_results_result_valid"
+    t.check_constraint "result::text = ANY (ARRAY['pass'::character varying, 'fail'::character varying, 'not_applicable'::character varying, 'not_readable'::character varying, 'not_evaluated'::character varying]::text[])", name: "cis_results_result_valid"
   end
 
   create_table "cis_rule_versions", force: :cascade do |t|
@@ -274,7 +274,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.datetime "created_at", null: false
     t.index ["cis_rule_id", "version"], name: "index_cis_rule_versions_on_cis_rule_id_and_version", unique: true
     t.index ["fact"], name: "index_cis_rule_versions_on_fact"
-    t.check_constraint "severity::text = ANY (ARRAY['low'::character varying::text, 'medium'::character varying::text, 'high'::character varying::text, 'critical'::character varying::text])", name: "cis_rule_versions_severity"
+    t.check_constraint "severity::text = ANY (ARRAY['low'::character varying, 'medium'::character varying, 'high'::character varying, 'critical'::character varying]::text[])", name: "cis_rule_versions_severity"
     t.check_constraint "version > 0", name: "cis_rule_versions_version_positive"
   end
 
@@ -362,9 +362,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.bigint "prepare_cursor"
     t.string "prepare_plan", limit: 16
     t.index ["finished_at"], name: "index_evaluation_runs_on_finished_at"
-    t.index ["kind", "state"], name: "index_evaluation_runs_unfinished", where: "((state)::text = ANY (ARRAY[('queued'::character varying)::text, ('running'::character varying)::text]))"
-    t.check_constraint "kind::text = ANY (ARRAY['cis_rules'::character varying::text, 'advisories'::character varying::text, 'triage'::character varying::text])", name: "evaluation_runs_kind_valid"
-    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'running'::character varying::text, 'finished'::character varying::text, 'superseded'::character varying::text, 'failed'::character varying::text])", name: "evaluation_runs_state_valid"
+    t.index ["kind", "state"], name: "index_evaluation_runs_unfinished", where: "((state)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying])::text[]))"
+    t.check_constraint "kind::text = ANY (ARRAY['cis_rules'::character varying, 'advisories'::character varying, 'triage'::character varying]::text[])", name: "evaluation_runs_kind_valid"
+    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'running'::character varying, 'finished'::character varying, 'superseded'::character varying, 'failed'::character varying]::text[])", name: "evaluation_runs_state_valid"
   end
 
   create_table "finding_decisions", force: :cascade do |t|
@@ -394,11 +394,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.check_constraint "(ended_by_id IS NOT NULL) = (NOT ended_why::text IS DISTINCT FROM 'operator'::text)", name: "finding_decisions_ended_by"
     t.check_constraint "char_length(reason) >= 10 AND char_length(reason) <= 1000", name: "finding_decisions_reason_length"
     t.check_constraint "ended_evidence IS NULL OR jsonb_typeof(ended_evidence) = 'object'::text AND octet_length(ended_evidence::text) <= 8192", name: "finding_decisions_ended_evidence_object"
-    t.check_constraint "ended_why IS NULL OR (ended_why::text = ANY (ARRAY['operator'::character varying::text, 'expired'::character varying::text, 'fixed'::character varying::text, 'suspended'::character varying::text, 'resolved'::character varying::text]))", name: "finding_decisions_ended_why_valid"
+    t.check_constraint "ended_why IS NULL OR (ended_why::text = ANY (ARRAY['operator'::character varying, 'expired'::character varying, 'fixed'::character varying, 'suspended'::character varying, 'resolved'::character varying]::text[]))", name: "finding_decisions_ended_why_valid"
     t.check_constraint "expires_on <= (created_at::date + 366)", name: "finding_decisions_expires_within_limit"
     t.check_constraint "jsonb_typeof(evidence) = 'object'::text AND octet_length(evidence::text) <= 8192", name: "finding_decisions_evidence_object"
     t.check_constraint "kind::text <> 'control'::text OR confirmed", name: "finding_decisions_control_confirmed"
-    t.check_constraint "kind::text = ANY (ARRAY['control'::character varying::text, 'accepted'::character varying::text])", name: "finding_decisions_kind_valid"
+    t.check_constraint "kind::text = ANY (ARRAY['control'::character varying, 'accepted'::character varying]::text[])", name: "finding_decisions_kind_valid"
   end
 
   create_table "host_applicability", primary_key: "host_id", id: :bigint, default: nil, force: :cascade do |t|
@@ -421,8 +421,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.datetime "in_use_changed_at"
     t.index ["library_scan_received_at"], name: "index_host_applicability_listener_expiry", where: "(((library_scan)::text = 'ran'::text) AND (jsonb_array_length(loaded_by_listeners) > 0))"
     t.check_constraint "in_use_reported = (library_scan IS NOT NULL)", name: "host_applicability_in_use_reported"
-    t.check_constraint "library_scan::text = ANY (ARRAY['off'::character varying::text, 'ran'::character varying::text, 'failed'::character varying::text])", name: "host_applicability_library_scan_valid"
     t.check_constraint "loaded_by_listeners IS NULL OR jsonb_typeof(loaded_by_listeners) = 'array'::text", name: "host_applicability_loaded_by_listeners_array"
+    t.check_constraint "library_scan::text = ANY (ARRAY['off'::character varying, 'ran'::character varying, 'failed'::character varying]::text[])", name: "host_applicability_library_scan_valid"
     t.check_constraint "reboot_required IS NULL OR reboot_required", name: "host_applicability_reboot_true_or_null"
   end
 
@@ -533,7 +533,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["host_id"], name: "index_host_inventories_on_host_id", unique: true
   end
 
-  create_table "host_liveness", primary_key: "host_id", id: :bigint, default: nil, force: :cascade do |t|
+  create_table "host_liveness", primary_key: "host_id", id: :bigint, default: nil, force: :cascade, options: "WITH (fillfactor = 50, autovacuum_vacuum_scale_factor = 0.01)" do |t|
     t.string "liveness_status", null: false
     t.datetime "last_seen_at", null: false
     t.datetime "agent_reported_at"
@@ -558,9 +558,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.bigint "package_set_id"
     t.index ["host_id"], name: "index_host_package_sets_on_host_id", unique: true
     t.index ["package_set_id"], name: "index_host_package_sets_on_package_set_id"
+    t.check_constraint "manager::text = ANY (ARRAY['dpkg'::character varying, 'unsupported'::character varying, 'unreadable'::character varying]::text[])", name: "host_package_sets_manager_valid"
     t.check_constraint "(manager::text = 'dpkg'::text) = (unsupported_reason IS NULL)", name: "host_package_sets_reason_iff_not_dpkg"
-    t.check_constraint "manager::text = ANY (ARRAY['dpkg'::character varying::text, 'unsupported'::character varying::text, 'unreadable'::character varying::text])", name: "host_package_sets_manager_valid"
   end
+
 
   create_table "host_status_events", primary_key: ["id", "stored_at"], options: "PARTITION BY RANGE (stored_at)", force: :cascade do |t|
     t.bigserial "id", null: false
@@ -593,7 +594,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["host_id"], name: "index_host_vulnerability_evaluations_on_host_id", unique: true
     t.index ["package_set_id"], name: "index_host_vulnerability_evaluations_on_package_set_id"
     t.check_constraint "(state::text = 'not_evaluated'::text) = (reason IS NOT NULL)", name: "host_vulnerability_evaluations_reason_iff_not_evaluated"
-    t.check_constraint "state::text = ANY (ARRAY['evaluated'::character varying::text, 'not_evaluated'::character varying::text])", name: "host_vulnerability_evaluations_state_valid"
+    t.check_constraint "state::text = ANY (ARRAY['evaluated'::character varying, 'not_evaluated'::character varying]::text[])", name: "host_vulnerability_evaluations_state_valid"
   end
 
   create_table "hosts", force: :cascade do |t|
@@ -629,17 +630,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.string "agent_last_stop_exit_code", limit: 8
     t.integer "agent_last_stop_exit_status", limit: 2
     t.datetime "agent_last_stop_at"
-    t.index ["agent_restart_loop_at"], name: "index_hosts_restart_loops", where: "(agent_restart_loop_at IS NOT NULL)"
     t.index ["agent_version"], name: "index_hosts_in_fleet_on_agent_version", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["enrollment_state"], name: "index_hosts_on_enrollment_state"
     t.index ["hostname"], name: "index_hosts_on_hostname"
     t.index ["hostname"], name: "index_hosts_on_hostname_trigram", opclass: :gin_trgm_ops, using: :gin
-    t.index ["id"], name: "index_hosts_without_recovery_mode", where: "(((enrollment_state)::text = 'active'::text) AND (first_seen_at IS NOT NULL) AND ((agent_recovery_coverage)::text IS DISTINCT FROM 'set_up'::text))"
     t.index ["name"], name: "index_hosts_on_name_trigram", opclass: :gin_trgm_ops, using: :gin
     t.index ["tags"], name: "index_hosts_on_tags", using: :gin
-    t.check_constraint "agent_last_stop_exit_code::text = ANY (ARRAY['exited'::character varying::text, 'killed'::character varying::text, 'dumped'::character varying::text])", name: "hosts_agent_last_stop_exit_code_valid"
+    t.index ["agent_restart_loop_at"], name: "index_hosts_restart_loops", where: "(agent_restart_loop_at IS NOT NULL)"
+    t.index ["id"], name: "index_hosts_without_recovery_mode", where: "(((enrollment_state)::text = 'active'::text) AND (first_seen_at IS NOT NULL) AND ((agent_recovery_coverage)::text IS DISTINCT FROM 'set_up'::text))"
+    t.check_constraint "agent_last_stop_exit_code::text = ANY (ARRAY['exited'::character varying, 'killed'::character varying, 'dumped'::character varying]::text[])", name: "hosts_agent_last_stop_exit_code_valid"
     t.check_constraint "agent_last_stop_exit_status >= 0 AND agent_last_stop_exit_status <= 255", name: "hosts_agent_last_stop_exit_status_valid"
-    t.check_constraint "agent_recovery_coverage::text = ANY (ARRAY['set_up'::character varying::text, 'not_set_up'::character varying::text, 'unchecked'::character varying::text])", name: "hosts_agent_recovery_coverage_valid"
+    t.check_constraint "agent_recovery_coverage::text = ANY (ARRAY['set_up'::character varying, 'not_set_up'::character varying, 'unchecked'::character varying]::text[])", name: "hosts_agent_recovery_coverage_valid"
     t.check_constraint "agent_restarts >= 0 AND agent_restarts <= '4294967295'::bigint", name: "hosts_agent_restarts_valid"
     t.check_constraint "cardinality(agent_recent_restarts) <= 32", name: "hosts_agent_recent_restarts_capped"
     t.check_constraint "enrollment_state::text = ANY (ARRAY['pending'::character varying::text, 'active'::character varying::text, 'revoked'::character varying::text, 'retired'::character varying::text])", name: "hosts_enrollment_state_valid"
@@ -706,7 +707,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.check_constraint "(state::text = 'collected'::text) = (collected_at IS NOT NULL)", name: "onboarding_requests_collected_at_matches_state"
     t.check_constraint "(state::text = 'open'::text) = (decided_at IS NULL)", name: "onboarding_requests_decided_at_matches_state"
     t.check_constraint "NOT reenroll OR host_id IS NOT NULL", name: "onboarding_requests_reenroll_has_host"
-    t.check_constraint "state::text = ANY (ARRAY['open'::character varying::text, 'approved'::character varying::text, 'rejected'::character varying::text, 'collected'::character varying::text])", name: "onboarding_requests_state_valid"
+    t.check_constraint "state::text = ANY (ARRAY['open'::character varying, 'approved'::character varying, 'rejected'::character varying, 'collected'::character varying]::text[])", name: "onboarding_requests_state_valid"
   end
 
   create_table "operator_allowlist_entries", force: :cascade do |t|
@@ -801,7 +802,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["host_id", "received_at"], name: "index_package_snapshots_on_host_id_and_received_at"
     t.index ["package_set_id"], name: "index_package_snapshots_on_package_set_id"
     t.index ["received_at"], name: "index_package_snapshots_on_received_at"
-    t.check_constraint "manager::text = ANY (ARRAY['dpkg'::character varying::text, 'unsupported'::character varying::text, 'unreadable'::character varying::text])", name: "package_snapshots_manager_valid"
+    t.check_constraint "manager::text = ANY (ARRAY['dpkg'::character varying, 'unsupported'::character varying, 'unreadable'::character varying]::text[])", name: "package_snapshots_manager_valid"
   end
 
   create_table "pending_refreshes", primary_key: "stream", id: { type: :string, limit: 128 }, force: :cascade do |t|
@@ -828,9 +829,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.check_constraint "(state::text = 'expired'::text) = (expired_at IS NOT NULL)", name: "report_requests_expired_matches_state"
     t.check_constraint "(state::text = 'satisfied'::text) = (satisfied_at IS NOT NULL AND satisfied_by_report_id IS NOT NULL)", name: "report_requests_satisfied_matches_state"
     t.check_constraint "expires_at > requested_at", name: "report_requests_expire_after_request"
-    t.check_constraint "report_type::text = ANY (ARRAY['config'::character varying::text, 'inventory'::character varying::text, 'packages'::character varying::text])", name: "report_requests_type_valid"
+    t.check_constraint "report_type::text = ANY (ARRAY['config'::character varying, 'inventory'::character varying, 'packages'::character varying]::text[])", name: "report_requests_type_valid"
     t.check_constraint "state::text <> 'satisfied'::text OR sent_at IS NOT NULL", name: "report_requests_satisfied_after_delivery"
-    t.check_constraint "state::text = ANY (ARRAY['pending'::character varying::text, 'satisfied'::character varying::text, 'expired'::character varying::text])", name: "report_requests_state_valid"
+    t.check_constraint "state::text = ANY (ARRAY['pending'::character varying, 'satisfied'::character varying, 'expired'::character varying]::text[])", name: "report_requests_state_valid"
   end
 
   create_table "retention_checkpoints", primary_key: "name", id: { type: :string, limit: 64 }, force: :cascade do |t|
@@ -858,7 +859,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["offered_at"], name: "index_rollout_hosts_updating", where: "((state)::text = 'updating'::text)"
     t.index ["rollout_id", "host_id"], name: "index_rollout_hosts_on_rollout_id_and_host_id", unique: true
     t.index ["rollout_id", "stage", "state"], name: "index_rollout_hosts_on_rollout_id_and_stage_and_state"
-    t.check_constraint "state::text = ANY (ARRAY['pending'::character varying::text, 'updating'::character varying::text, 'confirmed'::character varying::text, 'failed'::character varying::text, 'rolled_back'::character varying::text, 'unconfirmed'::character varying::text, 'restart_loop'::character varying::text])", name: "rollout_hosts_state_valid"
+    t.check_constraint "state::text = ANY (ARRAY['pending'::character varying, 'updating'::character varying, 'confirmed'::character varying, 'failed'::character varying, 'rolled_back'::character varying, 'unconfirmed'::character varying, 'restart_loop'::character varying]::text[])", name: "rollout_hosts_state_valid"
   end
 
   create_table "rollouts", force: :cascade do |t|
@@ -885,10 +886,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.datetime "last_confirmed_at"
     t.index ["agent_release_id"], name: "index_rollouts_on_agent_release_id"
     t.index ["open_slot"], name: "index_rollouts_one_open", unique: true
-    t.check_constraint "(open_slot IS NOT NULL) = (state::text = ANY (ARRAY['running'::character varying::text, 'halted'::character varying::text]))", name: "rollouts_open_slot_matches_state"
+    t.check_constraint "(open_slot IS NOT NULL) = (state::text = ANY (ARRAY['running'::character varying, 'halted'::character varying]::text[]))", name: "rollouts_open_slot_matches_state"
     t.check_constraint "cardinality(canary_host_ids) > 0 OR canary_tag IS NOT NULL", name: "rollouts_have_canaries"
     t.check_constraint "current_stage >= 0 AND current_stage <= cardinality(stage_percents)", name: "rollouts_stage_in_range"
-    t.check_constraint "state::text = ANY (ARRAY['running'::character varying::text, 'halted'::character varying::text, 'completed'::character varying::text, 'cancelled'::character varying::text])", name: "rollouts_state_valid"
+    t.check_constraint "state::text = ANY (ARRAY['running'::character varying, 'halted'::character varying, 'completed'::character varying, 'cancelled'::character varying]::text[])", name: "rollouts_state_valid"
   end
 
   create_table "rule_import_previews", force: :cascade do |t|
@@ -989,7 +990,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.check_constraint "cardinality(selected_host_ids) >= 1 AND cardinality(selected_host_ids) <= 25", name: "task_batches_selection_size"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "task_batches_parameters_object"
     t.check_constraint "octet_length(parameters::text) <= 8192", name: "task_batches_parameters_size"
-    t.check_constraint "selection_method::text = ANY (ARRAY['explicit'::character varying::text, 'tag'::character varying::text])", name: "task_batches_selection_method"
+    t.check_constraint "selection_method::text = ANY (ARRAY['explicit'::character varying, 'tag'::character varying]::text[])", name: "task_batches_selection_method"
   end
 
   create_table "task_late_results", force: :cascade do |t|
@@ -1010,7 +1011,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.check_constraint "details IS NULL OR jsonb_typeof(details) = 'object'::text", name: "task_late_results_details_object"
     t.check_constraint "octet_length(details::text) <= 32768", name: "task_late_results_details_size"
     t.check_constraint "octet_length(output) <= 1048576", name: "task_late_results_output_size"
-    t.check_constraint "outcome::text = ANY (ARRAY['succeeded'::character varying::text, 'failed'::character varying::text, 'timed_out'::character varying::text, 'cancelled'::character varying::text, 'refused'::character varying::text])", name: "task_late_results_outcome"
+    t.check_constraint "outcome::text = ANY (ARRAY['succeeded'::character varying, 'failed'::character varying, 'timed_out'::character varying, 'cancelled'::character varying, 'refused'::character varying]::text[])", name: "task_late_results_outcome"
   end
 
   create_table "tasks", force: :cascade do |t|
@@ -1042,20 +1043,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.string "result_digest", limit: 64
     t.datetime "result_received_at"
     t.jsonb "result_details"
-    t.index ["expires_at"], name: "index_tasks_waiting_by_expiry", where: "((state)::text = ANY (ARRAY[('queued'::character varying)::text, ('claimed'::character varying)::text]))"
+    t.index ["expires_at"], name: "index_tasks_waiting_by_expiry", where: "((state)::text = ANY ((ARRAY['queued'::character varying, 'claimed'::character varying])::text[]))"
     t.index ["host_id", "state"], name: "index_tasks_on_host_id_and_state"
-    t.index ["lease_expires_at"], name: "index_tasks_open_by_lease", where: "((state)::text = ANY (ARRAY[('claimed'::character varying)::text, ('running'::character varying)::text]))"
+    t.index ["lease_expires_at"], name: "index_tasks_open_by_lease", where: "((state)::text = ANY ((ARRAY['claimed'::character varying, 'running'::character varying])::text[]))"
     t.index ["task_batch_id"], name: "index_tasks_on_task_batch_id"
     t.index ["uuid"], name: "index_tasks_on_uuid", unique: true
     t.check_constraint "(result_digest IS NULL) = (result_received_at IS NULL)", name: "tasks_result_received"
-    t.check_constraint "(state::text = ANY (ARRAY['failed'::character varying::text, 'refused'::character varying::text])) = (reason IS NOT NULL)", name: "tasks_reason_for_failed_and_refused"
+    t.check_constraint "(state::text = ANY (ARRAY['failed'::character varying, 'refused'::character varying]::text[])) = (reason IS NOT NULL)", name: "tasks_reason_for_failed_and_refused"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "tasks_parameters_object"
     t.check_constraint "octet_length(output) <= 1048576", name: "tasks_output_size"
     t.check_constraint "octet_length(parameters::text) <= 8192", name: "tasks_parameters_size"
     t.check_constraint "octet_length(result_details::text) <= 32768", name: "tasks_result_details_size"
     t.check_constraint "progress_percent >= 0 AND progress_percent <= 100", name: "tasks_progress_percent"
     t.check_constraint "result_details IS NULL OR jsonb_typeof(result_details) = 'object'::text", name: "tasks_result_details_object"
-    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'claimed'::character varying::text, 'running'::character varying::text, 'succeeded'::character varying::text, 'failed'::character varying::text, 'timed_out'::character varying::text, 'cancelled'::character varying::text, 'refused'::character varying::text, 'expired'::character varying::text])", name: "tasks_state"
+    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'claimed'::character varying, 'running'::character varying, 'succeeded'::character varying, 'failed'::character varying, 'timed_out'::character varying, 'cancelled'::character varying, 'refused'::character varying, 'expired'::character varying]::text[])", name: "tasks_state"
     t.check_constraint "timeout_seconds >= 1 AND timeout_seconds <= 86400", name: "tasks_timeout"
   end
 
@@ -1079,8 +1080,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.string "scope", limit: 8
     t.index ["tracker", "release", "package", "cve_id"], name: "index_triage_entries_unique", unique: true
     t.check_constraint "no_dsa OR no_dsa_note IS NULL AND no_dsa_reason IS NULL", name: "triage_entries_no_dsa_consistent"
-    t.check_constraint "status::text = ANY (ARRAY['open'::character varying::text, 'resolved'::character varying::text, 'undetermined'::character varying::text])", name: "triage_entries_status_valid"
-    t.check_constraint "urgency::text = ANY (ARRAY['unimportant'::character varying::text, 'low'::character varying::text, 'medium'::character varying::text, 'high'::character varying::text, 'end-of-life'::character varying::text])", name: "triage_entries_urgency_valid"
+    t.check_constraint "status::text = ANY (ARRAY['open'::character varying, 'resolved'::character varying, 'undetermined'::character varying]::text[])", name: "triage_entries_status_valid"
+    t.check_constraint "urgency::text = ANY (ARRAY['unimportant'::character varying, 'low'::character varying, 'medium'::character varying, 'high'::character varying, 'end-of-life'::character varying]::text[])", name: "triage_entries_urgency_valid"
   end
 
   create_table "triage_imports", force: :cascade do |t|
@@ -1100,8 +1101,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.datetime "finished_at", null: false
     t.index ["operator_id"], name: "index_triage_imports_on_operator_id"
     t.index ["tracker", "finished_at"], name: "index_triage_imports_on_tracker_and_finished_at"
-    t.check_constraint "origin::text = ANY (ARRAY['feed'::character varying::text, 'file'::character varying::text])", name: "triage_imports_origin_valid"
-    t.check_constraint "state::text = ANY (ARRAY['succeeded'::character varying::text, 'failed'::character varying::text, 'held_back'::character varying::text])", name: "triage_imports_state_valid"
+    t.check_constraint "origin::text = ANY (ARRAY['feed'::character varying, 'file'::character varying]::text[])", name: "triage_imports_origin_valid"
+    t.check_constraint "state::text = ANY (ARRAY['succeeded'::character varying, 'failed'::character varying, 'held_back'::character varying]::text[])", name: "triage_imports_state_valid"
   end
 
   create_table "triage_run_chunks", primary_key: ["evaluation_run_id", "package_chunk_id"], force: :cascade do |t|
@@ -1127,8 +1128,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["kind", "advisory_id"], name: "index_triage_signal_changes_advisory", unique: true, where: "(advisory_id IS NOT NULL)"
     t.index ["kind", "cve_id"], name: "index_triage_signal_changes_cve", unique: true, where: "(cve_id IS NOT NULL)"
     t.index ["kind"], name: "index_triage_signal_changes_all", unique: true, where: "((kind)::text = 'kev_all'::text)"
-    t.check_constraint "(kind::text = ANY (ARRAY['kev'::character varying::text, 'epss'::character varying::text, 'tracker'::character varying::text])) = (cve_id IS NOT NULL) AND (kind::text = 'advisory'::text) = (advisory_id IS NOT NULL)", name: "triage_signal_changes_target_valid"
-    t.check_constraint "kind::text = ANY (ARRAY['kev'::character varying::text, 'kev_all'::character varying::text, 'epss'::character varying::text, 'advisory'::character varying::text, 'tracker'::character varying::text])", name: "triage_signal_changes_kind_valid"
+    t.check_constraint "(kind::text = ANY (ARRAY['kev'::character varying, 'epss'::character varying, 'tracker'::character varying]::text[])) = (cve_id IS NOT NULL) AND (kind::text = 'advisory'::text) = (advisory_id IS NOT NULL)", name: "triage_signal_changes_target_valid"
+    t.check_constraint "kind::text = ANY (ARRAY['kev'::character varying, 'kev_all'::character varying, 'epss'::character varying, 'advisory'::character varying, 'tracker'::character varying]::text[])", name: "triage_signal_changes_kind_valid"
   end
 
   create_table "vulnerability_findings", force: :cascade do |t|
@@ -1155,11 +1156,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["host_id", "advisory_id", "package", "architecture"], name: "index_vulnerability_findings_unique", unique: true
     t.index ["resolved_at", "id"], name: "index_vulnerability_findings_removed", where: "(((state)::text = 'resolved'::text) AND ((resolution)::text = 'removed'::text))"
     t.index ["state", "host_id"], name: "index_vulnerability_findings_on_state_and_host_id"
-    t.check_constraint "(bucket_rule IS NULL) = (bucket IS NULL) AND (bucket_rule IS NULL) = (kev IS NULL) AND (bucket_rule IS NULL OR state::text <> 'resolved'::text AND bucket =\nCASE\n    WHEN bucket_rule = ANY (ARRAY[3, 4, 5, 6]) THEN 1\n    WHEN bucket_rule = ANY (ARRAY[10, 11, 13, 14, 15]) THEN 2\n    WHEN bucket_rule = ANY (ARRAY[9, 16, 17, 18, 19]) THEN 3\n    WHEN bucket_rule = ANY (ARRAY[1, 2, 7, 8, 12]) THEN 4\n    ELSE NULL::integer\nEND)", name: "vulnerability_findings_bucket_valid"
-    t.check_constraint "(state::text = 'resolved'::text) = (resolution IS NOT NULL) AND (resolution::text = ANY (ARRAY['fixed'::character varying::text, 'removed'::character varying::text, 'withdrawn'::character varying::text, 'not_affected'::character varying::text]))", name: "vulnerability_findings_resolution_valid"
     t.check_constraint "listener IS NULL OR (listener = ANY (ARRAY[1, 2])) AND bucket IS NOT NULL", name: "vulnerability_findings_listener_valid"
-    t.check_constraint "state::text = ANY (ARRAY['open'::character varying::text, 'resolved'::character varying::text, 'reopened'::character varying::text])", name: "vulnerability_findings_state_valid"
+    t.check_constraint "(state::text = 'resolved'::text) = (resolution IS NOT NULL) AND (resolution::text = ANY (ARRAY['fixed'::character varying, 'removed'::character varying, 'withdrawn'::character varying, 'not_affected'::character varying]::text[]))", name: "vulnerability_findings_resolution_valid"
+    t.check_constraint "state::text = ANY (ARRAY['open'::character varying, 'resolved'::character varying, 'reopened'::character varying]::text[])", name: "vulnerability_findings_state_valid"
   end
+  add_check_constraint "vulnerability_findings", "(bucket_rule IS NULL) = (bucket IS NULL) AND (bucket_rule IS NULL) = (kev IS NULL) AND (bucket_rule IS NULL OR state::text <> 'resolved'::text AND bucket =\nCASE\n    WHEN bucket_rule = ANY (ARRAY[3, 4, 5, 6]) THEN 1\n    WHEN bucket_rule = ANY (ARRAY[10, 11, 13, 14, 15]) THEN 2\n    WHEN bucket_rule = ANY (ARRAY[9, 16, 17, 18, 19]) THEN 3\n    WHEN bucket_rule = ANY (ARRAY[1, 2, 7, 8, 12]) THEN 4\n    ELSE NULL::integer\nEND)", name: "vulnerability_findings_bucket_valid"
 
   create_table "vulnerability_work_events", primary_key: ["id", "occurred_at"], options: "PARTITION BY RANGE (occurred_at)", force: :cascade do |t|
     t.bigserial "id", null: false
@@ -1171,7 +1172,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["host_id", "occurred_at"], name: "index_vulnerability_work_events_on_host_id_and_occurred_at"
     t.index ["occurred_at"], name: "index_vulnerability_work_events_on_occurred_at"
     t.check_constraint "findings_cleared > 0", name: "vulnerability_work_events_cleared_positive"
-    t.check_constraint "kind::text = ANY (ARRAY['upgrade'::character varying::text, 'kernel_installed'::character varying::text, 'reboot'::character varying::text])", name: "vulnerability_work_events_kind_valid"
+    t.check_constraint "kind::text = ANY (ARRAY['upgrade'::character varying, 'kernel_installed'::character varying, 'reboot'::character varying]::text[])", name: "vulnerability_work_events_kind_valid"
   end
 
   add_foreign_key "advisory_imports", "operators"
@@ -1204,20 +1205,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
   add_foreign_key "host_liveness", "hosts"
   add_foreign_key "host_package_sets", "hosts"
   add_foreign_key "host_vulnerability_evaluations", "hosts"
-  add_foreign_key "onboarding_requests", "hosts"
-  add_foreign_key "onboarding_requests", "operators", column: "decided_by_id"
-  add_foreign_key "operator_sessions", "operators"
-  add_foreign_key "report_requests", "hosts"
-  add_foreign_key "report_requests", "operators", column: "requested_by_id"
-  add_foreign_key "rollout_hosts", "hosts"
-  add_foreign_key "rollout_hosts", "rollouts"
-  add_foreign_key "rollouts", "agent_releases", on_delete: :restrict
-  add_foreign_key "rollouts", "operators", column: "halted_by_id"
-  add_foreign_key "rollouts", "operators", column: "resumed_by_id"
-  add_foreign_key "rollouts", "operators", column: "started_by_id"
   add_foreign_key "rule_import_previews", "operators", on_delete: :cascade
-  add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
-  add_foreign_key "second_factors", "operators"
   add_foreign_key "signal_imports", "operators"
   add_foreign_key "task_allowed_services", "operators", column: "added_by_id"
   add_foreign_key "task_batches", "operators"
@@ -1231,6 +1219,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
   add_foreign_key "triage_run_sets", "evaluation_runs", on_delete: :cascade
   add_foreign_key "vulnerability_findings", "advisories"
   add_foreign_key "vulnerability_findings", "hosts"
+  add_foreign_key "onboarding_requests", "hosts"
+  add_foreign_key "onboarding_requests", "operators", column: "decided_by_id"
+  add_foreign_key "operator_sessions", "operators"
+  add_foreign_key "report_requests", "hosts"
+  add_foreign_key "report_requests", "operators", column: "requested_by_id"
+  add_foreign_key "rollout_hosts", "hosts"
+  add_foreign_key "rollout_hosts", "rollouts"
+  add_foreign_key "rollouts", "agent_releases", on_delete: :restrict
+  add_foreign_key "rollouts", "operators", column: "halted_by_id"
+  add_foreign_key "rollouts", "operators", column: "resumed_by_id"
+  add_foreign_key "rollouts", "operators", column: "started_by_id"
+  add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
+  add_foreign_key "second_factors", "operators"
 
   create_function :hosts_guard, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.hosts_guard()
@@ -2041,8 +2042,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
       $function$
   SQL
 
-  create_trigger :host_compliance_summaries_advisories_update, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_advisories_update AFTER UPDATE ON public.advisories REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
+  create_trigger :audit_entries_no_update_or_delete, sql_definition: <<-SQL
+      CREATE TRIGGER audit_entries_no_update_or_delete BEFORE DELETE OR UPDATE ON public.audit_entries FOR EACH ROW EXECUTE FUNCTION audit_entries_append_only()
+  SQL
+
+  create_trigger :audit_entries_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER audit_entries_no_truncate BEFORE TRUNCATE ON public.audit_entries FOR EACH STATEMENT EXECUTE FUNCTION audit_entries_append_only()
+  SQL
+
+  create_trigger :hosts_enrollment_state_guard, sql_definition: <<-SQL
+      CREATE TRIGGER hosts_enrollment_state_guard BEFORE INSERT OR UPDATE OF enrollment_state ON public.hosts FOR EACH ROW EXECUTE FUNCTION hosts_guard()
+  SQL
+
+  create_trigger :hosts_no_delete, sql_definition: <<-SQL
+      CREATE TRIGGER hosts_no_delete BEFORE DELETE ON public.hosts FOR EACH ROW EXECUTE FUNCTION hosts_guard()
+  SQL
+
+  create_trigger :hosts_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER hosts_no_truncate BEFORE TRUNCATE ON public.hosts FOR EACH STATEMENT EXECUTE FUNCTION hosts_guard()
   SQL
 
   create_trigger :agent_releases_no_truncate, sql_definition: <<-SQL
@@ -2053,20 +2070,32 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
       CREATE TRIGGER agent_releases_immutable BEFORE DELETE OR UPDATE ON public.agent_releases FOR EACH ROW EXECUTE FUNCTION agent_releases_guard()
   SQL
 
-  create_trigger :audit_entries_no_truncate, sql_definition: <<-SQL
-      CREATE TRIGGER audit_entries_no_truncate BEFORE TRUNCATE ON public.audit_entries FOR EACH STATEMENT EXECUTE FUNCTION audit_entries_append_only()
+  create_trigger :task_batches_immutable, sql_definition: <<-SQL
+      CREATE TRIGGER task_batches_immutable BEFORE DELETE OR UPDATE ON public.task_batches FOR EACH ROW EXECUTE FUNCTION task_batches_guard()
   SQL
 
-  create_trigger :audit_entries_no_update_or_delete, sql_definition: <<-SQL
-      CREATE TRIGGER audit_entries_no_update_or_delete BEFORE DELETE OR UPDATE ON public.audit_entries FOR EACH ROW EXECUTE FUNCTION audit_entries_append_only()
+  create_trigger :task_batches_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER task_batches_no_truncate BEFORE TRUNCATE ON public.task_batches FOR EACH STATEMENT EXECUTE FUNCTION task_batches_guard()
   SQL
 
-  create_trigger :host_compliance_summaries_cis_delete, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_cis_delete AFTER DELETE ON public.cis_results REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
+  create_trigger :tasks_guard, sql_definition: <<-SQL
+      CREATE TRIGGER tasks_guard BEFORE INSERT OR DELETE OR UPDATE ON public.tasks FOR EACH ROW EXECUTE FUNCTION tasks_guard()
   SQL
 
-  create_trigger :host_compliance_summaries_cis_update, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_cis_update AFTER UPDATE ON public.cis_results REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
+  create_trigger :tasks_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER tasks_no_truncate BEFORE TRUNCATE ON public.tasks FOR EACH STATEMENT EXECUTE FUNCTION tasks_guard()
+  SQL
+
+  create_trigger :task_late_results_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER task_late_results_no_truncate BEFORE TRUNCATE ON public.task_late_results FOR EACH STATEMENT EXECUTE FUNCTION task_late_results_guard()
+  SQL
+
+  create_trigger :task_late_results_immutable, sql_definition: <<-SQL
+      CREATE TRIGGER task_late_results_immutable BEFORE DELETE OR UPDATE ON public.task_late_results FOR EACH ROW EXECUTE FUNCTION task_late_results_guard()
+  SQL
+
+  create_trigger :host_compliance_summaries_advisories_update, sql_definition: <<-SQL
+      CREATE TRIGGER host_compliance_summaries_advisories_update AFTER UPDATE ON public.advisories REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
   SQL
 
   create_trigger :host_compliance_summaries_cis_insert, sql_definition: <<-SQL
@@ -2077,36 +2106,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
       CREATE TRIGGER cis_results_no_truncate BEFORE TRUNCATE ON public.cis_results FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_truncate_guard()
   SQL
 
+  create_trigger :host_compliance_summaries_cis_delete, sql_definition: <<-SQL
+      CREATE TRIGGER host_compliance_summaries_cis_delete AFTER DELETE ON public.cis_results REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
+  create_trigger :host_compliance_summaries_cis_update, sql_definition: <<-SQL
+      CREATE TRIGGER host_compliance_summaries_cis_update AFTER UPDATE ON public.cis_results REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
   create_trigger :host_compliance_summaries_rule_version, sql_definition: <<-SQL
       CREATE TRIGGER host_compliance_summaries_rule_version AFTER UPDATE OF current_version_id ON public.cis_rules FOR EACH ROW WHEN ((old.current_version_id IS DISTINCT FROM new.current_version_id)) EXECUTE FUNCTION host_compliance_summaries_changed()
-  SQL
-
-  create_trigger :finding_decisions_no_truncate, sql_definition: <<-SQL
-      CREATE TRIGGER finding_decisions_no_truncate BEFORE TRUNCATE ON public.finding_decisions FOR EACH STATEMENT EXECUTE FUNCTION finding_decisions_guard()
-  SQL
-
-  create_trigger :finding_decisions_guard, sql_definition: <<-SQL
-      CREATE TRIGGER finding_decisions_guard BEFORE INSERT OR DELETE OR UPDATE ON public.finding_decisions FOR EACH ROW EXECUTE FUNCTION finding_decisions_guard()
-  SQL
-
-  create_trigger :host_compliance_summaries_decisions, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_decisions AFTER INSERT OR UPDATE OF ended_at ON public.finding_decisions FOR EACH ROW WHEN (((new.kind)::text = 'accepted'::text)) EXECUTE FUNCTION host_compliance_summaries_changed()
-  SQL
-
-  create_trigger :host_compliance_summaries_applicability_insert_delete, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_applicability_insert_delete AFTER INSERT OR DELETE ON public.host_applicability FOR EACH ROW EXECUTE FUNCTION host_compliance_summaries_changed()
-  SQL
-
-  create_trigger :host_compliance_summaries_applicability_update, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_applicability_update AFTER UPDATE OF reboot_required ON public.host_applicability FOR EACH ROW WHEN ((old.reboot_required IS DISTINCT FROM new.reboot_required)) EXECUTE FUNCTION host_compliance_summaries_changed()
-  SQL
-
-  create_trigger :host_compliance_summaries_flush, sql_definition: <<-SQL
-      CREATE CONSTRAINT TRIGGER host_compliance_summaries_flush AFTER INSERT ON public.host_compliance_flushes DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION host_compliance_summaries_flush()
-  SQL
-
-  create_trigger :host_compliance_summaries_inventory_update, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_inventory_update AFTER UPDATE ON public.host_inventories FOR EACH ROW WHEN ((((old.stable #>> '{os,pretty_name}'::text[]) IS DISTINCT FROM (new.stable #>> '{os,pretty_name}'::text[])) OR (old.host_id <> new.host_id))) EXECUTE FUNCTION host_compliance_summaries_changed()
   SQL
 
   create_trigger :host_inventories_no_truncate, sql_definition: <<-SQL
@@ -2117,20 +2126,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
       CREATE TRIGGER host_compliance_summaries_inventory_insert_delete AFTER INSERT OR DELETE ON public.host_inventories FOR EACH ROW EXECUTE FUNCTION host_compliance_summaries_changed()
   SQL
 
-  create_trigger :host_liveness_no_truncate, sql_definition: <<-SQL
-      CREATE TRIGGER host_liveness_no_truncate BEFORE TRUNCATE ON public.host_liveness FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_truncate_guard()
-  SQL
-
-  create_trigger :host_compliance_summaries_liveness_insert_delete, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_liveness_insert_delete AFTER INSERT OR DELETE ON public.host_liveness FOR EACH ROW EXECUTE FUNCTION host_compliance_summaries_changed()
-  SQL
-
-  create_trigger :host_compliance_summaries_liveness_update, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_liveness_update AFTER UPDATE OF liveness_status ON public.host_liveness FOR EACH ROW WHEN (((old.liveness_status)::text IS DISTINCT FROM (new.liveness_status)::text)) EXECUTE FUNCTION host_compliance_summaries_changed()
-  SQL
-
-  create_trigger :host_compliance_summaries_package_sets_gap, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_package_sets_gap AFTER UPDATE OF received_at ON public.host_package_sets FOR EACH ROW WHEN (((new.received_at - old.received_at) > 'P1D'::interval)) EXECUTE FUNCTION host_compliance_summaries_changed()
+  create_trigger :host_compliance_summaries_inventory_update, sql_definition: <<-SQL
+      CREATE TRIGGER host_compliance_summaries_inventory_update AFTER UPDATE ON public.host_inventories FOR EACH ROW WHEN ((((old.stable #>> '{os,pretty_name}'::text[]) IS DISTINCT FROM (new.stable #>> '{os,pretty_name}'::text[])) OR (old.host_id <> new.host_id))) EXECUTE FUNCTION host_compliance_summaries_changed()
   SQL
 
   create_trigger :host_compliance_summaries_evaluation_insert_delete, sql_definition: <<-SQL
@@ -2145,14 +2142,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
       CREATE TRIGGER host_vulnerability_evaluations_no_truncate BEFORE TRUNCATE ON public.host_vulnerability_evaluations FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_truncate_guard()
   SQL
 
-  create_trigger :hosts_no_delete, sql_definition: <<-SQL
-      CREATE TRIGGER hosts_no_delete BEFORE DELETE ON public.hosts FOR EACH ROW EXECUTE FUNCTION hosts_guard()
-  SQL
-
-  create_trigger :hosts_enrollment_state_guard, sql_definition: <<-SQL
-      CREATE TRIGGER hosts_enrollment_state_guard BEFORE INSERT OR UPDATE OF enrollment_state ON public.hosts FOR EACH ROW EXECUTE FUNCTION hosts_guard()
-  SQL
-
   create_trigger :host_compliance_summaries_hosts_insert, sql_definition: <<-SQL
       CREATE TRIGGER host_compliance_summaries_hosts_insert AFTER INSERT ON public.hosts REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
   SQL
@@ -2165,36 +2154,32 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
       CREATE TRIGGER host_compliance_summaries_hosts_update AFTER UPDATE ON public.hosts REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
   SQL
 
-  create_trigger :hosts_no_truncate, sql_definition: <<-SQL
-      CREATE TRIGGER hosts_no_truncate BEFORE TRUNCATE ON public.hosts FOR EACH STATEMENT EXECUTE FUNCTION hosts_guard()
-  SQL
-
-  create_trigger :task_batches_no_truncate, sql_definition: <<-SQL
-      CREATE TRIGGER task_batches_no_truncate BEFORE TRUNCATE ON public.task_batches FOR EACH STATEMENT EXECUTE FUNCTION task_batches_guard()
-  SQL
-
-  create_trigger :task_batches_immutable, sql_definition: <<-SQL
-      CREATE TRIGGER task_batches_immutable BEFORE DELETE OR UPDATE ON public.task_batches FOR EACH ROW EXECUTE FUNCTION task_batches_guard()
-  SQL
-
-  create_trigger :task_late_results_no_truncate, sql_definition: <<-SQL
-      CREATE TRIGGER task_late_results_no_truncate BEFORE TRUNCATE ON public.task_late_results FOR EACH STATEMENT EXECUTE FUNCTION task_late_results_guard()
-  SQL
-
-  create_trigger :task_late_results_immutable, sql_definition: <<-SQL
-      CREATE TRIGGER task_late_results_immutable BEFORE DELETE OR UPDATE ON public.task_late_results FOR EACH ROW EXECUTE FUNCTION task_late_results_guard()
-  SQL
-
-  create_trigger :tasks_no_truncate, sql_definition: <<-SQL
-      CREATE TRIGGER tasks_no_truncate BEFORE TRUNCATE ON public.tasks FOR EACH STATEMENT EXECUTE FUNCTION tasks_guard()
-  SQL
-
-  create_trigger :tasks_guard, sql_definition: <<-SQL
-      CREATE TRIGGER tasks_guard BEFORE INSERT OR DELETE OR UPDATE ON public.tasks FOR EACH ROW EXECUTE FUNCTION tasks_guard()
-  SQL
-
   create_trigger :host_compliance_summaries_findings_insert, sql_definition: <<-SQL
       CREATE TRIGGER host_compliance_summaries_findings_insert AFTER INSERT ON public.vulnerability_findings REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
+  create_trigger :host_liveness_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER host_liveness_no_truncate BEFORE TRUNCATE ON public.host_liveness FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_truncate_guard()
+  SQL
+
+  create_trigger :host_compliance_summaries_liveness_update, sql_definition: <<-SQL
+      CREATE TRIGGER host_compliance_summaries_liveness_update AFTER UPDATE OF liveness_status ON public.host_liveness FOR EACH ROW WHEN (((old.liveness_status)::text IS DISTINCT FROM (new.liveness_status)::text)) EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
+  create_trigger :host_compliance_summaries_liveness_insert_delete, sql_definition: <<-SQL
+      CREATE TRIGGER host_compliance_summaries_liveness_insert_delete AFTER INSERT OR DELETE ON public.host_liveness FOR EACH ROW EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
+  create_trigger :host_compliance_summaries_findings_update, sql_definition: <<-SQL
+      CREATE TRIGGER host_compliance_summaries_findings_update AFTER UPDATE ON public.vulnerability_findings REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
+  create_trigger :finding_decisions_guard, sql_definition: <<-SQL
+      CREATE TRIGGER finding_decisions_guard BEFORE INSERT OR DELETE OR UPDATE ON public.finding_decisions FOR EACH ROW EXECUTE FUNCTION finding_decisions_guard()
+  SQL
+
+  create_trigger :finding_decisions_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER finding_decisions_no_truncate BEFORE TRUNCATE ON public.finding_decisions FOR EACH STATEMENT EXECUTE FUNCTION finding_decisions_guard()
   SQL
 
   create_trigger :vulnerability_findings_no_truncate, sql_definition: <<-SQL
@@ -2205,7 +2190,23 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
       CREATE TRIGGER host_compliance_summaries_findings_delete AFTER DELETE ON public.vulnerability_findings REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
   SQL
 
-  create_trigger :host_compliance_summaries_findings_update, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_findings_update AFTER UPDATE ON public.vulnerability_findings REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
+  create_trigger :host_compliance_summaries_decisions, sql_definition: <<-SQL
+      CREATE TRIGGER host_compliance_summaries_decisions AFTER INSERT OR UPDATE OF ended_at ON public.finding_decisions FOR EACH ROW WHEN (((new.kind)::text = 'accepted'::text)) EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
+  create_trigger :host_compliance_summaries_package_sets_gap, sql_definition: <<-SQL
+      CREATE TRIGGER host_compliance_summaries_package_sets_gap AFTER UPDATE OF received_at ON public.host_package_sets FOR EACH ROW WHEN (((new.received_at - old.received_at) > 'P1D'::interval)) EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
+  create_trigger :host_compliance_summaries_applicability_update, sql_definition: <<-SQL
+      CREATE TRIGGER host_compliance_summaries_applicability_update AFTER UPDATE OF reboot_required ON public.host_applicability FOR EACH ROW WHEN ((old.reboot_required IS DISTINCT FROM new.reboot_required)) EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
+  create_trigger :host_compliance_summaries_applicability_insert_delete, sql_definition: <<-SQL
+      CREATE TRIGGER host_compliance_summaries_applicability_insert_delete AFTER INSERT OR DELETE ON public.host_applicability FOR EACH ROW EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
+  create_trigger :host_compliance_summaries_flush, sql_definition: <<-SQL
+      CREATE CONSTRAINT TRIGGER host_compliance_summaries_flush AFTER INSERT ON public.host_compliance_flushes DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION host_compliance_summaries_flush()
   SQL
 end
