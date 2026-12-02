@@ -26,11 +26,11 @@ RSpec.describe "Compliance", :signed_in, type: :request do
     expect(page.at_css("nav[aria-label=Main] a[aria-current=page]").text).to eq("Fleet")
   end
 
-  it "has the mockup's Data sources button, and the navigation lists Rules and Data sources after Compliance (P2-D06)" do
+  it "has the mockup's Data sources button, and the navigation lists Risk (#263), Rules, and Data sources after Compliance (P2-D06)" do
     get "/compliance"
     expect(page.at_css(".page-head #data_sources_link")).to have_attributes(text: "Data sources")
     expect(page.at_css(".page-head #data_sources_link")["href"]).to eq("/data-sources")
-    expect(page.css("nav[aria-label=Main] a").map(&:text).first(5)).to eq([ "Fleet", "Tasks", "Compliance", "Rules", "Data sources" ])
+    expect(page.css("nav[aria-label=Main] a").map(&:text).first(6)).to eq([ "Fleet", "Tasks", "Compliance", "Risk", "Rules", "Data sources" ])
   end
 
   it "says there are no active hosts, with the way to add one, and draws no counts" do

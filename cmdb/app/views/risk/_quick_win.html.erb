@@ -1,0 +1,13 @@
+<%# One quick win (VT-RISK-PAGE #263; mockup risk-overview.html): an upgrade of a source package, the reboots, or the new kernels. locals: win %>
+<% case win.kind %>
+<% when "upgrade" %>
+  <% severe = [ ("#{number_with_delimiter(win.critical)} critical" if win.critical.positive?), ("#{number_with_delimiter(win.high)} high" if win.high.positive?) ].compact %>
+  <li><strong>Upgrade <span class="mono"><%= win.source %></span></strong><% if win.fixed_version %> to <span class="mono"><%= win.fixed_version %></span><% end %>
+    <span class="line">clears <%= pluralize(number_with_delimiter(win.findings), "finding") %><%= " (#{severe.join(', ')})" if severe.any? %> on <%= pluralize(number_with_delimiter(win.hosts), "host") %><% if win.ecosystem %> · <span class="mono"><%= win.ecosystem %></span><% end %></span></li>
+<% when "reboot" %>
+  <li><strong>Reboot <%= pluralize(number_with_delimiter(win.hosts), "host") %></strong> into the kernel already installed, or as the agent reports is required
+    <span class="line"><%= win.findings.positive? ? "clears #{pluralize(number_with_delimiter(win.findings), 'finding')} on their running kernels" : "no finding names the kernel; the agent reports a reboot is required" %></span></li>
+<% else %>
+  <li><strong>Install the new kernel on <%= pluralize(number_with_delimiter(win.hosts), "host") %></strong>, then reboot
+    <span class="line">manual: <code>apt full-upgrade</code>; the update task installs no new packages · clears <%= pluralize(number_with_delimiter(win.findings), "finding") %> on their running kernels</span></li>
+<% end %>
