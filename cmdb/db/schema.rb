@@ -201,7 +201,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.jsonb "not_evaluated", default: [], null: false
     t.bigint "advisory_import_id", null: false
     t.datetime "evaluated_at", null: false
+    t.bigserial "verdicts_version", null: false
     t.index ["advisory_import_id", "ecosystem"], name: "index_chunk_evaluations_on_advisory_import_id_and_ecosystem"
+    t.index ["verdicts_version"], name: "index_chunk_evaluations_on_verdicts_version"
   end
 
   create_table "chunk_matches", primary_key: ["package_chunk_id", "ecosystem", "advisory_id", "package", "architecture"], force: :cascade do |t|
