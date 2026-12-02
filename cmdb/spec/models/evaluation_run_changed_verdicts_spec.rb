@@ -133,23 +133,85 @@ RSpec.describe "An import's run re-matches only the hosts whose chunk verdicts c
     expect(fixed_versions(hosts[:second]).first.last).to eq("6.12.80-1")
   end
 
-  it "lets a run with a bound supersede only runs with one, and a re-match without one supersede either" do
-    bounded = EvaluationRun::Advisories.new("packages" => { "Debian:13" => %w[linux] }, "changed_after" => 5)
+  it "leaves a covered run with a lower bound to run when it shows up only after this run split (review of #332, P2)" do
+    debian_host(packages: [ [ "vim", "2:9.1-1", "vim" ] ]) # its snapshot job never runs here: never evaluated, so the later run has a batch left
+    import_advisories(kernel_cve(fixed: "6.12.80-1", modified: "2026-10-21T00:00:00Z"))
+    first = run_of_last_import
+    VulnerabilityMatcher.match!([ hosts[:first].id ]) # its own job changes the chunk before either run prepares
+    first.update_columns(state: "finished") # not visible yet, as when its row commits after a higher id's
+    import_advisories(kernel_cve(fixed: "6.12.80-1", modified: "2026-10-22T00:00:00Z", summary: "Text only"))
+    second = run_of_last_import
+    second.fan_out!
+    expect(second.reload).to have_attributes(state: "running", host_count: 1) # only the host never evaluated
+
+    first.update_columns(state: "queued")
+    second.fan_out! # again (a resume, a retry, or a second fan-out): its hosts are fixed, so it cannot take the lower bound
+    expect(first.reload).to have_attributes(state: "queued", superseded_by_id: nil)
+    perform_evaluation_jobs
+    expect(first.reload).to have_attributes(state: "finished", host_count: 3)
+    expect(fixed_versions(hosts[:second]).first.last).to eq("6.12.80-1")
+    expect(second.work.covers_after_split?(EvaluationRun::Advisories.new(second.scope.merge("changed_after" => second.scope["changed_after"] + 1)))).to be(true)
     matching = EvaluationRun::Advisories.new(EvaluationRun::Advisories.matching_scope(%w[linux]))
-    expect(bounded.covers?(matching)).to be(false)
-    expect(matching.covers?(bounded)).to be(true)
-    expect(bounded.absorb_bounds([ EvaluationRun::Advisories.new(bounded.packages.merge("x" => []).then { |p| { "packages" => p, "changed_after" => 3 } }) ])).to eq(3)
-    expect(matching.absorb_bounds([ bounded ])).to be_nil
+    expect(second.work.covers_after_split?(matching)).to be(false)
+    expect(matching.covers_after_split?(second.work)).to be(true)
   end
 
-  it "re-matches a host by the set its findings were last moved from, when it is on another set now" do
+  it "supersedes a failed re-match without a bound, splitting under the rule from before #273, so Data sources clears (review of #332, P1)" do
+    failed = EvaluationRun.create!(kind: "advisories", scope: EvaluationRun::Advisories.matching_scope(%w[linux]), state: "failed", finished_at: Time.current)
+    expect(EvaluationRun.shown_for_advisories).to eq(failed)
+    run = import_and_run(kernel_cve(fixed: "6.12.88-1", modified: "2026-10-21T00:00:00Z", summary: "Text only"))
+    expect(failed.reload).to have_attributes(state: "superseded", superseded_by_id: run.id)
+    expect(run).to have_attributes(state: "finished", host_count: 3) # every kernel host, as the failed run would have
+    expect(run.scope).not_to have_key("changed_after")
+    expect(EvaluationRun.shown_for_advisories).to be_nil
+    bounded = EvaluationRun::Advisories.new("packages" => { "Debian:13" => %w[linux] }, "changed_after" => 5)
+    expect(bounded.absorb_bounds([ EvaluationRun::Advisories.new("packages" => { "Debian:13" => %w[linux] }, "changed_after" => 3) ])).to eq(3)
+    expect(bounded.absorb_bounds([ EvaluationRun::Advisories.new(failed.scope) ])).to be_nil
+  end
+
+  it "draws the run's bound inside the import's transaction, before a match that runs as soon as it commits (review of #332, M5)" do
+    ApplicationRecord.transaction do
+      ActiveRecord.after_all_transactions_commit { VulnerabilityMatcher.match!([ hosts[:first].id ]) } # first in line after the commit
+      import_advisories(kernel_cve(fixed: "6.12.80-1", modified: "2026-10-21T00:00:00Z"))
+    end
+    run = run_of_last_import
+    expect(fixed_versions(hosts[:first]).first.last).to eq("6.12.80-1") # matched before the run existed
+    expect(ChunkEvaluation.find_by!(package_chunk_id: kernel_chunk).verdicts_version).to be > run.scope["changed_after"]
+    perform_evaluation_jobs
+    expect(fixed_versions(hosts[:second]).first.last).to eq("6.12.80-1")
+  end
+
+  it "draws a changed chunk's number after its match read the data, not before (review of #332, M4)" do
+    imported = false
+    allow(VulnerabilityMatcher::Chunks).to receive(:verdicts).and_wrap_original do |original, *args|
+      unless imported
+        imported = true
+        import_advisories(kernel_cve(fixed: "6.12.80-1", modified: "2026-10-21T00:00:00Z")) # lands as this match is about to read
+      end
+      original.call(*args)
+    end
+    VulnerabilityMatcher::Chunks.ensure!([ kernel_chunk ], "Debian:13", force: true)
+    run = run_of_last_import
+    expect(ChunkMatch.where(package_chunk_id: kernel_chunk).pluck(:fixed_version).uniq).to eq([ "6.12.80-1" ]) # it read the new data
+    expect(ChunkEvaluation.find_by!(package_chunk_id: kernel_chunk).verdicts_version).to be > run.scope["changed_after"]
+    perform_evaluation_jobs
+    expect(fixed_versions(hosts[:second]).first.last).to eq("6.12.80-1")
+  end
+
+  it "re-matches a host by the set its findings were last moved from, and keeps the run's sets only while it runs" do
     import_advisories(kernel_cve(fixed: "6.12.80-1", modified: "2026-10-21T00:00:00Z"))
     run = run_of_last_import
-    run.work.prepare!
+    run.fan_out! # prepared and split: its sets recorded, its batches queued
+    sets = AdvisoryRunSet.where(evaluation_run_id: run.id).pluck(:package_set_id)
+    expect(sets).to match_array(HostPackageSet.where(host: [ hosts[:first], hosts[:second] ]).pluck(:package_set_id))
     HostPackageSet.where(host: hosts[:second]).update_all(package_set_id: HostPackageSet.find_by!(host: hosts[:other]).package_set_id)
-    expect(run.work.hosts.pluck(:id)).to contain_exactly(hosts[:first].id, hosts[:second].id)
-    expect(run.work.hosts(hosts[:second].id..hosts[:second].id).pluck(:id)).to eq([ hosts[:second].id ])
-    expect(run.work.hosts(hosts[:fixed].id..hosts[:other].id).pluck(:id)).to eq([])
+    work = run.reload.work
+    expect(work.hosts.pluck(:id)).to contain_exactly(hosts[:first].id, hosts[:second].id)
+    expect(work.hosts(hosts[:second].id..hosts[:second].id).pluck(:id)).to eq([ hosts[:second].id ])
+    expect(work.hosts(hosts[:fixed].id..hosts[:other].id).pluck(:id)).to eq([])
+    perform_evaluation_jobs
+    expect(run.reload.state).to eq("finished")
+    expect(AdvisoryRunSet.where(evaluation_run_id: run.id)).to be_empty
   end
 
   describe "backports (#274)" do

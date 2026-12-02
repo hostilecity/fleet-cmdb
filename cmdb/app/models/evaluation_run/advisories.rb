@@ -14,7 +14,8 @@ class EvaluationRun
   #   every host whose last evaluation is missing or was "no advisory data", since the import may have brought its first
   #   data. Their transitions run in full: they only read verdicts, and a host whose findings do not change writes
   #   nothing. An import that changes an advisory's text, aliases, or a range no installed version is in changes no
-  #   verdict, and re-matches no host.
+  #   verdict, and re-matches no host. The sets are found once, as the run splits, one GIN probe a changed chunk, and
+  #   stored in advisory_run_sets; the batches probe them by key (review of #332).
   #
   # Why that misses no host (#273): a host's findings move only when its set's verdicts or not-evaluated lists change
   # (resolutions included: a finding resolves when its verdict goes, keep_only included, #274), and every match writes
@@ -22,7 +23,12 @@ class EvaluationRun
   # chunk changed by the import's data has a number above the bound, whichever match changed it: this run's, or a host's
   # own report in between, even one that read an older stamp before the import committed. A match repeated after a kill
   # finds its rows equal and keeps the number. A run that supersedes others takes the lowest of their bounds as it
-  # splits (absorb_bounds), so a chunk changed by a superseded import's data is still covered.
+  # splits (absorb_bounds), so a chunk changed by a superseded import's data is still covered; when one of them has no
+  # bound, it splits under the rule below. Once split, it supersedes only runs whose bound is at or above its own
+  # (covers_after_split?). The one read of advisory data that is not a verdict is where a backport's finding whose
+  # verdict went is left open rather than resolved, while a release it can be built from tracks nothing for its source
+  # (VulnerabilityMatcher::Run#resolved): such a finding is looked at again when a verdict on its set changes, not on
+  # every import of its source. That is rare and leaves it open, the cautious way (ADR 0034).
   #
   # A re-match because how packages are matched changed (matching_scope, backports_scope) has no bound and keeps the
   # rule from before #273: the hosts on a set holding a chunk with a changed source. A chunk matched against the data
@@ -56,18 +62,27 @@ class EvaluationRun
     # VulnerabilityMatcher::Chunks::BATCH.
     MATCH_PAGE = 1_000
 
-    def initialize(scope)
+    # Deletes runs' advisory_run_sets rows once the current transaction commits (nothing reads them once a run has
+    # finished or been superseded), as Triage.drop_sets.
+    def self.drop_sets(run_ids) = ActiveRecord.after_all_transactions_commit { AdvisoryRunSet.where(evaluation_run_id: run_ids).delete_all }
+
+    def initialize(scope, run_id = nil)
       @packages = scope["packages"].to_h.transform_values { |sources| Array(sources) }
       @changed_after = scope["changed_after"]&.to_i
+      @run_id = run_id
     end
 
     # changed_after: the run's bound (#273), or nil for the rule from before it (every chunk with a changed source).
     attr_reader :packages, :changed_after
 
     # The bound to split with when this run supersedes the runs of others (EvaluationRun#fan_out!): the lowest of theirs
-    # and its own, so the hosts on a chunk a superseded import's data changed are batched. nil without a bound.
-    # covers? lets a run with a bound supersede only runs with one.
-    def absorb_bounds(others) = changed_after && [ changed_after, *others.map(&:changed_after) ].min
+    # and its own, so the hosts on a chunk a superseded import's data changed are batched. nil when this run or one of
+    # them has none: the run then splits under the rule from before #273 (every chunk with a changed source), which
+    # covers both, so a failed re-match without a bound is superseded as before (review of #332).
+    def absorb_bounds(others)
+      bounds = [ changed_after, *others.map(&:changed_after) ]
+      bounds.all? ? bounds.min : nil
+    end
 
     # The steps of prepare! (EvaluationRun::Checkpoint): the chunks of each chunk ecosystem it touches, in turn (a
     # backport's touches share the ecosystem of the chunks holding it, #274), then the restamp.
@@ -95,11 +110,15 @@ class EvaluationRun
     end
 
     # The hosts to batch, those of range only when given (a batch's: inside every subquery, so it reads only its own
-    # range, as Triage#hosts).
+    # range, as Triage#hosts). A run with a bound takes them as one IN over a UNION with the hosts never evaluated, not an
+    # OR of two subqueries: PostgreSQL re-reads an OR'd subquery too large to hash for every host (review of #332: the
+    # split's read of 300,000 hosts did not finish in 10 minutes that way).
     def hosts(range = nil)
       base = range ? Host.in_fleet.where(id: range) : Host.in_fleet
-      affected = changed_after ? base.where(Host.arel_table[:id].in(changed_hosts(range))) : base.where(id: affected_hosts)
-      affected.or(base.where(UNEVALUATED))
+      return base.where(id: affected_hosts).or(base.where(UNEVALUATED)) unless changed_after
+
+      unevaluated = (range ? Host.where(id: range) : Host.all).where(UNEVALUATED).select(:id).arel
+      base.where(Host.arel_table[:id].in(Arel::Nodes::Union.new(changed_hosts(range), unevaluated)))
     end
 
     # Matches the range's affected hosts; returns the hosts whose shown vulnerabilities changed.
@@ -110,12 +129,29 @@ class EvaluationRun
     end
 
     # A later import of the same sources (or more) makes an older run redundant: it finds the same hosts, and
-    # matches the newer advisories. One with a bound (#273) covers only runs with one, whose bound it takes as it
-    # splits (absorb_bounds); a run without one (a matching re-match) batches every host on a chunk with a changed source,
-    # and covers either kind.
+    # matches the newer advisories. A run with a bound (#273) takes the lowest bound of those it supersedes as it splits,
+    # or none when one has none (absorb_bounds).
     def covers?(other)
-      other.is_a?(Advisories) && other.packages.all? { |ecosystem, sources| (sources - packages.fetch(ecosystem, [])).empty? } &&
-        (changed_after.nil? || !other.changed_after.nil?)
+      other.is_a?(Advisories) && other.packages.all? { |ecosystem, sources| (sources - packages.fetch(ecosystem, [])).empty? }
+    end
+
+    # Whether this run, split already, still covers another (EvaluationRun#fan_out! again: a resume, a retry, or a second
+    # fan-out, finding a covered run whose row became visible after the split). Its hosts are fixed then, so it covers
+    # only a run whose bound is at or above its own (review of #332); a run without a bound covers as covers? says.
+    def covers_after_split?(other)
+      covers?(other) && (changed_after.nil? || (!other.changed_after.nil? && other.changed_after >= changed_after))
+    end
+
+    # Records the package sets holding a chunk whose verdicts changed after the bound (#273, review of #332), once, as the
+    # run splits (EvaluationRun#split!, in its transaction): one probe of the sets' GIN index a changed chunk, so the cost
+    # follows the chunks and the sets they reach, not sets times chunks. Then analyses the table, so the batches' plans
+    # see how many there are. A run without a bound records none.
+    def record_sets!
+      return unless changed_after && @run_id
+
+      connection = AdvisoryRunSet.connection
+      connection.exec_update(AdvisoryRunSet.sanitize_sql_array([ SETS_SQL, { run: @run_id.to_i, after: changed_after } ]))
+      connection.execute("ANALYZE advisory_run_sets")
     end
 
     # An import that changed advisories can change severities with no finding changing state (P2-D05).
@@ -145,17 +181,23 @@ class EvaluationRun
       sets.map { |set| HostPackageSet.where(package_set_id: set) }.reduce(:or).select(:host_id)
     end
 
-    # The hosts on a set holding a chunk whose verdicts changed after the bound (#273): by the set they are on, and by the
-    # set their findings were last moved from, so a host that is not evaluated now has the findings it keeps triaged from
-    # the new bases (as Triage#hosts, review of #277, S3b). Each row probes its set by key for an overlap with the changed
-    # chunks, which are read once a statement (the verdicts_version index), so a batch costs its own range, not a scan
-    # of every set holding them; one IN over a UNION, so the planner can make it a semi-join.
+    SETS_SQL = <<~SQL.squish.freeze
+      INSERT INTO advisory_run_sets (evaluation_run_id, package_set_id)
+      SELECT DISTINCT :run, sets.id FROM chunk_evaluations changed
+      CROSS JOIN LATERAL (SELECT id FROM package_sets WHERE chunk_ids @> ARRAY[changed.package_chunk_id]) sets
+      WHERE changed.verdicts_version > :after
+      ON CONFLICT DO NOTHING
+    SQL
+
+    # The hosts on a set the run recorded (record_sets!): by the set they are on, and by the set their findings were last
+    # moved from, so a host that is not evaluated now has the findings it keeps triaged from the new bases (as
+    # Triage#hosts, review of #277, S3b). Each row probes the run's sets by key, so a batch costs its own range. Sets are
+    # immutable, so those found at the split are all that hold the changed chunks; a set made later comes with a report,
+    # whose own transitions read the new verdicts. One IN over a UNION, so the planner can make it a semi-join.
     def changed_hosts(range)
-      changed = ChunkEvaluation.where(ChunkEvaluation.arel_table[:verdicts_version].gt(changed_after)).select(:package_chunk_id)
       current, moved_from = [ HostPackageSet, HostVulnerabilityEvaluation ].map do |model|
-        on_changed = PackageSet.where("package_sets.id = #{model.table_name}.package_set_id")
-                               .where("package_sets.chunk_ids && ARRAY(#{changed.to_sql})::bigint[]")
-        rows = model.where(on_changed.arel.exists)
+        on_run_set = AdvisoryRunSet.where(evaluation_run_id: @run_id.to_i).where(AdvisoryRunSet.arel_table[:package_set_id].eq(model.arel_table[:package_set_id]))
+        rows = model.where(on_run_set.arel.exists)
         (range ? rows.where(host_id: range) : rows).select(:host_id).arel
       end
       Arel::Nodes::Union.new(current, moved_from)
