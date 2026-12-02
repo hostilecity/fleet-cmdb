@@ -141,6 +141,14 @@ production:
   finding_decision_expiry:
     class: FindingDecisionExpiryJob
     schedule: every hour at minute 7
+  # VT-S08 (#263): the Risk page's burn-down row of the UTC day that just ended, just after midnight UTC, then its quick
+  # wins, rebuilt once a day (shown "as of" that build).
+  vulnerability_daily_totals:
+    class: VulnerabilityDailyTotalsJob
+    schedule: "5 0 * * * UTC"
+  vulnerability_quick_wins:
+    class: VulnerabilityQuickWinsJob
+    schedule: "20 0 * * * UTC"
   # Reviews of #277, #278: evaluation runs of every kind whose job died with its worker are resumed (failed after 3 in a
   # row with no progress).
   evaluation_run_watch:
