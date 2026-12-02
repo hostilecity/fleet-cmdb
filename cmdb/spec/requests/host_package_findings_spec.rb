@@ -163,9 +163,11 @@ RSpec.describe "Host package findings", :signed_in, type: :request do
     expect(response.body).not_to include("i386")
     get package_page, params: { package: "bash", state: "open", section: "rule", rule: "K1" } # not a Low risk or Ignorable rule: no section
     expect(words(page.at_css("#package_filters"))).to eq("3 findings of the package's 3 match: open and reopened. Show every finding of this package")
-    get package_page, params: { package: "bash", state: "resolved", section: "untriaged", debian: "no_dsa", fix: "available" } # open-only filters, ignored
+    get package_page, params: { package: "bash", state: "resolved", section: "untriaged", debian: "no_dsa" } # open-only filters, ignored
     expect(words(page.at_css("#package_filters"))).to start_with("0 findings of the package's 3 match: resolved.")
     expect(page.at_css("#package_no_match")).not_to be_nil
+    get package_page, params: { package: "bash", state: "open", fix: "available" } # the tab's fix filter is gone (#301): ignored
+    expect(words(page.at_css("#package_filters"))).to eq("3 findings of the package's 3 match: open and reopened. Show every finding of this package")
 
     get package_page, params: { package: "bash", state: "open", q: "<script>alert(1)</script>‮" }
     expect(response.body).not_to include("<script>alert(1)</script>")
@@ -311,9 +313,10 @@ RSpec.describe "Host package findings", :signed_in, type: :request do
       expect(reasons).to eq([ "Not triaged yet." ] * 2)
     end
 
-    it "carries the tab's signal, Debian, and fix filters through the link, and applies each" do
+    it "carries the tab's signal and Debian filters through the link, and applies each, but not an old ?fix= (#301)" do
       stub_const("HostTriageSections::NESTED_MAX", 1)
-      # 93000 to 93002 match all three; each of the others misses one: 93003 the signal, 93004 the fix, 93005 Debian's note.
+      # 93000 to 93002 match both, 93004 too (it has no fix, which no filter reads now); 93003 misses the signal, 93005
+      # Debian's note.
       shapes = { 0 => [ network, "5.2.37-3", true ], 1 => [ network, "5.2.37-3", true ], 2 => [ network, "5.2.37-3", true ],
                  3 => [ local, "5.2.37-3", true ], 4 => [ network, nil, true ], 5 => [ network, "5.2.37-3", false ] }
       import_advisories(*shapes.map { |i, (severity, fixed, _)| osv_record(id: "DEBIAN-CVE-2026-93#{format('%03d', i)}", package: "bash", fixed:, severity:) }, full: true)
@@ -324,12 +327,12 @@ RSpec.describe "Host package findings", :signed_in, type: :request do
       VulnerabilityFinding.where(host:).update_all(bucket: nil, bucket_rule: nil, kev: nil) # one section holds them all
       get "/hosts/#{host.id}/vulnerabilities", params: { signal: "network", debian: "no_dsa", fix: "available" }
       row = page.at_css("#untriaged_list > tbody:has(a[href$='package=bash'])")
-      expect(words(row.at_css("tr.more"))).to start_with("Open the package page : 2 more findings here match.")
-      expect(link_query(row.at_css("tr.more a")["href"])).to include("signal" => "network", "debian" => "no_dsa", "fix" => "available", "section" => "untriaged")
+      expect(words(row.at_css("tr.more"))).to start_with("Open the package page : 3 more findings here match.")
+      expect(link_query(row.at_css("tr.more a")["href"])).to include("signal" => "network", "debian" => "no_dsa", "section" => "untriaged").and(not_include("fix"))
       get row.at_css("tr.more a")["href"]
-      expect(page_ids).to eq(%w[DEBIAN-CVE-2026-93001 DEBIAN-CVE-2026-93002])
-      expect(words(page.at_css("#package_filters"))).to start_with("3 findings of the package's 6 match: open and reopened, not triaged yet, architecture amd64, " \
-                                                                   "signal: network, no login, no user action, Debian: no security update planned, the advisory data names a fix.")
+      expect(page_ids).to eq(%w[DEBIAN-CVE-2026-93001 DEBIAN-CVE-2026-93002 DEBIAN-CVE-2026-93004])
+      expect(words(page.at_css("#package_filters"))).to start_with("4 findings of the package's 6 match: open and reopened, not triaged yet, architecture amd64, " \
+                                                                   "signal: network, no login, no user action, Debian: no security update planned.")
     end
 
     # A resolved package row (#303): a removed kernel image leaves every finding it had under one row of the resolved list.
