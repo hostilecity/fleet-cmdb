@@ -171,6 +171,17 @@ RSpec.describe Retention do
       expect([ old_resolved, recent_resolved, open, reopened ].map { |row| VulnerabilityFinding.exists?(row.id) }).to eq([ false, true, true, true ])
     end
 
+    it "leaves findings of removed packages to their own period, and never prunes one an operator decision names (#320)" do
+      fixed, removed, linked = findings!(host, "high", "high", "high", state: "resolved")
+      removed.update_columns(resolution: "removed")
+      VulnerabilityFinding.update_all(resolved_at: now - 100.days)
+      FindingDecision.create!(host:, advisory: linked.advisory, kind: "accepted", reason: "Mitigated by the firewall rule.", expires_on: Date.current + 30,
+                              created_by: create(:operator), evidence: { "severity" => "high" })
+
+      expect(described_class.prune!(now:)["vulnerability_findings"]).to eq(1)
+      expect([ fixed, removed, linked ].map { |row| VulnerabilityFinding.exists?(row.id) }).to eq([ false, true, true ])
+    end
+
     it "opens a new finding when an advisory matches again after its resolved finding was pruned" do
       record = osv_record(id: "DSA-9001-1", package: "openssl", fixed: "3.5.1-1+deb13u1")
       import_advisories(record, full: true)

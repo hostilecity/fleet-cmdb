@@ -211,6 +211,12 @@ module Retention
   register AdvisoryRefreshAttempt, time_column: :started_at, keep_newest: true
   # Resolved vulnerability findings (P2-S12), by when they were resolved. Open and reopened findings are current state
   # and never pruned. If the same package and advisory match again after a resolved finding was pruned, the matcher
-  # opens a new finding rather than reopening the old one.
-  register VulnerabilityFinding, time_column: :resolved_at, only: { state: "resolved" }
+  # opens a new finding rather than reopening the old one. #320: findings of removed packages have their own period
+  # and job (Retention::RemovedFindings), and a finding an operator decision names (its host and advisory, #261) is
+  # never pruned, whatever its resolution.
+  register VulnerabilityFinding, time_column: :resolved_at, only: <<~SQL.squish
+    vulnerability_findings.state = 'resolved' AND vulnerability_findings.resolution <> 'removed'
+    AND NOT EXISTS (SELECT 1 FROM finding_decisions d
+                    WHERE d.host_id = vulnerability_findings.host_id AND d.advisory_id = vulnerability_findings.advisory_id)
+  SQL
 end

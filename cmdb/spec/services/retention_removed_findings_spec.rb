@@ -1,0 +1,228 @@
+require "rails_helper"
+
+# Retention of the findings of removed packages (#320, owner decision 2026-12-02): deleted a year after they were
+# resolved, in batches, never open, reopened, or kept findings, and never one an operator decision names.
+RSpec.describe Retention::RemovedFindings do
+  let(:now) { Time.utc(2026, 12, 2, 12, 0, 0) }
+  let(:host) { create(:host) }
+  let(:operator) { create(:operator) }
+
+  # A finding of host for advisory (a new one by default), in state with resolution, resolved days before now.
+  def finding(host, state: "resolved", resolution: "removed", days: 400, advisory: nil, package: "linux-image-#{SecureRandom.hex(3)}")
+    advisory ||= Advisory.create!(advisory_id: "DSA-#{SecureRandom.hex(4)}-1", source: "test", severity: "high", modified_at: now)
+    resolved = state == "open" ? nil : now - days.days
+    VulnerabilityFinding.create!(host:, advisory:, package:, architecture: "amd64", state:, resolution: (state == "resolved" ? resolution : nil),
+                                 first_seen_at: now - 800.days, resolved_at: resolved, reopened_at: (now - 10.days if state == "reopened"),
+                                 last_source: "linux", last_installed_version: "6.12.41-1")
+  end
+
+  def decide(host, advisory, ended: false)
+    decision = FindingDecision.create!(host:, advisory:, kind: "accepted", reason: "Mitigated by the firewall rule.", expires_on: Date.current + 30,
+                                       created_by: operator, evidence: { "severity" => "high" })
+    decision.update!(ended_at: Time.current, ended_why: "operator", ended_by: operator) if ended
+    decision
+  end
+
+  def kept?(*rows) = rows.map { |row| VulnerabilityFinding.exists?(row.id) }
+
+  it "deletes findings of removed packages resolved more than a year ago, and nothing else" do
+    old = finding(host, days: 400)
+    recent = finding(host, days: 300)
+    just_inside = finding(host, days: 365)
+    open = finding(host, state: "open")
+    reopened = finding(host, state: "reopened", days: 500)
+    fixed = finding(host, resolution: "fixed", days: 400)
+
+    result = described_class.prune!(now:)
+    expect(result).to have_attributes(deleted: 1, skipped: 0, stopped: nil)
+    expect(kept?(old, recent, just_inside, open, reopened, fixed)).to eq([ false, true, true, true, true, true ])
+  end
+
+  it "uses the configured period" do
+    Setting.update_removed_retention_days!(200, actor: Audit::SYSTEM)
+    old = finding(host, days: 250)
+    recent = finding(host, days: 150)
+
+    described_class.prune!(now:)
+    expect(kept?(old, recent)).to eq([ false, true ])
+  end
+
+  it "never deletes a finding whose host and advisory an operator decision names, active or ended, nor touches the decision or its audit" do
+    advisory = Advisory.create!(advisory_id: "DSA-9320-1", source: "test", severity: "high", modified_at: now)
+    other_advisory = Advisory.create!(advisory_id: "DSA-9321-1", source: "test", severity: "high", modified_at: now)
+    # The decision covers the advisory's open finding on the new kernel; the old image's removed finding of the same
+    # advisory is linked through it too.
+    finding(host, state: "open", advisory:, package: "linux-image-6.12.48")
+    linked = finding(host, advisory:, package: "linux-image-6.12.41")
+    ended_linked = finding(host, advisory: other_advisory)
+    elsewhere = finding(create(:host), advisory:) # the same advisory on a host with no decision
+    active = decide(host, advisory)
+    ended = decide(host, other_advisory, ended: true)
+    audit = AuditEntry.count
+
+    expect(described_class.prune!(now:).deleted).to eq(1)
+    expect(kept?(linked, ended_linked, elsewhere)).to eq([ true, true, false ])
+    expect(FindingDecision.where(id: [ active.id, ended.id ]).count).to eq(2)
+    expect(AuditEntry.count).to eq(audit)
+  end
+
+  it "gives a package installed again after its finding was deleted a new finding, with a new first-seen date" do
+    import_advisories(osv_record(id: "DSA-9322-1", package: "openssl", fixed: "3.5.1-1+deb13u1"), full: true)
+    vulnerable = debian_host(packages: [ [ "openssl", "3.5.0-1", "openssl" ] ])
+    VulnerabilityMatcher.match!([ vulnerable.id ])
+    VulnerabilityFinding.sole.update_columns(state: "resolved", resolution: "removed", first_seen_at: now - 800.days, resolved_at: now - 400.days,
+                                             bucket: nil, bucket_rule: nil, kev: nil, listener: nil)
+
+    described_class.prune!(now:)
+    expect(VulnerabilityFinding.count).to eq(0)
+    VulnerabilityMatcher.match!([ vulnerable.id ])
+    expect(VulnerabilityFinding.sole).to have_attributes(state: "open", reopened_at: nil, resolved_at: nil)
+    expect(VulnerabilityFinding.sole.first_seen_at).to be > now - 1.day
+  end
+
+  it "deletes in batches by key, each its own short transaction with a lock timeout and its hosts' rows locked in id order" do
+    hosts = create_list(:host, 2)
+    rows = hosts.flat_map { |h| Array.new(3) { finding(h) } }
+    statements = []
+    counter = ->(*, payload) { statements << payload[:sql] }
+
+    result = ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { described_class.prune!(now:, batch_size: 2) }
+    expect(result).to have_attributes(deleted: 6, batches: 3, skipped: 0)
+    expect(kept?(*rows)).to all(be(false))
+    expect(statements.grep(/\ADELETE FROM vulnerability_findings/).size).to eq(3)
+    expect(statements.grep(/SET LOCAL lock_timeout = '1s'/).size).to eq(3)
+    expect(statements.grep(/FROM hosts WHERE id IN .* ORDER BY id FOR KEY SHARE/).size).to eq(3)
+    # After the first batch, each starts after the last key of the one before.
+    expect(statements.grep(/\(f\.resolved_at, f\.id\) >/).size).to eq(3)
+  end
+
+  it "queues no summary flush: the rows it deletes are resolved, which no summary counts" do
+    finding(host)
+    pending = -> { ApplicationRecord.connection.select_value("SELECT count(*) FROM host_compliance_pending").to_i }
+    expect { described_class.prune!(now:) }.not_to(change { pending.call })
+    expect(VulnerabilityFinding.count).to eq(0)
+  end
+
+  it "counts what it would delete in a dry run, and deletes nothing" do
+    rows = [ finding(host), finding(host), finding(host, days: 10) ]
+    allow(Rails.logger).to receive(:info)
+
+    expect(described_class.prune!(now:, dry_run: true)).to have_attributes(deleted: 2, batches: 0)
+    expect(kept?(*rows)).to all(be(true))
+    expect(Rails.logger).to have_received(:info).with("[retention] dry run, would delete 2 findings of removed packages resolved before 2025-12-02T12:00:00Z")
+  end
+
+  it "logs what it deleted, the batches left for the next run, and a stop at the time limit" do
+    3.times { finding(host) }
+    allow(Rails.logger).to receive(:info)
+    allow(Rails.logger).to receive(:warn)
+    calls = 0
+    allow(ScopedLockTimeout).to receive(:within).and_wrap_original do |original, *args, &block|
+      (calls += 1) == 1 ? raise(ActiveRecord::LockWaitTimeout) : original.call(*args, &block)
+    end
+    ticks = [ 0, 0, 0, 10_000 ].each
+    clock = -> { ticks.next }
+
+    result = described_class.prune!(now:, batch_size: 1, clock:)
+    expect(result).to have_attributes(deleted: 1, batches: 2, skipped: 1, stopped: :time_limit)
+    expect(VulnerabilityFinding.count).to eq(2)
+    expect(Rails.logger).to have_received(:warn).with(/waited over 1s for a host's lock; the next run tries again/)
+    expect(Rails.logger).to have_received(:info).with("[retention] deleted 1 findings of removed packages resolved before 2025-12-02T12:00:00Z in 2 batches, " \
+                                                      "1 left for the next run (lock wait); stopped at the 2 hours limit, the next run carries on")
+  end
+
+  it "skips the run when another one holds its lock" do
+    finding(host)
+    allow(SessionLock).to receive(:hold).with(described_class::LOCK_KEY).and_return(nil)
+    allow(Rails.logger).to receive(:info)
+
+    expect(described_class.prune!(now:)).to be_nil
+    expect(VulnerabilityFinding.count).to eq(1)
+    expect(Rails.logger).to have_received(:info).with(/another run is deleting findings of removed packages/)
+  end
+
+  it "checks its lock before each batch, and stops once it is lost" do
+    3.times { finding(host) }
+    checks = 0
+    still_held = -> { raise SessionLock::Lost, "lost" if (checks += 1) > 1 }
+    allow(SessionLock).to receive(:hold).with(described_class::LOCK_KEY) { |&block| block.call(still_held) }
+
+    expect { described_class.prune!(now:, batch_size: 1) }.to raise_error(SessionLock::Lost)
+    expect(VulnerabilityFinding.count).to eq(2)
+  end
+
+  describe RetentionPruneJob do
+    it "runs it daily with the other retention, and as a dry run" do
+      allow(Retention::RemovedFindings).to receive(:prune!)
+      described_class.perform_now
+      described_class.perform_now(dry_run: true)
+      expect(Retention::RemovedFindings).to have_received(:prune!).with(dry_run: false)
+      expect(Retention::RemovedFindings).to have_received(:prune!).with(dry_run: true)
+    end
+  end
+
+  # Other sessions at once: runs outside the test transaction, so each thread commits on its own connection.
+  describe "with other sessions" do
+    self.use_transactional_tests = false
+
+    after do
+      c = ActiveRecord::Base.connection
+      c.execute("SET session_replication_role = replica") # decisions and audit entries are protected
+      VulnerabilityFinding.where(host_id: @hosts.map(&:id)).delete_all
+      FindingDecision.where(host_id: @hosts.map(&:id)).delete_all
+      Advisory.where(id: @advisories.map(&:id)).delete_all
+      AuditEntry.where(target_type: "Host", target_id: @hosts.map(&:id)).delete_all
+      Host.where(id: @hosts.map(&:id)).delete_all
+      Operator.where(id: @operator&.id).delete_all
+    ensure
+      c.execute("SET session_replication_role = DEFAULT")
+    end
+
+    def setup_rows
+      @hosts = [ create(:host) ]
+      @advisories = [ Advisory.create!(advisory_id: "DSA-#{SecureRandom.hex(4)}-1", source: "test", severity: "high", modified_at: now) ]
+      finding(@hosts.first, advisory: @advisories.first)
+    end
+
+    # Holds the host's row lock (as a decision and the matcher take it) in another session while the block runs.
+    def holding_host(host, seconds:)
+      locked = Concurrent::CountDownLatch.new(1)
+      thread = Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.transaction do
+            Host.lock.where(id: host.id).pluck(:id)
+            yield if block_given?
+            locked.count_down
+            sleep seconds
+          end
+        end
+      end
+      locked.wait(5)
+      thread
+    end
+
+    it "keeps a finding whose decision is recorded under its host's lock while the batch waits for it" do
+      row = setup_rows
+      @operator = create(:operator)
+      thread = holding_host(@hosts.first, seconds: 0.3) do
+        FindingDecision.create!(host: @hosts.first, advisory: @advisories.first, kind: "accepted", reason: "Mitigated by the firewall rule.",
+                                expires_on: Date.current + 30, created_by: @operator, evidence: { "severity" => "high" })
+      end
+
+      expect(described_class.prune!(now:)).to have_attributes(deleted: 0, skipped: 0)
+      thread.join
+      expect(VulnerabilityFinding.exists?(row.id)).to be(true)
+    end
+
+    it "leaves a batch whose host's lock is not granted in time for the next run" do
+      stub_const("#{described_class}::LOCK_TIMEOUT", "100ms")
+      row = setup_rows
+      thread = holding_host(@hosts.first, seconds: 0.6)
+
+      expect(described_class.prune!(now:)).to have_attributes(deleted: 0, batches: 1, skipped: 1)
+      thread.join
+      expect(VulnerabilityFinding.exists?(row.id)).to be(true)
+      expect(described_class.prune!(now:).deleted).to eq(1)
+    end
+  end
+end
