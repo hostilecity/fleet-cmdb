@@ -47,15 +47,12 @@ class HostVulnerabilitiesController < ApplicationController
     # Counted on the findings alone, in one query: the details' joins add no rows (#254). Grouped by the triage bucket
     # too (VT-HOST-TAB #260), so the four buckets add up to the open count in the same snapshot; a NULL bucket on an
     # open finding is one the upgrade's background re-triage has not reached yet (#277 item 15).
-    # And by the stored fix flag (VT-FIXABLE #256), for ?fix=available (nothing links there since VT-SCORES #262 put the
-    # buckets on the Compliance page and the fleet list; #301 proposes removing it).
-    by_state = VulnerabilityFinding.where(host_id: @host.id).group(:state, :bucket, Arel.sql(VulnerabilityFinding::FIX_SQL)).count
-    count = ->(states) { by_state.sum { |(state, _, _), n| states.include?(state) ? n : 0 } }
+    by_state = VulnerabilityFinding.where(host_id: @host.id).group(:state, :bucket).count
+    count = ->(states) { by_state.sum { |(state, _), n| states.include?(state) ? n : 0 } }
     @state_counts = { "open" => count.(%w[open reopened]), "resolved" => count.(%w[resolved]) }
     @state_counts["all"] = @state_counts.values.sum
     @bucket_counts = (VulnerabilityTriage::BUCKETS.keys + [ "untriaged" ]).index_with(0)
-    by_state.each { |(state, bucket, _), n| @bucket_counts[VulnerabilityTriage.bucket_for(bucket) || "untriaged"] += n unless state == "resolved" }
-    @fixable_count = by_state.sum { |(state, _, fixable), n| state != "resolved" && fixable ? n : 0 }
+    by_state.each { |(state, bucket), n| @bucket_counts[VulnerabilityTriage.bucket_for(bucket) || "untriaged"] += n unless state == "resolved" }
     @state = STATES.include?(params[:state]) ? params[:state] : "open"
     @severity = Advisory::SEVERITIES.include?(params[:severity]) ? params[:severity] : nil
     @query = params[:q].to_s.strip.first(QUERY_MAX)
@@ -64,9 +61,8 @@ class HostVulnerabilitiesController < ApplicationController
     @rule = HostTriageSections.rule_param(params[:rule]) if @state != "resolved"
     # The chip narrows the open and reopened list, the rows that show Debian's triage (T3, T5).
     @debian = params[:debian] == "no_dsa" && @state == "open" ? "no_dsa" : nil
-    # ?fix=available (review of #281, S1): the open findings whose advisory data names a fix, the stored flag. No chip:
-    # the bucket strip is the tab's own "Fix available".
-    @fix = params[:fix] == "available" && @state == "open" ? "available" : nil
+    # VT-FIXABLE's ?fix=available is gone (#301): the bucket strip is the tab's only "Fix available", and an old link's
+    # parameter is ignored like any other unknown one.
     load_triage_context
     @signals = Signals::Freshness.statuses
     scope = filtered(host_findings)
@@ -78,11 +74,6 @@ class HostVulnerabilitiesController < ApplicationController
       end
       scope = FindingTriage.no_dsa(scope, release: @triage_release, status: @triage_status) if @debian
       scope = with_signal(scope) if @signal
-      if @fix
-        scope = scope.with_fix
-        # What the line says is shown: the other filters narrow it too (one count, with ?fix= only; re-check of #281, N1).
-        @fix_shown = filtered_besides_fix? ? scope.where(state: %w[open reopened]).count : @fixable_count
-      end
       cursors = HostTriageSections::CURSORS.to_h { |section| [ section, [ params[:"#{section}_after"], params[:"#{section}_before"] ] ] }
       # With no open finding triaged yet, only the not-triaged section is drawn: no bucket reads 0 for them (#277 item 15).
       untriaged_only = @bucket_counts["untriaged"].positive? && @bucket_counts["untriaged"] == @state_counts["open"]
@@ -107,7 +98,7 @@ class HostVulnerabilitiesController < ApplicationController
   end
 
   # One package's findings, paged (#283). With no filter, every finding of the package in every state, as before. The
-  # tab's "N more" link carries its filters, each checked against a fixed list (state, severity, signal, debian, fix,
+  # tab's "N more" link carries its filters, each checked against a fixed list (state, severity, signal, debian,
   # section and rule), the package's own architectures (arch), or a pattern (the cursors), and the text search capped as on the tab, so the page lists
   # exactly the findings the link counts, from the one after the last the tab drew. The filters are the tab's own
   # (filtered, with_signal, FindingTriage.no_dsa, HostTriageSections.section_scope).
@@ -165,8 +156,6 @@ class HostVulnerabilitiesController < ApplicationController
     @package_set = HostPackageSet.find_by(host_id: @host.id)
   end
 
-  def filtered_besides_fix? = @severity || @query.present? || @debian || @signal
-
   # The host's findings for the tab and the package page (#302): the plain table, so that counts, groups, and sorts
   # look up no detail and the loaders add the details to the rows they show; with the host's details
   # (VulnerabilityFinding.with_host_details) only when a filter reads one: the text search (the source) or Debian's
@@ -198,21 +187,20 @@ class HostVulnerabilitiesController < ApplicationController
   # The package page's filters (#283), each kept only when it is one of the tab's values. Its state defaults to every
   # state, as the page always listed; @filters are the ones kept, for its links; the tab's link says "open", or
   # "resolved" from a row of its resolved list (#303). The signal applies to every state: the tab's resolved list keeps
-  # it under "All", so a resolved row's link carries it. The Debian chip, the fix flag, and a section apply to the open
-  # and reopened list only.
+  # it under "All", so a resolved row's link carries it. The Debian chip and a section apply to the open and reopened
+  # list only. The tab no longer has a fix filter (#301), so the page ignores a ?fix= too.
   def load_package_filters
     @state = STATES.include?(params[:state]) ? params[:state] : "all"
     @severity = Advisory::SEVERITIES.include?(params[:severity]) ? params[:severity] : nil
     @query = params[:q].to_s.strip.first(QUERY_MAX)
     @signal = SIGNALS.include?(params[:signal]) ? params[:signal] : nil
     @debian = params[:debian] == "no_dsa" && @state == "open" ? "no_dsa" : nil
-    @fix = params[:fix] == "available" && @state == "open" ? "available" : nil
     @arch = params[:arch].to_s if @architectures.include?(params[:arch].to_s) # one of the package's own, never echoed otherwise
     @rule = HostTriageSections.rule_param(params[:rule])
     section = params[:section].to_s
     @section = section if @state == "open" && HostTriageSections::PACKAGE_SECTIONS.include?(section) && (section != "rule" || @rule)
     @rule = nil unless @section == "rule"
-    @filters = { state: (@state unless @state == "all"), severity: @severity, signal: @signal, q: @query.presence, debian: @debian, fix: @fix,
+    @filters = { state: (@state unless @state == "all"), severity: @severity, signal: @signal, q: @query.presence, debian: @debian,
                  section: @section, rule: @rule, arch: @arch }.compact
   end
 
@@ -221,7 +209,6 @@ class HostVulnerabilitiesController < ApplicationController
     scope = filtered(findings)
     scope = FindingTriage.no_dsa(scope, release: @triage_release, status: @triage_status) if @debian
     scope = with_signal(scope) if @signal
-    scope = scope.with_fix if @fix
     scope = HostTriageSections.section_scope(scope, @section, @rule) if @section
     @arch ? scope.where(architecture: @arch) : scope
   end

@@ -402,10 +402,10 @@ module HostVulnerabilitiesHelper
   # architecture, starting after the last finding the row drew, so it opens on exactly the findings it counts. section:
   # one of HostTriageSections::PACKAGE_SECTIONS, required so that an open row's link never lists the whole package;
   # rule: the rule shown, for "rule". state: "resolved" for a row of the resolved list (#303), which passes section: nil
-  # and keeps the filters the tab applies to it: severity, text, and, under "All", the signal (the Debian chip and
-  # ?fix= are the open list's only).
+  # and keeps the filters the tab applies to it: severity, text, and, under "All", the signal (the Debian chip is the
+  # open list's only).
   def package_more_path(host, group, link_params:, section:, rule: nil, state: "open")
-    filters = state == "resolved" ? %i[severity signal q] : %i[severity signal q debian fix]
+    filters = state == "resolved" ? %i[severity signal q] : %i[severity signal q debian]
     params = { package: group.package, arch: group.architecture, state:, section: (section unless state == "resolved"), rule: (rule if section == "rule"),
                **link_params.slice(*filters), after: HostPackageFindings.cursor_of(HostTriageSections.shown(group).last), from: "tab" }
     package_vulnerabilities_host_path(host, params.compact)
@@ -421,7 +421,6 @@ module HostVulnerabilitiesHelper
     words << "severity #{filters[:severity]}" if filters[:severity]
     words << "signal: #{PACKAGE_SIGNAL_WORDS.fetch(filters[:signal])}" if filters[:signal]
     words << "Debian: no security update planned" if filters[:debian]
-    words << "the advisory data names a fix" if filters[:fix]
     words << "matching \u201c#{filters[:q]}\u201d" if filters[:q]
     words.join(", ")
   end
