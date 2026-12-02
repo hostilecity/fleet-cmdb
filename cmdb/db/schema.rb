@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_320001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -832,6 +832,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320001) do
     t.check_constraint "report_type::text = ANY (ARRAY['config'::character varying, 'inventory'::character varying, 'packages'::character varying]::text[])", name: "report_requests_type_valid"
     t.check_constraint "state::text <> 'satisfied'::text OR sent_at IS NOT NULL", name: "report_requests_satisfied_after_delivery"
     t.check_constraint "state::text = ANY (ARRAY['pending'::character varying, 'satisfied'::character varying, 'expired'::character varying]::text[])", name: "report_requests_state_valid"
+  end
+
+  create_table "retention_checkpoints", primary_key: "name", id: { type: :string, limit: 64 }, force: :cascade do |t|
+    t.datetime "position_at", null: false
+    t.bigint "position_id", null: false
+    t.datetime "updated_at", null: false
   end
 
   create_table "rollout_hosts", force: :cascade do |t|

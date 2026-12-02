@@ -213,7 +213,9 @@ module Retention
   # and never pruned. If the same package and advisory match again after a resolved finding was pruned, the matcher
   # opens a new finding rather than reopening the old one. #320: findings of removed packages have their own period
   # and job (Retention::RemovedFindings), and a finding an operator decision names (its host and advisory, #261) is
-  # never pruned, whatever its resolution.
+  # never pruned, whatever its resolution. Unlike Retention::RemovedFindings, these batches take no host lock: the
+  # check sees the decisions committed when each DELETE starts, so one recorded during that statement (milliseconds)
+  # is not seen (review of #330, N1).
   register VulnerabilityFinding, time_column: :resolved_at, only: <<~SQL.squish
     vulnerability_findings.state = 'resolved' AND vulnerability_findings.resolution <> 'removed'
     AND NOT EXISTS (SELECT 1 FROM finding_decisions d

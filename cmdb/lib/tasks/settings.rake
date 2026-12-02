@@ -27,13 +27,14 @@ namespace :settings do
     abort "Not changed: #{e.message}"
   end
 
-  desc "Set how many days findings of removed packages are kept after they were resolved: DAYS=90"
+  desc "Set how many days findings of removed packages are kept after they were resolved: DAYS=90, or DAYS= to follow retention.days"
   task removed_findings_retention: :environment do
     Setting.update_removed_retention_days!(ENV.fetch("DAYS"), actor: Audit::SYSTEM)
-    puts "Findings of removed packages are deleted #{Setting.get('vulnerabilities.removed_retention_days')} days after they were resolved, " \
-         "unless an operator decision names their host and advisory."
+    own = Setting.get("vulnerabilities.removed_retention_days")
+    puts "Findings of removed packages are deleted #{Setting.removed_findings_retention.in_days.to_i} days after they were resolved " \
+         "(#{own ? 'their own setting' : 'following retention.days'}), unless an operator decision names their host and advisory."
   rescue KeyError
-    abort "Usage: bin/rails settings:removed_findings_retention DAYS=90"
+    abort "Usage: bin/rails settings:removed_findings_retention DAYS=90 (or DAYS= to follow retention.days)"
   rescue Setting::Invalid => e
     abort "Not changed: #{e.message}"
   end

@@ -1,5 +1,4 @@
 # Retention of the findings of removed packages (#320, owner decisions 2026-12-02). Run daily by RetentionPruneJob.
-# They keep the 90 days the general window gave them (P2-S12), now with a setting of their own.
 #
 # The rule. A finding is deleted when all of these hold:
 # - state = 'resolved' and resolution = 'removed': VulnerabilityMatcher resolved it because its binary package (name
@@ -7,36 +6,47 @@
 #   resolution, and one resolved again keeps only its last resolution, so a package reinstalled and removed again
 #   counts from its last removal. Open, reopened, and kept findings (keep_only verdicts, #274) are active, never
 #   resolved, so the rule never reaches them.
-# - resolved_at is more than `vulnerabilities.removed_retention_days` (90 by default) before the run.
+# - resolved_at is more than Setting.removed_findings_retention before the run: vulnerabilities.removed_retention_days,
+#   or, while that is unset (the default), retention.days, which pruned them before #320 (review of #330, S1).
 # - No operator decision (FindingDecision, #261), active or ended, names its host and advisory. Decisions are never
 #   deleted, so a decision-linked finding is kept for good. Decisions and audit entries name the host, the advisory,
 #   and the decision, never a finding id, and read only active findings, so a delete leaves them intact either way.
 # A package installed again after its finding was deleted gets a new finding, with a new first-seen date: the matcher
 # finds no old one to reopen.
 #
-# How. Batches of `batch_size` in (resolved_at, id) order, read from the partial index
-# index_vulnerability_findings_removed, each starting after the previous batch's last key, so a batch never reads the
-# rows earlier batches deleted or kept. Each batch is one short transaction:
-# - lock_timeout LOCK_TIMEOUT (ScopedLockTimeout), so a batch never queues behind a long lock and holds up the agents
-#   queued behind it. A batch that times out is left for the next run.
-# - its hosts' rows taken FOR KEY SHARE, in id order. A decision is recorded, and a finding reopened, only under its
-#   host's row lock (FOR UPDATE), so neither can commit in the middle of a batch: the delete's own conditions (state,
-#   resolution, age, no decision) then decide on what is committed. A batch holds a few hosts, since each host's rows
-#   from one removal share a resolved_at.
-# - one DELETE. It fires host_compliance_summaries_findings_delete once, whose transition table holds the batch's rows;
-#   none is open or reopened, so it marks no host and queues no summary flush. The batch size bounds that table.
+# How. Batches of up to `batch_size` rows in (resolved_at, id) order, read from the partial index
+# index_vulnerability_findings_removed, each starting after the previous batch's last key, and cut short so that a
+# batch spans at most MAX_HOSTS hosts. Each batch is one short transaction:
+# - its hosts' rows taken FOR KEY SHARE SKIP LOCKED, in id order (review of #330, S2). A decision is recorded, and a
+#   finding reopened, only under its host's row lock (FOR UPDATE), so neither can commit in the middle of a batch: the
+#   delete's own conditions (state, resolution, age, no decision) then decide on what is committed. A host another
+#   transaction holds (an agent's write, a matching batch, a decision) is skipped, not waited for, so the batch never
+#   holds the hosts it got while it waits for one. The skipped hosts' rows are left for the next run. Every other lock
+#   waits at most LOCK_TIMEOUT (ScopedLockTimeout); a batch that times out is left for the next run too.
+# - one DELETE of the batch's rows of the hosts it got. It fires host_compliance_summaries_findings_delete once, whose
+#   transition table holds the batch's rows; none is open or reopened, so it marks no host and queues no summary
+#   flush. The batch size bounds that table.
 # The run holds a session advisory lock (SessionLock, #198 and #237: on the direct connection behind a pooler,
-# uncached), so two runs never overlap, and checks it before each batch. It stops after `time_limit`; the next run
-# carries on, since the rows left are still the oldest.
+# uncached), so two runs never overlap, and checks it before each batch. It stops after `time_limit`.
+#
+# Checkpoint (review of #330, S3). Each run starts after RetentionCheckpoint CHECKPOINT and moves it to the last key
+# up to which every row is settled: deleted, or kept for good because a decision names it (decisions are never
+# deleted, and a finding resolved again gets a new resolved_at, always newer than the cutoff, so a row behind the key
+# never becomes due). It stops short of the first row left for the next run (a busy host, a batch that timed out), so
+# that row is read again. So each decision-linked row is read once, not every day. reset! (bin/rails
+# vulnerabilities:removed_findings_reset) starts the next run from the beginning, which a restore or a copy of
+# findings with old resolution times would need.
 module Retention
   module RemovedFindings
     LOCK_KEY = "320, 1".freeze
+    CHECKPOINT = "removed_findings".freeze
     BATCH_SIZE = 5_000
+    MAX_HOSTS = 250
     LOCK_TIMEOUT = "1s".freeze
     TIME_LIMIT = 2.hours
 
-    # A run's figures: rows deleted, batches run, batches left for the next run because a lock was not granted in
-    # time, and why it stopped (nil when nothing was left).
+    # A run's figures: rows deleted, batches run, rows left for the next run (their host busy, or their batch timed
+    # out), and why it stopped (nil when nothing was left).
     Result = Data.define(:deleted, :batches, :skipped, :stopped)
 
     CANDIDATES = <<~SQL.squish.freeze
@@ -64,31 +74,46 @@ module Retention
 
       result = held.first
       Rails.logger.info("[retention] deleted #{result.deleted} findings of removed packages resolved before #{cutoff.utc.iso8601} " \
-                        "in #{result.batches} batches#{", #{result.skipped} left for the next run (lock wait)" if result.skipped.positive?}" \
+                        "in #{result.batches} batches#{", #{result.skipped} left for the next run (host busy)" if result.skipped.positive?}" \
                         "#{"; stopped at the #{TIME_LIMIT.inspect} limit, the next run carries on" if result.stopped == :time_limit}")
       result
     end
 
+    # Starts the next run from the beginning.
+    def reset! = RetentionCheckpoint.where(name: CHECKPOINT).delete_all
+
     def run(cutoff, batch_size:, deadline:, clock:, still_held:)
+      start = RetentionCheckpoint.position(CHECKPOINT)
+      after = settled = start
+      held_back = false # a row was left for the next run: the checkpoint stays before it
       deleted = batches = skipped = 0
-      after = nil
+      stopped = nil
       loop do
-        return Result.new(deleted:, batches:, skipped:, stopped: :time_limit) if clock.call >= deadline
+        if clock.call >= deadline
+          stopped = :time_limit
+          break
+        end
 
         still_held.call # before each batch (#198)
-        keys = batch_keys(cutoff, after, batch_size)
-        return Result.new(deleted:, batches:, skipped:, stopped: nil) if keys.empty?
+        read = batch_keys(cutoff, after, batch_size)
+        break if read.empty?
 
+        keys = within_hosts(read)
         batches += 1
-        begin
-          deleted += delete_batch(cutoff, keys)
-        rescue ActiveRecord::LockWaitTimeout
-          skipped += 1
-          Rails.logger.warn("[retention] a batch of findings of removed packages waited over #{LOCK_TIMEOUT} for a host's lock; the next run tries again")
+        count, missed = delete_batch(cutoff, keys)
+        deleted += count
+        first = keys.index { |key| missed.include?(key.last) }
+        if first
+          skipped += keys.count { |key| missed.include?(key.last) }
+          settled = (first.zero? ? after : keys[first - 1].values_at(1, 0)) unless held_back
+          held_back = true
         end
         after = keys.last.values_at(1, 0)
-        return Result.new(deleted:, batches:, skipped:, stopped: nil) if keys.size < batch_size
+        settled = after unless held_back
+        break if read.size < batch_size && keys.size == read.size
       end
+      RetentionCheckpoint.move!(CHECKPOINT, *settled) if settled && settled != start
+      Result.new(deleted:, batches:, skipped:, stopped:)
     end
 
     # [[id, resolved_at, host_id]] of the next batch, after the key [resolved_at, id] (nil: from the start).
@@ -98,20 +123,33 @@ module Retention
       scope.order(Arel.sql("f.resolved_at, f.id")).limit(batch_size).pluck(Arel.sql("f.id"), Arel.sql("f.resolved_at"), Arel.sql("f.host_id"))
     end
 
-    # Deletes the batch's findings that still meet the rule, under its hosts' row locks. Returns how many.
+    # The keys before the (MAX_HOSTS + 1)th host's first: a batch never locks more than MAX_HOSTS hosts. Kernel images
+    # share one resolution time a host, so their batches hold a few hosts; most packages have one or two findings, so a
+    # batch of them would otherwise hold thousands (review of #330, S2).
+    def within_hosts(keys)
+      hosts = Set.new
+      keys.take_while { |key| hosts.include?(key.last) || (hosts.size < MAX_HOSTS && hosts.add(key.last)) }
+    end
+
+    # Deletes the batch's findings that still meet the rule, of the hosts whose rows it could lock. Returns [how many,
+    # the hosts left for the next run].
     def delete_batch(cutoff, keys)
-      ids = keys.map(&:first)
       hosts = keys.map(&:last).uniq.sort
       ScopedLockTimeout.within(connection, LOCK_TIMEOUT) do |c|
-        c.select_values(sql("SELECT id FROM hosts WHERE id IN (:hosts) ORDER BY id FOR KEY SHARE", hosts:))
-        c.exec_delete(sql("DELETE FROM vulnerability_findings f WHERE f.id IN (:ids) AND #{CANDIDATES}", ids:, cutoff:))
+        got = c.select_values(sql("SELECT id FROM hosts WHERE id IN (:hosts) ORDER BY id FOR KEY SHARE SKIP LOCKED", hosts:)).map(&:to_i).to_set
+        ids = keys.filter_map { |id, _, host| id if got.include?(host) }
+        deleted = ids.empty? ? 0 : c.exec_delete(sql("DELETE FROM vulnerability_findings f WHERE f.id IN (:ids) AND #{CANDIDATES}", ids:, cutoff:))
+        [ deleted, hosts.to_set - got ]
       end
+    rescue ActiveRecord::LockWaitTimeout
+      Rails.logger.warn("[retention] a batch of findings of removed packages waited over #{LOCK_TIMEOUT} for a lock; the next run tries again")
+      [ 0, hosts.to_set ]
     end
 
     def sql(text, **binds) = ApplicationRecord.sanitize_sql_array([ text, binds ])
 
     def connection = ApplicationRecord.connection
 
-    private_class_method :run, :batch_keys, :delete_batch, :sql, :connection
+    private_class_method :run, :batch_keys, :within_hosts, :delete_batch, :sql, :connection
   end
 end

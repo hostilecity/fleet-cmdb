@@ -197,4 +197,10 @@ namespace :vulnerabilities do
     puts "#{outcome.evaluated} hosts evaluated, #{outcome.not_evaluated} not evaluated; " \
          "#{outcome.opened} findings opened, #{outcome.reopened} reopened, #{outcome.resolved} resolved."
   end
+
+  desc "Make the next retention run read every finding of a removed package again from the oldest (after a restore, or findings copied in with old resolution times)"
+  task removed_findings_reset: :environment do
+    Retention::RemovedFindings.reset!
+    puts "The next retention run reads every finding of a removed package from the oldest."
+  end
 end

@@ -20,10 +20,11 @@ class Setting < ApplicationRecord
     "agent.inventory_seconds" => { default: nil, range: 60..86_400 },
     # How long inventory snapshots, recent report ids, and host status events are kept (DEC-07, P1-S10).
     "retention.days" => { default: 90, range: 7..3_650 },
-    # #320 (owner decisions 2026-12-02): how long a finding resolved because its package was removed (resolution
-    # "removed") is kept after it was resolved, before Retention::RemovedFindings deletes it. 90 days, as when the
-    # general window pruned them (P2-S12), now with a setting of its own.
-    "vulnerabilities.removed_retention_days" => { default: 90, range: 7..3_650 },
+    # #320 (owner decisions 2026-12-02, review of #330 S1): how long a finding resolved because its package was removed
+    # (resolution "removed") is kept after it was resolved, before Retention::RemovedFindings deletes it. Unset by
+    # default: it then follows retention.days, as when the general window pruned them (P2-S12), so nothing changes
+    # until an operator sets it.
+    "vulnerabilities.removed_retention_days" => { default: nil, range: 7..3_650 },
     # Task limits (P3-S06, owner decision Q33). Read and changed only through TaskSettings, which needs the second
     # factor and audits every change. The batch cap can be lowered, never raised past 25 (DEC-14).
     "tasks.max_hosts_per_batch" => { default: 25, range: 1..25 },
@@ -81,11 +82,32 @@ class Setting < ApplicationRecord
   # Sets the retention window in days, audited. Audit entries are not covered: they are never pruned (DEC-07).
   def self.update_retention_days!(days, actor:) = update_days!("retention.days", days, actor:)
 
-  # How long findings of removed packages are kept after they were resolved (#320).
-  def self.removed_findings_retention = get("vulnerabilities.removed_retention_days").days
+  # How long findings of removed packages are kept after they were resolved (#320): their own setting, or, unset, the
+  # retention window.
+  def self.removed_findings_retention = resolved_findings_retention.fetch(:removed)
 
-  # Sets it in days, audited.
-  def self.update_removed_retention_days!(days, actor:) = update_days!("vulnerabilities.removed_retention_days", days, actor:)
+  # How long resolved findings are kept, in one SELECT: { other: 90.days, removed: 90.days } (#320). The host tab's
+  # resolved list and the package page say it (review of #330, N3).
+  def self.resolved_findings_retention
+    stored = where(key: %w[vulnerabilities.removed_retention_days retention.days]).pluck(:key, :value).to_h
+    window = stored.fetch("retention.days") { DEFINITIONS["retention.days"][:default] }
+    { other: window.days, removed: (stored["vulnerabilities.removed_retention_days"] || window).days }
+  end
+
+  # Sets it in days, or clears it (nil or blank) so that it follows retention.days again; audited.
+  def self.update_removed_retention_days!(days, actor:)
+    key = "vulnerabilities.removed_retention_days"
+    return update_days!(key, days, actor:) unless days.to_s.strip.empty?
+
+    transaction(requires_new: true) do
+      setting = lock.find_by(key:)
+      next unless setting
+
+      before = setting.value
+      setting.destroy!
+      Audit.record(actor:, action: Audit::Actions::SETTING_CHANGED, target: setting, changes: { key => [ before, nil ] })
+    end
+  end
 
   def self.update_days!(key, days, actor:)
     value = whole_number(days)
