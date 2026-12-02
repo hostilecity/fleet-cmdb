@@ -65,15 +65,17 @@ class ComplianceFixRecount
     Estimate.new(seconds: hosts * @host_seconds + findings * @finding_seconds, hosts:, findings:, complete: !(finding_limit && findings >= finding_limit))
   end
 
-  # Recounts every host after the progress row's, BATCH at a time; returns how many it recounted.
-  def run!(batch: BATCH)
+  # Recounts every host after the progress row's, BATCH at a time; returns how many it recounted. stop_at (a monotonic
+  # clock time): stops after the batch that passes it, to carry on at the next run (ComplianceKernelRecountJob).
+  def run!(batch: BATCH, stop_at: nil)
     return 0 unless needed?
 
     @conn.execute(@statements.fetch(:start))
     done = 0
+    @finished = false
     loop do
       ids = @conn.select_values(sql("SELECT id FROM hosts WHERE id > ? ORDER BY id LIMIT ?", last_host_id, batch)).map(&:to_i)
-      break if ids.empty?
+      break @finished = true if ids.empty?
 
       ApplicationRecord.transaction do
         @conn.execute(sql("SELECT host_compliance_summaries_refresh(ARRAY[?]::bigint[])", ids))
@@ -81,10 +83,14 @@ class ComplianceFixRecount
       end
       done += ids.size
       @log.call("#{done} hosts recounted, up to host #{ids.last}") if done / LOG_EVERY > (done - ids.size) / LOG_EVERY
+      break if stop_at && Process.clock_gettime(Process::CLOCK_MONOTONIC) >= stop_at
     end
-    @log.call("every host recounted (#{done} in this run)")
+    @log.call(@finished ? "every host recounted (#{done} in this run)" : "#{done} hosts recounted in this run, up to host #{last_host_id}; the rest at the next run")
     done
   end
+
+  # Whether the last run! reached the last host.
+  def finished? = @finished == true
 
   private
 

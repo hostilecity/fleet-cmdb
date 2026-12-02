@@ -43,14 +43,29 @@ RSpec.describe IndexRiskPage do
     expect(HostComplianceSummary.drift).to be_empty
   end
 
-  it "refuses with the upgrade step when the estimate is too long, and the rake task recounts, resumably" do
+  it "leaves a long recount to the hourly job, online, and the rake task runs it with the server up" do
     stub_const("#{described_class}::INLINE_SECONDS", 0.000001)
-    expect { quiet { migration.send(:recount) } }.to raise_error(%r{fleet-cmdb upgrade step needed: recounting every host's findings on kernels that are not running would take more than .* s.*compliance_summaries:recount_kernels && docker restart}m)
+    lines = []
+    allow(migration).to receive(:say) { |message, *| lines << message }
+    migration.send(:recount) # finishes: never refuses (review of #331, S3)
+    expect(lines.last).to match(/would take more than .* s: ComplianceKernelRecountJob does it with the server up/)
     expect(counted).to eq([ nil, nil ])
-    expect(rake).to end_with("every host recounted (#{Host.count} in this run)\nDone. Start the server again: its migrations finish the upgrade.\n")
+    expect(connection.table_exists?(AddRiskPage::PROGRESS)).to be(true)
+
+    # The job carries on from the last batch committed and stops at its time limit, then finishes on a later run.
+    partial = ComplianceFixRecount.new(table: ComplianceKernelRecountJob::TABLE)
+    expect(partial.run!(batch: 1, stop_at: 0)).to eq(1)
+    expect(partial).not_to be_finished
+    left = Host.where("id > ?", partial.last_host_id).count
+    expect(ComplianceKernelRecountJob.perform_now).to eq(left)
     expect(counted).to eq([ 2, 2 ])
-    stub_const("#{described_class}::INLINE_SECONDS", 90)
-    quiet { migration.send(:recount) }
+    expect(connection.table_exists?(AddRiskPage::PROGRESS)).to be(false)
+    expect(ComplianceKernelRecountJob.perform_now).to be_nil # nothing left
+
+    quiet { AddRiskPage.new.create_progress }
+    HostComplianceSummary.update_all(vuln_kernel_not_running: nil)
+    expect(rake).to end_with("every host recounted (#{Host.count} in this run)\nDone: every host's findings on kernels that are not running are counted.\n")
+    expect(counted).to eq([ 2, 2 ])
     expect(rake).to eq("Nothing to recount: the upgrade's recount is finished.\n")
   end
 

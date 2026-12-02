@@ -141,14 +141,20 @@ production:
   finding_decision_expiry:
     class: FindingDecisionExpiryJob
     schedule: every hour at minute 7
-  # VT-S08 (#263): the Risk page's burn-down row of the UTC day that just ended, just after midnight UTC, then its quick
-  # wins, rebuilt once a day (shown "as of" that build).
+  # VT-S08 (#263): the Risk page's burn-down row of the UTC day that just ended, and its quick wins, rebuilt once a day
+  # (shown "as of" that build). Both run hourly and write only what is missing (yesterday's row, today's quick wins), so
+  # the first run after midnight UTC writes them and a run lost to a restart is caught up an hour later.
   vulnerability_daily_totals:
     class: VulnerabilityDailyTotalsJob
-    schedule: "5 0 * * * UTC"
+    schedule: every hour at minute 5
   vulnerability_quick_wins:
     class: VulnerabilityQuickWinsJob
-    schedule: "20 0 * * * UTC"
+    schedule: every hour at minute 20
+  # VT-RISK-PAGE (#263): the recount of each host's findings on kernels that are not running after the upgrade that
+  # added them, online and resumable; does nothing once it is finished.
+  compliance_kernel_recount:
+    class: ComplianceKernelRecountJob
+    schedule: every hour at minute 47
   # Reviews of #277, #278: evaluation runs of every kind whose job died with its worker are resumed (failed after 3 in a
   # row with no progress).
   evaluation_run_watch:

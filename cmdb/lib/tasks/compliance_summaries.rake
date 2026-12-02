@@ -22,7 +22,7 @@ namespace :compliance_summaries do
     end
   end
 
-  # The upgrade steps of migrations 20261120256002 (#256), 20261123262002 (#262), and 20261202263002 (#263) on a large database
+  # The upgrade steps of migrations 20261120256002 (#256) and 20261123262002 (#262) on a large database
   # (docs/operations/upgrades.md): resumable.
   recount_after_upgrade = lambda do |table|
     $stdout.sync = true # progress as it goes, also into a log file
@@ -49,8 +49,18 @@ namespace :compliance_summaries do
     recount_after_upgrade.call("compliance_score_recounts")
   end
 
-  desc "Recount every host's findings on kernels that are not running after the upgrade that added them (resumable); then restart the server"
+  # 20261202263002 (#263) leaves this recount to ComplianceKernelRecountJob, online, when it would not fit in container
+  # start; this runs it now, with the server up (review of #331, S3).
+  desc "Recount every host's findings on kernels that are not running after the upgrade that added them (resumable; the server stays up)"
   task recount_kernels: :environment do
-    recount_after_upgrade.call("compliance_kernel_recounts")
+    $stdout.sync = true
+    recount = ComplianceFixRecount.new(table: ComplianceKernelRecountJob::TABLE, log: ->(message) { puts message })
+    next puts("Nothing to recount: the upgrade's recount is finished.") unless recount.needed?
+
+    estimate = recount.estimate
+    puts "To recount: #{estimate.hosts} hosts with #{estimate.findings} open findings, about #{(estimate.seconds / 60).ceil} min at the estimate's rates."
+    recount.run!
+    ActiveRecord::Base.connection.drop_table(ComplianceKernelRecountJob::TABLE, if_exists: true)
+    puts "Done: every host's findings on kernels that are not running are counted."
   end
 end

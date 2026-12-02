@@ -55,7 +55,10 @@ RSpec.describe FleetRisk do
     h = scored_host("low", rule: "O1")
     decide!(VulnerabilityFinding.find_by!(host: h), kind: "control", expires_on: today) # its last day is today: ending, due
 
-    HostComplianceSummary.drain_recounts! # the accepted risks' recount (ComplianceSummaryRecountJob)
+    # The summaries as the server leaves them: an accepted risk's change queues its host (ComplianceSummaryRecountJob), a
+    # control's re-triages its findings; written directly here, so recounted by hand.
+    HostComplianceSummary.rebuild!
+    expect(HostComplianceSummary.where(host_id: d.id).pick(:vuln_decisions_suspended)).to eq(1)
     risk = described_class.new(today:)
     expect(risk.due_counts.to_h).to eq(undecided: 3, suspended: 1, lapsed: 1, ending: 2) # a's two undecided, and c's suspended in Needs attention
     expect(risk.due_counts.total).to eq(7)
@@ -66,6 +69,11 @@ RSpec.describe FleetRisk do
 
     stub_const("#{described_class}::DUE_LISTED", 2)
     expect(described_class.new(today:).due.map(&:why)).to eq(%w[suspended lapsed])
+
+    # While a host's summary has not counted its suspended decisions (after the upgrade), they are read from the decisions.
+    HostComplianceSummary.where(host_id: a.id).update_all(vuln_decisions_suspended: nil)
+    HostComplianceSummary.where(host_id: d.id).update_all(vuln_decisions_suspended: 0) # the summary is not read then
+    expect(described_class.new(today:).due_counts.to_h).to eq(undecided: 3, suspended: 1, lapsed: 1, ending: 2)
   end
 
   it "counts no fixable critical only on hosts whose run can be shown, and picks the longest run among them" do

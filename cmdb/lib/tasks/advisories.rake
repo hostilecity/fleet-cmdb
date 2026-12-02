@@ -191,6 +191,14 @@ namespace :vulnerabilities do
     puts VulnerabilityTriage::Checks.validate!
   end
 
+  # VT-RISK-PAGE #263 (review of #331, S2): the quick wins' partial index, which 20261202263002 leaves for this task on a
+  # findings heap over 2 GB, so its build never runs while the container is not serving. CONCURRENTLY: the server and
+  # agents carry on meanwhile.
+  desc "Build the quick wins' index on the open Fix available findings, concurrently, with the server up (after an upgrade left it for later)"
+  task index_quick_wins: :environment do
+    puts VulnerabilityQuickWins.build_index!
+  end
+
   desc "Match every package chunk and host in the fleet against the advisory data again (normally done after each package report and import)"
   task match: :environment do
     outcome = VulnerabilityMatcher.match_again!

@@ -22,7 +22,7 @@
   <div class="bucket-strip" role="group" aria-labelledby="fleet_buckets_h" id="fleet_buckets">
     <a class="fix" href="#quick"><span class="bk fix">Fix available</span><span class="count"><%= number_with_delimiter(totals.fix) %></span>
       <span class="what">on <%= pluralize(number_with_delimiter(totals.fix_hosts), "host") %> · <%= pluralize(number_with_delimiter(totals.work_items), "work item") %> on <%= pluralize(number_with_delimiter(totals.work_hosts), "scored host") %></span><span class="act">See quick wins</span></a>
-    <a class="attn" href="#exposed"><span class="bk attn">Needs attention</span><span class="count"><%= number_with_delimiter(totals.attention) %></span>
+    <a class="attn" href="#decisions"><span class="bk attn">Needs attention</span><span class="count"><%= number_with_delimiter(totals.attention) %></span>
       <span class="what">on <%= pluralize(number_with_delimiter(totals.attention_hosts), "host") %> · <%= pluralize(number_with_delimiter(totals.kev_hosts), "host") %> with a known exploited advisory<% if latest %> · <%= pluralize(number_with_delimiter(latest.attention_accepted), "finding") %> with an accepted risk on <%= latest.day.iso8601 %>, still counted here<% end %></span>
       <span class="act"><%= pluralize(number_with_delimiter(risk.due_counts.total), "decision") %> due</span></a>
     <%= link_to compliance_path(bucket: "low_risk"), class: "low" do %><span class="bk low">Low risk</span><span class="count"><%= number_with_delimiter(totals.low_risk) %></span>
@@ -54,7 +54,7 @@
                  series: [ RiskHelper::Series.new(name: "Needs attention", css: "l-attn", value: ->(day) { day.attention }),
                            RiskHelper::Series.new(name: "Of which a risk is accepted (still counted, still scored)", css: "l-low", value: ->(day) { day.attention_accepted }) ]) %>
   </div>
-  <p class="state-note">Each point is a daily total, written once just after midnight UTC from the hosts' summaries and kept <%= number_with_delimiter(VulnerabilityDailyTotals.days_kept) %> days, never a scan of the findings. Days on which an advisory import, a KEV import, or the daily EPSS and tracker re-triage changed the buckets are marked under the line, so a jump is explained rather than put down to the operators.</p>
+  <p class="state-note">Each point is a daily total, written once in the first hour after midnight UTC from the hosts' summaries and kept <%= number_with_delimiter(VulnerabilityDailyTotals.days_kept) %> days, never a scan of the findings. Days on which an advisory import, a KEV import, or the daily EPSS and tracker re-triage changed the buckets are marked under the line, so a jump is explained rather than put down to the operators.</p>
 
   <h2 class="section" id="start_h">Where to start</h2>
   <% sources = { signals: @signal_statuses, trackers: @trackers.index_by(&:release) } %>

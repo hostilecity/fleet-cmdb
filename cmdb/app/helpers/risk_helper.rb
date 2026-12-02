@@ -30,8 +30,8 @@ module RiskHelper
     end
   end
 
-  # "From 980 on 2026-08-21 to 412 on 2026-11-19, highest 1,020 on 2026-09-02. 3 days have no total. ..." for the main
-  # series, then each other series' latest value.
+  # "From 980 on 2026-08-21 to 412 on 2026-11-19, highest 1,020 on 2026-09-02. ... 3 days have no total; ..." for the
+  # main series, then each other series' latest value, the days with no total, and the days marked.
   def burndown_description(series, days)
     main = series.first
     first, last = days.first, days.last
@@ -40,6 +40,8 @@ module RiskHelper
     words << ", highest #{number_with_delimiter(main.value.call(high))} on #{high.day.iso8601}" unless high.equal?(first) || high.equal?(last)
     text = "#{words.join}."
     series.drop(1).each { |s| text += " On #{last.day.iso8601}, #{number_with_delimiter(s.value.call(last))} #{s.name.downcase_first}." }
+    missing = (first.day..last.day).count - days.size
+    text += " #{pluralize(missing, 'day has', plural: 'days have')} no total; the line breaks there." if missing.positive?
     marked = days.count { |day| day.marks.any? }
     text += " #{pluralize(marked, 'day is', plural: 'days are')} marked where an import or a re-triage changed the buckets; the table names them." if marked.positive?
     text
@@ -134,7 +136,10 @@ module RiskHelper
     rows = (start..last_day).map do |date|
       day = by_day[date]
       cells = series.map { |s| tag.td(day ? number_with_delimiter(s.value.call(day)) : "", class: "num") }
-      note = day ? (day.marks.any? ? "Changed by #{mark_words(day.marks)}" : "") : "No total recorded: the daily job did not run"
+      note = if day then day.marks.any? ? "Changed by #{mark_words(day.marks)}" : ""
+      elsif date == Date.current - 1 then "Not written yet: the daily job writes it in the first hour after midnight UTC"
+      else "No total recorded: the daily job did not run; runs that changed the buckets then are marked on the next day's row"
+      end
       tag.tr(safe_join([ tag.td(date.iso8601), *cells, tag.td(note) ]))
     end
     head = tag.tr(safe_join([ tag.th("Day", scope: "col"), *series.map { |s| tag.th(s.name, scope: "col", class: "num") }, tag.th("Note", scope: "col") ]))

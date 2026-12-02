@@ -8,7 +8,7 @@ RETURNS TABLE (
   vuln_fix integer, vuln_attention integer, vuln_low_risk integer, vuln_ignorable integer, vuln_kev_open integer,
   exposure_tier smallint, exposure_points integer, vuln_kev_advisories integer, vuln_fix_critical integer,
   vuln_attention_undecided integer, work_upgrades integer, work_kernel_install boolean, work_reboot boolean, work_items integer,
-  vuln_kernel_not_running integer
+  vuln_kernel_not_running integer, vuln_decisions_suspended integer
 )
 LANGUAGE sql
 STABLE
@@ -47,7 +47,13 @@ AS $$
   --
   -- v05 (VT-RISK-PAGE, #263): also the open findings in rule I1 (a kernel image that is installed but not running),
   -- counted for every host like the bucket counts, for the Risk page's "on kernels not running" and its tidy-up row,
-  -- which say removing them changes no exposure. Read from the same pass over the findings.
+  -- which say removing them changes no exposure. Read from the same pass over the findings. And
+  -- vuln_decisions_suspended: the open advisories whose latest decision on the host is suspended and none of whose
+  -- findings is in Needs attention (else vuln_attention_undecided counts them), the decisions due the Risk page adds
+  -- for them, as the host's tab does (HostDecisions), so the page sums them rather than reading every suspended
+  -- decision ever recorded (review of #331, S6). The host's decisions are read once, by host and advisory, newest
+  -- first. A suspension or a new decision always reaches the summary: an accepted risk through the decisions trigger,
+  -- a control through the re-triage of its findings.
   -- The KEV, EPSS, and tracker sources' freshness is not here: it is a read-time qualifier, so a feed going stale
   -- rewrites no summary and never lowers a score.
   SELECT h.id,
@@ -64,7 +70,8 @@ AS $$
          scored.yes AND vulns.kernel_install,
          scored.yes AND (vulns.reboot OR COALESCE(ha.reboot_required, false)),
          CASE WHEN scored.yes THEN vulns.upgrades + vulns.kernel_install::integer + (vulns.reboot OR COALESCE(ha.reboot_required, false))::integer END,
-         vulns.kernel_not_running
+         vulns.kernel_not_running,
+         vulns.suspended_due
     FROM (SELECT DISTINCT unnest(host_ids) AS id) h
     LEFT JOIN LATERAL (
       SELECT count(*) FILTER (WHERE r.result = 'pass')::integer AS passed,
@@ -105,7 +112,8 @@ AS $$
              COALESCE(bool_or(g.severity IN ('critical', 'high') AND g.worst = 4) FILTER (WHERE g.set = 0), false) AS fixes_waiting,
              count(*) FILTER (WHERE g.set = 0 AND g.kev AND g.worst >= 2)::integer AS kev_advisories,
              count(*) FILTER (WHERE g.set = 0 AND g.severity = 'critical' AND g.in_fix > 0)::integer AS fix_critical,
-             count(*) FILTER (WHERE g.set = 0 AND g.in_attention > 0 AND NOT (g.advisory_id = ANY (dec.ids)))::integer AS undecided
+             count(*) FILTER (WHERE g.set = 0 AND g.in_attention > 0 AND NOT (g.advisory_id = ANY (dec.ids)))::integer AS undecided,
+             count(*) FILTER (WHERE g.set = 0 AND g.in_attention = 0 AND g.advisory_id = ANY (sus.ids))::integer AS suspended_due
         FROM (
           -- Set 0, one row per open advisory, in the worst bucket of its triaged findings (5 Needs attention, 4 Fix
           -- available, 3 Low risk by a control (rule O1, 9), 2 Low risk, 1 Ignorable), with the KEV flag of any of them
@@ -137,6 +145,11 @@ AS $$
         -- Needs attention, a control moves it to Low risk), read as ended_at IS NULL, one probe of the active index.
         CROSS JOIN (SELECT COALESCE(array_agg(d.advisory_id), '{}'::bigint[]) AS ids
                       FROM finding_decisions d WHERE d.host_id = h.id AND d.ended_at IS NULL) dec
+        -- The advisories whose latest decision on the host is suspended (v05).
+        CROSS JOIN (SELECT COALESCE(array_agg(l.advisory_id), '{}'::bigint[]) AS ids
+                      FROM (SELECT DISTINCT ON (d.advisory_id) d.advisory_id, d.ended_why FROM finding_decisions d
+                             WHERE d.host_id = h.id ORDER BY d.advisory_id, d.id DESC) l
+                     WHERE l.ended_why = 'suspended') sus
     ) vulns ON true
     LEFT JOIN host_vulnerability_evaluations hve ON hve.host_id = h.id
     LEFT JOIN host_applicability ha ON ha.host_id = h.id

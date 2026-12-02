@@ -18,7 +18,8 @@ BEGIN
   --   now, or not every open finding triaged) has neither: its run ends, and a new one starts when it is scored again,
   --   so a run never counts days the server could not see (S4 of the review of #305). A gap in package reports ends a
   --   run too (host_compliance_summaries_flush v03).
-  -- v05 (VT-RISK-PAGE, #263): also vuln_kernel_not_running, the open findings in rule I1 (host_compliance_counts v05).
+  -- v05 (VT-RISK-PAGE, #263): also vuln_kernel_not_running, the open findings in rule I1, and vuln_decisions_suspended,
+  -- the suspended decisions due (host_compliance_counts v05).
   IF host_ids IS NULL OR cardinality(host_ids) = 0 THEN
     RETURN;
   END IF;
@@ -44,7 +45,7 @@ BEGIN
          exposure_tier = c.exposure_tier, exposure_points = c.exposure_points, vuln_kev_advisories = c.vuln_kev_advisories,
          vuln_fix_critical = c.vuln_fix_critical, vuln_attention_undecided = c.vuln_attention_undecided,
          work_upgrades = c.work_upgrades, work_kernel_install = c.work_kernel_install, work_reboot = c.work_reboot, work_items = c.work_items,
-         vuln_kernel_not_running = c.vuln_kernel_not_running,
+         vuln_kernel_not_running = c.vuln_kernel_not_running, vuln_decisions_suspended = c.vuln_decisions_suspended,
          fixable_critical_since = r.fixable_since, no_fixable_critical_since = r.run_since
     FROM host_compliance_counts(host_ids) c
     JOIN host_compliance_summaries o ON o.host_id = c.host_id
@@ -65,13 +66,13 @@ BEGIN
           s.vuln_fix, s.vuln_attention, s.vuln_low_risk, s.vuln_ignorable, s.vuln_kev_open,
           s.exposure_tier, s.exposure_points, s.vuln_kev_advisories, s.vuln_fix_critical, s.vuln_attention_undecided,
           s.work_upgrades, s.work_kernel_install, s.work_reboot, s.work_items, s.fixable_critical_since, s.no_fixable_critical_since,
-          s.vuln_kernel_not_running)
+          s.vuln_kernel_not_running, s.vuln_decisions_suspended)
          IS DISTINCT FROM
          (c.cis_passed, c.cis_failed, c.cis_not_readable, c.cis_critical, c.cis_high, c.cis_medium, c.cis_low,
           c.vuln_critical, c.vuln_high, c.vuln_medium, c.vuln_low, c.vuln_unknown, c.vuln_evaluated,
           c.vuln_fix, c.vuln_attention, c.vuln_low_risk, c.vuln_ignorable, c.vuln_kev_open,
           c.exposure_tier, c.exposure_points, c.vuln_kev_advisories, c.vuln_fix_critical, c.vuln_attention_undecided,
           c.work_upgrades, c.work_kernel_install, c.work_reboot, c.work_items, r.fixable_since, r.run_since,
-          c.vuln_kernel_not_running);
+          c.vuln_kernel_not_running, c.vuln_decisions_suspended);
 END;
 $$;

@@ -72,7 +72,7 @@ RSpec.describe "Risk page", :signed_in, type: :request do
       "Low risk 1 on 1 host · no fix, and no sign of exploitation or exposure, or a recorded control (1 on #{(Date.current - 1).iso8601}) Watch",
       "Ignorable 1 on 1 host · 1 on kernels not running Reboot, then tidy up"
     ])
-    expect(page.css("#fleet_buckets > a").pluck("href")).to eq([ "#quick", "#exposed", "/compliance?bucket=low_risk", "/compliance?bucket=ignorable" ])
+    expect(page.css("#fleet_buckets > a").pluck("href")).to eq([ "#quick", "#decisions", "/compliance?bucket=low_risk", "/compliance?bucket=ignorable" ])
     expect(words(page.at_css("#fleet_buckets_note"))).to include("add up to the open count, less 1 finding not triaged yet")
     expect(words(page.at_css("#fleet_tiers"))).to eq("Hosts per tier: Known exploited 1 · Exposed, no fix 0 · Fixes waiting 0 · Low 0 · Minimal 0 (1 of 3 active hosts scored; 2 not evaluated or not triaged yet, with no tier)")
     expect(page.at_css("#fleet_tiers a")["href"]).to eq("/?vulns=known_exploited")
@@ -98,13 +98,13 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(svg.to_h.slice("role", "aria-labelledby", "viewbox")).to eq("role" => "img", "aria-labelledby" => "burn_fix_t burn_fix_d", "viewbox" => "0 0 720 220")
     expect(page.at_css("#burn_fix_t").text).to eq("Fix available findings over 90 days")
     expect(page.at_css("#burn_fix_d").text).to eq("From 20 on #{(Date.current - 4).iso8601} to 12 on #{(Date.current - 1).iso8601}, highest 26 on #{(Date.current - 3).iso8601}. " \
-                                                  "2 days are marked where an import or a re-triage changed the buckets; the table names them.")
+                                                  "1 day has no total; the line breaks there. 2 days are marked where an import or a re-triage changed the buckets; the table names them.")
     expect(page.css("#burn_fix polyline.l-fix").size).to eq(1) # the two days before the gap
     expect(page.css("#burn_fix circle.l-fix").size).to eq(1)   # the day after it, alone
     expect(page.css("#burn_fix line.event").size).to eq(2)
     expect(page.css("#burn_fix_numbers tbody tr").map { |tr| words(tr) }).to eq([
       "#{(Date.current - 4).iso8601} 20 Changed by an advisory import and a KEV import", "#{(Date.current - 3).iso8601} 26",
-      "#{(Date.current - 2).iso8601} No total recorded: the daily job did not run", "#{(Date.current - 1).iso8601} 12 Changed by the daily EPSS and Debian tracker re-triage"
+      "#{(Date.current - 2).iso8601} No total recorded: the daily job did not run; runs that changed the buckets then are marked on the next day's row", "#{(Date.current - 1).iso8601} 12 Changed by the daily EPSS and Debian tracker re-triage"
     ])
     expect(page.css("#burn_fix text.axis").map(&:text).first(3)).to eq(%w[0 25 50])
     # Needs attention, with the accepted risks as a share of it (still counted), told apart by dash pattern and legend.
@@ -112,6 +112,9 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(page.css("#burn_attn .legend li").map { |li| [ li.text, li["class"] ] }).to eq([ [ "Needs attention", "l-attn" ], [ "Of which a risk is accepted (still counted, still scored)", "l-low" ] ])
     expect(page.css("#burn_attn_numbers thead th").map(&:text)).to eq([ "Day", "Needs attention", "Of which a risk is accepted (still counted, still scored)", "Note" ])
 
+    VulnerabilityDailyTotal.where(day: Date.current - 1).delete_all # yesterday's row before the job's first run today
+    get "/risk"
+    expect(words(page.css("#burn_fix_numbers tbody tr").last)).to eq("#{(Date.current - 1).iso8601} Not written yet: the daily job writes it in the first hour after midnight UTC")
     VulnerabilityDailyTotal.delete_all
     day!(Date.current - 1, fix: 0, attention: 0, attention_accepted: 0)
     get "/risk"
@@ -185,7 +188,7 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     decide!(VulnerabilityFinding.find_by!(host: c), kind: "control", expires_on: Date.current - 1)
     d = scored_host("DNS resolver", "low", rule: "O1")
     decide!(VulnerabilityFinding.find_by!(host: d), kind: "control", expires_on: Date.current)
-    HostComplianceSummary.drain_recounts!
+    HostComplianceSummary.rebuild! # as the decisions trigger and the controls' re-triage leave them
     HostComplianceSummary.where(host_id: a.id).update_all(no_fixable_critical_since: 41.days.ago)
     get "/risk"
     expect(words(page.at_css("#runs_text"))).to start_with("4 of the 4 scored hosts have no critical advisory with a fix waiting.")

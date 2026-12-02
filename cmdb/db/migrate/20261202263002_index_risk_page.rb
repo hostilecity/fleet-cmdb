@@ -1,31 +1,28 @@
-# After 20261202263001 (VT-RISK-PAGE #263), outside a transaction so agents keep reporting:
+# After 20261202263001 (VT-RISK-PAGE #263), outside a transaction (CREATE INDEX CONCURRENTLY needs it):
 #
 # 1. Three indexes, built CONCURRENTLY (an index a stopped build left INVALID is dropped and built again, as
 #    20261123262002 does):
 #    - index_vulnerability_findings_fix_available, partial on the open findings in Fix available (bucket 1), keyed by
-#      ecosystem, source package, and host, with the rule, fixed version, and advisory included: the daily quick wins
-#      read it alone, in its order (an index-only scan), about the hosts times their Fix available findings (spec
-#      VT-S08, the epic's S12), never the findings in other buckets.
-#    - index_finding_decisions_suspended, partial on suspended decisions: the Risk page's decisions due read only
-#      these, however many decisions have ended otherwise.
+#      ecosystem, source package, and host, with the rule and advisory included: the daily quick wins read it alone, in
+#      its order (an index-only scan), about the hosts times their Fix available findings (spec VT-S08, the epic's S12),
+#      never the findings in other buckets (VulnerabilityQuickWins.build_index!). Its build reads the whole findings
+#      heap while the container is not serving, so above VulnerabilityTriage::Checks::INLINE_BYTES (2 GB) it is left
+#      for bin/rails vulnerabilities:index_quick_wins, with the server up, and the quick wins wait for it (review of
+#      #331, S2).
+#    - index_finding_decisions_suspended, partial on suspended decisions, newest first: the Risk page lists the latest
+#      due from it, and counts them from it only while a host's summary has not counted them yet.
 #    - host_compliance_summaries_run, partial on active hosts with a run: the Risk page's longest run, read in order.
 # 2. Every host's summary recounted by the resumable ComplianceFixRecount (on compliance_kernel_recounts), for
-#    vuln_kernel_not_running, then its progress row dropped. As 20261123262002: inline only when its estimate is at
-#    most INLINE_SECONDS; above that it refuses with UPGRADE_STEP before recounting anything, and the operator runs
-#    bin/rails compliance_summaries:recount_kernels in the waiting container, then restarts it
-#    (docs/operations/upgrades.md). Each attempt repeats step 1, which finds nothing left to do. Until a host is
-#    recounted, its kernels not running read "not counted yet", never 0.
+#    vuln_kernel_not_running and vuln_decisions_suspended, then its progress row dropped: inline when its estimate is at most INLINE_SECONDS, else
+#    left to ComplianceKernelRecountJob (hourly), online, with the server up. The column is NULL until a host is
+#    recounted and the Risk page reads that as "not counted yet", so the upgrade never waits for it (review of #331,
+#    S3): the migration always finishes.
 class IndexRiskPage < ActiveRecord::Migration[8.1]
   disable_ddl_transaction!
 
   INLINE_SECONDS = 90
-  UPGRADE_STEP = "fleet-cmdb upgrade step needed".freeze
-  RUNBOOK = "On the server VM, as the deploy user, recount in this waiting container, then restart it: " \
-            "docker exec fleet-cmdb bin/rails compliance_summaries:recount_kernels && docker restart fleet-cmdb (docs/operations/upgrades.md).".freeze
   INDEXES = {
-    "index_vulnerability_findings_fix_available" =>
-      "vulnerability_findings (last_ecosystem, last_source, host_id) INCLUDE (bucket_rule, last_fixed_version, advisory_id) WHERE bucket = 1",
-    "index_finding_decisions_suspended" => "finding_decisions (host_id, advisory_id) WHERE ended_why::text = 'suspended'::text",
+    "index_finding_decisions_suspended" => "finding_decisions (ended_at DESC, id DESC) WHERE ended_why::text = 'suspended'::text",
     "host_compliance_summaries_run" =>
       "host_compliance_summaries (no_fixable_critical_since, host_id) WHERE enrollment_state::text = 'active'::text AND no_fixable_critical_since IS NOT NULL"
   }.freeze
@@ -35,11 +32,12 @@ class IndexRiskPage < ActiveRecord::Migration[8.1]
       drop_invalid(name)
       execute "CREATE INDEX CONCURRENTLY IF NOT EXISTS #{name} ON #{definition}"
     end
+    say(VulnerabilityQuickWins.build_index!(inline: true), true)
     recount
   end
 
   def down
-    INDEXES.each_key { |name| execute "DROP INDEX CONCURRENTLY IF EXISTS #{name}" }
+    [ *INDEXES.keys, VulnerabilityQuickWins::INDEX ].each { |name| execute "DROP INDEX CONCURRENTLY IF EXISTS #{name}" }
     require_relative "20261202263001_add_risk_page"
     AddRiskPage.new.create_progress unless table_exists?(AddRiskPage::PROGRESS)
   end
@@ -52,13 +50,13 @@ class IndexRiskPage < ActiveRecord::Migration[8.1]
     execute "DROP INDEX CONCURRENTLY IF EXISTS #{quote_table_name(index)}" if invalid
   end
 
-  # The recount when it fits in INLINE_SECONDS; else the upgrade step, before it.
+  # The recount when it fits in INLINE_SECONDS; else ComplianceKernelRecountJob does it online.
   def recount
     recount = ComplianceFixRecount.new(table: AddRiskPage::PROGRESS, log: ->(message) { say(message, true) })
     estimate = recount.estimate(within: INLINE_SECONDS)
     if estimate.seconds > INLINE_SECONDS
-      raise "#{UPGRADE_STEP}: recounting every host's findings on kernels that are not running would take #{too_long(estimate)}, " \
-            "too long for container start; the Risk page reads them as not counted yet until then. #{RUNBOOK}"
+      return say("the recount of the findings on kernels that are not running would take #{too_long(estimate)}: ComplianceKernelRecountJob " \
+                 "does it with the server up (or bin/rails compliance_summaries:recount_kernels); the Risk page says \"not counted yet\" until then", true)
     end
     recount.run!
     drop_table AddRiskPage::PROGRESS, if_exists: true
@@ -67,6 +65,6 @@ class IndexRiskPage < ActiveRecord::Migration[8.1]
   def too_long(estimate)
     return "about #{(estimate.seconds / 60).ceil} min" if estimate.complete?
 
-    "more than #{INLINE_SECONDS} s (it stopped counting there; docs/operations/upgrades.md has the rates)"
+    "more than #{INLINE_SECONDS} s"
   end
 end
