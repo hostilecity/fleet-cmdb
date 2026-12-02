@@ -5,8 +5,9 @@
 # (EvaluationRunJob fans out, EvaluationBatchJob runs a batch), so several workers share the work and a failed batch
 # is retried alone.
 #
-# - Only affected hosts are batched: for an import, those on a package set holding a chunk with a changed source, or
-#   with no evaluation with data yet, after the changed chunks are matched again (EvaluationRun::Advisories, ADR 0028); for a rule change, every host in the fleet, and
+# - Only affected hosts are batched: for an import, those on a package set holding a chunk whose verdicts its data
+#   changed (#273), or with no evaluation with data yet, after the changed chunks are matched again
+#   (EvaluationRun::Advisories, ADR 0028); for a rule change, every host in the fleet, and
 #   CisEvaluation reads facts only where a changed rule applies (EvaluationRun::CisRules).
 # - Retry-safe: evaluation and matching are idempotent, and a batch row is deleted when its batch is counted, under the
 #   run's row lock, so a retried or duplicated batch counts once. A batch locks its hosts in id order, in short
@@ -173,7 +174,10 @@ class EvaluationRun < ApplicationRecord
       # A fan-out that started on a queued run and finds it split already is a second one (the first split it): it
       # queues only the batches with no live job, as a fan-out again does.
       again ||= state == "running"
-      split! if state == "queued"
+      if state == "queued"
+        absorb_bounds!(older)
+        split!
+      end
       supersede!(older)
       batches.order(:position).pluck(:id)
     end
@@ -232,6 +236,15 @@ class EvaluationRun < ApplicationRecord
     end
     EvaluationBatch.insert_all(rows) if rows.any?
     update!(state: "running", started_at: Time.current, batch_count: rows.size, host_count: rows.sum { |row| row[:host_count] })
+  end
+
+  # An import's run that supersedes others splits with the lowest of their bounds (#273,
+  # EvaluationRun::Advisories#absorb_bounds), stored in its scope so its batches read the same hosts.
+  def absorb_bounds!(older)
+    return unless kind == "advisories" && older.any?
+
+    bound = work.absorb_bounds(self.class.where(id: older).map(&:work))
+    self.scope = scope.merge("changed_after" => bound) if bound
   end
 
   def supersede!(older)
