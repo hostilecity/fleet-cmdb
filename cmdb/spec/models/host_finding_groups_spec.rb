@@ -1,10 +1,10 @@
 require "rails_helper"
 
-# A package row loads at most HostFindingGroups.load_max findings (#318): the NESTED_MAX the tab draws and one more, the
-# first in the order the row draws them. A row with more counts itself from its aggregated group, so its total,
-# severities, fixes, states, resolutions, and first seen are those of every finding, as when they were all loaded.
-# Fix available's rows load witnesses too, for "Upgrade to". Package names and versions are a Debian 13 host's;
-# advisory ids are made up.
+# A package row loads at most HostFindingGroups.load_max findings (#318): the drawn_max the tab draws (NESTED_MAX, or
+# RESOLVED_NESTED_MAX on the resolved list, #319) and one more, the first in the order the row draws them. A row with
+# more counts itself from its aggregated group, so its total, severities, fixes, states, resolutions, and first seen
+# are those of every finding, as when they were all loaded. Fix available's rows load witnesses too, for "Upgrade
+# to". Package names and versions are a Debian 13 host's; advisory ids are made up.
 RSpec.describe HostFindingGroups do
   before do
     allow(VulnerabilityMatchJob).to receive(:perform_later)
@@ -87,6 +87,25 @@ RSpec.describe HostFindingGroups do
     # The resolved list's rows alike.
     resolved = described_class.new(scope.where(state: "resolved"), host_id: host.id, rank: :severity).groups.sole
     expect(counts(resolved)).to eq(expected(all.select { |f| f.state == "resolved" }))
+  end
+
+  it "loads drawn_max and one more a row, and draws drawn_max, defaulting to NESTED_MAX (#319)" do
+    import
+    all = ordered(VulnerabilityFinding.where(host:, package: "bash").preload(:advisory).to_a)
+    expect(HostFindingGroups.load_max(1)).to eq(2)
+
+    # The resolved list's limit (RESOLVED_NESTED_MAX, here 1): 2 loaded, 1 drawn, 6 more, counted over all 7.
+    groups, loaded = loading { described_class.new(scope, host_id: host.id, rank: :severity, drawn_max: 1) }
+    expect(loaded.sum).to eq(2 + 1) # bash's first two, and curl's one
+    group = groups.groups.find { |g| g.package == "bash" }
+    expect([ group.drawn_max, group.findings.map(&:id), group.shown.map(&:id), group.more ]).to eq([ 1, all.first(2).map(&:id), all.first(1).map(&:id), 6 ])
+    expect(counts(group)).to eq(expected(all))
+    expect(groups.groups.find { |g| g.package == "curl" }.more).to eq(0) # exactly the limit: nothing more
+
+    # Without drawn_max, NESTED_MAX (here 2), as before: 3 loaded, 2 drawn, 5 more.
+    group = described_class.new(scope, host_id: host.id).groups.find { |g| g.package == "bash" }
+    expect([ group.drawn_max, group.findings.size, group.shown.map(&:id), group.more ]).to eq([ 2, 3, all.first(2).map(&:id), 5 ])
+    expect(described_class.new(scope, host_id: host.id).groups.find { |g| g.package == "curl" }.more).to eq(0) # under the limit: 0, never negative
   end
 
   it "loads a Fix available row's witnesses past load_max: one finding of each fixed version, and every one with none" do

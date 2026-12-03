@@ -130,8 +130,7 @@
       <% else %>
         <p class="muted" id="untriaged_counts"><%= pluralize(number_with_delimiter(sections.untriaged.finding_count), "finding") %>: <%= severity_counts(sections.untriaged.severity_counts) %></p>
         <%= render "host_vulnerabilities/groups", host:, groups: sections.untriaged, caption: "Open findings not triaged yet, by package", id: "untriaged_list", open:, link_params:,
-                                                  pager_label: "Findings not triaged yet pages", cursor_prefix: "untriaged_", triage:, triage_status:, triage_os:,
-                                                  limit: HostTriageSections::NESTED_MAX %>
+                                                  pager_label: "Findings not triaged yet pages", cursor_prefix: "untriaged_", triage:, triage_status:, triage_os: %>
       <% end %>
     </div>
   </details>

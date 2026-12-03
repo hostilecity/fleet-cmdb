@@ -70,7 +70,7 @@
     <p class="notice info" role="status" id="package_filters"><%= pluralize(number_with_delimiter(@page.count), "finding") %> of the package's <%= number_with_delimiter(total) %> <%= @page.count == 1 ? "matches" : "match" %>: <%= package_filter_words(@filters) %>. <%= link_to "Show every finding of this package", package_vulnerabilities_host_path(@host, package: @package) %></p>
   <% end %>
   <% if @from_tab %>
-    <p class="muted" id="package_from_tab">Starting after the first <%= HostTriageSections::NESTED_MAX %> findings, which the Vulnerabilities tab shows under this package's row.</p>
+    <p class="muted" id="package_from_tab">Starting after the first <%= @tab_drawn %> findings, which the Vulnerabilities tab shows under this package's row.</p>
   <% end %>
   <% if @page.notice %>
     <p class="notice info" role="status" id="package_page_notice"><% if @page.notice == :moved %>The findings changed since this page was opened, and none are left past it, so the first page is shown.<% else %>The page link is not one this page wrote, so the first page is shown.<% end %>

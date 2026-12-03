@@ -21,12 +21,12 @@
 #   (VulnerabilityFinding.with_details_of: looked up for those findings only, #302), in one more query. A package whose findings
 #   left the list between the two (a matching run committing, or a replica replaying) is left off the page rather
 #   than failing it, and the page's rows count the findings loaded (S2).
-# - Findings loaded (#318): at most load_max a row (the NESTED_MAX the tab draws, and one more to tell that the row has
-#   more), the first in the order the row draws them (worst severity, first seen, advisory id in "C" collation: the
-#   package page's key), by a window over the page's rows in the same query. The row's figures (total, severities,
-#   fixes, states, resolutions, first seen) are window aggregates over every finding of the row in that same query,
-#   so a row counts exactly the findings its load saw, as S2 requires, whatever commits between the two queries
-#   (review of #321, S1). witnesses: also load, past the first load_max, one finding of each fixed version and every
+# - Findings loaded (#318): at most load_max a row (the drawn_max the tab draws, and one more to tell that the row has
+#   more: HostTriageSections::NESTED_MAX, or RESOLVED_NESTED_MAX on the resolved list, #319), the first in the order
+#   the row draws them (worst severity, first seen, advisory id in "C" collation: the package page's key), by a window
+#   over the page's rows in the same query. The row's figures (total, severities, fixes, states, resolutions, first
+#   seen) are window aggregates over every finding of the row in that same query, so a row counts exactly the
+#   findings its load saw, as S2 requires, whatever commits between the two queries (review of #321, S1). witnesses: also load, past the first load_max, one finding of each fixed version and every
 #   finding with none, which Fix available's "Upgrade to" needs from every finding of the row (re-check of #281, N3):
 #   its highest fix is a stored fixed version or F2's, read from Debian's tracker for the findings with none. They
 #   are not drawn.
@@ -36,18 +36,22 @@ class HostFindingGroups
   NAME = /\A[^,\s[:cntrl:]]{1,128}\z/
 
   # One package's row: its first findings in display order (at most load_max), its counts over all of them (total,
-  # per severity, with a fix, per state and resolution), its first seen, and its witnesses (see above; none outside
-  # Fix available).
-  Group = Data.define(:package, :architecture, :counts, :fixable, :findings, :total, :first_seen_at, :states, :resolutions, :witnesses) do
+  # per severity, with a fix, per state and resolution), its first seen, its witnesses (see above; none outside Fix
+  # available), and the most findings the tab draws under it (drawn_max).
+  Group = Data.define(:package, :architecture, :counts, :fixable, :findings, :total, :first_seen_at, :states, :resolutions, :witnesses, :drawn_max) do
     def worst = Advisory::SEVERITIES.find { |severity| counts.fetch(severity, 0).positive? }
+    # The findings drawn under the row, worst severity first; past them, its "N more" link opens the package page.
+    def shown = findings.first(drawn_max)
+    def more = [ total - drawn_max, 0 ].max
     def installed_version = findings.first.installed_version
     def key = "#{package}:#{architecture}"
     # Every finding loaded: the ones drawn first, then the witnesses.
     def loaded = findings + witnesses
   end
 
-  # Findings loaded a row: the most the tab draws (HostTriageSections::NESTED_MAX, read at each load), and one more.
-  def self.load_max = HostTriageSections::NESTED_MAX + 1
+  # Findings loaded a row: the most the tab draws under it (drawn_max: HostTriageSections::NESTED_MAX by default, read
+  # at each load), and one more.
+  def self.load_max(drawn_max = HostTriageSections::NESTED_MAX) = drawn_max + 1
 
   # The order a row draws its findings in, SQL over the findings joined to advisories (the package page's ROW_KEY
   # without the id: a row's findings are of distinct advisories, index_vulnerability_findings_unique).
@@ -96,11 +100,13 @@ class HostFindingGroups
   # scope: the findings shown, a relation of findings joined to advisories: the plain table, or with details when a
   # filter reads one (VulnerabilityFinding.with_host_details). host_id: the host they are of. after, before:
   # cursors from HostFindingGroups.cursor for this rank (before wins).
-  # witnesses: load each row's witnesses (Fix available's package rows).
-  def initialize(scope, host_id:, rank: :offenders, after: nil, before: nil, per_page: PER_PAGE, witnesses: false)
+  # witnesses: load each row's witnesses (Fix available's package rows). drawn_max: the most findings the tab draws
+  # under a row (HostTriageSections::NESTED_MAX, or RESOLVED_NESTED_MAX for the resolved list, #319).
+  def initialize(scope, host_id:, rank: :offenders, after: nil, before: nil, per_page: PER_PAGE, witnesses: false, drawn_max: HostTriageSections::NESTED_MAX)
     @scope = scope
     @host_id = host_id
     @witnesses = witnesses
+    @drawn_max = drawn_max
     @rank = rank
     @per_page = per_page
     cursor = before || after
@@ -165,13 +171,14 @@ class HostFindingGroups
   def build(rows)
     return [] if rows.empty?
 
-    limit = self.class.load_max
+    limit = self.class.load_max(@drawn_max)
     by_row = picked(rows, limit).group_by { |finding| [ finding.package, finding.architecture ] }
     rows.filter_map do |row|
       list = by_row[[ row["package"], row["architecture"] ]] or next
 
       list = list.sort_by { |f| [ Advisory::SEVERITIES.index(f.advisory.severity), f.first_seen_at, f.advisory.advisory_id ] }
-      Group.new(package: row["package"], architecture: row["architecture"], findings: list.first(limit), witnesses: list.drop(limit), **figures(list.first))
+      Group.new(package: row["package"], architecture: row["architecture"], findings: list.first(limit), witnesses: list.drop(limit), drawn_max: @drawn_max,
+                **figures(list.first))
     end
   end
 

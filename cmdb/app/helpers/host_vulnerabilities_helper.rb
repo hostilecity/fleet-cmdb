@@ -325,7 +325,7 @@ module HostVulnerabilitiesHelper
   # K1; once it no longer does (the host rebooted, or the newer image was purged, and its re-triage has not run), the
   # row says "the newer kernel" with the pending note, never a kernel that is running or gone (re-check of #281, S1).
   def kernel_action(group, sections)
-    shown = HostTriageSections.shown(group)
+    shown = group.shown
     rules = shown.map { |f| VulnerabilityTriage.rule_for(f.bucket_rule) }
     stale = shown.any? { |f| (inputs = sections.inputs[f.id]) && VulnerabilityTriage.classify(inputs).rule != VulnerabilityTriage.rule_for(f.bucket_rule) }
     inputs = shown.filter_map { |f| sections.inputs[f.id] }.first
@@ -407,7 +407,7 @@ module HostVulnerabilitiesHelper
   def package_more_path(host, group, link_params:, section:, rule: nil, state: "open")
     filters = state == "resolved" ? %i[severity signal q] : %i[severity signal q debian]
     params = { package: group.package, arch: group.architecture, state:, section: (section unless state == "resolved"), rule: (rule if section == "rule"),
-               **link_params.slice(*filters), after: HostPackageFindings.cursor_of(HostTriageSections.shown(group).last), from: "tab" }
+               **link_params.slice(*filters), after: HostPackageFindings.cursor_of(group.shown.last), from: "tab" }
     package_vulnerabilities_host_path(host, params.compact)
   end
 
