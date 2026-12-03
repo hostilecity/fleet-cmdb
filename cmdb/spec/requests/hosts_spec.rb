@@ -175,9 +175,13 @@ RSpec.describe "Hosts", :signed_in, type: :request do
         expect(panel.at_css("p").text.squish).to eq(
           "4 open CIS-aligned check failures (1 critical, 1 high) on 3 of 4 hosts evaluated. 5 open vulnerability findings (1 critical, 1 high) on 3 of 4 hosts evaluated."
         )
-        # VT-SCORES (#262, VT-D06): the same findings by bucket, with the work items, each linking to the Compliance page.
+        # VT-SCORES (#262, VT-D06): the same findings by bucket, with the work items, each linking to the fleet list's filter
+        # (the Compliance page's until #335), the current one marked.
         expect(words(panel.at_css("#fleet_buckets"))).to eq("1 fix available (1 work item on 3 scored hosts) · 1 needs attention · 1 low risk · 2 ignorable: open findings of the 4 active hosts, 3 evaluated now.")
-        expect(panel.css("#fleet_buckets a").map { |a| a["href"] }).to eq(%w[fix attention low_risk ignorable].map { |b| "/compliance?bucket=#{b}" })
+        expect(panel.css("#fleet_buckets a").map { |a| a["href"] }).to eq(%w[fix attention low_risk ignorable].map { |b| "/?vulns=#{b}" })
+        expect(panel.css("#fleet_buckets a[aria-current]")).to be_empty
+        get "/", params: { vulns: "low_risk" }
+        expect(page.at_css("#fleet_buckets a[aria-current=true]").text).to eq("1 low risk")
       end
 
       it "shows each host's pass rate, exposure, and work, linked to its tabs; not evaluated and not tracked are words, never zero" do
@@ -218,18 +222,69 @@ RSpec.describe "Hosts", :signed_in, type: :request do
         expect(page.at_css("caption").text).to eq("Hosts, most work first")
       end
 
-      it "filters by vulnerabilities: known exploited, needs attention, a fix, nothing to install, not evaluated (VT-SCORES #262)" do
+      it "filters by vulnerabilities: known exploited, nothing to install, not evaluated (VT-SCORES #262), each bucket and each severity (#335)" do
         findings!(web, "low", rule: "F1", kev: true)
         get "/"
-        expect(page.at_css("label select[name=vulns]").css("option").map { |o| o["value"] }).to eq([ "", *FleetList::VULN_FILTERS.keys ])
-        { "known_exploited" => [ "Web A" ], "attention" => [ "Media server" ], "fix" => [ "Media server", "Web A" ],
+        select = page.at_css("label select[name=vulns]")
+        expect(select.css("optgroup").map { |g| [ g["label"], g.css("option").map { |o| o["value"] } ] }).to eq([
+          [ "Exposure and work", %w[known_exploited nothing_to_install not_evaluated] ],
+          [ "By triage bucket", %w[fix attention low_risk ignorable] ],
+          [ "By severity", %w[critical high medium low unknown] ]
+        ])
+        expect(select.css("option").map(&:text)).to eq([
+          "All hosts", "Known exploited (not ignorable)", "Nothing to install", "Not evaluated",
+          "Has findings in Fix available", "Has findings in Needs attention", "Has findings in Low risk", "Has findings in Ignorable",
+          "Has open critical findings", "Has open high findings", "Has open medium findings", "Has open low findings", "Has open findings of unknown severity"
+        ])
+        expect(FleetList::VULN_FILTER_GROUPS.values.flatten).to match_array(FleetList::VULN_FILTERS.keys)
+        { "known_exploited" => [ "Web A" ], "attention" => [ "Media server" ], "fix" => [ "Media server", "Web A" ], "low_risk" => [ "Web A" ], "ignorable" => [ "Web A" ],
+          "critical" => [ "Web A" ], "high" => [ "Media server" ], "medium" => [ "Media server" ], "low" => [ "Web A" ],
           "nothing_to_install" => [ "Backup target" ], "not_evaluated" => [ "DNS resolver" ] }.each do |filter, names|
           get "/", params: { vulns: filter }
           expect(row_names).to eq(names), filter
+          expect(page.at_css("select[name=vulns] option[selected]")["value"]).to eq(filter)
         end
         expect(query(page.at_css("th a[href*='sort=name']"))).to include("vulns" => "not_evaluated")
         get "/", params: { vulns: "known_exploited", q: "backup" }
         expect(page.at_css(".empty strong").text).to eq(%(No hosts match "backup" with vulnerabilities "Known exploited (not ignorable)".))
+        get "/", params: { vulns: "unknown" }
+        expect(page.at_css(".empty strong").text).to eq(%(No hosts match vulnerabilities "Has open findings of unknown severity".))
+      end
+
+      # #335: a bucket or a severity reads the summaries' counts, kept findings of a host not evaluated now included, as the
+      # Risk page counts them, and says that a host not evaluated now may have findings the list does not show.
+      it "lists a host not evaluated now for its kept findings in a bucket or severity filter, and says so" do
+        mirror = enrolled_host(name: "Git mirror").first
+        package_set!(mirror)
+        vulns_evaluated!(mirror, state: "not_evaluated", reason: "unreadable_packages")
+        findings!(mirror, "high", rule: "N4")
+        get "/", params: { vulns: "attention" }
+        expect(row_names).to eq([ "Git mirror", "Media server" ])
+        note = page.at_css("#vulns_filter_note")
+        expect(words(note)).to eq("2 active hosts are not evaluated now. Each is listed here only for the findings kept from its last evaluation, if any, " \
+                                  "so it may have findings this list does not show. Show the hosts not evaluated")
+        expect(query(note.at_css("a"))).to eq("vulns" => "not_evaluated")
+        get "/", params: { vulns: "high", tag: "x", sort: "cis" }
+        expect(query(page.at_css("#vulns_filter_note a"))).to eq("vulns" => "not_evaluated", "tag" => "x", "sort" => "cis")
+        get "/", params: { vulns: "high" }
+        expect(row_names).to eq([ "Git mirror", "Media server" ])
+        %w[known_exploited nothing_to_install not_evaluated].each do |filter| # scored or not evaluated: nothing kept to explain
+          get "/", params: { vulns: filter }
+          expect(page.at_css("#vulns_filter_note")).to be_nil, filter
+        end
+        HostVulnerabilityEvaluation.where(host_id: mirror.id).delete_all
+        [ dns, mirror ].each { |host| vulns_evaluated!(host) }
+        get "/", params: { vulns: "high" }
+        expect(page.at_css("#vulns_filter_note")).to be_nil # every active host evaluated
+      end
+
+      it "reads the filters from the summaries alone, never the findings (ADR 0026, #335)" do
+        sql = []
+        collect = ->(*, payload) { sql << payload[:sql] }
+        ActiveSupport::Notifications.subscribed(collect, "sql.active_record") do
+          FleetList::VULN_FILTERS.each_key { |vulns| FleetList.new(vulns:).then { |list| list.hosts.to_a && list.total } }
+        end
+        expect(sql.grep(/vulnerability_findings/)).to be_empty
       end
 
       it "says when nothing is evaluated yet instead of counting zero" do

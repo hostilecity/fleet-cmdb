@@ -6,7 +6,7 @@
 <% totals = risk.totals %>
 <div class="page-head"><div><h1>Risk</h1>
   <p>Open vulnerability findings on the <%= pluralize(number_with_delimiter(totals.hosts), "active host") %>, by what can be done about them.
-    <%= number_with_delimiter(totals.evaluated) %> of <%= number_with_delimiter(totals.hosts) %> evaluated now<% if totals.not_evaluated.positive? %>; <%= link_to "#{number_with_delimiter(totals.not_evaluated)} not evaluated", compliance_path(status: "not_evaluated"), id: "not_evaluated_link" %><% end %>.</p></div>
+    <%= number_with_delimiter(totals.evaluated) %> of <%= number_with_delimiter(totals.hosts) %> evaluated now<% if totals.not_evaluated.positive? %>; <%= link_to "#{number_with_delimiter(totals.not_evaluated)} not evaluated", root_path(vulns: "not_evaluated"), id: "not_evaluated_link" %><% end %>.</p></div>
   <div class="actions"><%= link_to "Data sources", data_sources_path, class: "btn quiet", id: "data_sources_link" %></div></div>
 <%= render "hosts/advisory_freshness", statuses: @advisory_freshness, signal_statuses: @signal_statuses,
            triage: safe_join(@trackers.filter_map { |status| triage_freshness_text(status.release, status) }, " ").presence %>
@@ -25,12 +25,21 @@
     <a class="attn" href="#decisions"><span class="bk attn">Needs attention</span><span class="count"><%= number_with_delimiter(totals.attention) %></span>
       <span class="what">on <%= pluralize(number_with_delimiter(totals.attention_hosts), "host") %> · <%= pluralize(number_with_delimiter(totals.kev_hosts), "host") %> with a known exploited advisory<% if latest %> · <%= pluralize(number_with_delimiter(latest.attention_accepted), "finding") %> with an accepted risk on <%= latest.day.iso8601 %>, still counted here<% end %></span>
       <span class="act"><%= pluralize(number_with_delimiter(risk.due_counts.total), "decision") %> due</span></a>
-    <%= link_to compliance_path(bucket: "low_risk"), class: "low" do %><span class="bk low">Low risk</span><span class="count"><%= number_with_delimiter(totals.low_risk) %></span>
+    <%= link_to root_path(vulns: "low_risk"), class: "low" do %><span class="bk low">Low risk</span><span class="count"><%= number_with_delimiter(totals.low_risk) %></span>
       <span class="what">on <%= pluralize(number_with_delimiter(totals.low_risk_hosts), "host") %> · no fix, and no sign of exploitation or exposure<% if latest %>, or a recorded control (<%= number_with_delimiter(latest.low_risk_controlled) %> on <%= latest.day.iso8601 %>)<% end %></span><span class="act">Watch</span><% end %>
-    <%= link_to compliance_path(bucket: "ignorable"), class: "ign" do %><span class="bk ign">Ignorable</span><span class="count"><%= number_with_delimiter(totals.ignorable) %></span>
+    <%= link_to root_path(vulns: "ignorable"), class: "ign" do %><span class="bk ign">Ignorable</span><span class="count"><%= number_with_delimiter(totals.ignorable) %></span>
       <span class="what">on <%= pluralize(number_with_delimiter(totals.ignorable_hosts), "host") %> · <% if totals.kernel_uncounted.zero? %><%= number_with_delimiter(totals.kernel_not_running) %> on kernels not running<% else %>kernels not running: not counted yet on <%= pluralize(number_with_delimiter(totals.kernel_uncounted), "host") %><% end %></span><span class="act">Reboot, then tidy up</span><% end %>
   </div>
-  <p class="propbar-legend" id="fleet_buckets_note">Sums of each active host's precomputed bucket counts, as on the Compliance page: findings, so they add up to the open count<% if totals.untriaged.positive? %>, less <%= pluralize(number_with_delimiter(totals.untriaged), "finding") %> not triaged yet<% end %>. A host not evaluated now adds the findings kept from its last evaluation, and nothing to the work. Accepted risks stay in Needs attention.</p>
+  <%# #335: the fleet-wide open findings by severity, moved here from the Compliance page; each count links to the fleet list's hosts with one. %>
+  <p id="fleet_severities"><strong>By severity:</strong>
+    <% if totals.evaluated.zero? && totals.open.zero? %>
+      not evaluated. No active host is evaluated now, so no finding is counted; this is not zero findings.
+    <% else %>
+      <%= safe_join(FleetCompliance::VULN_SEVERITIES.map { |severity| words = "#{number_with_delimiter(totals.severity(severity))} #{severity}"; totals.severity(severity).positive? ? link_to(words, root_path(vulns: severity)) : words }, " · ") %>
+      <% if totals.not_evaluated.positive? %><span class="muted">(<%= pluralize(number_with_delimiter(totals.not_evaluated), "host") %> not evaluated now <%= totals.not_evaluated == 1 ? "adds" : "add" %> only the findings kept from <%= totals.not_evaluated == 1 ? "its" : "their" %> last evaluation, so the counts may be lower than the truth)</span><% end %>
+    <% end %>
+  </p>
+  <p class="propbar-legend" id="fleet_buckets_note">Sums of each active host's precomputed bucket and severity counts, as on the fleet list: findings, so the buckets add up to the open count<% if totals.untriaged.positive? %>, less <%= pluralize(number_with_delimiter(totals.untriaged), "finding") %> not triaged yet<% end %>, and so do the severities. A host not evaluated now adds the findings kept from its last evaluation, and nothing to the work. Accepted risks stay in Needs attention.</p>
   <p id="fleet_tiers"><strong>Hosts per tier:</strong>
     <% VulnerabilityExposure::TIERS.keys.sort.reverse.each do |tier| %>
       <span class="nowrap"><%= tier == 4 && totals.tier(4).positive? ? link_to(tier_label(tier), root_path(vulns: "known_exploited")) : tier_label(tier) %> <%= number_with_delimiter(totals.tier(tier)) %></span><%= " · " unless tier.zero? %>

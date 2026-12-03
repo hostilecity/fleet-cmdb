@@ -63,7 +63,7 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     day!(Date.current - 1, attention_accepted: 2, low_risk_controlled: 1)
     get "/risk"
     expect(words(page.at_css(".page-head p"))).to eq("Open vulnerability findings on the 3 active hosts, by what can be done about them. 2 of 3 evaluated now; 1 not evaluated .")
-    expect(page.at_css("#not_evaluated_link")["href"]).to eq("/compliance?status=not_evaluated")
+    expect(page.at_css("#not_evaluated_link")["href"]).to eq("/?vulns=not_evaluated") # the fleet list's filter since #335
     expect(words(page.at_css("#fleet_buckets_h"))).to eq("9 open findings on 3 active hosts")
     strip = page.css("#fleet_buckets > a").map { |a| words(a) }
     expect(strip).to eq([
@@ -72,8 +72,13 @@ RSpec.describe "Risk page", :signed_in, type: :request do
       "Low risk 1 on 1 host · no fix, and no sign of exploitation or exposure, or a recorded control (1 on #{(Date.current - 1).iso8601}) Watch",
       "Ignorable 1 on 1 host · 1 on kernels not running Reboot, then tidy up"
     ])
-    expect(page.css("#fleet_buckets > a").pluck("href")).to eq([ "#quick", "#decisions", "/compliance?bucket=low_risk", "/compliance?bucket=ignorable" ])
-    expect(words(page.at_css("#fleet_buckets_note"))).to include("add up to the open count, less 1 finding not triaged yet")
+    expect(page.css("#fleet_buckets > a").pluck("href")).to eq([ "#quick", "#decisions", "/?vulns=low_risk", "/?vulns=ignorable" ]) # the fleet list's filters since #335
+    # #335: the open findings by severity, moved from the Compliance page, each count a link to the fleet list's hosts with one.
+    expect(words(page.at_css("#fleet_severities"))).to eq("By severity: 0 critical · 3 high · 1 medium · 5 low · 0 unknown " \
+                                                          "(1 host not evaluated now adds only the findings kept from its last evaluation, so the counts may be lower than the truth)")
+    expect(page.css("#fleet_severities a").map { |a| [ a.text, a["href"] ] }).to eq([ [ "3 high", "/?vulns=high" ], [ "1 medium", "/?vulns=medium" ], [ "5 low", "/?vulns=low" ] ])
+    expect(words(page.at_css("#fleet_buckets_note"))).to include("add up to the open count, less 1 finding not triaged yet, and so do the severities")
+    expect(page.css("main a[href^='/compliance']")).to be_empty # only the top bar links there
     expect(words(page.at_css("#fleet_tiers"))).to eq("Hosts per tier: Known exploited 1 · Exposed, no fix 0 · Fixes waiting 0 · Low 0 · Minimal 0 (1 of 3 active hosts scored; 2 not evaluated or not triaged yet, with no tier)")
     expect(page.at_css("#fleet_tiers a")["href"]).to eq("/?vulns=known_exploited")
     expect(page.at_css("#tier_qualifiers")).to be_nil # every source is current
@@ -85,6 +90,19 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(words(page.css("#fleet_buckets > a")[3])).to eq("Ignorable 1 on 1 host · kernels not running: not counted yet on 1 host Reboot, then tidy up")
     expect(words(page.at_css("#tier_qualifiers"))).to eq("Tiers and points: not checked against KEV; not re-checked against Debian's tracker since 2026-11-01 (trixie). A tier is never shown lower for that.")
     expect(words(page.at_css("#runs_text"))).to include("1 host is withheld and not counted") # the stale tracker withholds the scored host's run
+  end
+
+  it "says the severities are not evaluated when no active host is, never zeros, and counts kept findings when some are not (#335)" do
+    enrolled_host(name: "Git mirror").first.tap { |host| package_set!(host) }
+    get "/risk"
+    expect(words(page.at_css("#fleet_severities"))).to eq("By severity: not evaluated. No active host is evaluated now, so no finding is counted; this is not zero findings.")
+    expect(page.css("#fleet_severities a")).to be_empty
+    scored_host("Media server", "critical", rule: "N4")
+    get "/risk"
+    expect(words(page.at_css("#fleet_severities"))).to start_with("By severity: 1 critical · 0 high · 0 medium · 0 low · 0 unknown (1 host not evaluated now adds")
+    Host.find_by(name: "Git mirror").retire!(actor: Audit::SYSTEM)
+    get "/risk"
+    expect(words(page.at_css("#fleet_severities"))).to eq("By severity: 1 critical · 0 high · 0 medium · 0 low · 0 unknown") # every active host evaluated: no caveat
   end
 
   it "draws each burn-down as an SVG with a title, a description, and a table of every day, accepted risks inside Needs attention" do

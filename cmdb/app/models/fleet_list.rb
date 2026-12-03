@@ -1,5 +1,5 @@
 # The fleet list and its counts (FR-1.5, P1-D02). Built from query parameters so every view is linkable:
-# q (name or hostname), tag, status, recovery (#232), vulns (VT-SCORES #262), restarts (#251), sort, dir, and a keyset cursor, after or
+# q (name or hostname), tag, status, recovery (#232), vulns (VT-SCORES #262; buckets and severities since #335), restarts (#251), sort, dir, and a keyset cursor, after or
 # before (#193). Retired hosts are never
 # listed or counted. A page is 100 rows read in index order after the cursor host (KeysetPage), from each host's
 # HostComplianceSummary, which carries the sort keys, the operating system name, and FleetCompliance's counts, so the
@@ -53,14 +53,31 @@ class FleetList
     "work" => [ format(ACTIVE_KEY, "summaries.work_items") ]
   }.freeze
 
-  # The vulnerabilities filter (VT-D06): active hosts that are scored, by their summary, or not evaluated now.
+  # The vulnerabilities filter (VT-D06), from each host's summary, never from the findings (ADR 0026). Known exploited and
+  # nothing to install: scored hosts (evaluated, every open finding triaged). A bucket or a severity (#335, moved here
+  # from the Compliance page): active hosts whose summary counts an open finding in it, as the Risk page's bucket strip
+  # and severity line count them, so a host not evaluated now is listed for the findings kept from its last evaluation
+  # and a host never evaluated is in none of them. Not evaluated: active hosts matching could not evaluate now.
   SCORED = "summaries.enrollment_state = 'active' AND summaries.exposure_tier IS NOT NULL".freeze
+  ACTIVE = "summaries.enrollment_state = 'active'".freeze
+  BUCKET_FILTERS = FleetCompliance::BUCKETS.to_h do |bucket, column|
+    [ bucket, [ "Has findings in #{VulnerabilityTriage::BUCKET_NAMES.fetch(bucket)}", "#{ACTIVE} AND summaries.#{column} > 0" ] ]
+  end.freeze
+  SEVERITY_FILTERS = FleetCompliance::VULN_SEVERITIES.to_h do |s|
+    [ s, [ s == "unknown" ? "Has open findings of unknown severity" : "Has open #{s} findings", "#{ACTIVE} AND summaries.vuln_#{s} > 0" ] ]
+  end.freeze
   VULN_FILTERS = {
     "known_exploited" => [ "Known exploited (not ignorable)", "#{SCORED} AND summaries.exposure_tier = 4" ],
-    "attention" => [ "Has findings that need attention", "#{SCORED} AND summaries.vuln_attention > 0" ],
-    "fix" => [ "Has a fix available", "#{SCORED} AND summaries.vuln_fix > 0" ],
+    **BUCKET_FILTERS,
+    **SEVERITY_FILTERS,
     "nothing_to_install" => [ "Nothing to install", "#{SCORED} AND summaries.work_items = 0" ],
-    "not_evaluated" => [ "Not evaluated", "summaries.enrollment_state = 'active' AND NOT summaries.vuln_evaluated" ]
+    "not_evaluated" => [ "Not evaluated", "#{ACTIVE} AND NOT summaries.vuln_evaluated" ]
+  }.freeze
+  # The select's groups, in VULN_FILTERS' order.
+  VULN_FILTER_GROUPS = {
+    "Exposure and work" => %w[known_exploited nothing_to_install not_evaluated],
+    "By triage bucket" => BUCKET_FILTERS.keys,
+    "By severity" => SEVERITY_FILTERS.keys
   }.freeze
   # "Nothing to install" is claimed only where the cell says it: not on a host whose package report is older than the
   # badge setting, which reads "Not known" (review of #305, S6).
@@ -159,6 +176,9 @@ class FleetList
     else host.enrollment_state
     end
   end
+
+  # A bucket or severity filter: it lists a host not evaluated now for its kept findings only (#335).
+  def kept_findings_filter? = BUCKET_FILTERS.key?(vulns) || SEVERITY_FILTERS.key?(vulns)
 
   def filtered? = q.present? || tag.present? || status.present? || recovery.present? || vulns.present? || restarts.present?
 
