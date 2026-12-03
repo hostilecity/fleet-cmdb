@@ -75,6 +75,13 @@ RSpec.describe FleetRisk do
     listed = statements { described_class.new(today:).due }.grep(/'suspended' AS due/)
     expect(listed.size).to eq(1)
     expect(listed.first).to include("CROSS JOIN LATERAL")
+    # With more due than PER_HOST_MAX, the newest-first walk lists the same (the third re-check of #331, S1).
+    stub_const("#{described_class}::PER_HOST_MAX", 0)
+    walked = nil
+    listed = statements { walked = described_class.new(today:).due.map { |due| [ due.why, due.decision.host_id ] } }.grep(/'suspended' AS due/)
+    expect(walked).to eq([ [ "suspended", d.id ], [ "lapsed", b.id ] ])
+    expect(listed.first).not_to include("LATERAL")
+    expect(listed.first).to include("s.vuln_decisions_suspended > 0")
 
     # While a host's summary has not counted its suspended decisions (after the upgrade), they are read from the decisions.
     HostComplianceSummary.where(host_id: a.id).update_all(vuln_decisions_suspended: nil)
@@ -109,6 +116,37 @@ RSpec.describe FleetRisk do
     nothing = described_class.new(today:)
     expect(nothing.due_counts.total).to eq(0)
     expect(statements { expect(nothing.due).to eq([]) }.grep(/finding_decisions/)).to be_empty # no kind due: no statement
+  end
+
+  # The rows each table's scans returned in the plan of sql (EXPLAIN ANALYZE, JSON), by alias: returned, and read
+  # (returned plus removed by a filter), over every loop.
+  def rows_by_alias(sql)
+    ApplicationRecord.connection.execute("SET LOCAL enable_seqscan = off")
+    ApplicationRecord.connection.execute("SET LOCAL enable_bitmapscan = off")
+    plan = JSON.parse(ApplicationRecord.connection.select_value("EXPLAIN (ANALYZE, FORMAT JSON) #{sql}")).first.fetch("Plan")
+    nodes = ->(node) { [ node, *Array(node["Plans"]).flat_map { |child| nodes.(child) } ] }
+    nodes.(plan).select { |n| n["Alias"] }.group_by { |n| n["Alias"] }.transform_values do |list|
+      { returned: list.sum { |n| n["Actual Rows"] * n["Actual Loops"] }, read: list.sum { |n| (n["Actual Rows"] + n.fetch("Rows Removed by Filter", 0)) * n["Actual Loops"] } }
+    end
+  end
+
+  it "lists the suspended decisions from the hosts that have one due, each read only down to the ones it counts (third re-check of #331, N2)" do
+    due = scored_host("high", "high", "high", rule: "L2")
+    findings = VulnerabilityFinding.where(host: due).order(:id).to_a
+    findings.first(2).each { |f| decide!(f, ended_why: "suspended") && decide!(f, ended_why: "expired") }
+    decide!(findings.last, ended_why: "suspended") # the newest: due, the one its summary counts
+    other = scored_host("high", "high", rule: "L2") # superseded suspended decisions only: none due
+    VulnerabilityFinding.where(host: other).find_each { |f| decide!(f, ended_why: "suspended") && decide!(f, ended_why: "expired") }
+    scored_host("high", rule: "N4")
+    HostComplianceSummary.rebuild!
+    expect(HostComplianceSummary.where(host_id: [ due.id, other.id ]).order(:host_id).pluck(:vuln_decisions_suspended)).to eq([ 1, 0 ])
+    risk = described_class.new(today:)
+    expect(risk.due.map { |item| item.decision.advisory_id }).to eq([ findings.last.advisory_id ])
+
+    sql = ApplicationRecord.sanitize_sql_array([ described_class::SUSPENDED_PER_HOST, attention: VulnerabilityTriage::BUCKETS.fetch("attention"), limit: 10, suspended: 1 ])
+    rows = rows_by_alias(sql)
+    expect(rows.fetch("s")[:returned]).to eq(1) # only the host whose summary counts one due (the > 0 filter)
+    expect(rows.fetch("d")[:read]).to eq(1) # its newest suspended decision, then it stops (the per-host limit)
   end
 
   it "counts a host enrolled after the upgrade's recount as counted, so the page stays on the summaries (review of #331, R2)" do

@@ -386,6 +386,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.datetime "updated_at", null: false
     t.index ["advisory_id"], name: "index_finding_decisions_active_advisory", where: "(ended_at IS NULL)"
     t.index ["created_by_id", "created_at"], name: "index_finding_decisions_operator_window"
+    t.index ["ended_at", "id"], name: "index_finding_decisions_suspended_recent", order: :desc, where: "((ended_why)::text = 'suspended'::text)"
     t.index ["expires_on"], name: "index_finding_decisions_active_expiry", where: "(ended_at IS NULL)"
     t.index ["host_id", "advisory_id", "id"], name: "index_finding_decisions_history"
     t.index ["host_id", "advisory_id"], name: "index_finding_decisions_active", unique: true, where: "(ended_at IS NULL)"

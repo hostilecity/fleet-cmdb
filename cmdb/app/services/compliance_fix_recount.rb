@@ -67,7 +67,9 @@ class ComplianceFixRecount
 
   # Recounts every host after the progress row's, BATCH at a time; returns how many it recounted. stop_at (a monotonic
   # clock time): stops after the batch that passes it, to carry on at the next run (ComplianceKernelRecountJob).
-  def run!(batch: BATCH, stop_at: nil)
+  # still_held: SessionLock's check, called before each batch, so a run whose lock was lost stops (SessionLock::Lost)
+  # before it writes again (the third re-check of #331, N1).
+  def run!(batch: BATCH, stop_at: nil, still_held: SessionLock::UNCHECKED)
     return 0 unless needed?
 
     @conn.execute(@statements.fetch(:start))
@@ -77,6 +79,7 @@ class ComplianceFixRecount
       ids = @conn.select_values(sql("SELECT id FROM hosts WHERE id > ? ORDER BY id LIMIT ?", last_host_id, batch)).map(&:to_i)
       break @finished = true if ids.empty?
 
+      still_held.call
       ApplicationRecord.transaction do
         @conn.execute(sql("SELECT host_compliance_summaries_refresh(ARRAY[?]::bigint[])", ids))
         @conn.execute(sql(@statements.fetch(:move), ids.last))

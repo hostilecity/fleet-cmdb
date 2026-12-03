@@ -96,6 +96,16 @@ RSpec.describe IndexRiskPage do
     expect(connection.table_exists?(AddRiskPage::PROGRESS)).to be(false)
   end
 
+  it "checks before each batch that it still holds the lock, and stops if it lost it (third re-check of #331, N1)" do
+    stub_const("ComplianceFixRecount::BATCH", 1)
+    checks = 0
+    lost = -> { (checks += 1) > 1 ? raise(SessionLock::Lost, "the session holding advisory lock 263, 1 ended") : nil }
+    allow(SessionLock).to receive(:hold).with(ComplianceKernelRecountJob::LOCK_KEY).and_yield(lost)
+    expect { ComplianceKernelRecountJob.new.perform }.to raise_error(SessionLock::Lost)
+    expect(counted).to eq([ 2, nil ]) # the first batch, then the check before the second stopped it
+    expect(connection.table_exists?(AddRiskPage::PROGRESS)).to be(true)
+  end
+
   it "never runs the job and the rake task at once: the second finds the lock held and does nothing (review of #331, nit b)" do
     info = ActiveRecord::Base.connection.raw_connection.conninfo_hash.compact.reject { |_, v| v.to_s.empty? }
     other = PG.connect(**info)

@@ -1,6 +1,6 @@
 # After 20261202263001 (VT-RISK-PAGE #263), outside a transaction (CREATE INDEX CONCURRENTLY needs it):
 #
-# 1. Four indexes, built CONCURRENTLY (an index a stopped build left INVALID is dropped and built again, as
+# 1. Five indexes, built CONCURRENTLY (an index a stopped build left INVALID is dropped and built again, as
 #    20261123262002 does):
 #    - index_vulnerability_findings_fix_available, partial on the open findings in Fix available (bucket 1), keyed by
 #      ecosystem, source package, and host, with the rule and advisory included: the daily quick wins read it alone, in
@@ -10,8 +10,10 @@
 #      for bin/rails vulnerabilities:index_quick_wins, with the server up, and the quick wins wait for it (review of
 #      #331, S2).
 #    - index_finding_decisions_suspended, partial on suspended decisions, by host, newest first: the Risk page lists a
-#      host's latest suspended decisions due from it (review of #331, R1), and, only while a host's summary has not
-#      counted them yet, counts and lists them from all of it.
+#      host's latest suspended decisions due from it when few are due (review of #331, R1).
+#    - index_finding_decisions_suspended_recent, the same across hosts, newest first: the Risk page walks it when many
+#      are due (the third re-check of #331, S1), and while a host's summary has not counted them yet. Both are small and
+#      written only when a decision is suspended.
 #    - host_compliance_summaries_run, partial on active hosts with a run: the Risk page's longest run, read in order.
 #    - host_compliance_summaries_suspended_due, partial on active hosts whose summary counts a suspended decision due:
 #      the Risk page lists those from these hosts' decisions only (review of #331, R1). It changes only when that count
@@ -27,6 +29,7 @@ class IndexRiskPage < ActiveRecord::Migration[8.1]
   INLINE_SECONDS = 90
   INDEXES = {
     "index_finding_decisions_suspended" => "finding_decisions (host_id, ended_at DESC, id DESC) WHERE ended_why::text = 'suspended'::text",
+    "index_finding_decisions_suspended_recent" => "finding_decisions (ended_at DESC, id DESC) WHERE ended_why::text = 'suspended'::text",
     "host_compliance_summaries_run" =>
       "host_compliance_summaries (no_fixable_critical_since, host_id) WHERE enrollment_state::text = 'active'::text AND no_fixable_critical_since IS NOT NULL",
     "host_compliance_summaries_suspended_due" =>

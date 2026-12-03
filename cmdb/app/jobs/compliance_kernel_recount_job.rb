@@ -7,7 +7,9 @@
 #
 # The job and bin/rails compliance_summaries:recount_kernels hold one session advisory lock (SessionLock, LOCK_KEY)
 # while they recount, so they never run at once: whichever comes second finds the lock held and does nothing (review
-# of #331, nit b). limits_concurrency keeps two jobs apart; the lock keeps the task and a job apart.
+# of #331, nit b). limits_concurrency keeps two jobs apart; the lock keeps the task and a job apart. Each batch, and
+# the drop of the progress table, first checks the lock is still held (SessionLock::Lost otherwise; the next run carries
+# on from the last batch committed).
 class ComplianceKernelRecountJob < ApplicationJob
   queue_as :default
   limits_concurrency key: "compliance_kernel_recount", duration: 2.hours, on_conflict: :discard
@@ -31,7 +33,7 @@ class ComplianceKernelRecountJob < ApplicationJob
     ran = SessionLock.hold(LOCK_KEY) do |still_held|
       next [ nil ] unless recount.needed? # the other one finished it after this one looked
 
-      done = recount.run!(stop_at:)
+      done = recount.run!(stop_at:, still_held:)
       still_held.call
       ApplicationRecord.connection.drop_table(TABLE, if_exists: true) if recount.finished?
       [ done ]

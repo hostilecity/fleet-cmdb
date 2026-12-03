@@ -83,7 +83,7 @@ class FleetRisk
   # them is in Needs attention: one probe of the newer decisions and one of the findings (their unique index) for each
   # suspended decision read. The count comes from the summaries (vuln_decisions_suspended, the same rule per host,
   # review of #331, S6). The list reads the decisions only when that count is not 0, and then only on the hosts the
-  # summaries count any for (SUSPENDED_LIST, review of #331, R1). Only while a host's summary has not counted them yet
+  # summaries count any for (SUSPENDED_PER_HOST or SUSPENDED_WALK, review of #331, R1 and S1). Only while a host's summary has not counted them yet
   # (after the upgrade, until its recount) are they counted and listed from every suspended decision recorded.
   SUSPENDED_DUE = <<~SQL.squish.freeze
     d.ended_why = 'suspended'
@@ -104,24 +104,41 @@ class FleetRisk
            (SELECT count(*) FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{ENDING}),
            (SELECT count(*) FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{SUSPENDED_DUE})
   SQL
-  # The suspended decisions due, latest first: from the active hosts whose summaries count any (the partial index
-  # host_compliance_summaries_suspended_due), each host's suspended decisions newest first (index_finding_decisions_
-  # suspended, by host) until as many are found as its summary counts, or :limit. So it reads only the hosts with one
-  # due, each down to its oldest one listed, never the fleet's suspended history (review of #331, R1).
-  SUSPENDED_LIST = <<~SQL.squish.freeze
+  # The suspended decisions due, latest first, in one of two ways chosen by how many the summaries count (review of
+  # #331, R1 and the third re-check's S1):
+  # - SUSPENDED_PER_HOST, at most PER_HOST_MAX due: from the active hosts whose summaries count any (the partial index
+  #   host_compliance_summaries_suspended_due), each host's suspended decisions newest first (index_finding_decisions_
+  #   suspended, by host) until as many are found as its summary counts, or :limit. It reads only the hosts with one
+  #   due, so it grows with them (about 5 microseconds a host), never with the fleet's suspended history.
+  # - SUSPENDED_WALK, more due than that: every suspended decision newest first (index_finding_decisions_suspended_
+  #   recent), on hosts whose summaries count one due, until :limit are found. With that many due, the first few read
+  #   are due (a KEV listing that suspends an accepted risk on every host has just written them).
+  # Both stop at :suspended found, the summed count, so a fleet with fewer due than :limit reads no further than its
+  # oldest due one.
+  PER_HOST_MAX = 1_000
+  SUSPENDED_PER_HOST = <<~SQL.squish.freeze
     SELECT 'suspended' AS due, 0 AS rank, d.* FROM host_compliance_summaries s
       CROSS JOIN LATERAL (SELECT d.* FROM finding_decisions d WHERE d.host_id = s.host_id AND #{SUSPENDED_DUE}
                            ORDER BY d.ended_at DESC, d.id DESC LIMIT LEAST(:limit, s.vuln_decisions_suspended)) d
      WHERE s.enrollment_state = 'active' AND s.vuln_decisions_suspended > 0
-     ORDER BY d.ended_at DESC, d.id DESC LIMIT :limit
+     ORDER BY d.ended_at DESC, d.id DESC LIMIT LEAST(:limit, :suspended)
   SQL
-  # The same while a host's summary has not counted them yet: every suspended decision on the active hosts, so the
-  # whole suspended history (only until the upgrade's recount finishes, as DUE_COUNTS_UNCOUNTED).
-  SUSPENDED_LIST_UNCOUNTED = <<~SQL.squish.freeze
-    SELECT 'suspended' AS due, 0 AS rank, d.* FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{SUSPENDED_DUE} ORDER BY d.ended_at DESC, d.id DESC LIMIT :limit
+  SUSPENDED_WALK = <<~SQL.squish.freeze
+    SELECT 'suspended' AS due, 0 AS rank, d.* FROM finding_decisions d
+      JOIN host_compliance_summaries s ON s.host_id = d.host_id AND s.enrollment_state = 'active' AND s.vuln_decisions_suspended > 0
+     WHERE #{SUSPENDED_DUE} ORDER BY d.ended_at DESC, d.id DESC LIMIT LEAST(:limit, :suspended)
+  SQL
+  # While a host's summary has not counted them yet (after the upgrade, until its recount): the same walk on every
+  # active host, until :limit are found or as many as were counted live, so no further than the oldest due one.
+  SUSPENDED_WALK_UNCOUNTED = <<~SQL.squish.freeze
+    SELECT 'suspended' AS due, 0 AS rank, d.* FROM finding_decisions d #{ON_ACTIVE_HOST}
+     WHERE #{SUSPENDED_DUE} ORDER BY d.ended_at DESC, d.id DESC LIMIT LEAST(:limit, :suspended)
   SQL
   LAPSED_LIST = "SELECT 'lapsed' AS due, 1 AS rank, d.* FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{LAPSED} ORDER BY d.expires_on, d.id LIMIT :limit".freeze
   ENDING_LIST = "SELECT 'ending' AS due, 2 AS rank, d.* FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{ENDING} ORDER BY d.expires_on, d.id LIMIT :limit".freeze
+  # The list's order: the kind, then each kind's own (suspended latest first, the others by last day), so it is a
+  # total order (the third re-check of #331, N4).
+  LISTED_ORDER = "rank, CASE WHEN rank = 0 THEN ended_at END DESC, CASE WHEN rank = 0 THEN id END DESC, expires_on, id".freeze
 
   attr_reader :now, :today, :badges, :stale_ecosystems
 
@@ -190,7 +207,8 @@ class FleetRisk
   # statement; each kind is read only when its count is not 0.
   def due
     @due ||= begin
-      decisions = due_list.empty? ? [] : FindingDecision.find_by_sql([ due_list, due_binds.merge(limit: DUE_LISTED) ]).first(DUE_LISTED)
+      binds = due_binds.merge(limit: DUE_LISTED, suspended: due_counts.suspended)
+      decisions = due_list.empty? ? [] : FindingDecision.find_by_sql([ due_list, binds ]).first(DUE_LISTED)
       ActiveRecord::Associations::Preloader.new(records: decisions, associations: %i[host advisory]).call
       decisions.map { |decision| Due.new(why: decision.due, decision:) }
     end
@@ -205,9 +223,14 @@ class FleetRisk
   # The decisions due list's statement: a part for each kind whose count is not 0 (none: an empty string).
   def due_list
     counts = due_counts
-    parts = [ (suspended_uncounted? ? SUSPENDED_LIST_UNCOUNTED : SUSPENDED_LIST if counts.suspended.positive?),
-              (LAPSED_LIST if counts.lapsed.positive?), (ENDING_LIST if counts.ending.positive?) ].compact
-    parts.empty? ? "" : "SELECT * FROM (#{parts.map { |part| "(#{part})" }.join(' UNION ALL ')}) listed ORDER BY rank"
+    parts = [ (suspended_list if counts.suspended.positive?), (LAPSED_LIST if counts.lapsed.positive?), (ENDING_LIST if counts.ending.positive?) ].compact
+    parts.empty? ? "" : "SELECT * FROM (#{parts.map { |part| "(#{part})" }.join(' UNION ALL ')}) listed ORDER BY #{LISTED_ORDER}"
+  end
+
+  def suspended_list
+    return SUSPENDED_WALK_UNCOUNTED if suspended_uncounted?
+
+    due_counts.suspended <= PER_HOST_MAX ? SUSPENDED_PER_HOST : SUSPENDED_WALK
   end
 
   def due_binds = { today:, soon: today + FindingDecisions::EXPIRING_WITHIN, attention: VulnerabilityTriage::BUCKETS.fetch("attention") }

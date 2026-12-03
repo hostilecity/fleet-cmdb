@@ -74,7 +74,7 @@ Part of [VT-EPIC](vt-epic.md) (approved by the owner, 2026-11-19), not in the fi
     - the top 5 by exposure and by work (each read in its summary index's order) and their rows;
     - the quick wins;
     - the longest run;
-    - the decisions due in two, with their hosts and advisories in two more. The list leaves out each kind whose count is 0, and sends no statement when none is due. Suspended decisions are listed from the hosts whose summaries count one due, each read newest first down to the ones it counts (review of #331, R1).
+    - the decisions due in two, with their hosts and advisories in two more. The list leaves out each kind whose count is 0, and sends no statement when none is due. Suspended decisions are listed in one of two ways, by the summed count (review of #331, R1; third re-check, S1). At most 1,000 due: from the hosts whose summaries count one due, each read newest first down to the ones it counts. More than that: a newest-first walk of all suspended decisions on those hosts, which finds the first 10 within a few rows when that many are due. Both stop once as many as counted are found. While the upgrade's recount is unfinished, the walk runs on every active host. The list is ordered by kind, then each kind's own order.
   - The page as drawn, with these choices (for the owner):
     - **Bucket strip.** Each bucket's findings and the hosts with any.
       - Fix available: the work items on scored hosts.
