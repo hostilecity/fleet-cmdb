@@ -386,10 +386,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.datetime "updated_at", null: false
     t.index ["advisory_id"], name: "index_finding_decisions_active_advisory", where: "(ended_at IS NULL)"
     t.index ["created_by_id", "created_at"], name: "index_finding_decisions_operator_window"
-    t.index ["ended_at", "id"], name: "index_finding_decisions_suspended", order: :desc, where: "((ended_why)::text = 'suspended'::text)"
     t.index ["expires_on"], name: "index_finding_decisions_active_expiry", where: "(ended_at IS NULL)"
     t.index ["host_id", "advisory_id", "id"], name: "index_finding_decisions_history"
     t.index ["host_id", "advisory_id"], name: "index_finding_decisions_active", unique: true, where: "(ended_at IS NULL)"
+    t.index ["host_id", "ended_at", "id"], name: "index_finding_decisions_suspended", order: { ended_at: :desc, id: :desc }, where: "((ended_why)::text = 'suspended'::text)"
     t.index ["id"], name: "index_finding_decisions_active_id", where: "(ended_at IS NULL)"
     t.check_constraint "(ended_at IS NULL) = (ended_why IS NULL)", name: "finding_decisions_ended_why"
     t.check_constraint "(ended_by_id IS NOT NULL) = (NOT ended_why::text IS DISTINCT FROM 'operator'::text)", name: "finding_decisions_ended_by"
@@ -483,8 +483,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.integer "vuln_attention_undecided", default: 0, null: false
     t.boolean "work_kernel_install", default: false, null: false
     t.boolean "work_reboot", default: false, null: false
-    t.integer "vuln_kernel_not_running"
-    t.integer "vuln_decisions_suspended"
+    t.integer "vuln_kernel_not_running", default: 0
+    t.integer "vuln_decisions_suspended", default: 0
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_tier\n    ELSE NULL::smallint\nEND) DESC NULLS LAST, (\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_points\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_exposure", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN work_items\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_work", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index "lower(os_name) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_os_desc", where: "((enrollment_state)::text <> 'retired'::text)"
@@ -496,6 +496,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["fleet_cis_key", "name_key", "host_id"], name: "host_compliance_summaries_cis_desc", order: { fleet_cis_key: "DESC NULLS LAST" }, where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["fleet_vulns_key", "name_key", "host_id"], name: "host_compliance_summaries_vulns", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["fleet_vulns_key", "name_key", "host_id"], name: "host_compliance_summaries_vulns_desc", order: { fleet_vulns_key: "DESC NULLS LAST" }, where: "((enrollment_state)::text <> 'retired'::text)"
+    t.index ["host_id"], name: "host_compliance_summaries_suspended_due", where: "(((enrollment_state)::text = 'active'::text) AND (vuln_decisions_suspended > 0))"
     t.index ["hostname", "name_key", "host_id"], name: "host_compliance_summaries_hostname", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["name_key", "host_id"], name: "host_compliance_summaries_name", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["no_fixable_critical_since", "host_id"], name: "host_compliance_summaries_run", where: "(((enrollment_state)::text = 'active'::text) AND (no_fixable_critical_since IS NOT NULL))"

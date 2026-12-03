@@ -90,7 +90,9 @@
     <section class="panel" aria-labelledby="quick" id="quick_panel">
       <h2 id="quick">Quick wins</h2>
       <% wins = (risk.upgrades + [ risk.quick_win("reboot"), risk.quick_win("kernel_install") ].compact).sort_by { |win| [ -win.findings, win.kind, win.position ] } %>
-      <% if risk.quick_wins_built_at.nil? %>
+      <% if risk.quick_wins_built_at.nil? && !risk.quick_wins_index_ready? %>
+        <p id="no_quick_wins">No quick wins have been built. They need an index on the open Fix available findings that this server does not have yet: on a large database the upgrade leaves it for an operator to build, with the server up, by running <code>bin/rails vulnerabilities:index_quick_wins</code> (see the upgrade notes). None is built until then.</p>
+      <% elsif risk.quick_wins_built_at.nil? %>
         <p id="no_quick_wins">Quick wins are built once a day, just after midnight UTC, from the open Fix available findings. None has been built yet.</p>
       <% elsif wins.empty? %>
         <p id="no_quick_wins">No scored host had a Fix available finding at the last build.</p>

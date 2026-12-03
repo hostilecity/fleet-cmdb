@@ -70,10 +70,53 @@ RSpec.describe FleetRisk do
     stub_const("#{described_class}::DUE_LISTED", 2)
     expect(described_class.new(today:).due.map(&:why)).to eq(%w[suspended lapsed])
 
+    # The suspended decisions are listed from the hosts whose summaries count one, never from the whole suspended history
+    # (review of #331, R1).
+    listed = statements { described_class.new(today:).due }.grep(/'suspended' AS due/)
+    expect(listed.size).to eq(1)
+    expect(listed.first).to include("CROSS JOIN LATERAL")
+
     # While a host's summary has not counted its suspended decisions (after the upgrade), they are read from the decisions.
     HostComplianceSummary.where(host_id: a.id).update_all(vuln_decisions_suspended: nil)
     HostComplianceSummary.where(host_id: d.id).update_all(vuln_decisions_suspended: 0) # the summary is not read then
-    expect(described_class.new(today:).due_counts.to_h).to eq(undecided: 3, suspended: 1, lapsed: 1, ending: 2)
+    uncounted = described_class.new(today:)
+    expect(uncounted.due_counts.to_h).to eq(undecided: 3, suspended: 1, lapsed: 1, ending: 2)
+    expect(uncounted.due.map { |due| [ due.why, due.decision.host_id ] }).to eq([ [ "suspended", d.id ], [ "lapsed", b.id ] ]) # DUE_LISTED is 2 here
+    listed = statements { described_class.new(today:).due }.grep(/'suspended' AS due/)
+    expect(listed.size).to eq(1)
+    expect(listed.first).not_to include("CROSS JOIN LATERAL") # every suspended decision, newest first, until the recount
+  end
+
+  # The SQL statements a block sends.
+  def statements
+    sent = []
+    ActiveSupport::Notifications.subscribed(->(*, payload) { sent << payload[:sql] }, "sql.active_record") { yield }
+    sent
+  end
+
+  it "reads no suspended decision for the list when the summaries count none due, however many are recorded (review of #331, R1)" do
+    a = scored_host("high", rule: "L2")
+    finding = VulnerabilityFinding.find_by!(host: a)
+    decide!(finding, ended_why: "suspended")
+    decide!(finding, expires_on: today + 3) # a newer decision replaced the suspended one: not due, but ending soon
+    HostComplianceSummary.rebuild!
+    risk = described_class.new(today:)
+    expect(risk.due_counts.to_h).to eq(undecided: 0, suspended: 0, lapsed: 0, ending: 1)
+    sent = statements { expect(risk.due.map(&:why)).to eq(%w[ending]) }
+    expect(sent.grep(/finding_decisions/).join).not_to include("suspended")
+
+    FindingDecision.where(ended_at: nil).update_all(ended_at: Time.current, ended_why: "expired")
+    nothing = described_class.new(today:)
+    expect(nothing.due_counts.total).to eq(0)
+    expect(statements { expect(nothing.due).to eq([]) }.grep(/finding_decisions/)).to be_empty # no kind due: no statement
+  end
+
+  it "counts a host enrolled after the upgrade's recount as counted, so the page stays on the summaries (review of #331, R2)" do
+    scored_host("high", rule: "N4")
+    expect(ActiveRecord::Base.connection.table_exists?(ComplianceKernelRecountJob::TABLE)).to be(false) # the recount is finished
+    enrolled_host.first # a new host, with no package report or finding yet: never recounted
+    totals = described_class.new(today:).totals
+    expect(totals.to_h.slice(:hosts, :suspended_uncounted, :kernel_uncounted)).to eq(hosts: 2, suspended_uncounted: 0, kernel_uncounted: 0)
   end
 
   it "counts no fixable critical only on hosts whose run can be shown, and picks the longest run among them" do

@@ -24,7 +24,8 @@
 # the latest decision of a host and advisory when it is suspended, the host still has an open finding of the advisory,
 # and none of them is in Needs attention (else the summary counts it already). An active decision always has an open
 # finding (it ends, in the same transaction, when they all resolve), so those are not checked again. The decisions'
-# reads grow with the decisions due and the suspended history, not with the hosts.
+# reads grow with the decisions due, not with the hosts or the suspended history: the suspended ones are listed only
+# when the summaries count any, from the hosts that have some (review of #331, R1).
 class FleetRisk
   DAYS = 90
   TOP = 5
@@ -80,9 +81,10 @@ class FleetRisk
 
   # The latest decision of its host and advisory, the host still has an open finding of the advisory, and none of
   # them is in Needs attention: one probe of the newer decisions and one of the findings (their unique index) for each
-  # suspended decision read. The count comes from the summaries (vuln_decisions_suspended, the same rule per host);
-  # this reads the decisions only for the first DUE_LISTED, newest first, and for the count while a host's summary
-  # has not counted them yet after the upgrade, which grows with the suspended history (review of #331, S6).
+  # suspended decision read. The count comes from the summaries (vuln_decisions_suspended, the same rule per host,
+  # review of #331, S6). The list reads the decisions only when that count is not 0, and then only on the hosts the
+  # summaries count any for (SUSPENDED_LIST, review of #331, R1). Only while a host's summary has not counted them yet
+  # (after the upgrade, until its recount) are they counted and listed from every suspended decision recorded.
   SUSPENDED_DUE = <<~SQL.squish.freeze
     d.ended_why = 'suspended'
     AND NOT EXISTS (SELECT 1 FROM finding_decisions n WHERE n.host_id = d.host_id AND n.advisory_id = d.advisory_id AND n.id > d.id)
@@ -102,14 +104,24 @@ class FleetRisk
            (SELECT count(*) FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{ENDING}),
            (SELECT count(*) FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{SUSPENDED_DUE})
   SQL
-  DUE_LIST = <<~SQL.squish.freeze
-    (SELECT 'suspended' AS due, 0 AS rank, d.* FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{SUSPENDED_DUE} ORDER BY d.ended_at DESC, d.id DESC LIMIT :limit)
-    UNION ALL
-    (SELECT 'lapsed', 1, d.* FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{LAPSED} ORDER BY d.expires_on, d.id LIMIT :limit)
-    UNION ALL
-    (SELECT 'ending', 2, d.* FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{ENDING} ORDER BY d.expires_on, d.id LIMIT :limit)
-    ORDER BY rank
+  # The suspended decisions due, latest first: from the active hosts whose summaries count any (the partial index
+  # host_compliance_summaries_suspended_due), each host's suspended decisions newest first (index_finding_decisions_
+  # suspended, by host) until as many are found as its summary counts, or :limit. So it reads only the hosts with one
+  # due, each down to its oldest one listed, never the fleet's suspended history (review of #331, R1).
+  SUSPENDED_LIST = <<~SQL.squish.freeze
+    SELECT 'suspended' AS due, 0 AS rank, d.* FROM host_compliance_summaries s
+      CROSS JOIN LATERAL (SELECT d.* FROM finding_decisions d WHERE d.host_id = s.host_id AND #{SUSPENDED_DUE}
+                           ORDER BY d.ended_at DESC, d.id DESC LIMIT LEAST(:limit, s.vuln_decisions_suspended)) d
+     WHERE s.enrollment_state = 'active' AND s.vuln_decisions_suspended > 0
+     ORDER BY d.ended_at DESC, d.id DESC LIMIT :limit
   SQL
+  # The same while a host's summary has not counted them yet: every suspended decision on the active hosts, so the
+  # whole suspended history (only until the upgrade's recount finishes, as DUE_COUNTS_UNCOUNTED).
+  SUSPENDED_LIST_UNCOUNTED = <<~SQL.squish.freeze
+    SELECT 'suspended' AS due, 0 AS rank, d.* FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{SUSPENDED_DUE} ORDER BY d.ended_at DESC, d.id DESC LIMIT :limit
+  SQL
+  LAPSED_LIST = "SELECT 'lapsed' AS due, 1 AS rank, d.* FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{LAPSED} ORDER BY d.expires_on, d.id LIMIT :limit".freeze
+  ENDING_LIST = "SELECT 'ending' AS due, 2 AS rank, d.* FROM finding_decisions d #{ON_ACTIVE_HOST} WHERE #{ENDING} ORDER BY d.expires_on, d.id LIMIT :limit".freeze
 
   attr_reader :now, :today, :badges, :stale_ecosystems
 
@@ -143,7 +155,12 @@ class FleetRisk
   def quick_wins = @quick_wins ||= VulnerabilityQuickWin.order(:kind, :position).to_a
   def upgrades = quick_wins.select { |win| win.kind == "upgrade" }
   def quick_win(kind) = quick_wins.find { |win| win.kind == kind }
-  def quick_wins_built_at = quick_wins.map(&:built_at).max
+  # When they were built: their rows' time, or the last build's when it wrote none (review of #331, nit a).
+  def quick_wins_built_at = @quick_wins_built_at ||= quick_wins.map(&:built_at).max || VulnerabilityQuickWins.built_at
+
+  # Whether the quick wins' index is built; read only while none has been built (review of #331, R3: an upgrade on a
+  # large database leaves it for bin/rails vulnerabilities:index_quick_wins).
+  def quick_wins_index_ready? = defined?(@quick_wins_index_ready) ? @quick_wins_index_ready : (@quick_wins_index_ready = VulnerabilityQuickWins.index_ready?)
 
   # The host with the longest run that can be shown, with its summary counts and package report's time, or nil. Read
   # among the RUN_CANDIDATES longest runs only (the run index, in order), so a fleet whose runs are all withheld (an
@@ -163,22 +180,35 @@ class FleetRisk
 
   def due_counts
     @due_counts ||= begin
-      sql = totals.suspended_uncounted.zero? ? DUE_COUNTS : DUE_COUNTS_UNCOUNTED
+      sql = suspended_uncounted? ? DUE_COUNTS_UNCOUNTED : DUE_COUNTS
       lapsed, ending, suspended = ApplicationRecord.connection.select_rows(ApplicationRecord.sanitize_sql_array([ sql, due_binds ])).first.map(&:to_i)
       DueCounts.new(undecided: totals.undecided, suspended: suspended || totals.suspended_due, lapsed:, ending:)
     end
   end
 
-  # The first DUE_LISTED decisions due: suspended (latest first), then past their last day, then ending soonest.
+  # The first DUE_LISTED decisions due: suspended (latest first), then past their last day, then ending soonest. In one
+  # statement; each kind is read only when its count is not 0.
   def due
     @due ||= begin
-      decisions = FindingDecision.find_by_sql([ DUE_LIST, due_binds.merge(limit: DUE_LISTED) ]).first(DUE_LISTED)
+      decisions = due_list.empty? ? [] : FindingDecision.find_by_sql([ due_list, due_binds.merge(limit: DUE_LISTED) ]).first(DUE_LISTED)
       ActiveRecord::Associations::Preloader.new(records: decisions, associations: %i[host advisory]).call
       decisions.map { |decision| Due.new(why: decision.due, decision:) }
     end
   end
 
   private
+
+  # Whether some active host's summary has not counted its suspended decisions yet (hosts there at the upgrade, until
+  # their recount; a host enrolled since starts at 0).
+  def suspended_uncounted? = totals.suspended_uncounted.positive?
+
+  # The decisions due list's statement: a part for each kind whose count is not 0 (none: an empty string).
+  def due_list
+    counts = due_counts
+    parts = [ (suspended_uncounted? ? SUSPENDED_LIST_UNCOUNTED : SUSPENDED_LIST if counts.suspended.positive?),
+              (LAPSED_LIST if counts.lapsed.positive?), (ENDING_LIST if counts.ending.positive?) ].compact
+    parts.empty? ? "" : "SELECT * FROM (#{parts.map { |part| "(#{part})" }.join(' UNION ALL ')}) listed ORDER BY rank"
+  end
 
   def due_binds = { today:, soon: today + FindingDecisions::EXPIRING_WITHIN, attention: VulnerabilityTriage::BUCKETS.fetch("attention") }
 

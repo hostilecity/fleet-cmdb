@@ -175,6 +175,20 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     get "/risk"
     expect(words(page.at_css("#no_quick_wins"))).to start_with("Quick wins are built once a day, just after midnight UTC")
     expect(page.at_css("#quick_wins_as_of")).to be_nil
+
+    # The index left for later on a large database: the page names the step, and promises no build (review of #331, R3).
+    allow(VulnerabilityQuickWins).to receive(:index_ready?).and_return(false)
+    get "/risk"
+    expect(words(page.at_css("#no_quick_wins"))).to eq("No quick wins have been built. They need an index on the open Fix available findings that this server does not have yet: " \
+                                                       "on a large database the upgrade leaves it for an operator to build, with the server up, by running " \
+                                                       "bin/rails vulnerabilities:index_quick_wins (see the upgrade notes). None is built until then.")
+    expect(page.at_css("#no_quick_wins code").text).to eq("bin/rails vulnerabilities:index_quick_wins")
+
+    # A build that wrote no rows is a build: it says so, with its time (review of #331, nit a).
+    TriageCheckpoint.move!(VulnerabilityQuickWins::BUILT, Time.utc(2026, 12, 3, 0, 20))
+    get "/risk"
+    expect(words(page.at_css("#no_quick_wins"))).to eq("No scored host had a Fix available finding at the last build.")
+    expect(words(page.at_css("#quick_wins_as_of"))).to end_with("as of 2026-12-03 00:20 UTC.")
   end
 
   it "shows the runs and the decisions due, escaping what operators typed, and never claims a host is safe" do

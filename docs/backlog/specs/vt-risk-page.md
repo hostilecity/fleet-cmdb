@@ -55,13 +55,15 @@ Part of [VT-EPIC](vt-epic.md) (approved by the owner, 2026-11-19), not in the fi
   - The tidy-up sums `vuln_kernel_not_running`, a new summary column: rule I1's findings, counted by `host_compliance_counts` v05 in the same pass as the buckets, and also shown as the Ignorable bucket's "on kernels not running". It is left out while any active host has not been recounted since the upgrade.
   - **The index's cost** (review of #331, S1; owner's OK):
     - PostgreSQL makes any update that changes a bucket non-HOT. That includes a move the index never holds, such as Low risk to Needs attention. Measured: 100% HOT without the index, 0% with it, and up to about 70% longer per batch.
+    - The index includes the rule, so a rule change inside Fix available is non-HOT too, for example K2 to K1 after a kernel install (review of #331, nit d).
     - The index holds no fixed version, so a fix that moves without a bucket change stays HOT.
     - It is 68 bytes an entry built fresh, about 5.3 GB at a million hosts with 78 each.
     - The alternative is a daily scan of the whole findings heap.
-  - **Building it** (S2): the migration builds it only on a findings heap of at most 2 GB (the triage checks' limit), since the build reads the whole heap while the container is not serving. Above that, `bin/rails vulnerabilities:index_quick_wins` builds it `CONCURRENTLY` with the server up. Until then the job builds nothing and logs why.
-- **The upgrade's recount** (S3): `vuln_kernel_not_running` and `vuln_decisions_suspended` are NULL until a host is recounted. The page reads that as "not counted yet", or counts from the decisions.
+  - **Building it** (S2): the migration builds it only on a findings heap of at most 2 GB (the triage checks' limit), since the build reads the whole heap while the container is not serving. Above that, `bin/rails vulnerabilities:index_quick_wins` builds it `CONCURRENTLY` with the server up. Until then the job builds nothing and logs why, and the page says the quick wins need the index and names the task (review of #331, R3).
+  - **Built for the day:** each build records its time (`triage_checkpoints`, `quick_wins_built`), even one that writes no rows, so the page says when it ran and the hourly job does not scan again that day (nit a).
+- **The upgrade's recount** (S3): `vuln_kernel_not_running` and `vuln_decisions_suspended` are NULL on the hosts there at the upgrade until each is recounted. The page reads that as "not counted yet", or counts from the decisions. A host enrolled later starts at 0, the columns' default and its true count, so steady enrollment never brings back the slow path (review of #331, R2).
   - `20261202263002` recounts inline when the estimate is at most 90 s. Otherwise it finishes, and `ComplianceKernelRecountJob` (hourly, at most 50 minutes a run, resumable) recounts online. Each batch locks its 100 summary rows in host order, as a flush does.
-  - `bin/rails compliance_summaries:recount_kernels` does it at once, with the server up.
+  - `bin/rails compliance_summaries:recount_kernels` does it at once, with the server up. The task and the job hold one advisory lock, so whichever comes second does nothing (nit b).
   - The upgrade never stops for it: 62 s at 100,001 hosts measured.
 - **The page** (`GET /risk`, `RiskController`, `FleetRisk`, `RiskHelper`; **Risk** after Compliance in the top bar). It reads a caught-up replica when one is configured (#198, #237) and is live on the fleet stream.
   - **Statements**, a fixed number:
@@ -72,7 +74,7 @@ Part of [VT-EPIC](vt-epic.md) (approved by the owner, 2026-11-19), not in the fi
     - the top 5 by exposure and by work (each read in its summary index's order) and their rows;
     - the quick wins;
     - the longest run;
-    - the decisions due in two, with their hosts and advisories in two more.
+    - the decisions due in two, with their hosts and advisories in two more. The list leaves out each kind whose count is 0, and sends no statement when none is due. Suspended decisions are listed from the hosts whose summaries count one due, each read newest first down to the ones it counts (review of #331, R1).
   - The page as drawn, with these choices (for the owner):
     - **Bucket strip.** Each bucket's findings and the hosts with any.
       - Fix available: the work items on scored hosts.

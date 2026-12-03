@@ -1,6 +1,6 @@
 # After 20261202263001 (VT-RISK-PAGE #263), outside a transaction (CREATE INDEX CONCURRENTLY needs it):
 #
-# 1. Three indexes, built CONCURRENTLY (an index a stopped build left INVALID is dropped and built again, as
+# 1. Four indexes, built CONCURRENTLY (an index a stopped build left INVALID is dropped and built again, as
 #    20261123262002 does):
 #    - index_vulnerability_findings_fix_available, partial on the open findings in Fix available (bucket 1), keyed by
 #      ecosystem, source package, and host, with the rule and advisory included: the daily quick wins read it alone, in
@@ -9,9 +9,13 @@
 #      heap while the container is not serving, so above VulnerabilityTriage::Checks::INLINE_BYTES (2 GB) it is left
 #      for bin/rails vulnerabilities:index_quick_wins, with the server up, and the quick wins wait for it (review of
 #      #331, S2).
-#    - index_finding_decisions_suspended, partial on suspended decisions, newest first: the Risk page lists the latest
-#      due from it, and counts them from it only while a host's summary has not counted them yet.
+#    - index_finding_decisions_suspended, partial on suspended decisions, by host, newest first: the Risk page lists a
+#      host's latest suspended decisions due from it (review of #331, R1), and, only while a host's summary has not
+#      counted them yet, counts and lists them from all of it.
 #    - host_compliance_summaries_run, partial on active hosts with a run: the Risk page's longest run, read in order.
+#    - host_compliance_summaries_suspended_due, partial on active hosts whose summary counts a suspended decision due:
+#      the Risk page lists those from these hosts' decisions only (review of #331, R1). It changes only when that count
+#      or the enrollment state does, so it costs a summary's other updates no HOT update.
 # 2. Every host's summary recounted by the resumable ComplianceFixRecount (on compliance_kernel_recounts), for
 #    vuln_kernel_not_running and vuln_decisions_suspended, then its progress row dropped: inline when its estimate is at most INLINE_SECONDS, else
 #    left to ComplianceKernelRecountJob (hourly), online, with the server up. The column is NULL until a host is
@@ -22,9 +26,11 @@ class IndexRiskPage < ActiveRecord::Migration[8.1]
 
   INLINE_SECONDS = 90
   INDEXES = {
-    "index_finding_decisions_suspended" => "finding_decisions (ended_at DESC, id DESC) WHERE ended_why::text = 'suspended'::text",
+    "index_finding_decisions_suspended" => "finding_decisions (host_id, ended_at DESC, id DESC) WHERE ended_why::text = 'suspended'::text",
     "host_compliance_summaries_run" =>
-      "host_compliance_summaries (no_fixable_critical_since, host_id) WHERE enrollment_state::text = 'active'::text AND no_fixable_critical_since IS NOT NULL"
+      "host_compliance_summaries (no_fixable_critical_since, host_id) WHERE enrollment_state::text = 'active'::text AND no_fixable_critical_since IS NOT NULL",
+    "host_compliance_summaries_suspended_due" =>
+      "host_compliance_summaries (host_id) WHERE enrollment_state::text = 'active'::text AND vuln_decisions_suspended > 0"
   }.freeze
 
   def up

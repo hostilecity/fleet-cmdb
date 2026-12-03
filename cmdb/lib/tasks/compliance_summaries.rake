@@ -59,8 +59,12 @@ namespace :compliance_summaries do
 
     estimate = recount.estimate
     puts "To recount: #{estimate.hosts} hosts with #{estimate.findings} open findings, about #{(estimate.seconds / 60).ceil} min at the estimate's rates."
-    recount.run!
-    ActiveRecord::Base.connection.drop_table(ComplianceKernelRecountJob::TABLE, if_exists: true)
-    puts "Done: every host's findings on kernels that are not running are counted."
+    # Under the job's lock, so the two never run at once (review of #331, nit b).
+    case ComplianceKernelRecountJob.recount!(stop_at: nil, log: ->(message) { puts message })
+    when ComplianceKernelRecountJob::BUSY
+      puts "ComplianceKernelRecountJob is recounting now; nothing was done. It carries on hourly, or run this again when it stops."
+    when nil then puts("Nothing to recount: the upgrade's recount is finished.")
+    else puts "Done: every host's findings on kernels that are not running are counted."
+    end
   end
 end

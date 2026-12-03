@@ -13,14 +13,17 @@
 #   flag), the new kernels to install (K2), and the tidy-up of kernels that are not running (I1, which changes no
 #   exposure).
 # - host_compliance_summaries.vuln_kernel_not_running: the host's open findings in rule I1, counted by version 5 of
-#   host_compliance_counts and host_compliance_summaries_refresh. NULL until the host is recounted (20261202263002
-#   inline, or ComplianceKernelRecountJob online on a large database), never a 0 that stands for data not counted yet. The recount's progress is the one row of compliance_kernel_recounts (ComplianceFixRecount).
+#   host_compliance_counts and host_compliance_summaries_refresh. NULL on the hosts there at the upgrade until each is
+#   recounted (20261202263002 inline, or ComplianceKernelRecountJob online on a large database), never a 0 that stands
+#   for data not counted yet. A host enrolled after the upgrade starts at 0 (the column's default), which is its count:
+#   it has no finding yet, and its first one recounts it (review of #331, R2). The recount's progress is the one row of
+#   compliance_kernel_recounts (ComplianceFixRecount).
 # - host_compliance_summaries.vuln_decisions_suspended: the host's suspended decisions due (its open advisories whose
 #   latest decision is suspended, none of their findings in Needs attention), counted by the same functions, so the
-#   Risk page sums it instead of reading every suspended decision ever recorded (review of #331, S6). NULL until the
-#   host is recounted; the page reads the decisions themselves while any active host's is NULL.
+#   Risk page sums it instead of reading every suspended decision ever recorded (review of #331, S6). NULL and 0 as
+#   above; the page reads the decisions themselves while any active host's is NULL.
 #
-# One transaction: new tables, a nullable column (metadata only), and the two functions. The indexes are built
+# One transaction: new tables, two nullable columns with a default for new rows (metadata only), and the two functions. The indexes are built
 # concurrently by 20261202263002.
 class AddRiskPage < ActiveRecord::Migration[8.1]
   FUNCTIONS = { host_compliance_counts: [ 5, 4 ], host_compliance_summaries_refresh: [ 5, 4 ] }.freeze
@@ -29,11 +32,20 @@ class AddRiskPage < ActiveRecord::Migration[8.1]
   def up
     create_daily_totals
     create_quick_wins
-    add_column :host_compliance_summaries, :vuln_kernel_not_running, :integer
-    add_column :host_compliance_summaries, :vuln_decisions_suspended, :integer
+    add_summary_counts
     execute "DROP FUNCTION host_compliance_counts(bigint[])" # its result columns change; the refresh that reads it is replaced below
     FUNCTIONS.each { |name, (version, _)| execute sql("functions/#{name}_v#{format('%02d', version)}") }
     create_progress
+  end
+
+  # NULL on the rows there now (not counted yet), 0 on every row inserted from now on: a new host has no finding and
+  # no decision, and its first one queues its recount (review of #331, R2). Two statements, so the default does not
+  # fill the rows already there.
+  def add_summary_counts
+    %i[vuln_kernel_not_running vuln_decisions_suspended].each do |column|
+      add_column :host_compliance_summaries, column, :integer
+      change_column_default :host_compliance_summaries, column, from: nil, to: 0
+    end
   end
 
   # The recount's progress: the last host id recounted (ComplianceFixRecount, table: PROGRESS). Also used by
