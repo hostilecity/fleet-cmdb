@@ -121,6 +121,8 @@ class HostVulnerabilitiesController < ApplicationController
                                                              count: (@package_counts.values.sum if @filters.empty?), decisions: HostDecisions.new(@host.id))
     # Opened from the tab's "N more" row (?from=tab, with its cursor): the page starts after the findings the row drew.
     @from_tab = params[:from] == "tab" && params[:after].present? && @page.notice.nil?
+    # How many the row drew: a resolved row's link says state=resolved and drew fewer (#319).
+    @tab_drawn = @state == "resolved" ? HostTriageSections::RESOLVED_NESTED_MAX : HostTriageSections::NESTED_MAX
     @findings = @page.findings
     @signals = Signals::Freshness.statuses
     @set = @package_set
@@ -215,10 +217,12 @@ class HostVulnerabilitiesController < ApplicationController
 
   # One section's page of package groups, each with its own cursor (after and before for the open section,
   # resolved_after and resolved_before for the resolved one). The open section ranks the biggest offenders first; the
-  # resolved one keeps worst severity, then first seen (review of #253, S3).
+  # resolved one keeps worst severity, then first seen (review of #253, S3), and draws fewer findings a row (#319).
   def groups(scope, section)
     prefix = section == :resolved ? "resolved_" : ""
     rank = section == :resolved ? :severity : :offenders
-    HostFindingGroups.new(scope, host_id: @host.id, rank:, after: HostFindingGroups.cursor(params[:"#{prefix}after"], rank), before: HostFindingGroups.cursor(params[:"#{prefix}before"], rank))
+    drawn_max = section == :resolved ? HostTriageSections::RESOLVED_NESTED_MAX : HostTriageSections::NESTED_MAX
+    HostFindingGroups.new(scope, host_id: @host.id, rank:, after: HostFindingGroups.cursor(params[:"#{prefix}after"], rank), before: HostFindingGroups.cursor(params[:"#{prefix}before"], rank),
+                                 drawn_max:)
   end
 end

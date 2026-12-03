@@ -23,6 +23,10 @@ class HostTriageSections
   # Findings shown under one package row; the rest are on its package page, so a package with thousands of findings
   # (a running kernel's L2) neither renders nor explains them all (review of #281, N3). Worst severity first.
   NESTED_MAX = 200
+  # Findings shown under one row of the resolved list (#319; the owner's decision of 2026-12-02, amending epic decision
+  # 36 for that list only). Resolved findings are history, not work, and each removed kernel image is a row of about
+  # 1,650 of them, so a resolved row draws 20, and its "N more" link opens the package page on the rest.
+  RESOLVED_NESTED_MAX = 20
 
   attr_reader :decisions, :bucket, :rule, :kernel, :packages, :attention, :rules, :rule_groups, :untriaged, :inputs, :kev_dates, :epss_scores
 
@@ -48,9 +52,6 @@ class HostTriageSections
 
   def shown?(name) = bucket.nil? || bucket == name
 
-  # The findings drawn under a package row.
-  def self.shown(group) = group.findings.first(NESTED_MAX)
-
   # The package page's sections (#283): the tab sections with package rows, whose "N more" link carries its section
   # so the package page lists exactly the findings the row counts. A section's findings, as the tab selects them
   # below: Fix available's kernel rows (K1, K2) or package rows (F1, F2), one Low risk or Ignorable rule's rows, or
@@ -73,7 +74,7 @@ class HostTriageSections
 
   # The findings drawn on the page: what Debian's triage lines are read for (FindingTriage, review of #321, N3).
   def drawn
-    [ packages, kernel, rule_groups, untriaged ].compact.flat_map { |list| list.groups.flat_map { |group| self.class.shown(group) } } +
+    [ packages, kernel, rule_groups, untriaged ].compact.flat_map { |list| list.groups.flat_map(&:shown) } +
       Array(attention&.groups).flat_map(&:findings)
   end
 

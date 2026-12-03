@@ -1,6 +1,7 @@
 # One page of a host's findings for one package (P2-D04's package page; #283, a follow-up of VT-HOST-TAB #281). The
-# tab draws at most HostTriageSections::NESTED_MAX findings under a package row and links here for the rest, so a
-# package with thousands of findings (a running kernel's) is paged here rather than drawn whole.
+# tab draws at most HostTriageSections::NESTED_MAX findings under a package row (RESOLVED_NESTED_MAX under a resolved
+# one, #319) and links here for the rest, so a package with thousands of findings (a running kernel's) is paged here
+# rather than drawn whole.
 #
 # - Order: worst severity first, then the earliest first seen, then the advisory id (bytewise, "C" collation), then the
 #   finding's id: the order the tab draws a package row's findings in, so the tab's "N more" link can start here
