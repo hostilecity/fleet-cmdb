@@ -1,6 +1,6 @@
 # Compliance summaries
 
-The fleet list and the compliance page read one row per host from `host_compliance_summaries` instead of counting every host's CIS results and findings on every view ([ADR 0026](../decisions/0026-dashboard-summaries-and-keyset-pages.md), #193). This page is for whoever runs the server and wants to know what keeps those rows right, and what to do if they are not.
+The fleet list, the Risk page, and the compliance page read one row per host from `host_compliance_summaries` instead of counting every host's CIS results and findings on every view ([ADR 0026](../decisions/0026-dashboard-summaries-and-keyset-pages.md), #193). Since #335 the compliance page reads only the CIS counts (it shows CIS-aligned checks only), and the fleet list's Vulnerabilities filter reads the per-severity and per-bucket counts (`vuln_critical` to `vuln_unknown`, `vuln_fix` to `vuln_ignorable`) that the compliance page's vulnerability filters read before. This page is for whoever runs the server and wants to know what keeps those rows right, and what to do if they are not.
 
 ## What a row holds
 

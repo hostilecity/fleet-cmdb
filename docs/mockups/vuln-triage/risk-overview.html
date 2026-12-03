@@ -16,17 +16,19 @@
 </header>
 <main>
 <p class="note">VT-D01, approved by the owner 2026-11-19 (PR #265). A new fleet-wide page, <strong>Risk</strong>, after Compliance in the top bar. Today there is no fleet-wide vulnerabilities page (#253, #252 question 5). This page answers "which hosts have the worst exposure, which have the most work, and what single change helps most", and shows whether the fleet is getting better.</p>
-<div class="page-head"><div><h1>Risk</h1><p>Open vulnerability findings on the 10 active hosts, by what can be done about them. 9 of 10 hosts evaluated; <a href="../phase-2/compliance.html?status=not_evaluated">1 not evaluated</a>.</p></div><div class="actions"><a class="btn quiet" href="data-sources.html">Data sources</a></div></div>
+<div class="page-head"><div><h1>Risk</h1><p>Open vulnerability findings on the 10 active hosts, by what can be done about them. 9 of 10 hosts evaluated; <a href="fleet.html?vulns=not_evaluated">1 not evaluated</a>.</p></div><div class="actions"><a class="btn quiet" href="data-sources.html">Data sources</a></div></div>
 <p class="freshness"><span>Advisory data: <span class="mono">Debian:13</span> 3 hours ago.</span> <span>Debian's triage: 3 hours ago.</span> <span>CISA KEV: 5 hours ago.</span> <span>FIRST EPSS: scores of 2026-11-19.</span></p>
 
 <h2 class="mt0" id="fleet-b">34,912 open findings on 9 hosts</h2>
 <div class="bucket-strip" role="group" aria-labelledby="fleet-b">
   <a class="fix" href="#quick"><span class="bk fix">Fix available</span><span class="count">412</span><span class="what">61 work items on 7 hosts</span><span class="act">See quick wins</span></a>
   <a class="attn" href="#exposed"><span class="bk attn">Needs attention</span><span class="count">47</span><span class="what">18 advisories on 4 hosts · 1 known exploited · 6 findings with an accepted risk</span><span class="act">5 advisories need a decision</span></a>
-  <a class="low" href="../phase-2/compliance.html"><span class="bk low">Low risk</span><span class="count">11,280</span><span class="what">no fix; local only, needs a login or a user's action, or minor</span><span class="act">Watch</span></a>
-  <a class="ign" href="../phase-2/compliance.html"><span class="bk ign">Ignorable</span><span class="count">23,173</span><span class="what">17,940 on kernels not running</span><span class="act">Reboot, then tidy up</span></a>
+  <a class="low" href="fleet.html?vulns=low_risk"><span class="bk low">Low risk</span><span class="count">11,280</span><span class="what">no fix; local only, needs a login or a user's action, or minor</span><span class="act">Watch</span></a>
+  <a class="ign" href="fleet.html?vulns=ignorable"><span class="bk ign">Ignorable</span><span class="count">23,173</span><span class="what">17,940 on kernels not running</span><span class="act">Reboot, then tidy up</span></a>
 </div>
-<p class="propbar-legend">Counts are sums of each host's precomputed bucket counts, like the Compliance page's severity strip, so each equals the sum of its column there. Hosts that are not evaluated add nothing and are named above.</p>
+<p id="fleet-sev"><strong>By severity:</strong> <a href="fleet.html?vulns=critical">3 critical</a> &middot; <a href="fleet.html?vulns=high">212 high</a> &middot; <a href="fleet.html?vulns=medium">9,431 medium</a> &middot; <a href="fleet.html?vulns=low">25,190 low</a> &middot; <a href="fleet.html?vulns=unknown">76 unknown</a> <span class="muted">(1 host not evaluated now adds only the findings kept from its last evaluation, so the counts may be lower than the truth)</span></p>
+<p class="propbar-legend">Counts are sums of each host's precomputed bucket and severity counts, so the buckets add up to the open count, and so do the severities. A host not evaluated now adds the findings kept from its last evaluation; one never evaluated adds nothing and is named above.</p>
+<p class="note">Amended by the owner's decision of 2026-12-03 (#335): the fleet-wide counts by severity moved here from the Compliance page, which is CIS-aligned checks only. Each count, and the Low risk and Ignorable cards, open the fleet list's Vulnerabilities filter.</p>
 
 <h2 class="section" id="trend-h">Is it getting better?</h2>
 <div class="cols-2">
