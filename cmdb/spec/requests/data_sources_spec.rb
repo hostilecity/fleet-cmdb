@@ -86,7 +86,7 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
       expect(response).to have_http_status(:ok)
       expect(page.at_css("#ecosystem_filter").text.squish).to start_with("Showing hosts running Debian:13.")
       expect(page.css("#compliance_table tbody tr[id^='compliance_host_']").size).to eq(2)
-      expect(page.at_css("#advisory_freshness").text.squish).to start_with("Advisory data last updated: Debian:13")
+      expect(page.at_css("#advisory_freshness")).to be_nil # CIS-aligned checks only since #335: the advisory data's freshness is on the fleet list and Risk
     end
 
     it "shows the feed's host and path only: never the token, never a query string" do

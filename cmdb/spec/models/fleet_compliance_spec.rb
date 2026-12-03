@@ -1,11 +1,20 @@
 require "rails_helper"
 
 # The fleet compliance query (P2-D05, FR-2.5): per-host and fleet-wide counts aggregated in the database, checked against
-# the same rows counted again in Ruby, and the filters and sorts of the approved mockup (owner decision Q9).
+# the same rows counted again in Ruby, and the filters and sorts of the approved mockup (owner decision Q9); CIS-aligned
+# checks only since #335, with the fleet list's and the Risk page's per-host rows (every count) built here too.
 RSpec.describe FleetCompliance do
   def names(params = {}) = described_class.new(params).rows.map { |row| row.host.name }
 
   def row(host) = described_class.new.rows.find { |r| r.host.id == host.id }
+
+  # The SQL a block sends on this thread.
+  def capture_sql(&)
+    statements = []
+    collect = ->(*, payload) { statements << payload[:sql] unless payload[:name] == "SCHEMA" }
+    ActiveSupport::Notifications.subscribed(collect, "sql.active_record", &)
+    statements
+  end
 
   let!(:rules) { compliance_rules(3) }
   let(:rule) { ->(key) { rules.values.flatten.find { |r| r.key == key } } }
@@ -71,20 +80,25 @@ RSpec.describe FleetCompliance do
     CisRule.transaction { rule.("high-1").revise!(CisRules::Definition.from_h(cis_rule_hash(key: "high-1", severity: "critical", title: "High check 1")), actor: Audit::SYSTEM) }
   end
 
-  it "counts each active host's open CIS failures and vulnerability findings by severity, as the rows say" do
+  # The fleet list's and the Risk page's row: every count, the vulnerability ones too.
+  def fleet_row(host) = described_class.rows_for(described_class.with_counts(Host.where(id: host.id)).to_a).fetch(host.id)
+
+  it "counts each active host's open CIS failures by severity on the page, and its vulnerability findings for the fleet list, as the rows say" do
     active = [ build, web, media, backup, dns, old ]
     expect(described_class.new.rows.map(&:host)).to match_array(active)
     compliance = CisCompliance.for_hosts(active.map(&:id))
     active.each do |host|
       r = row(host)
       expect(r.cis).to eq(expected_cis(host)), host.name
-      expect(r.vulns).to eq(expected_vulns(host)), host.name
       expect(r.pass_rate).to eq(compliance.fetch(host.id).pass_rate), host.name
       expect(r.cis_counted).to eq(compliance.fetch(host.id).counted), host.name
+      expect(fleet_row(host).cis).to eq(expected_cis(host)), host.name
+      expect(fleet_row(host).vulns).to eq(expected_vulns(host)), host.name
     end
     expect(row(media).cis).to eq("critical" => 0, "high" => 2, "medium" => 2, "low" => 1)
-    expect(row(media).vulns).to eq("critical" => 0, "high" => 1, "medium" => 2, "low" => 1, "unknown" => 1)
+    expect(fleet_row(media).vulns).to eq("critical" => 0, "high" => 1, "medium" => 2, "low" => 1, "unknown" => 1)
     expect(row(build).pass_rate).to eq(7.fdiv(12))
+    expect(row(build)).not_to respond_to(:vulns) # CIS-aligned checks only (#335)
   end
 
   it "counts the whole fleet as the sum of its active hosts, whatever the filters" do
@@ -101,65 +115,71 @@ RSpec.describe FleetCompliance do
     expect([ totals.cis_evaluated, totals.vulns_evaluated, totals.vulns_not_evaluated ]).to eq([ 5, 3, 3 ])
     expect(totals.cis_failed).to eq(11)
     expect(totals.vulns_open).to eq(8)
+    # The Compliance page's totals are the CIS part, from one sum that reads no vulnerability count (#335).
+    cis = described_class.cis_totals
+    expect(cis.to_h).to eq(totals.to_h.slice(*FleetCompliance::CisTotals.members))
+    expect(cis.pass_rate).to eq(totals.pass_rate)
+    sql = capture_sql { described_class.cis_totals }.join
+    expect(sql).not_to match(/vuln_|exposure|work_items/)
+  end
+
+  it "reads only the CIS counts and the report times for the page (#335)" do
+    sql = capture_sql { described_class.new.rows && described_class.new(status: "attention").total }.join("\n")
+    expect(sql).not_to match(/vuln_|exposure|work_|host_vulnerability_evaluations/)
   end
 
   it "tells not evaluated apart from nothing open" do
-    expect(row(dns)).to have_attributes(cis_evaluated?: false, pass_rate: nil, vulns_shown?: false, nothing_evaluated?: true, vuln_reason: "no_inventory", config_report?: false)
-    expect(row(build)).to have_attributes(cis_evaluated?: true, vulns_evaluated?: false, vulns_shown?: false, vuln_reason: "no_package_report", nothing_evaluated?: false)
-    expect(row(backup)).to have_attributes(cis_evaluated?: true, cis_failed: 0, vulns_evaluated?: true, vulns_open: 0, nothing_evaluated?: false)
-    expect(row(old)).to have_attributes(vulns_evaluated?: false, vulns_shown?: true, vulns_open: 1, vuln_reason: "unreadable_packages", vuln_ecosystem: "Debian:13")
+    expect(row(dns)).to have_attributes(cis_evaluated?: false, pass_rate: nil, config_report?: false)
+    expect(row(backup)).to have_attributes(cis_evaluated?: true, cis_failed: 0, config_report?: true)
+    expect(fleet_row(dns)).to have_attributes(cis_evaluated?: false, vulns_evaluated?: false, vuln_reason: "no_inventory", config_report?: false)
+    expect(fleet_row(build)).to have_attributes(cis_evaluated?: true, vulns_evaluated?: false, vuln_reason: "no_package_report")
+    expect(fleet_row(backup)).to have_attributes(cis_evaluated?: true, cis_failed: 0, vulns_evaluated?: true, vulns_open: 0)
+    expect(fleet_row(old)).to have_attributes(vulns_evaluated?: false, vulns_open: 1, vuln_reason: "unreadable_packages", vuln_ecosystem: "Debian:13")
   end
 
-  it "sorts worst first, with hosts that have nothing evaluated last (Q9)" do
-    expect(names).to eq([ "Build runner", "Web A", "Media server", "Old findings", "Backup target", "DNS resolver" ])
+  it "sorts worst first by open CIS-aligned failures, with hosts that have nothing evaluated last (Q9, #335)" do
+    expect(names).to eq([ "Build runner", "Media server", "Web A", "Backup target", "Old findings", "DNS resolver" ])
   end
 
-  it "sorts by lowest pass rate and by most open vulnerabilities, not evaluated hosts last, then by name" do
+  it "sorts by lowest pass rate, not evaluated hosts last, and by name; an old sort falls back to worst first" do
     expect(names(sort: "pass_rate")).to eq([ "Build runner", "Media server", "Web A", "Backup target", "Old findings", "DNS resolver" ])
-    expect(names(sort: "vulns")).to eq([ "Media server", "Web A", "Old findings", "Backup target", "Build runner", "DNS resolver" ])
     expect(names(sort: "name")).to eq([ "Backup target", "Build runner", "DNS resolver", "Media server", "Old findings", "Web A" ])
+    expect(names(sort: "vulns")).to eq(names) # most open vulnerabilities is gone (#335)
     expect(names(sort: "bogus")).to eq(names)
   end
 
-  it "breaks a tie in open vulnerabilities by name, not by severity, which is worst first's job (review of #128)" do
-    zulu, alpha = [ "Tie Zulu", "Tie Alpha" ].map { |name| enrolled_host(name:).first.tap { |h| vulns_evaluated!(h) } }
+  it "breaks a tie in failures and pass rate by name, whatever the vulnerability findings (review of #128, #335)" do
+    zulu, alpha = [ "Tie Zulu", "Tie Alpha" ].map { |name| enrolled_host(name:).first.tap { |h| results(h, fail: %w[low-0]) && vulns_evaluated!(h) } }
     findings!(zulu, "critical", "critical")
-    findings!(alpha, "low", "low")
-    expect(names(sort: "vulns", q: "Tie ")).to eq([ "Tie Alpha", "Tie Zulu" ])
-    expect(names(q: "Tie ")).to eq([ "Tie Zulu", "Tie Alpha" ])
+    findings!(alpha, "low")
+    expect(names(q: "Tie ")).to eq([ "Tie Alpha", "Tie Zulu" ])
   end
 
-  it "filters by status, severity, tag, and search, and composes them" do
-    expect(names(status: "attention", sort: "name")).to eq([ "Build runner", "Media server", "Old findings", "Web A" ])
-    expect(names(status: "critical_high", sort: "name")).to eq([ "Build runner", "Media server", "Old findings", "Web A" ])
-    expect(names(status: "clean")).to eq([ "Backup target" ])
-    expect(names(status: "not_evaluated", sort: "name")).to eq([ "Build runner", "DNS resolver", "Old findings" ])
+  it "filters by CIS-aligned status, severity, tag, and search, and composes them" do
+    expect(names(status: "attention", sort: "name")).to eq([ "Build runner", "Media server", "Web A" ])
+    expect(names(status: "critical_high", sort: "name")).to eq([ "Build runner", "Media server" ])
+    expect(names(status: "clean", sort: "name")).to eq([ "Backup target", "Old findings" ]) # Old findings' open finding is not counted here
+    expect(names(status: "not_evaluated")).to eq([ "DNS resolver" ])
     expect(names(cis: "high", sort: "name")).to eq([ "Build runner", "Media server" ])
-    expect(names(vuln: "high", sort: "name")).to eq([ "Media server", "Old findings" ])
-    expect(names(vuln: "unknown")).to eq([ "Media server" ])
     expect(names(tag: "LAB", sort: "name")).to eq([ "Old findings", "Web A" ])
     expect(names(q: "MEDIA")).to eq([ "Media server" ])
-    expect(names(tag: "lab", status: "not_evaluated")).to eq([ "Old findings" ])
-    expect(names(status: "bogus", cis: "bogus", vuln: "bogus").size).to eq(6)
+    expect(names(tag: "lab", status: "clean")).to eq([ "Old findings" ])
+    expect(names(status: "bogus", cis: "bogus").size).to eq(6)
+    expect(names(vuln: "high", bucket: "fix").size).to eq(6) # the old vulnerability filters are ignored here (#335)
+    expect(described_class.new(vuln: "high", bucket: "fix")).not_to be_filtered
   end
 
-  it "counts and filters by triage bucket, with the work items and the exposure on each row (VT-SCORES #262, replacing VT-FIXABLE's fix filter)" do
+  it "counts the triage buckets, the work items, and the exposure on each fleet list row (VT-SCORES #262)" do
     findings!(web, "low", "low", fixed: "2.0-1", rule: "F1", source: "curl")
     findings!(media, "high", rule: "N4")
     findings!(media, "high", state: "resolved") # resolved: not counted
     findings!(old, "critical", rule: "F1") # kept from an earlier evaluation: in its bucket, but the host is not scored
-    expect(row(web).scores.scored?).to be(false) # the before block's findings are not triaged yet
+    expect(fleet_row(web).scores.scored?).to be(false) # the before block's findings are not triaged yet
     triage_all!(web, media, old)
-    expect([ web, media, old ].map { |host| row(host).buckets.values }).to eq([ [ 2, 0, 2, 0 ], [ 0, 1, 5, 0 ], [ 1, 0, 1, 0 ] ])
+    expect([ web, media, old ].map { |host| fleet_row(host).buckets.values }).to eq([ [ 2, 0, 2, 0 ], [ 0, 1, 5, 0 ], [ 1, 0, 1, 0 ] ])
     # Web A: two low F1 (1 each) and its critical and low L5 (2 and 0); Media server: a high N4 (20), its high L5 (1).
-    expect([ web, media, old ].map { |host| row(host).scores.then { |sc| [ sc.exposure_tier, sc.exposure_points, sc.work_items ] } }).to eq([ [ 1, 4, 1 ], [ 3, 21, 0 ], [ nil, nil, nil ] ])
-    expect(names(bucket: "fix", sort: "name")).to eq([ "Old findings", "Web A" ])
-    expect(names(bucket: "attention")).to eq([ "Media server" ])
-    expect(names(bucket: "attention", vuln: "critical")).to eq([]) # both: a critical finding and one that needs attention
-    expect(names(bucket: "bogus").size).to eq(6)
+    expect([ web, media, old ].map { |host| fleet_row(host).scores.then { |sc| [ sc.exposure_tier, sc.exposure_points, sc.work_items ] } }).to eq([ [ 1, 4, 1 ], [ 3, 21, 0 ], [ nil, nil, nil ] ])
     expect(described_class.totals).to have_attributes(buckets: { "fix" => 3, "attention" => 1, "low_risk" => 8, "ignorable" => 0 }, work_items: 1)
-    list = described_class.new(bucket: "fix", vuln: "high")
-    expect([ list.params_with, list.filtered? ]).to eq([ { vuln: "high", bucket: "fix" }, true ])
   end
 
   it "filters by the distribution release an ecosystem covers, from the inventory, for the Data sources page's link" do
@@ -175,7 +195,7 @@ RSpec.describe FleetCompliance do
   end
 
   it "keeps the filters in link parameters, leaving defaults out" do
-    list = described_class.new(q: "a", tag: "lab", status: "clean", cis: "low", sort: "worst", page: "2")
+    list = described_class.new(q: "a", tag: "lab", status: "clean", cis: "low", sort: "worst", page: "2", vuln: "high", bucket: "fix")
     expect(list.params_with(sort: "name")).to eq(q: "a", tag: "lab", status: "clean", cis: "low", sort: "name")
     expect(list.params_with(cis: nil)).to eq(q: "a", tag: "lab", status: "clean")
     expect(list).to be_filtered
@@ -209,7 +229,7 @@ RSpec.describe FleetCompliance do
 
   it "builds a page in a fixed number of queries" do
     list = described_class.new(sort: "worst")
-    queries = count_queries { list.rows && list.total && described_class.totals && described_class.tags }
-    expect(queries).to be <= 9 # rows, their details, HostContext (three), count, totals, tags
+    queries = count_queries { list.rows && list.total && described_class.cis_totals && described_class.tags }
+    expect(queries).to be <= 6 # rows, their status lamps, their last reports, count, totals, tags
   end
 end
