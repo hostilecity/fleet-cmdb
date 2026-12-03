@@ -39,7 +39,7 @@
       <% if totals.not_evaluated.positive? %><span class="muted">(<%= pluralize(number_with_delimiter(totals.not_evaluated), "host") %> not evaluated now <%= totals.not_evaluated == 1 ? "adds" : "add" %> only the findings kept from <%= totals.not_evaluated == 1 ? "its" : "their" %> last evaluation, so the counts may be lower than the truth)</span><% end %>
     <% end %>
   </p>
-  <p class="propbar-legend" id="fleet_buckets_note">Sums of each active host's precomputed bucket and severity counts, as on the fleet list: findings, so the buckets add up to the open count<% if totals.untriaged.positive? %>, less <%= pluralize(number_with_delimiter(totals.untriaged), "finding") %> not triaged yet<% end %>, and so do the severities. A host not evaluated now adds the findings kept from its last evaluation, and nothing to the work. Accepted risks stay in Needs attention.</p>
+  <p class="propbar-legend" id="fleet_buckets_note">Sums of each active host's precomputed bucket and severity counts, as on the fleet list: findings, so the buckets add up to the open count<% if totals.untriaged.positive? %>, less <%= number_with_delimiter(totals.untriaged) %> not triaged yet<% end %>; the severities add up to the open count. A host not evaluated now adds the findings kept from its last evaluation, and nothing to the work. Accepted risks stay in Needs attention.</p>
   <p id="fleet_tiers"><strong>Hosts per tier:</strong>
     <% VulnerabilityExposure::TIERS.keys.sort.reverse.each do |tier| %>
       <span class="nowrap"><%= tier == 4 && totals.tier(4).positive? ? link_to(tier_label(tier), root_path(vulns: "known_exploited")) : tier_label(tier) %> <%= number_with_delimiter(totals.tier(tier)) %></span><%= " · " unless tier.zero? %>

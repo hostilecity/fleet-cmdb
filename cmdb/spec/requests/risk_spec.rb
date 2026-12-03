@@ -77,7 +77,7 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(words(page.at_css("#fleet_severities"))).to eq("By severity: 0 critical · 3 high · 1 medium · 5 low · 0 unknown " \
                                                           "(1 host not evaluated now adds only the findings kept from its last evaluation, so the counts may be lower than the truth)")
     expect(page.css("#fleet_severities a").map { |a| [ a.text, a["href"] ] }).to eq([ [ "3 high", "/?vulns=high" ], [ "1 medium", "/?vulns=medium" ], [ "5 low", "/?vulns=low" ] ])
-    expect(words(page.at_css("#fleet_buckets_note"))).to include("add up to the open count, less 1 finding not triaged yet, and so do the severities")
+    expect(words(page.at_css("#fleet_buckets_note"))).to include("add up to the open count, less 1 not triaged yet; the severities add up to the open count.") # review of #336, N6
     expect(page.css("main a[href^='/compliance']")).to be_empty # only the top bar links there
     expect(words(page.at_css("#fleet_tiers"))).to eq("Hosts per tier: Known exploited 1 · Exposed, no fix 0 · Fixes waiting 0 · Low 0 · Minimal 0 (1 of 3 active hosts scored; 2 not evaluated or not triaged yet, with no tier)")
     expect(page.at_css("#fleet_tiers a")["href"]).to eq("/?vulns=known_exploited")
@@ -103,6 +103,18 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     Host.find_by(name: "Git mirror").retire!(actor: Audit::SYSTEM)
     get "/risk"
     expect(words(page.at_css("#fleet_severities"))).to eq("By severity: 1 critical · 0 high · 0 medium · 0 low · 0 unknown") # every active host evaluated: no caveat
+  end
+
+  # Review of #336, S1 c: no active host evaluated now, but one keeps findings from its last evaluation. The kept counts
+  # are shown with the caveat, never "no finding is counted", which would make the fleet look safer than the evidence.
+  it "shows the kept counts with the caveat when no active host is evaluated now but some keep findings" do
+    enrolled_host(name: "Git mirror").first.tap { |host| package_set!(host) && vulns_evaluated!(host, state: "not_evaluated", reason: "unreadable_packages") && findings!(host, "high", rule: "N4") }
+    enrolled_host(name: "DNS resolver").first.tap { |host| package_set!(host) }
+    get "/risk"
+    expect(words(page.at_css("#fleet_severities"))).to eq("By severity: 0 critical · 1 high · 0 medium · 0 low · 0 unknown " \
+                                                          "(2 hosts not evaluated now add only the findings kept from their last evaluation, so the counts may be lower than the truth)")
+    expect(page.css("#fleet_severities a").map { |a| a["href"] }).to eq([ "/?vulns=high" ])
+    expect(response.body).not_to include("no finding is counted")
   end
 
   it "draws each burn-down as an SVG with a title, a description, and a table of every day, accepted risks inside Needs attention" do

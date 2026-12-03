@@ -26,9 +26,9 @@
   <button class="btn quiet" type="submit">Apply</button>
 <% end %>
 <% if @fleet.kept_findings_filter? && @compliance_totals.vulns_not_evaluated.positive? %>
-  <%# #335: a host not evaluated now is listed for its kept findings only, so the list may leave out hosts that have such findings now. %>
-  <p class="applied" id="vulns_filter_note"><span><%= pluralize(number_with_delimiter(@compliance_totals.vulns_not_evaluated), "active host is", plural: "active hosts are") %> not evaluated now. Each is listed here only for the findings kept from its last evaluation, if any, so it may have findings this list does not show.</span>
-    <%= link_to "Show the hosts not evaluated", root_path(@fleet.list_params.merge(vulns: "not_evaluated")) %></p>
+  <%# #335: a host not evaluated now is listed for its kept findings only, so the list may leave out hosts that have such findings now. The count is the whole fleet's (the summed totals already read), so its link is to the whole fleet's, without this page's search, tag, or status (review of #336, N1). %>
+  <p class="applied" id="vulns_filter_note"><span><%= pluralize(number_with_delimiter(@compliance_totals.vulns_not_evaluated), "active host", plural: "active hosts") %> in the fleet <%= @compliance_totals.vulns_not_evaluated == 1 ? "is" : "are" %> not evaluated now. Each is listed here only for the findings kept from its last evaluation, if any, so it may have findings this list does not show.</span>
+    <%= link_to "Show every host not evaluated", root_path(vulns: "not_evaluated") %></p>
 <% end %>
 <% if @hosts.empty? && @fleet.cursor? && @total.positive? %>
   <div class="sheet empty" id="page_gone">

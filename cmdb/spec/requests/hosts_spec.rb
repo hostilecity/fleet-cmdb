@@ -258,16 +258,34 @@ RSpec.describe "Hosts", :signed_in, type: :request do
         package_set!(mirror)
         vulns_evaluated!(mirror, state: "not_evaluated", reason: "unreadable_packages")
         findings!(mirror, "high", rule: "N4")
+        findings!(mirror, "low", fixed: "2.0-1", rule: "F1") # kept, in Fix available, though the host is not scored (owner item 1)
+        # A revoked host is listed by the fleet list, and its summary keeps counts, but only active hosts are counted on Risk
+        # and matched by a bucket or severity (review of #336, S1 b).
+        old = enrolled_host(name: "Old proxy").first
+        package_set!(old) && vulns_evaluated!(old)
+        Advisory::SEVERITIES.each { |severity| findings!(old, severity, rule: "F1") }
+        findings!(old, "high", rule: "N4")
+        findings!(old, "low", rule: "L2")
+        findings!(old, "low", rule: "I2")
+        old.revoke!(actor: Audit::SYSTEM)
+        get "/"
+        expect(row_names).to include("Old proxy")
         get "/", params: { vulns: "attention" }
         expect(row_names).to eq([ "Git mirror", "Media server" ])
         note = page.at_css("#vulns_filter_note")
-        expect(words(note)).to eq("2 active hosts are not evaluated now. Each is listed here only for the findings kept from its last evaluation, if any, " \
-                                  "so it may have findings this list does not show. Show the hosts not evaluated")
+        expect(words(note)).to eq("2 active hosts in the fleet are not evaluated now. Each is listed here only for the findings kept from its last evaluation, if any, " \
+                                  "so it may have findings this list does not show. Show every host not evaluated")
         expect(query(note.at_css("a"))).to eq("vulns" => "not_evaluated")
-        get "/", params: { vulns: "high", tag: "x", sort: "cis" }
-        expect(query(page.at_css("#vulns_filter_note a"))).to eq("vulns" => "not_evaluated", "tag" => "x", "sort" => "cis")
+        get "/", params: { vulns: "high", tag: "x", q: "zzz", sort: "cis" } # the count is the fleet's, so the link drops the search and tag (review of #336, N1)
+        expect(query(page.at_css("#vulns_filter_note a"))).to eq("vulns" => "not_evaluated")
         get "/", params: { vulns: "high" }
         expect(row_names).to eq([ "Git mirror", "Media server" ])
+        get "/", params: { vulns: "fix" } # the kept Fix available finding lists the host not scored (review of #336, S1 a)
+        expect(row_names).to eq([ "Git mirror", "Media server" ])
+        (FleetList::BUCKET_FILTERS.keys + FleetList::SEVERITY_FILTERS.keys).each do |filter|
+          get "/", params: { vulns: filter }
+          expect(row_names).not_to include("Old proxy"), filter
+        end
         %w[known_exploited nothing_to_install not_evaluated].each do |filter| # scored or not evaluated: nothing kept to explain
           get "/", params: { vulns: filter }
           expect(page.at_css("#vulns_filter_note")).to be_nil, filter

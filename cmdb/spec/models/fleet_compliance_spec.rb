@@ -141,6 +141,13 @@ RSpec.describe FleetCompliance do
     expect(names).to eq([ "Build runner", "Media server", "Web A", "Backup target", "Old findings", "DNS resolver" ])
   end
 
+  it "sorts worst first by each severity in turn, down to low failures, before the pass rate (review of #336, N2)" do
+    more_low, fewer_low = [ "Tie Low-two", "Tie Low-one" ].map { |name| enrolled_host(name:).first }
+    results(more_low, fail: %w[medium-0 low-0 low-1]) # 1 medium and 2 low failures, passes 9 of 12
+    results(fewer_low, fail: %w[medium-0 low-0], not_readable: %w[high-2 medium-1]) # 1 medium and 1 low, a lower pass rate: 8 of 12
+    expect(names(q: "Tie Low")).to eq([ "Tie Low-two", "Tie Low-one" ])
+  end
+
   it "sorts by lowest pass rate, not evaluated hosts last, and by name; an old sort falls back to worst first" do
     expect(names(sort: "pass_rate")).to eq([ "Build runner", "Media server", "Web A", "Backup target", "Old findings", "DNS resolver" ])
     expect(names(sort: "name")).to eq([ "Backup target", "Build runner", "DNS resolver", "Media server", "Old findings", "Web A" ])
