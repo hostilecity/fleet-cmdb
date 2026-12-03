@@ -214,6 +214,40 @@ RSpec.describe "An import's run re-matches only the hosts whose chunk verdicts c
     expect(AdvisoryRunSet.where(evaluation_run_id: run.id)).to be_empty
   end
 
+  describe "a failed run's sets (review of #332)" do
+    before { stub_const("EvaluationRun::BATCH_SIZE", 1) } # a batch a host
+
+    # An import's run that split, recorded its sets, and failed before any batch ran.
+    def failed_split_run
+      import_advisories(kernel_cve(fixed: "6.12.80-1", modified: "2026-10-21T00:00:00Z"))
+      run = run_of_last_import
+      run.fan_out!
+      clear_enqueued_jobs # its batches never run
+      run.with_lock { run.fail_locked!(failure: "stopped") }
+      expect(AdvisoryRunSet.where(evaluation_run_id: run.id).count).to eq(2)
+      run
+    end
+
+    it "keeps them for its retry, whose remaining batches find their hosts only through them" do
+      run = failed_split_run
+      EvaluationRun.retry!(run)
+      perform_evaluation_jobs
+      expect(run.reload).to have_attributes(state: "finished", batches_done: 2, hosts_done: 2)
+      expect(fixed_versions(hosts[:first]).first.last).to eq("6.12.80-1")
+      expect(fixed_versions(hosts[:second]).first.last).to eq("6.12.80-1")
+      expect(AdvisoryRunSet.where(evaluation_run_id: run.id)).to be_empty
+    end
+
+    it "drops them when a later import's run supersedes it" do
+      failed = failed_split_run
+      run = import_and_run(kernel_cve(fixed: "6.12.80-1", modified: "2026-10-22T00:00:00Z", summary: "Text only"))
+      expect(failed.reload).to have_attributes(state: "superseded", superseded_by_id: run.id)
+      expect(run).to have_attributes(state: "finished", host_count: 2, scope: include("changed_after" => failed.scope["changed_after"]))
+      expect(fixed_versions(hosts[:second]).first.last).to eq("6.12.80-1")
+      expect(AdvisoryRunSet.where(evaluation_run_id: [ failed.id, run.id ])).to be_empty
+    end
+  end
+
   describe "backports (#274)" do
     let(:calibre) { [ "calibre", "8.16.2+ds+~0.10.5-3~bpo13+1", "calibre" ] }
 
