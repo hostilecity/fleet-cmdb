@@ -167,3 +167,17 @@ PostgreSQL makes an update non-HOT when it changes any column an index uses, inc
 **Suspended list at scale (third re-check of #331, S1).** A seed of 20,000 hosts (`--hosts 20000 --package-hosts 10`, stopped after its hosts), then in SQL with the triggers off: 5 open Low risk findings a host, and on each a pair of 5 suspended decisions superseded by a newer ended one (500,025 superseded suspended decisions). Then one due decision, the newest, on 5, 55, 1,000, and 20,000 hosts, their summaries counting it. `EXPLAIN (ANALYZE, BUFFERS)`, warm, PostgreSQL 16 defaults (`jit = on`); walls are medians of 5.
 
 At a million hosts the quick-wins scan would take about 2 minutes at this rate, inside the spec's "a few minutes", so it stays on the primary. axe-core 4.14 (WCAG 2.2 AA and best practices) found no violations at 1,280 px on the page with no host, with data (charts, quick wins, decisions due), and with no daily totals or quick wins yet.
+
+### Compliance CIS-only, filters on the fleet list (#335)
+
+The same container (2 CPUs shared with other work), PostgreSQL 16 defaults, development mode. Seed `--hosts 100000 --package-hosts 1001 --advisories-per-source 5` (history options at 1, triggers off, then `compliance_summaries:rebuild`): 1,002 hosts with about 3,560 open findings each, 3.57 million in all. Then in SQL, with the summaries recounted: 200 of them given a realistic mix (about 50 Needs attention and 2,030 Ignorable each), and 300 hosts made not evaluated now (100 of them keeping their findings). Wall times are medians of 5, with Active Record's query cache off; database times from `EXPLAIN (ANALYZE)`, medians of 11, interleaved.
+
+| What | Result |
+| --- | --- |
+| Fleet list, each new `?vulns=` filter, first page and its count (`bin/rails runner`) | 28 to 57 ms, 3 statements, none reading `vulnerability_findings`: the page is the name index read in order, the count a parallel scan of the narrow summaries (as for the filters there before: unfiltered 52 ms, not evaluated 45 ms, known exploited 66 ms) |
+| `bin/benchmark explain --only "?vulns="` (low risk and critical, page and count each) | 5 statements, 40 to 57 ms in the database |
+| Risk page's one sum over the summaries | 126 ms with the five severity sums, 115 ms without them (as on `main`): about 10 ms more at 100,001 hosts, in the same statement. `bin/benchmark explain --only risk`: 10 statements, 129 to 137 ms |
+| Compliance page's sum | 27 ms CIS columns only, 32 ms with every count (as on `main`). `bin/benchmark explain --only "compliance /compliance"`: 5 statements, 71 to 91 ms (one fewer: no HostContext); worst first reads `host_compliance_summaries_cis_worst` in order, 101 rows, 0.15 ms |
+| Requests, development mode | `/` 257 ms, `/?vulns=low_risk` 252 ms, `/?vulns=critical` 270 ms, `/?vulns=attention` 328 ms, `/risk` 194 ms, `/compliance` 165 ms, an old `/compliance?vuln=high` 15 ms (the redirect) |
+
+axe-core 4.14 (WCAG 2.2 AA and best practices) found no violations on `/compliance`, `/compliance?status=not_evaluated`, `/risk`, `/`, `/?vulns=attention`, `/?vulns=critical`, and an empty `/?vulns=unknown&q=zzz`, at 1,280 and 390 px.
