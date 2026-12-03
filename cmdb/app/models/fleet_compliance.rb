@@ -3,8 +3,7 @@
 # only, since the owner's decision of 2026-12-03 (#335): the open vulnerability findings, their triage buckets, and their
 # filters are on the Risk page and the fleet list. Built from query parameters so every view is linkable, as FleetList
 # is: q (name or hostname), tag, ecosystem (a distribution release such as Debian:13), status, cis (a severity, from the
-# fleet-wide counts), sort, and a keyset cursor, after or before (#193). An old link's vuln= or bucket= is sent to the
-# fleet list by ComplianceController.
+# fleet-wide counts), sort, and a keyset cursor, after or before (#193).
 #
 # The counts are each host's HostComplianceSummary, which the database keeps from the rows the host pages show: CIS
 # results with the severity of the rule version that produced them (the current version when a result names none), as

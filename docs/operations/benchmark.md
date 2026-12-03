@@ -178,6 +178,6 @@ The same container (2 CPUs shared with other work), PostgreSQL 16 defaults, deve
 | `bin/benchmark explain --only "?vulns="` (low risk and critical, page and count each) | 5 statements, 40 to 57 ms in the database |
 | Risk page's one sum over the summaries | 126 ms with the five severity sums, 115 ms without them (as on `main`): about 10 ms more at 100,001 hosts, in the same statement. `bin/benchmark explain --only risk`: 10 statements, 129 to 137 ms |
 | Compliance page's sum | 27 ms CIS columns only, 32 ms with every count (as on `main`). `bin/benchmark explain --only "compliance /compliance"`: 5 statements, 71 to 91 ms (one fewer: no HostContext); worst first reads `host_compliance_summaries_cis_worst` in order, 101 rows, 0.15 ms |
-| Requests, development mode | `/` 257 ms, `/?vulns=low_risk` 252 ms, `/?vulns=critical` 270 ms, `/?vulns=attention` 328 ms, `/risk` 194 ms, `/compliance` 165 ms, an old `/compliance?vuln=high` 15 ms (the redirect) |
+| Requests, development mode | `/` 257 ms, `/?vulns=low_risk` 252 ms, `/?vulns=critical` 270 ms, `/?vulns=attention` 328 ms, `/risk` 194 ms, `/compliance` 165 ms |
 
 axe-core 4.14 (WCAG 2.2 AA and best practices) found no violations on `/compliance`, `/compliance?status=not_evaluated`, `/risk`, `/`, `/?vulns=attention`, `/?vulns=critical`, and an empty `/?vulns=unknown&q=zzz`, at 1,280 and 390 px.

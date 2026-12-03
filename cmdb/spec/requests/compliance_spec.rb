@@ -190,26 +190,12 @@ RSpec.describe "Compliance", :signed_in, type: :request do
       expect(words(page.at_css("#no_matches strong"))).to eq(%(No hosts match tag "storage" with distribution Debian:13.))
     end
 
-    # #335: the old vulnerability filters moved to the fleet list's Vulnerabilities filter; an old link goes there.
-    it "redirects an old link's vuln= or bucket= to the fleet list's filter, keeping what the fleet list has" do
-      get "/compliance", params: { vuln: "critical" }
-      expect(response).to redirect_to("/?vulns=critical")
-      get "/compliance", params: { bucket: "low_risk", q: "web", tag: "lab", status: "attention", cis: "high", ecosystem: "Debian:13", after: web.id, sort: "worst" }
-      expect(response).to redirect_to("/?q=web&tag=lab&vulns=low_risk")
-      get "/compliance", params: { bucket: "fix", vuln: "high", sort: "pass_rate" } # the fleet list filters by one: the bucket
-      expect(response).to redirect_to("/?sort=cis&vulns=fix")
-      get "/compliance", params: { vuln: "unknown", sort: "vulns" }
-      expect(response).to redirect_to("/?dir=desc&sort=vulns&vulns=unknown")
-      get "/compliance", params: { bucket: "attention", sort: "name" }
-      expect(response).to redirect_to("/?vulns=attention")
-      follow_redirect!
-      expect(page.at_css("select[name=vulns] option[selected]").text).to eq("Has findings in Needs attention")
-
-      get "/compliance", params: { vuln: "bogus", bucket: "low" } # values that name nothing were ignored, and still are
+    # #335: the vulnerability filters moved to the fleet list; their parameters are ignored here, as any unknown one is.
+    it "ignores the old vuln= and bucket= parameters" do
+      get "/compliance", params: { vuln: "critical", bucket: "fix", sort: "vulns" }
       expect(response).to have_http_status(:ok)
       expect(row_names).to eq([ "Build runner", "Web A", "Backup target", "DNS resolver" ])
-      get "/compliance", params: { vuln: [ "critical" ], bucket: { x: "fix" } }
-      expect(response).to have_http_status(:ok)
+      expect(page.css("#severity_filter, #no_matches")).to be_empty
     end
 
     it "explains when nothing matches, with a way back" do
