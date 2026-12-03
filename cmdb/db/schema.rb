@@ -82,6 +82,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.check_constraint "kind::text = ANY (ARRAY['manual'::character varying, 'scheduled'::character varying, 'task'::character varying]::text[])", name: "advisory_refresh_attempts_kind_valid"
   end
 
+  create_table "advisory_run_sets", primary_key: ["evaluation_run_id", "package_set_id"], force: :cascade do |t|
+    t.bigint "evaluation_run_id", null: false
+    t.bigint "package_set_id", null: false
+  end
+
   create_table "advisory_uploads", force: :cascade do |t|
     t.bigint "advisory_import_id", null: false
     t.bigint "operator_id", null: false
@@ -201,7 +206,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.jsonb "not_evaluated", default: [], null: false
     t.bigint "advisory_import_id", null: false
     t.datetime "evaluated_at", null: false
+    t.bigserial "verdicts_version", null: false
     t.index ["advisory_import_id", "ecosystem"], name: "index_chunk_evaluations_on_advisory_import_id_and_ecosystem"
+    t.index ["verdicts_version"], name: "index_chunk_evaluations_on_verdicts_version"
   end
 
   create_table "chunk_matches", primary_key: ["package_chunk_id", "ecosystem", "advisory_id", "package", "architecture"], force: :cascade do |t|
@@ -1229,6 +1236,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
   add_foreign_key "advisory_imports", "operators"
   add_foreign_key "advisory_packages", "advisories", on_delete: :cascade
   add_foreign_key "advisory_refresh_attempts", "operators"
+  add_foreign_key "advisory_run_sets", "evaluation_runs", on_delete: :cascade
   add_foreign_key "advisory_uploads", "advisory_imports", on_delete: :cascade
   add_foreign_key "advisory_uploads", "operators"
   add_foreign_key "agent_credentials", "hosts"

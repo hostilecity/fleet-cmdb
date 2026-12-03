@@ -5,8 +5,9 @@
 # (EvaluationRunJob fans out, EvaluationBatchJob runs a batch), so several workers share the work and a failed batch
 # is retried alone.
 #
-# - Only affected hosts are batched: for an import, those on a package set holding a chunk with a changed source, or
-#   with no evaluation with data yet, after the changed chunks are matched again (EvaluationRun::Advisories, ADR 0028); for a rule change, every host in the fleet, and
+# - Only affected hosts are batched: for an import, those on a package set holding a chunk whose verdicts its data
+#   changed (#273), or with no evaluation with data yet, after the changed chunks are matched again
+#   (EvaluationRun::Advisories, ADR 0028); for a rule change, every host in the fleet, and
 #   CisEvaluation reads facts only where a changed rule applies (EvaluationRun::CisRules).
 # - Retry-safe: evaluation and matching are idempotent, and a batch row is deleted when its batch is counted, under the
 #   run's row lock, so a retried or duplicated batch counts once. A batch locks its hosts in id order, in short
@@ -125,7 +126,7 @@ class EvaluationRun < ApplicationRecord
     case kind
     when "cis_rules" then CisRules.new(scope)
     when "triage" then Triage.new(scope, id)
-    else Advisories.new(scope)
+    else Advisories.new(scope, id)
     end
   end
 
@@ -166,15 +167,22 @@ class EvaluationRun < ApplicationRecord
       # Every run row this takes, in id order, so two fan-outs never deadlock (this run has the highest id). The states
       # are read again under the locks: a candidate that finished meanwhile is left alone (review of #204).
       locked = self.class.where(id: candidates + [ id ]).order(:id).lock.to_a
-      older = locked.select { |run| run.id != id && SUPERSEDABLE.include?(run.state) }.map(&:id)
+      older = locked.select { |run| run.id != id && SUPERSEDABLE.include?(run.state) }
       reload
       next [] unless unfinished?
 
       # A fan-out that started on a queued run and finds it split already is a second one (the first split it): it
       # queues only the batches with no live job, as a fan-out again does.
       again ||= state == "running"
-      split! if state == "queued"
-      supersede!(older)
+      if state == "queued"
+        absorb_bounds!(older.map(&:id))
+        split!
+      else
+        # Split already, so its hosts are fixed: it supersedes only the runs its split covered anyway (#273, review of
+        # #332: a covered run whose row became visible after the split may have a lower bound; it is left to run).
+        older = older.select { |run| work.covers_after_split?(run.work) }
+      end
+      supersede!(older.map(&:id))
       batches.order(:position).pluck(:id)
     end
     batch_ids -= self.class.live_jobs["EvaluationBatchJob"].to_a if again && batch_ids.any?
@@ -214,6 +222,7 @@ class EvaluationRun < ApplicationRecord
 
   def finish!
     Triage.drop_sets([ id ]) if kind == "triage"
+    Advisories.drop_sets([ id ]) if kind == "advisories"
     self.state = "finished"
     self.finished_at = Time.current
     FleetBroadcast.refresh if shown_changed || work.refresh_always?
@@ -222,6 +231,7 @@ class EvaluationRun < ApplicationRecord
   private
 
   def split!
+    work.record_sets! if kind == "advisories" # the bounded run's sets, found once (#273, review of #332)
     ranges = self.class.connection.select_rows(<<~SQL.squish)
       SELECT min(id), max(id), count(*) FROM (
         SELECT id, (row_number() OVER (ORDER BY id) - 1) / #{BATCH_SIZE.to_i} AS position FROM (#{work.hosts.select(:id).to_sql}) hosts
@@ -234,6 +244,17 @@ class EvaluationRun < ApplicationRecord
     update!(state: "running", started_at: Time.current, batch_count: rows.size, host_count: rows.sum { |row| row[:host_count] })
   end
 
+  # An import's run that supersedes others splits with the lowest of their bounds (#273,
+  # EvaluationRun::Advisories#absorb_bounds), stored in its scope so its batches read the same hosts; with no bound at
+  # all when one of them has none (a re-match of how packages are matched, or a run from before #273), so it splits
+  # under the rule from before #273, which covers both (review of #332).
+  def absorb_bounds!(older)
+    return unless kind == "advisories" && older.any? && scope.key?("changed_after")
+
+    bound = work.absorb_bounds(self.class.where(id: older).map(&:work))
+    self.scope = bound ? scope.merge("changed_after" => bound) : scope.except("changed_after")
+  end
+
   def supersede!(older)
     return if older.empty?
 
@@ -241,6 +262,7 @@ class EvaluationRun < ApplicationRecord
     self.shown_changed ||= superseded.where(shown_changed: true, state: UNFINISHED).exists? # a failed run refreshed when it failed
     EvaluationBatch.where(evaluation_run_id: older).delete_all
     Triage.drop_sets(older) if kind == "triage"
+    Advisories.drop_sets(older) if kind == "advisories"
     superseded.update_all(state: "superseded", superseded_by_id: id, finished_at: Time.current, updated_at: Time.current)
     save!
   end
