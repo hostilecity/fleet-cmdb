@@ -171,19 +171,19 @@ RSpec.describe Retention do
       expect([ old_resolved, recent_resolved, open, reopened ].map { |row| VulnerabilityFinding.exists?(row.id) }).to eq([ false, true, true, true ])
     end
 
-    it "leaves findings of removed packages to their own period, and never prunes one an operator decision names, active or ended (#320)" do
-      fixed, removed, linked, ended_linked = findings!(host, "high", "high", "high", "high", state: "resolved")
+    it "leaves findings of removed packages to their own period, and keeps a finding while a decision names it and a window after it ended (#320)" do
+      fixed, removed, linked, ended_recently, ended_long_ago = findings!(host, "high", "high", "high", "high", "high", state: "resolved")
       removed.update_columns(resolution: "removed")
       VulnerabilityFinding.update_all(resolved_at: now - 100.days)
       operator = create(:operator)
-      [ linked, ended_linked ].each do |finding|
-        FindingDecision.create!(host:, advisory: finding.advisory, kind: "accepted", reason: "Mitigated by the firewall rule.", expires_on: Date.current + 30,
-                                created_by: operator, evidence: { "severity" => "high" })
+      { linked => nil, ended_recently => now - 10.days, ended_long_ago => now - 100.days }.each do |finding, ended_at|
+        decision = FindingDecision.create!(host:, advisory: finding.advisory, kind: "accepted", reason: "Mitigated by the firewall rule.",
+                                           expires_on: Date.current + 30, created_by: operator, evidence: { "severity" => "high" })
+        decision.update!(ended_at:, ended_why: "operator", ended_by: operator) if ended_at # review of #330, N1; owner decision 2026-12-02
       end
-      FindingDecision.find_by(advisory: ended_linked.advisory).update!(ended_at: Time.current, ended_why: "operator", ended_by: operator) # review of #330, N1
 
-      expect(described_class.prune!(now:)["vulnerability_findings"]).to eq(1)
-      expect([ fixed, removed, linked, ended_linked ].map { |row| VulnerabilityFinding.exists?(row.id) }).to eq([ false, true, true, true ])
+      expect(described_class.prune!(now:)["vulnerability_findings"]).to eq(2)
+      expect([ fixed, removed, linked, ended_recently, ended_long_ago ].map { |row| VulnerabilityFinding.exists?(row.id) }).to eq([ false, true, true, true, false ])
     end
 
     it "opens a new finding when an advisory matches again after its resolved finding was pruned" do

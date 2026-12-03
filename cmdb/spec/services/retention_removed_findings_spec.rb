@@ -17,10 +17,11 @@ RSpec.describe Retention::RemovedFindings do
                                  last_source: "linux", last_installed_version: "6.12.41-1")
   end
 
-  def decide(host, advisory, ended: false)
+  # ended: how many days before now the decision ended (nil: still active).
+  def decide(host, advisory, ended: nil)
     decision = FindingDecision.create!(host:, advisory:, kind: "accepted", reason: "Mitigated by the firewall rule.", expires_on: Date.current + 30,
                                        created_by: operator, evidence: { "severity" => "high" })
-    decision.update!(ended_at: Time.current, ended_why: "operator", ended_by: operator) if ended
+    decision.update!(ended_at: now - ended.days, ended_why: "operator", ended_by: operator) if ended
     decision
   end
 
@@ -69,22 +70,27 @@ RSpec.describe Retention::RemovedFindings do
     expect(kept?(kept_a_year)).to eq([ false ])
   end
 
-  it "never deletes a finding whose host and advisory an operator decision names, active or ended, nor touches the decision or its audit" do
-    advisory = Advisory.create!(advisory_id: "DSA-9320-1", source: "test", severity: "high", modified_at: now)
-    other_advisory = Advisory.create!(advisory_id: "DSA-9321-1", source: "test", severity: "high", modified_at: now)
-    # The decision covers the advisory's open finding on the new kernel; the old image's removed finding of the same
-    # advisory is linked through it too.
-    finding(host, state: "open", advisory:, package: "linux-image-6.12.48")
-    linked = finding(host, advisory:, package: "linux-image-6.12.41")
-    ended_linked = finding(host, advisory: other_advisory)
-    elsewhere = finding(create(:host), advisory:) # the same advisory on a host with no decision
-    active = decide(host, advisory)
-    ended = decide(host, other_advisory, ended: true)
+  it "keeps a finding while a decision on its host and advisory is active, and deletes it a period after the decision ended (owner decision 2026-12-02)" do
+    advisories = Array.new(6) { |i| Advisory.create!(advisory_id: "DSA-932#{i}-1", source: "test", severity: "high", modified_at: now) }
+    # The active decision covers the advisory's open finding on the new kernel; the old image's removed finding of the
+    # same advisory is named through it too.
+    finding(host, state: "open", advisory: advisories[0], package: "linux-image-6.12.48")
+    active = finding(host, advisory: advisories[0], package: "linux-image-6.12.41")
+    elsewhere = finding(create(:host), advisory: advisories[0]) # the same advisory on a host with no decision
+    ended_recently = finding(host, advisory: advisories[1])         # resolved 400 days ago, its decision ended 30
+    ended_long_ago = finding(host, advisory: advisories[2])         # resolved 400 days ago, its decision ended 100
+    resolved_after = finding(host, advisory: advisories[3], days: 100) # its decision ended 200 days ago, before it resolved
+    resolved_later = finding(host, advisory: advisories[4], days: 30)  # its decision ended 200 days ago; resolved 30 days ago
+    renewed = finding(host, advisory: advisories[5])                # an old decision ended long ago, and a new one active
+    decisions = [ decide(host, advisories[0]), decide(host, advisories[1], ended: 30), decide(host, advisories[2], ended: 100),
+                  decide(host, advisories[3], ended: 200), decide(host, advisories[4], ended: 200), decide(host, advisories[5], ended: 400) ]
+    decisions << decide(host, advisories[5])
     audit = AuditEntry.count
 
-    expect(described_class.prune!(now:).deleted).to eq(1)
-    expect(kept?(linked, ended_linked, elsewhere)).to eq([ true, true, false ])
-    expect(FindingDecision.where(id: [ active.id, ended.id ]).count).to eq(2)
+    expect(described_class.prune!(now:).deleted).to eq(3)
+    expect(kept?(active, elsewhere, ended_recently, ended_long_ago, resolved_after, resolved_later, renewed))
+      .to eq([ true, false, true, false, false, true, true ])
+    expect(FindingDecision.where(id: decisions.map(&:id)).count).to eq(7)
     expect(AuditEntry.count).to eq(audit)
   end
 
@@ -115,7 +121,7 @@ RSpec.describe Retention::RemovedFindings do
     expect(statements.grep(/SET LOCAL lock_timeout = '1s'/).size).to eq(3)
     expect(statements.grep(/FROM hosts WHERE id IN .* ORDER BY id FOR KEY SHARE SKIP LOCKED/).size).to eq(3)
     # After the first batch, each starts after the last key of the one before.
-    expect(statements.grep(/\(f\.resolved_at, f\.id\) >/).size).to eq(3)
+    expect(statements.grep(/\(f\.resolved_at, f\.id\) >/).grep_v(/<=/).size).to eq(3) # first_kept's reads also bound the range from above
   end
 
   it "queues no summary flush: the rows it deletes are resolved, which no summary counts" do
@@ -192,32 +198,50 @@ RSpec.describe Retention::RemovedFindings do
 
     def keyed(row) = [ row.resolved_at, row.id ]
 
-    it "starts each run after the last key it settled, so the rows kept for good are read once" do
+    it "stays before the first row a decision keeps, which a later run deletes once the decision ended a period ago" do
       advisory = Advisory.create!(advisory_id: "DSA-9330-1", source: "test", severity: "high", modified_at: now)
-      linked = Array.new(3) { |i| finding(host, advisory:, package: "linux-image-#{i}", days: 500) } # the oldest keys
-      decide(host, advisory)
+      linked = finding(host, advisory:, days: 500) # the oldest key
+      decision = decide(host, advisory)
       due = finding(host, days: 400)
 
       expect(described_class.prune!(now:).deleted).to eq(1)
-      expect(checkpoint.call).to eq([ due.resolved_at, due.id ])
+      expect(checkpoint.call).to be_nil # nothing before the kept row: it is read again
+      expect(kept?(linked, due)).to eq([ true, false ])
+      expect(described_class.prune!(now:)).to have_attributes(deleted: 0, batches: 0) # only the kept row is left: nothing due
+      expect(checkpoint.call).to be_nil
+
+      decision.update!(ended_at: now - 100.days, ended_why: "operator", ended_by: operator)
+      expect(described_class.prune!(now:).deleted).to eq(1)
+      expect(kept?(linked)).to eq([ false ])
+      expect(checkpoint.call).to eq(keyed(linked)) # every row it read was deleted: the newest below the cutoff
+    end
+
+    it "stays before a row a decision recorded between the batch's read and its delete keeps, so a later run reads it again" do
+      row = finding(host, days: 400)
+      later = finding(host, days: 300)
+      allow(ScopedLockTimeout).to receive(:within).and_wrap_original do |original, *args, &block|
+        decide(host, row.advisory) unless FindingDecision.exists? # committed before the batch takes its host
+        original.call(*args, &block)
+      end
+
+      expect(described_class.prune!(now:).deleted).to eq(1)
+      expect(kept?(row, later)).to eq([ true, false ])
+      expect(checkpoint.call).to be_nil # not past the row the DELETE kept
+    end
+
+    it "starts each run after the checkpoint, reading only the rows newer than it" do
+      first = finding(host, days: 400)
+      expect(described_class.prune!(now:).deleted).to eq(1)
+      expect(checkpoint.call).to eq(keyed(first))
+
       reads = []
       counter = ->(*, payload) { reads << payload[:sql] if payload[:sql].include?("ORDER BY f.resolved_at, f.id") }
       later = finding(host, days: 200)
+      not_due = finding(host, days: 10)
       ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { expect(described_class.prune!(now:).deleted).to eq(1) }
       expect(reads.first).to include("(f.resolved_at, f.id) >") # its first read starts after the checkpoint
-      expect(checkpoint.call).to eq(keyed(later))
-      expect(kept?(*linked)).to all(be(true))
-    end
-
-    it "moves past the rows kept for good when nothing was due, so the next run does not read them again" do
-      advisory = Advisory.create!(advisory_id: "DSA-9331-1", source: "test", severity: "high", modified_at: now)
-      linked = Array.new(2) { |i| finding(host, advisory:, package: "linux-image-#{i}", days: 500 - i) }
-      decide(host, advisory)
-      not_due = finding(host, days: 10)
-
-      expect(described_class.prune!(now:)).to have_attributes(deleted: 0, batches: 0)
-      expect(checkpoint.call).to eq(keyed(linked.last)) # the newest key before the cutoff, not the one not due yet
-      expect(kept?(*linked, not_due)).to all(be(true))
+      expect(checkpoint.call).to eq(keyed(later)) # not the one not due yet
+      expect(kept?(not_due)).to eq([ true ])
     end
 
     it "stays before the first row left for the next run, which the next run deletes" do

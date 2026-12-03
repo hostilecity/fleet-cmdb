@@ -577,20 +577,4 @@ RSpec.describe "Host vulnerabilities", :signed_in, type: :request do
       expect(page.at_css("#installed_package").text).to include("Version 1.0-1".squish.sub("Version ", ""))
     end
   end
-
-  # #320 (review of #330, N3): rows that retention deletes are explained where resolved findings are shown.
-  it "says how long resolved findings are kept, under the resolved list and on a package page with resolved findings" do
-    host = create(:host)
-    findings!(host, "high", state: "resolved").first.update_columns(package: "acme", last_source: "acme")
-    get "/hosts/#{host.id}/vulnerabilities", params: { state: "resolved" }
-    expect(page.at_css("#resolved_findings #resolved_retention").text)
-      .to eq("Resolved findings are deleted 90 days after they were resolved, unless an operator decision names their advisory on this host.")
-    get "/hosts/#{host.id}/vulnerabilities"
-    expect(page.at_css("#resolved_retention")).to be_nil # the open list shows no resolved findings
-
-    Setting.update_removed_retention_days!(30, actor: Audit::SYSTEM)
-    get "/hosts/#{host.id}/vulnerabilities/package", params: { package: "acme" }
-    expect(page.at_css("#resolved_retention").text)
-      .to eq("Resolved findings are deleted 90 days after they were resolved (30 days for packages no longer installed), unless an operator decision names their advisory on this host.")
-  end
 end

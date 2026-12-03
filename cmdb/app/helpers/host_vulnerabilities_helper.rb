@@ -96,16 +96,6 @@ module HostVulnerabilitiesHelper
   end
 
   # How a resolved package row's findings resolved, in the order RESOLUTIONS lists them: "2 fixed, 1 removed".
-  # How long resolved findings stay before retention deletes them (#320, review of #330 N3), so rows that vanish are
-  # explained: under the resolved list on the tab and on a package page with resolved findings.
-  def resolved_retention_note
-    periods = Setting.resolved_findings_retention.transform_values { |period| period.in_days.to_i }
-    days = if periods[:removed] == periods[:other] then "#{periods[:other]} days after they were resolved"
-    else "#{periods[:other]} days after they were resolved (#{periods[:removed]} days for packages no longer installed)"
-    end
-    tag.p("Resolved findings are deleted #{days}, unless an operator decision names their advisory on this host.", class: "muted", id: "resolved_retention")
-  end
-
   def group_resolutions(group) = group.resolutions.sort_by { |resolution, _| RESOLUTIONS.keys.index(resolution) }.map { |resolution, count| "#{count} #{resolution.tr('_', ' ')}" }.join(", ")
 
   # "2 high, 18 medium" for a package row, worst first.

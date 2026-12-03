@@ -43,7 +43,8 @@ module Retention
 
     # Adds a table to prune. `time_column` is the row's age (received_at, occurred_at); `keep_newest_per_host`
     # needs a host_id column and an index on (host_id, time_column); `keep_newest` keeps the table's newest row;
-    # `only` (a where condition) limits pruning to the rows that are history, such as resolved findings; `max_age`
+    # `only` (a where condition, or a lambda of the cutoff that returns one) limits pruning to the rows that are history,
+    # such as resolved findings; `max_age`
     # prunes the table sooner than the retention window; `partitioned` says the table is in Partitions::TABLES (with
     # keep_newest_per_host, its partition key must be stored_at).
     def register(model, time_column:, keep_newest_per_host: false, keep_newest: false, only: nil, max_age: nil, partitioned: false)
@@ -123,7 +124,7 @@ module Retention
       scope = target.model.all
       scope = scope.from("#{target.model.connection.quote_table_name(from.name)} #{table}") if from
       scope = scope.where("#{table}.#{column} < ?", cutoff)
-      scope = scope.where(target.only) if target.only
+      scope = scope.where(target.only.respond_to?(:call) ? target.only.call(cutoff) : target.only) if target.only
       if target.keep_newest
         scope = scope.where("EXISTS (SELECT 1 FROM #{table} newer WHERE (newer.#{column}, newer.id) > (#{table}.#{column}, #{table}.id))")
       end
@@ -212,13 +213,16 @@ module Retention
   # Resolved vulnerability findings (P2-S12), by when they were resolved. Open and reopened findings are current state
   # and never pruned. If the same package and advisory match again after a resolved finding was pruned, the matcher
   # opens a new finding rather than reopening the old one. #320: findings of removed packages have their own period
-  # and job (Retention::RemovedFindings), and a finding an operator decision names (its host and advisory, #261) is
-  # never pruned, whatever its resolution. Unlike Retention::RemovedFindings, these batches take no host lock: the
-  # check sees the decisions committed when each DELETE starts, so one recorded during that statement (milliseconds)
-  # is not seen (review of #330, N1).
-  register VulnerabilityFinding, time_column: :resolved_at, only: <<~SQL.squish
+  # and job (Retention::RemovedFindings). A finding an operator decision names (its host and advisory, #261) is kept
+  # while the decision is active, and once it ended follows the window counted from the later of its resolution and the
+  # decision's end, whatever its resolution (owner decision 2026-12-02). Unlike Retention::RemovedFindings, these
+  # batches take no host lock: the check sees the decisions committed when each DELETE starts, so one recorded during
+  # that statement (milliseconds) is not seen (review of #330, N1; accepted by the owner 2026-12-02, threat model A6).
+  RESOLVED_FINDINGS = <<~SQL.squish.freeze
     vulnerability_findings.state = 'resolved' AND vulnerability_findings.resolution <> 'removed'
     AND NOT EXISTS (SELECT 1 FROM finding_decisions d
-                    WHERE d.host_id = vulnerability_findings.host_id AND d.advisory_id = vulnerability_findings.advisory_id)
+                    WHERE d.host_id = vulnerability_findings.host_id AND d.advisory_id = vulnerability_findings.advisory_id
+                      AND (d.ended_at IS NULL OR d.ended_at >= :cutoff))
   SQL
+  register VulnerabilityFinding, time_column: :resolved_at, only: ->(cutoff) { ApplicationRecord.sanitize_sql_array([ RESOLVED_FINDINGS, { cutoff: } ]) }
 end

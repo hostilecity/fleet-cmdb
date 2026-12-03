@@ -42,7 +42,6 @@
       <p class="none-open"><strong>No findings.</strong></p>
     <% else %>
       <p><strong><%= number_with_delimiter(open_count) %> open</strong><%= " (#{number_with_delimiter(@package_counts['reopened'])} reopened)" if @package_counts["reopened"].positive? %>, <strong><%= number_with_delimiter(@package_counts["resolved"]) %> resolved</strong>.</p>
-      <%= resolved_retention_note if @package_counts["resolved"].positive? %>
       <% if (note = kernel_fix_note(@package, @open_fixable)) %><p class="muted"><%= note %></p><% end %>
       <%# The notes below are for the open findings on this page, so a package with thousands of findings draws one page of them. %>
       <% open.select(&:fixed_version).each do |finding| %>

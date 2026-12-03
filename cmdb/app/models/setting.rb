@@ -83,15 +83,10 @@ class Setting < ApplicationRecord
   def self.update_retention_days!(days, actor:) = update_days!("retention.days", days, actor:)
 
   # How long findings of removed packages are kept after they were resolved (#320): their own setting, or, unset, the
-  # retention window.
-  def self.removed_findings_retention = resolved_findings_retention.fetch(:removed)
-
-  # How long resolved findings are kept, in one SELECT: { other: 90.days, removed: 90.days } (#320). The host tab's
-  # resolved list and the package page say it (review of #330, N3).
-  def self.resolved_findings_retention
+  # retention window. Both values from one SELECT.
+  def self.removed_findings_retention
     stored = where(key: %w[vulnerabilities.removed_retention_days retention.days]).pluck(:key, :value).to_h
-    window = stored.fetch("retention.days") { DEFINITIONS["retention.days"][:default] }
-    { other: window.days, removed: (stored["vulnerabilities.removed_retention_days"] || window).days }
+    (stored["vulnerabilities.removed_retention_days"] || stored.fetch("retention.days") { DEFINITIONS["retention.days"][:default] }).days
   end
 
   # Sets it in days, or clears it (nil or blank) so that it follows retention.days again; audited.
