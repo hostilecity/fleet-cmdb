@@ -1,10 +1,10 @@
 require "rails_helper"
 
 # A package row loads at most HostFindingGroups.load_max findings (#318): the drawn_max the tab draws (NESTED_MAX, or
-# RESOLVED_NESTED_MAX on the resolved list, #319) and one more, the first in the order the row draws them. A row with more counts itself from its aggregated group, so its total,
-# severities, fixes, states, resolutions, and first seen are those of every finding, as when they were all loaded.
-# Fix available's rows load witnesses too, for "Upgrade to". Package names and versions are a Debian 13 host's;
-# advisory ids are made up.
+# RESOLVED_NESTED_MAX on the resolved list, #319) and one more, the first in the order the row draws them. A row with
+# more counts itself from its aggregated group, so its total, severities, fixes, states, resolutions, and first seen
+# are those of every finding, as when they were all loaded. Fix available's rows load witnesses too, for "Upgrade
+# to". Package names and versions are a Debian 13 host's; advisory ids are made up.
 RSpec.describe HostFindingGroups do
   before do
     allow(VulnerabilityMatchJob).to receive(:perform_later)
@@ -100,10 +100,12 @@ RSpec.describe HostFindingGroups do
     group = groups.groups.find { |g| g.package == "bash" }
     expect([ group.drawn_max, group.findings.map(&:id), group.shown.map(&:id), group.more ]).to eq([ 1, all.first(2).map(&:id), all.first(1).map(&:id), 6 ])
     expect(counts(group)).to eq(expected(all))
+    expect(groups.groups.find { |g| g.package == "curl" }.more).to eq(0) # exactly the limit: nothing more
 
     # Without drawn_max, NESTED_MAX (here 2), as before: 3 loaded, 2 drawn, 5 more.
     group = described_class.new(scope, host_id: host.id).groups.find { |g| g.package == "bash" }
     expect([ group.drawn_max, group.findings.size, group.shown.map(&:id), group.more ]).to eq([ 2, 3, all.first(2).map(&:id), 5 ])
+    expect(described_class.new(scope, host_id: host.id).groups.find { |g| g.package == "curl" }.more).to eq(0) # under the limit: 0, never negative
   end
 
   it "loads a Fix available row's witnesses past load_max: one finding of each fixed version, and every one with none" do

@@ -343,11 +343,16 @@ RSpec.describe "Host package findings", :signed_in, type: :request do
 
     it "caps a resolved row too, landing its link on exactly the resolved findings it counts, with the tab's filters (#303)" do
       stub_const("HostTriageSections::RESOLVED_NESTED_MAX", 1) # #319: the resolved list's own limit
-      # 93000 to 93003 on the network, 93004 and 93005 local; all but 93003 and 93005 resolve.
-      import_advisories(*Array.new(6) { |i| osv_record(id: "DEBIAN-CVE-2026-93#{format('%03d', i)}", package: "bash", fixed: nil, severity: i < 4 ? network : local) }, full: true)
+      # 93000 to 93003 on the network, 93004 and 93005 local; all but 93003 and 93005 resolve. curl's one (93006)
+      # resolves too: a row of exactly the limit (#319, review of #333).
+      import_advisories(*Array.new(6) { |i| osv_record(id: "DEBIAN-CVE-2026-93#{format('%03d', i)}", package: "bash", fixed: nil, severity: i < 4 ? network : local) },
+                        osv_record(id: "DEBIAN-CVE-2026-93006", package: "curl", fixed: nil, severity: local), full: true)
       VulnerabilityMatcher.match!([ host.id ])
-      resolve(0, 1, 2, 4)
+      resolve(0, 1, 2, 4, 6)
       get "/hosts/#{host.id}/vulnerabilities", params: { state: "resolved" }
+      curl = page.at_css("#resolved_list > tbody:has(a[href$='package=curl'])")
+      expect(curl.css(".nested-findings tr.finding").size).to eq(1)
+      expect(curl.at_css("tr.more")).to be_nil # drawn whole: no "0 more"
       row = page.at_css("#resolved_list > tbody:has(a[href$='package=bash'])")
       shown = tab_ids("resolved_list")
       expect(shown.size).to eq(1)

@@ -22,11 +22,11 @@
 #   left the list between the two (a matching run committing, or a replica replaying) is left off the page rather
 #   than failing it, and the page's rows count the findings loaded (S2).
 # - Findings loaded (#318): at most load_max a row (the drawn_max the tab draws, and one more to tell that the row has
-#   more: HostTriageSections::NESTED_MAX, or RESOLVED_NESTED_MAX on the resolved list, #319), the first in the order the row draws them (worst severity, first seen, advisory id in "C" collation: the
-#   package page's key), by a window over the page's rows in the same query. The row's figures (total, severities,
-#   fixes, states, resolutions, first seen) are window aggregates over every finding of the row in that same query,
-#   so a row counts exactly the findings its load saw, as S2 requires, whatever commits between the two queries
-#   (review of #321, S1). witnesses: also load, past the first load_max, one finding of each fixed version and every
+#   more: HostTriageSections::NESTED_MAX, or RESOLVED_NESTED_MAX on the resolved list, #319), the first in the order
+#   the row draws them (worst severity, first seen, advisory id in "C" collation: the package page's key), by a window
+#   over the page's rows in the same query. The row's figures (total, severities, fixes, states, resolutions, first
+#   seen) are window aggregates over every finding of the row in that same query, so a row counts exactly the
+#   findings its load saw, as S2 requires, whatever commits between the two queries (review of #321, S1). witnesses: also load, past the first load_max, one finding of each fixed version and every
 #   finding with none, which Fix available's "Upgrade to" needs from every finding of the row (re-check of #281, N3):
 #   its highest fix is a stored fixed version or F2's, read from Debian's tracker for the findings with none. They
 #   are not drawn.
@@ -42,7 +42,7 @@ class HostFindingGroups
     def worst = Advisory::SEVERITIES.find { |severity| counts.fetch(severity, 0).positive? }
     # The findings drawn under the row, worst severity first; past them, its "N more" link opens the package page.
     def shown = findings.first(drawn_max)
-    def more = total - drawn_max
+    def more = [ total - drawn_max, 0 ].max
     def installed_version = findings.first.installed_version
     def key = "#{package}:#{architecture}"
     # Every finding loaded: the ones drawn first, then the witnesses.
