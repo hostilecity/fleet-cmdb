@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_24_251004) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -834,6 +834,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_251004) do
     t.check_constraint "state::text = ANY (ARRAY['pending'::character varying, 'satisfied'::character varying, 'expired'::character varying]::text[])", name: "report_requests_state_valid"
   end
 
+  create_table "retention_checkpoints", primary_key: "name", id: { type: :string, limit: 64 }, force: :cascade do |t|
+    t.datetime "position_at", null: false
+    t.bigint "position_id", null: false
+    t.datetime "updated_at", null: false
+  end
+
   create_table "rollout_hosts", force: :cascade do |t|
     t.bigint "rollout_id", null: false
     t.bigint "host_id", null: false
@@ -1148,6 +1154,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_251004) do
     t.integer "listener", limit: 2
     t.index ["advisory_id"], name: "index_vulnerability_findings_on_advisory_id"
     t.index ["host_id", "advisory_id", "package", "architecture"], name: "index_vulnerability_findings_unique", unique: true
+    t.index ["resolved_at", "id"], name: "index_vulnerability_findings_removed", where: "(((state)::text = 'resolved'::text) AND ((resolution)::text = 'removed'::text))"
     t.index ["state", "host_id"], name: "index_vulnerability_findings_on_state_and_host_id"
     t.check_constraint "listener IS NULL OR (listener = ANY (ARRAY[1, 2])) AND bucket IS NOT NULL", name: "vulnerability_findings_listener_valid"
     t.check_constraint "(state::text = 'resolved'::text) = (resolution IS NOT NULL) AND (resolution::text = ANY (ARRAY['fixed'::character varying, 'removed'::character varying, 'withdrawn'::character varying, 'not_affected'::character varying]::text[]))", name: "vulnerability_findings_resolution_valid"

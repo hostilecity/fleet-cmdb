@@ -20,6 +20,11 @@ class Setting < ApplicationRecord
     "agent.inventory_seconds" => { default: nil, range: 60..86_400 },
     # How long inventory snapshots, recent report ids, and host status events are kept (DEC-07, P1-S10).
     "retention.days" => { default: 90, range: 7..3_650 },
+    # #320 (owner decisions 2026-12-02, review of #330 S1): how long a finding resolved because its package was removed
+    # (resolution "removed") is kept after it was resolved, before Retention::RemovedFindings deletes it. Unset by
+    # default: it then follows retention.days, as when the general window pruned them (P2-S12), so nothing changes
+    # until an operator sets it.
+    "vulnerabilities.removed_retention_days" => { default: nil, range: 7..3_650 },
     # Task limits (P3-S06, owner decision Q33). Read and changed only through TaskSettings, which needs the second
     # factor and audits every change. The batch cap can be lowered, never raised past 25 (DEC-14).
     "tasks.max_hosts_per_batch" => { default: 25, range: 1..25 },
@@ -75,20 +80,45 @@ class Setting < ApplicationRecord
   def self.retention_window = get("retention.days").days
 
   # Sets the retention window in days, audited. Audit entries are not covered: they are never pruned (DEC-07).
-  def self.update_retention_days!(days, actor:)
+  def self.update_retention_days!(days, actor:) = update_days!("retention.days", days, actor:)
+
+  # How long findings of removed packages are kept after they were resolved (#320): their own setting, or, unset, the
+  # retention window. Both values from one SELECT.
+  def self.removed_findings_retention
+    stored = where(key: %w[vulnerabilities.removed_retention_days retention.days]).pluck(:key, :value).to_h
+    (stored["vulnerabilities.removed_retention_days"] || stored.fetch("retention.days") { DEFINITIONS["retention.days"][:default] }).days
+  end
+
+  # Sets it in days, or clears it (nil or blank) so that it follows retention.days again; audited.
+  def self.update_removed_retention_days!(days, actor:)
+    key = "vulnerabilities.removed_retention_days"
+    return update_days!(key, days, actor:) unless days.to_s.strip.empty?
+
+    transaction(requires_new: true) do
+      setting = lock.find_by(key:)
+      next unless setting
+
+      before = setting.value
+      setting.destroy!
+      Audit.record(actor:, action: Audit::Actions::SETTING_CHANGED, target: setting, changes: { key => [ before, nil ] })
+    end
+  end
+
+  def self.update_days!(key, days, actor:)
     value = whole_number(days)
-    range = DEFINITIONS.fetch("retention.days")[:range]
+    range = DEFINITIONS.fetch(key)[:range]
     raise Invalid.new("Enter a whole number of days from #{range.min} to #{range.max}.") unless value && range.cover?(value)
 
     transaction(requires_new: true) do
-      setting = lock.find_or_initialize_by(key: "retention.days")
-      before = setting.persisted? ? setting.value : DEFINITIONS["retention.days"][:default]
+      setting = lock.find_or_initialize_by(key:)
+      before = setting.persisted? ? setting.value : DEFINITIONS.fetch(key)[:default]
       next if before == value
 
       setting.update!(value:)
-      Audit.record(actor:, action: Audit::Actions::SETTING_CHANGED, target: setting, changes: { "retention.days" => [ before, value ] })
+      Audit.record(actor:, action: Audit::Actions::SETTING_CHANGED, target: setting, changes: { key => [ before, value ] })
     end
   end
+  private_class_method :update_days!
 
   # The badge settings in one SELECT: { report_max_age: 3.days, run_grace: 7.days }.
   def self.vulnerability_badges
