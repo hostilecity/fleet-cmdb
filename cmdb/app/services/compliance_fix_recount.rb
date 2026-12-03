@@ -1,7 +1,9 @@
 # A one-time recount of every host's compliance summary after an upgrade added columns to it, resumable, with an
 # estimate of what is left (as #196's PackageStoreBackfill, review of #267, S3): the fix counts (VT-FIXABLE #256,
 # migrations 20261120256001 and 20261120256002, table compliance_fix_recounts) and the exposure scores (VT-SCORES
-# #262, migrations 20261123262001 and 20261123262002, table compliance_score_recounts).
+# #262, migrations 20261123262001 and 20261123262002, table compliance_score_recounts), and the findings on kernels
+# that are not running (VT-RISK-PAGE #263, migrations 20261202263001 and 20261202263002, table
+# compliance_kernel_recounts).
 #
 # Progress is the last host id recounted, in the table's one row (made by the first migration and dropped by the
 # second once every host is done), so a run that stops, by an interrupt, a timeout, or a restarted container,
@@ -11,7 +13,7 @@
 # for 100 hosts with 3,560 open findings each. A recount is idempotent: a row already right is not rewritten.
 class ComplianceFixRecount
   TABLE = "compliance_fix_recounts".freeze
-  TABLES = [ TABLE, "compliance_score_recounts" ].freeze
+  TABLES = [ TABLE, "compliance_score_recounts", "compliance_kernel_recounts" ].freeze
   # Each progress table's statements, written out once from the fixed list (never from a caller's string).
   STATEMENTS = TABLES.to_h do |name|
     [ name, { last: "SELECT last_host_id FROM #{name} WHERE id = 1", start: "INSERT INTO #{name} (id, last_host_id) VALUES (1, 0) ON CONFLICT (id) DO NOTHING",
@@ -26,7 +28,9 @@ class ComplianceFixRecount
   # Each table's rates [per host, per open finding]. The scores' recount groups each host's findings by advisory too:
   # about 8 microseconds a finding measured (53 s for 100,001 hosts and 4.5 million open findings, docs/operations/
   # benchmark.md), so 20 here, about 2.5 times (review of #305, N2).
-  RATES = { TABLE => [ HOST_SECONDS, FINDING_SECONDS ], "compliance_score_recounts" => [ HOST_SECONDS, 0.00002 ] }.freeze
+  # The kernels' recount runs the same functions as the scores' (with one more count in the same pass), so the same rates.
+  RATES = { TABLE => [ HOST_SECONDS, FINDING_SECONDS ], "compliance_score_recounts" => [ HOST_SECONDS, 0.00002 ],
+            "compliance_kernel_recounts" => [ HOST_SECONDS, 0.00002 ] }.freeze
 
   Estimate = Data.define(:seconds, :hosts, :findings, :complete) do
     def complete? = complete
@@ -61,26 +65,35 @@ class ComplianceFixRecount
     Estimate.new(seconds: hosts * @host_seconds + findings * @finding_seconds, hosts:, findings:, complete: !(finding_limit && findings >= finding_limit))
   end
 
-  # Recounts every host after the progress row's, BATCH at a time; returns how many it recounted.
-  def run!(batch: BATCH)
+  # Recounts every host after the progress row's, BATCH at a time; returns how many it recounted. stop_at (a monotonic
+  # clock time): stops after the batch that passes it, to carry on at the next run (ComplianceKernelRecountJob).
+  # still_held: SessionLock's check, called before each batch, so a run whose lock was lost stops (SessionLock::Lost)
+  # before it writes again (the third re-check of #331, N1).
+  def run!(batch: BATCH, stop_at: nil, still_held: SessionLock::UNCHECKED)
     return 0 unless needed?
 
     @conn.execute(@statements.fetch(:start))
     done = 0
+    @finished = false
     loop do
       ids = @conn.select_values(sql("SELECT id FROM hosts WHERE id > ? ORDER BY id LIMIT ?", last_host_id, batch)).map(&:to_i)
-      break if ids.empty?
+      break @finished = true if ids.empty?
 
+      still_held.call
       ApplicationRecord.transaction do
         @conn.execute(sql("SELECT host_compliance_summaries_refresh(ARRAY[?]::bigint[])", ids))
         @conn.execute(sql(@statements.fetch(:move), ids.last))
       end
       done += ids.size
       @log.call("#{done} hosts recounted, up to host #{ids.last}") if done / LOG_EVERY > (done - ids.size) / LOG_EVERY
+      break if stop_at && Process.clock_gettime(Process::CLOCK_MONOTONIC) >= stop_at
     end
-    @log.call("every host recounted (#{done} in this run)")
+    @log.call(@finished ? "every host recounted (#{done} in this run)" : "#{done} hosts recounted in this run, up to host #{last_host_id}; the rest at the next run")
     done
   end
+
+  # Whether the last run! reached the last host.
+  def finished? = @finished == true
 
   private
 

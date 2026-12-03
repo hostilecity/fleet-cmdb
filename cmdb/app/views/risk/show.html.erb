@@ -1,0 +1,154 @@
+<% content_for :title, "Risk" %>
+<%# VT-RISK-PAGE (#263, VT-D07): the approved mockup docs/mockups/vuln-triage/risk-overview.html, live as the fleet pages. %>
+<%= turbo_refreshes_with method: :morph, scroll: :preserve %>
+<%= turbo_stream_from FleetBroadcast::STREAM, id: "fleet_stream", data: { turbo_permanent: true } %>
+<% risk = @risk %>
+<% totals = risk.totals %>
+<div class="page-head"><div><h1>Risk</h1>
+  <p>Open vulnerability findings on the <%= pluralize(number_with_delimiter(totals.hosts), "active host") %>, by what can be done about them.
+    <%= number_with_delimiter(totals.evaluated) %> of <%= number_with_delimiter(totals.hosts) %> evaluated now<% if totals.not_evaluated.positive? %>; <%= link_to "#{number_with_delimiter(totals.not_evaluated)} not evaluated", compliance_path(status: "not_evaluated"), id: "not_evaluated_link" %><% end %>.</p></div>
+  <div class="actions"><%= link_to "Data sources", data_sources_path, class: "btn quiet", id: "data_sources_link" %></div></div>
+<%= render "hosts/advisory_freshness", statuses: @advisory_freshness, signal_statuses: @signal_statuses,
+           triage: safe_join(@trackers.filter_map { |status| triage_freshness_text(status.release, status) }, " ").presence %>
+<% if totals.hosts.zero? %>
+  <div class="sheet empty" id="no_active_hosts">
+    <p><strong>No active hosts to show.</strong></p>
+    <p>The Risk page covers active hosts. Install the agent on a VM and approve it to see it here.</p>
+    <%= link_to "Install an agent", agent_install_path, class: "btn" %>
+  </div>
+<% else %>
+  <% latest = risk.days.last %>
+  <h2 class="mt0" id="fleet_buckets_h"><%= pluralize(number_with_delimiter(totals.open), "open finding") %> on <%= pluralize(number_with_delimiter(totals.hosts), "active host") %></h2>
+  <div class="bucket-strip" role="group" aria-labelledby="fleet_buckets_h" id="fleet_buckets">
+    <a class="fix" href="#quick"><span class="bk fix">Fix available</span><span class="count"><%= number_with_delimiter(totals.fix) %></span>
+      <span class="what">on <%= pluralize(number_with_delimiter(totals.fix_hosts), "host") %> · <%= pluralize(number_with_delimiter(totals.work_items), "work item") %> on <%= pluralize(number_with_delimiter(totals.work_hosts), "scored host") %></span><span class="act">See quick wins</span></a>
+    <a class="attn" href="#decisions"><span class="bk attn">Needs attention</span><span class="count"><%= number_with_delimiter(totals.attention) %></span>
+      <span class="what">on <%= pluralize(number_with_delimiter(totals.attention_hosts), "host") %> · <%= pluralize(number_with_delimiter(totals.kev_hosts), "host") %> with a known exploited advisory<% if latest %> · <%= pluralize(number_with_delimiter(latest.attention_accepted), "finding") %> with an accepted risk on <%= latest.day.iso8601 %>, still counted here<% end %></span>
+      <span class="act"><%= pluralize(number_with_delimiter(risk.due_counts.total), "decision") %> due</span></a>
+    <%= link_to compliance_path(bucket: "low_risk"), class: "low" do %><span class="bk low">Low risk</span><span class="count"><%= number_with_delimiter(totals.low_risk) %></span>
+      <span class="what">on <%= pluralize(number_with_delimiter(totals.low_risk_hosts), "host") %> · no fix, and no sign of exploitation or exposure<% if latest %>, or a recorded control (<%= number_with_delimiter(latest.low_risk_controlled) %> on <%= latest.day.iso8601 %>)<% end %></span><span class="act">Watch</span><% end %>
+    <%= link_to compliance_path(bucket: "ignorable"), class: "ign" do %><span class="bk ign">Ignorable</span><span class="count"><%= number_with_delimiter(totals.ignorable) %></span>
+      <span class="what">on <%= pluralize(number_with_delimiter(totals.ignorable_hosts), "host") %> · <% if totals.kernel_uncounted.zero? %><%= number_with_delimiter(totals.kernel_not_running) %> on kernels not running<% else %>kernels not running: not counted yet on <%= pluralize(number_with_delimiter(totals.kernel_uncounted), "host") %><% end %></span><span class="act">Reboot, then tidy up</span><% end %>
+  </div>
+  <p class="propbar-legend" id="fleet_buckets_note">Sums of each active host's precomputed bucket counts, as on the Compliance page: findings, so they add up to the open count<% if totals.untriaged.positive? %>, less <%= pluralize(number_with_delimiter(totals.untriaged), "finding") %> not triaged yet<% end %>. A host not evaluated now adds the findings kept from its last evaluation, and nothing to the work. Accepted risks stay in Needs attention.</p>
+  <p id="fleet_tiers"><strong>Hosts per tier:</strong>
+    <% VulnerabilityExposure::TIERS.keys.sort.reverse.each do |tier| %>
+      <span class="nowrap"><%= tier == 4 && totals.tier(4).positive? ? link_to(tier_label(tier), root_path(vulns: "known_exploited")) : tier_label(tier) %> <%= number_with_delimiter(totals.tier(tier)) %></span><%= " · " unless tier.zero? %>
+    <% end %>
+    <span class="muted">(<%= number_with_delimiter(totals.scored) %> of <%= pluralize(number_with_delimiter(totals.hosts), "active host") %> scored<% if (unscored = totals.hosts - totals.scored).positive? %>; <%= number_with_delimiter(unscored) %> not evaluated or not triaged yet, with no tier<% end %>)</span>
+    <% if (qualifiers = VulnerabilityExposure.qualifiers(signals: @signal_statuses) + @trackers.flat_map { |status| VulnerabilityExposure.qualifiers(signals: [], tracker: status).map { |q| "#{q} (#{status.release})" } }).any? %>
+      <span class="state-note" id="tier_qualifiers">Tiers and points: <%= qualifiers.join("; ") %>. A tier is never shown lower for that.</span>
+    <% end %>
+  </p>
+
+  <h2 class="section" id="trend_h">Is it getting better?</h2>
+  <% first_day = Date.current - FleetRisk::DAYS %>
+  <% last_day = Date.current - 1 %>
+  <div class="cols-2">
+    <%= burndown(id: "burn_fix", caption: "Fix available, last #{FleetRisk::DAYS} days", sub: "Findings an update would clear, fleet-wide, at the end of each day (UTC). Down is good.",
+                 title: "Fix available findings over #{FleetRisk::DAYS} days", days: risk.days, first_day:, last_day:,
+                 series: [ RiskHelper::Series.new(name: "Fix available", css: "l-fix", value: ->(day) { day.fix }) ]) %>
+    <%= burndown(id: "burn_attn", caption: "Needs attention, last #{FleetRisk::DAYS} days",
+                 sub: "Findings with no fix and a sign of exploitation or exposure. Accepted risks stay in this bucket and are drawn as a share of it; findings under a recorded control have left it for Low risk.",
+                 title: "Needs attention findings over #{FleetRisk::DAYS} days", days: risk.days, first_day:, last_day:, legend: true,
+                 series: [ RiskHelper::Series.new(name: "Needs attention", css: "l-attn", value: ->(day) { day.attention }),
+                           RiskHelper::Series.new(name: "Of which a risk is accepted (still counted, still scored)", css: "l-low", value: ->(day) { day.attention_accepted }) ]) %>
+  </div>
+  <p class="state-note">Each point is a daily total, written once in the first hour after midnight UTC from the hosts' summaries and kept <%= number_with_delimiter(VulnerabilityDailyTotals.days_kept) %> days, never a scan of the findings. Days on which an advisory import, a KEV import, or the daily EPSS and tracker re-triage changed the buckets are marked under the line, so a jump is explained rather than put down to the operators.</p>
+
+  <h2 class="section" id="start_h">Where to start</h2>
+  <% sources = { signals: @signal_statuses, trackers: @trackers.index_by(&:release) } %>
+  <% advisories_stale = @advisory_freshness.to_h { |status| [ status.ecosystem, status.stale ] } %>
+  <div class="cols-3">
+    <section class="panel" aria-labelledby="exposed" id="exposed_panel">
+      <h2 id="exposed">Most exposed hosts</h2>
+      <% if risk.exposed.any? %>
+        <ol class="rank">
+          <% risk.exposed.each do |host| %>
+            <% row = risk.rows.fetch(host.id) %>
+            <li><%= link_to host.name, vulnerabilities_host_path(host, anchor: "score") %> <%= fleet_exposure_cell(host, row, sources:, badges: @badges, package_interval: @package_interval) %><% if row.scores.vuln_attention_undecided.positive? %><span class="rate-detail"><%= pluralize(number_with_delimiter(row.scores.vuln_attention_undecided), "advisory") %> without a decision</span><% end %></li>
+          <% end %>
+        </ol>
+      <% else %>
+        <p id="no_exposed">None of the <%= pluralize(number_with_delimiter(totals.scored), "scored host") %> has exposure points now.<% if totals.scored < totals.hosts %> Hosts not evaluated or not triaged yet are not ranked.<% end %></p>
+      <% end %>
+      <p class="state-note">By tier, then points.</p><%= link_to "All hosts by exposure", root_path(sort: "exposure"), class: "more" %>
+    </section>
+    <section class="panel" aria-labelledby="work_h" id="work_panel">
+      <h2 id="work_h">Most work</h2>
+      <% if risk.most_work.any? %>
+        <ol class="rank">
+          <% risk.most_work.each do |host| %>
+            <li><%= link_to host.name, vulnerabilities_host_path(host, anchor: "work") %> · <%= fleet_work_cell(host, risk.rows.fetch(host.id), badges: @badges, package_interval: @package_interval, advisories_stale: advisories_stale[risk.rows.fetch(host.id).vuln_ecosystem], sources:) %></li>
+          <% end %>
+        </ol>
+      <% else %>
+        <p id="no_work">None of the <%= pluralize(number_with_delimiter(totals.scored), "scored host") %> has a work item now.<% if totals.attention.positive? %> <%= pluralize(number_with_delimiter(totals.attention), "finding") %> still <%= totals.attention == 1 ? "needs" : "need" %> attention, with no fix yet.<% end %></p>
+      <% end %>
+      <p class="state-note">Work items: an upgrade, a new kernel to install, or a reboot. Progress is per host, on its page.</p><%= link_to "All hosts by work", root_path(sort: "work"), class: "more" %>
+    </section>
+    <section class="panel" aria-labelledby="quick" id="quick_panel">
+      <h2 id="quick">Quick wins</h2>
+      <% wins = (risk.upgrades + [ risk.quick_win("reboot"), risk.quick_win("kernel_install") ].compact).sort_by { |win| [ -win.findings, win.kind, win.position ] } %>
+      <% if risk.quick_wins_built_at.nil? && !risk.quick_wins_index_ready? %>
+        <p id="no_quick_wins">No quick wins have been built. They need an index on the open Fix available findings that this server does not have yet: on a large database the upgrade leaves it for an operator to build, with the server up, by running <code>bin/rails vulnerabilities:index_quick_wins</code> (see the upgrade notes). None is built until then.</p>
+      <% elsif risk.quick_wins_built_at.nil? %>
+        <p id="no_quick_wins">Quick wins are built once a day, just after midnight UTC, from the open Fix available findings. None has been built yet.</p>
+      <% elsif wins.empty? %>
+        <p id="no_quick_wins">No scored host had a Fix available finding at the last build.</p>
+      <% else %>
+        <ol class="rank" id="quick_wins">
+          <% wins.first(5).each do |win| %><%= render "risk/quick_win", win: %><% end %>
+        </ol>
+        <% if wins.size > 5 %>
+          <details id="more_quick_wins"><summary>All <%= wins.size %> quick wins</summary><ol class="rank" start="6"><% wins.drop(5).each do |win| %><%= render "risk/quick_win", win: %><% end %></ol></details>
+        <% end %>
+      <% end %>
+      <% if risk.quick_wins_built_at %>
+        <p class="state-note" id="quick_wins_as_of">By source package, so one row covers every binary package it builds. Built once a day from the open Fix available findings of scored hosts; as of <%= utc(risk.quick_wins_built_at) %>.</p>
+      <% end %>
+      <% if (tidy = risk.quick_win("tidy")) %>
+        <p class="state-note" id="tidy_up">Tidy-up, not risk: after their reboots, removing kernels that are not running on <%= pluralize(number_with_delimiter(tidy.hosts), "host") %> would clear <%= pluralize(number_with_delimiter(tidy.findings), "ignorable finding") %>. It changes no exposure score.</p>
+      <% end %>
+    </section>
+  </div>
+
+  <h2 class="section" id="habits_h">Good habits</h2>
+  <div class="cols-2">
+    <section class="panel" aria-labelledby="streak_h" id="runs_panel">
+      <h2 id="streak_h">Hosts with no fixable critical</h2>
+      <% if totals.scored.zero? %>
+        <p id="runs_none">No host is scored yet, so none is counted here.</p>
+      <% else %>
+        <div class="progress-line"><meter min="0" max="<%= totals.scored %>" value="<%= totals.no_fixable_critical %>" aria-hidden="true"><%= totals.no_fixable_critical %> of <%= totals.scored %></meter><span class="big"><%= number_with_delimiter(totals.no_fixable_critical) %> of <%= number_with_delimiter(totals.scored) %></span></div>
+        <p id="runs_text"><%= number_with_delimiter(totals.no_fixable_critical) %> of the <%= pluralize(number_with_delimiter(totals.scored), "scored host") %> have no critical advisory with a fix waiting.
+          <% if totals.in_grace.positive? %><%= pluralize(number_with_delimiter(totals.in_grace), "more host is", plural: "more hosts are") %> in a run's grace with a fixable critical.<% end %>
+          <% if totals.withheld.positive? %><%= pluralize(number_with_delimiter(totals.withheld), "host is", plural: "hosts are") %> withheld and not counted: a package report older than <%= pluralize(@badges[:report_max_age].in_days.round, "day") %>, or out-of-date advisory or Debian tracker data.<% end %>
+          A run ends when a fixable critical appears and stays open for more than <%= pluralize(@badges[:run_grace].in_days.round, "day") %> (a grace period, so a new advisory does not break it overnight).</p>
+        <% if (host = risk.longest_run) %>
+          <p id="longest_run">Longest run: <%= link_to host.name, vulnerabilities_host_path(host, anchor: "run_badge") %> <%= run_badge(VulnerabilityExposure::Scores.from(host, packages_received_at: host.packages_received_at), badges: @badges, advisories_stale: false) %></p>
+        <% else %>
+          <p id="longest_run">No run can be shown now: none has started yet, or the longest are on hosts whose package report or advisory data is out of date.</p>
+        <% end %>
+      <% end %>
+      <p class="state-note">A run says only what it says. It is never shown for a host that is not evaluated, or whose package report or advisory data is out of date, and it never says the host is safe.</p>
+    </section>
+    <section class="panel" aria-labelledby="decisions_h" id="decisions">
+      <h2 id="decisions_h">Decisions due</h2>
+      <% due = risk.due_counts %>
+      <p id="decisions_total"><strong><%= pluralize(number_with_delimiter(due.total), "decision") %> due</strong> on the active hosts: <%= number_with_delimiter(due.undecided) %> without a decision, <%= number_with_delimiter(due.suspended) %> suspended, <%= number_with_delimiter(due.lapsed) %> past <%= due.lapsed == 1 ? "its" : "their" %> last day, <%= number_with_delimiter(due.ending) %> ending within <%= pluralize(FindingDecisions::EXPIRING_WITHIN, "day") %>.</p>
+      <% if risk.due.any? %>
+        <ul class="change-list" id="decisions_due">
+          <% risk.due.each do |item| %>
+            <li><%= due_tag(item, risk.today) %> <%= item.decision.host.name %>, <span class="mono"><%= item.decision.advisory.advisory_id %></span>: <%= due_words(item) %> <%= due_link(item) %></li>
+          <% end %>
+          <% if (more = due.suspended + due.lapsed + due.ending - risk.due.size).positive? %>
+            <li>And <%= number_with_delimiter(more) %> more: each host's Vulnerabilities tab lists its own.</li>
+          <% end %>
+        </ul>
+      <% end %>
+      <p id="decisions_undecided"><%= pluralize(number_with_delimiter(due.undecided), "Needs attention advisory", plural: "Needs attention advisories") %>, counted once per host, <%= due.undecided == 1 ? "has" : "have" %> no decision yet (accepted risks are not due).<% if due.undecided.positive? %> <%= link_to "Show the hosts", root_path(vulns: "attention", sort: "exposure") %><% end %></p>
+    </section>
+  </div>
+  <p class="note">Nothing on this page ranks or scores people. The rankings are of hosts and package upgrades.</p>
+<% end %>

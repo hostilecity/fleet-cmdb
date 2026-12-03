@@ -386,9 +386,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.datetime "updated_at", null: false
     t.index ["advisory_id"], name: "index_finding_decisions_active_advisory", where: "(ended_at IS NULL)"
     t.index ["created_by_id", "created_at"], name: "index_finding_decisions_operator_window"
+    t.index ["ended_at", "id"], name: "index_finding_decisions_suspended_recent", order: :desc, where: "((ended_why)::text = 'suspended'::text)"
     t.index ["expires_on"], name: "index_finding_decisions_active_expiry", where: "(ended_at IS NULL)"
     t.index ["host_id", "advisory_id", "id"], name: "index_finding_decisions_history"
     t.index ["host_id", "advisory_id"], name: "index_finding_decisions_active", unique: true, where: "(ended_at IS NULL)"
+    t.index ["host_id", "ended_at", "id"], name: "index_finding_decisions_suspended", order: { ended_at: :desc, id: :desc }, where: "((ended_why)::text = 'suspended'::text)"
     t.index ["id"], name: "index_finding_decisions_active_id", where: "(ended_at IS NULL)"
     t.check_constraint "(ended_at IS NULL) = (ended_why IS NULL)", name: "finding_decisions_ended_why"
     t.check_constraint "(ended_by_id IS NOT NULL) = (NOT ended_why::text IS DISTINCT FROM 'operator'::text)", name: "finding_decisions_ended_by"
@@ -482,6 +484,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.integer "vuln_attention_undecided", default: 0, null: false
     t.boolean "work_kernel_install", default: false, null: false
     t.boolean "work_reboot", default: false, null: false
+    t.integer "vuln_kernel_not_running", default: 0
+    t.integer "vuln_decisions_suspended", default: 0
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_tier\n    ELSE NULL::smallint\nEND) DESC NULLS LAST, (\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_points\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_exposure", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN work_items\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_work", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index "lower(os_name) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_os_desc", where: "((enrollment_state)::text <> 'retired'::text)"
@@ -493,8 +497,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.index ["fleet_cis_key", "name_key", "host_id"], name: "host_compliance_summaries_cis_desc", order: { fleet_cis_key: "DESC NULLS LAST" }, where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["fleet_vulns_key", "name_key", "host_id"], name: "host_compliance_summaries_vulns", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["fleet_vulns_key", "name_key", "host_id"], name: "host_compliance_summaries_vulns_desc", order: { fleet_vulns_key: "DESC NULLS LAST" }, where: "((enrollment_state)::text <> 'retired'::text)"
+    t.index ["host_id"], name: "host_compliance_summaries_suspended_due", where: "(((enrollment_state)::text = 'active'::text) AND (vuln_decisions_suspended > 0))"
     t.index ["hostname", "name_key", "host_id"], name: "host_compliance_summaries_hostname", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["name_key", "host_id"], name: "host_compliance_summaries_name", where: "((enrollment_state)::text <> 'retired'::text)"
+    t.index ["no_fixable_critical_since", "host_id"], name: "host_compliance_summaries_run", where: "(((enrollment_state)::text = 'active'::text) AND (no_fixable_critical_since IS NOT NULL))"
     t.index ["status_rank", "name_key", "host_id"], name: "host_compliance_summaries_status", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["status_rank", "name_key", "host_id"], name: "host_compliance_summaries_status_desc", order: { status_rank: :desc }, where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["tags_key", "name_key", "host_id"], name: "host_compliance_summaries_tags", where: "((enrollment_state)::text <> 'retired'::text)"
@@ -1132,6 +1138,34 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.check_constraint "kind::text = ANY (ARRAY['kev'::character varying, 'kev_all'::character varying, 'epss'::character varying, 'advisory'::character varying, 'tracker'::character varying]::text[])", name: "triage_signal_changes_kind_valid"
   end
 
+  create_table "vulnerability_daily_totals", primary_key: "day", id: :date, force: :cascade do |t|
+    t.datetime "taken_at", null: false
+    t.integer "hosts", null: false
+    t.integer "hosts_evaluated", null: false
+    t.integer "hosts_scored", null: false
+    t.bigint "fix", null: false
+    t.integer "fix_hosts", null: false
+    t.bigint "attention", null: false
+    t.integer "attention_hosts", null: false
+    t.bigint "low_risk", null: false
+    t.integer "low_risk_hosts", null: false
+    t.bigint "ignorable", null: false
+    t.integer "ignorable_hosts", null: false
+    t.bigint "attention_accepted", null: false
+    t.bigint "low_risk_controlled", null: false
+    t.bigint "kernel_not_running"
+    t.bigint "critical", null: false
+    t.bigint "high", null: false
+    t.bigint "medium", null: false
+    t.bigint "low", null: false
+    t.bigint "unknown", null: false
+    t.integer "hosts_by_tier", null: false, array: true
+    t.integer "work_items", null: false
+    t.string "marks", default: [], null: false, array: true
+    t.check_constraint "cardinality(hosts_by_tier) = 5", name: "vulnerability_daily_totals_tiers"
+    t.check_constraint "marks <@ ARRAY['advisories'::character varying, 'kev'::character varying, 'daily'::character varying, 'all'::character varying]", name: "vulnerability_daily_totals_marks"
+  end
+
   create_table "vulnerability_findings", force: :cascade do |t|
     t.bigint "host_id", null: false
     t.bigint "advisory_id", null: false
@@ -1154,6 +1188,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.integer "listener", limit: 2
     t.index ["advisory_id"], name: "index_vulnerability_findings_on_advisory_id"
     t.index ["host_id", "advisory_id", "package", "architecture"], name: "index_vulnerability_findings_unique", unique: true
+    t.index ["last_ecosystem", "last_source", "host_id"], name: "index_vulnerability_findings_fix_available", where: "(bucket = 1)", include: ["bucket_rule", "advisory_id"]
     t.index ["resolved_at", "id"], name: "index_vulnerability_findings_removed", where: "(((state)::text = 'resolved'::text) AND ((resolution)::text = 'removed'::text))"
     t.index ["state", "host_id"], name: "index_vulnerability_findings_on_state_and_host_id"
     t.check_constraint "listener IS NULL OR (listener = ANY (ARRAY[1, 2])) AND bucket IS NOT NULL", name: "vulnerability_findings_listener_valid"
@@ -1161,6 +1196,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.check_constraint "state::text = ANY (ARRAY['open'::character varying, 'resolved'::character varying, 'reopened'::character varying]::text[])", name: "vulnerability_findings_state_valid"
   end
   add_check_constraint "vulnerability_findings", "(bucket_rule IS NULL) = (bucket IS NULL) AND (bucket_rule IS NULL) = (kev IS NULL) AND (bucket_rule IS NULL OR state::text <> 'resolved'::text AND bucket =\nCASE\n    WHEN bucket_rule = ANY (ARRAY[3, 4, 5, 6]) THEN 1\n    WHEN bucket_rule = ANY (ARRAY[10, 11, 13, 14, 15]) THEN 2\n    WHEN bucket_rule = ANY (ARRAY[9, 16, 17, 18, 19]) THEN 3\n    WHEN bucket_rule = ANY (ARRAY[1, 2, 7, 8, 12]) THEN 4\n    ELSE NULL::integer\nEND)", name: "vulnerability_findings_bucket_valid"
+
+  create_table "vulnerability_quick_wins", force: :cascade do |t|
+    t.string "kind", limit: 16, null: false
+    t.integer "position", null: false
+    t.string "ecosystem", limit: 64
+    t.string "source", limit: 128
+    t.string "fixed_version", limit: 256
+    t.bigint "findings", null: false
+    t.integer "hosts", null: false
+    t.bigint "critical", default: 0, null: false
+    t.bigint "high", default: 0, null: false
+    t.datetime "built_at", null: false
+    t.index ["kind", "position"], name: "index_vulnerability_quick_wins_on_kind_and_position", unique: true
+    t.check_constraint "(kind::text = 'upgrade'::text) = (source IS NOT NULL)", name: "vulnerability_quick_wins_source"
+    t.check_constraint "kind::text = ANY (ARRAY['upgrade'::character varying, 'reboot'::character varying, 'kernel_install'::character varying, 'tidy'::character varying]::text[])", name: "vulnerability_quick_wins_kind"
+  end
 
   create_table "vulnerability_work_events", primary_key: ["id", "occurred_at"], options: "PARTITION BY RANGE (occurred_at)", force: :cascade do |t|
     t.bigserial "id", null: false
@@ -1486,7 +1537,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
 
   create_function :host_compliance_counts, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.host_compliance_counts(host_ids bigint[])
-       RETURNS TABLE(host_id bigint, cis_passed integer, cis_failed integer, cis_not_readable integer, cis_critical integer, cis_high integer, cis_medium integer, cis_low integer, vuln_critical integer, vuln_high integer, vuln_medium integer, vuln_low integer, vuln_unknown integer, vuln_evaluated boolean, vuln_fix integer, vuln_attention integer, vuln_low_risk integer, vuln_ignorable integer, vuln_kev_open integer, exposure_tier smallint, exposure_points integer, vuln_kev_advisories integer, vuln_fix_critical integer, vuln_attention_undecided integer, work_upgrades integer, work_kernel_install boolean, work_reboot boolean, work_items integer)
+       RETURNS TABLE(host_id bigint, cis_passed integer, cis_failed integer, cis_not_readable integer, cis_critical integer, cis_high integer, cis_medium integer, cis_low integer, vuln_critical integer, vuln_high integer, vuln_medium integer, vuln_low integer, vuln_unknown integer, vuln_evaluated boolean, vuln_fix integer, vuln_attention integer, vuln_low_risk integer, vuln_ignorable integer, vuln_kev_open integer, exposure_tier smallint, exposure_points integer, vuln_kev_advisories integer, vuln_fix_critical integer, vuln_attention_undecided integer, work_upgrades integer, work_kernel_install boolean, work_reboot boolean, work_items integer, vuln_kernel_not_running integer, vuln_decisions_suspended integer)
        LANGUAGE sql
        STABLE
       AS $function$
@@ -1521,6 +1572,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
         --   and stay a read-time part (HostDecisions);
         -- - work: one upgrade per source package with F1 or F2 findings, the new kernel package to install (K2), and a reboot
         --   (K1, or the agent's reboot flag, host_applicability.reboot_required); work_items is their sum.
+        --
+        -- v05 (VT-RISK-PAGE, #263): also the open findings in rule I1 (a kernel image that is installed but not running),
+        -- counted for every host like the bucket counts, for the Risk page's "on kernels not running" and its tidy-up row,
+        -- which say removing them changes no exposure. Read from the same pass over the findings. And
+        -- vuln_decisions_suspended: the open advisories whose latest decision on the host is suspended and none of whose
+        -- findings is in Needs attention (else vuln_attention_undecided counts them), the decisions due the Risk page adds
+        -- for them, as the host's tab does (HostDecisions), so the page sums them rather than reading every suspended
+        -- decision ever recorded (review of #331, S6). The host's decisions are read once, by host and advisory, newest
+        -- first. A suspension or a new decision always reaches the summary: an accepted risk through the decisions trigger,
+        -- a control through the re-triage of its findings.
         -- The KEV, EPSS, and tracker sources' freshness is not here: it is a read-time qualifier, so a feed going stale
         -- rewrites no summary and never lowers a score.
         SELECT h.id,
@@ -1536,7 +1597,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
                CASE WHEN scored.yes THEN vulns.upgrades END,
                scored.yes AND vulns.kernel_install,
                scored.yes AND (vulns.reboot OR COALESCE(ha.reboot_required, false)),
-               CASE WHEN scored.yes THEN vulns.upgrades + vulns.kernel_install::integer + (vulns.reboot OR COALESCE(ha.reboot_required, false))::integer END
+               CASE WHEN scored.yes THEN vulns.upgrades + vulns.kernel_install::integer + (vulns.reboot OR COALESCE(ha.reboot_required, false))::integer END,
+               vulns.kernel_not_running,
+               vulns.suspended_due
           FROM (SELECT DISTINCT unnest(host_ids) AS id) h
           LEFT JOIN LATERAL (
             SELECT count(*) FILTER (WHERE r.result = 'pass')::integer AS passed,
@@ -1567,6 +1630,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
                    COALESCE(sum(g.in_ignorable) FILTER (WHERE g.set = 0), 0)::integer AS bucket_ignorable,
                    COALESCE(sum(g.kev_findings) FILTER (WHERE g.set = 0), 0)::integer AS kev_open,
                    COALESCE(sum(g.untriaged) FILTER (WHERE g.set = 0), 0)::integer AS untriaged,
+                   COALESCE(sum(g.kernel_not_running) FILTER (WHERE g.set = 0), 0)::integer AS kernel_not_running,
                    count(*) FILTER (WHERE g.set = 1 AND g.upgrade)::integer AS upgrades,
                    COALESCE(bool_or(g.kernel_install) FILTER (WHERE g.set = 0), false) AS kernel_install,
                    COALESCE(bool_or(g.reboot) FILTER (WHERE g.set = 0), false) AS reboot,
@@ -1576,7 +1640,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
                    COALESCE(bool_or(g.severity IN ('critical', 'high') AND g.worst = 4) FILTER (WHERE g.set = 0), false) AS fixes_waiting,
                    count(*) FILTER (WHERE g.set = 0 AND g.kev AND g.worst >= 2)::integer AS kev_advisories,
                    count(*) FILTER (WHERE g.set = 0 AND g.severity = 'critical' AND g.in_fix > 0)::integer AS fix_critical,
-                   count(*) FILTER (WHERE g.set = 0 AND g.in_attention > 0 AND NOT (g.advisory_id = ANY (dec.ids)))::integer AS undecided
+                   count(*) FILTER (WHERE g.set = 0 AND g.in_attention > 0 AND NOT (g.advisory_id = ANY (dec.ids)))::integer AS undecided,
+                   count(*) FILTER (WHERE g.set = 0 AND g.in_attention = 0 AND g.advisory_id = ANY (sus.ids))::integer AS suspended_due
               FROM (
                 -- Set 0, one row per open advisory, in the worst bucket of its triaged findings (5 Needs attention, 4 Fix
                 -- available, 3 Low risk by a control (rule O1, 9), 2 Low risk, 1 Ignorable), with the KEV flag of any of them
@@ -1591,6 +1656,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
                        count(*) FILTER (WHERE f.bucket = 4) AS in_ignorable,
                        count(*) FILTER (WHERE f.kev) AS kev_findings,
                        count(*) FILTER (WHERE f.bucket IS NULL) AS untriaged,
+                       count(*) FILTER (WHERE f.bucket_rule = 1) AS kernel_not_running,
                        -- rules F1 and F2 (5, 6) are package upgrades, K2 (4) a new kernel package, K1 (3) a reboot
                        bool_or(f.bucket_rule IN (5, 6)) AS upgrade,
                        bool_or(f.bucket_rule = 4) AS kernel_install,
@@ -1607,6 +1673,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
               -- Needs attention, a control moves it to Low risk), read as ended_at IS NULL, one probe of the active index.
               CROSS JOIN (SELECT COALESCE(array_agg(d.advisory_id), '{}'::bigint[]) AS ids
                             FROM finding_decisions d WHERE d.host_id = h.id AND d.ended_at IS NULL) dec
+              -- The advisories whose latest decision on the host is suspended (v05).
+              CROSS JOIN (SELECT COALESCE(array_agg(l.advisory_id), '{}'::bigint[]) AS ids
+                            FROM (SELECT DISTINCT ON (d.advisory_id) d.advisory_id, d.ended_why FROM finding_decisions d
+                                   WHERE d.host_id = h.id ORDER BY d.advisory_id, d.id DESC) l
+                           WHERE l.ended_why = 'suspended') sus
           ) vulns ON true
           LEFT JOIN host_vulnerability_evaluations hve ON hve.host_id = h.id
           LEFT JOIN host_applicability ha ON ha.host_id = h.id
@@ -1635,6 +1706,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
         --   now, or not every open finding triaged) has neither: its run ends, and a new one starts when it is scored again,
         --   so a run never counts days the server could not see (S4 of the review of #305). A gap in package reports ends a
         --   run too (host_compliance_summaries_flush v03).
+        -- v05 (VT-RISK-PAGE, #263): also vuln_kernel_not_running, the open findings in rule I1, and vuln_decisions_suspended,
+        -- the suspended decisions due (host_compliance_counts v05).
         IF host_ids IS NULL OR cardinality(host_ids) = 0 THEN
           RETURN;
         END IF;
@@ -1660,6 +1733,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
                exposure_tier = c.exposure_tier, exposure_points = c.exposure_points, vuln_kev_advisories = c.vuln_kev_advisories,
                vuln_fix_critical = c.vuln_fix_critical, vuln_attention_undecided = c.vuln_attention_undecided,
                work_upgrades = c.work_upgrades, work_kernel_install = c.work_kernel_install, work_reboot = c.work_reboot, work_items = c.work_items,
+               vuln_kernel_not_running = c.vuln_kernel_not_running, vuln_decisions_suspended = c.vuln_decisions_suspended,
                fixable_critical_since = r.fixable_since, no_fixable_critical_since = r.run_since
           FROM host_compliance_counts(host_ids) c
           JOIN host_compliance_summaries o ON o.host_id = c.host_id
@@ -1679,13 +1753,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
                 s.vuln_critical, s.vuln_high, s.vuln_medium, s.vuln_low, s.vuln_unknown, s.vuln_evaluated,
                 s.vuln_fix, s.vuln_attention, s.vuln_low_risk, s.vuln_ignorable, s.vuln_kev_open,
                 s.exposure_tier, s.exposure_points, s.vuln_kev_advisories, s.vuln_fix_critical, s.vuln_attention_undecided,
-                s.work_upgrades, s.work_kernel_install, s.work_reboot, s.work_items, s.fixable_critical_since, s.no_fixable_critical_since)
+                s.work_upgrades, s.work_kernel_install, s.work_reboot, s.work_items, s.fixable_critical_since, s.no_fixable_critical_since,
+                s.vuln_kernel_not_running, s.vuln_decisions_suspended)
                IS DISTINCT FROM
                (c.cis_passed, c.cis_failed, c.cis_not_readable, c.cis_critical, c.cis_high, c.cis_medium, c.cis_low,
                 c.vuln_critical, c.vuln_high, c.vuln_medium, c.vuln_low, c.vuln_unknown, c.vuln_evaluated,
                 c.vuln_fix, c.vuln_attention, c.vuln_low_risk, c.vuln_ignorable, c.vuln_kev_open,
                 c.exposure_tier, c.exposure_points, c.vuln_kev_advisories, c.vuln_fix_critical, c.vuln_attention_undecided,
-                c.work_upgrades, c.work_kernel_install, c.work_reboot, c.work_items, r.fixable_since, r.run_since);
+                c.work_upgrades, c.work_kernel_install, c.work_reboot, c.work_items, r.fixable_since, r.run_since,
+                c.vuln_kernel_not_running, c.vuln_decisions_suspended);
       END;
       $function$
   SQL

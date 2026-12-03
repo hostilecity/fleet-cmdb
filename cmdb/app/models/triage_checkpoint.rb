@@ -1,5 +1,6 @@
-# Where a triage job stopped (TriageListenerExpiryJob), kept in the database so a cache eviction or a restore of the
-# cache does not lose it (fourth review of #277). One row per name.
+# Where a triage job stopped (TriageListenerExpiryJob), or when a daily build last ran (VulnerabilityQuickWins::BUILT,
+# #263), kept in the database so a cache eviction or a restore of the cache does not lose it (fourth review of #277).
+# One row per name.
 class TriageCheckpoint < ApplicationRecord
   self.primary_key = :name
 

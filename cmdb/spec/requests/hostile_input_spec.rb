@@ -25,11 +25,14 @@ RSpec.describe "Hostile input in every view", :signed_in, type: :request do
     # The bucket strip's proportion bar (VT-HOST-TAB #260), drawn once a finding is triaged: rects only.
     bar = doc.css("svg.propbar")
     expect(bar.flat_map { |svg| svg.element_children.map(&:name) }.uniq - %w[rect]).to be_empty, "unexpected content in the bucket bar on #{path}"
-    expect(doc.css("svg:not(.qr):not(.propbar), svg svg, iframe, object, embed, img[src='x']")).to be_empty, "injected element on #{path}"
+    # The Risk page's burn-down charts (VT-RISK-PAGE #263): drawn on the server from counts, with fixed text.
+    chart = doc.css("svg.burndown")
+    expect(chart.flat_map { |svg| svg.element_children.map(&:name) }.uniq - %w[title desc line text polyline circle]).to be_empty, "unexpected content in a chart on #{path}"
+    expect(doc.css("svg:not(.qr):not(.propbar):not(.burndown), svg svg, iframe, object, embed, img[src='x']")).to be_empty, "injected element on #{path}"
     expect(doc.xpath("//@*[starts-with(name(), 'on')]").map(&:name)).to be_empty, "event handler attribute on #{path}"
     expect(doc.css("[href], [src], [action]").flat_map { |node| node.attribute_nodes.map(&:value) }.grep(/\A\s*(javascript|data|vbscript):/i)).to be_empty, "script URL on #{path}"
     expect(doc.css("[autofocus]")).to be_empty, "autofocus attribute on #{path}"
-    expect(response.body).not_to match(/<script>alert|<svg(?! class="qr" xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 \d+ \d+" role="img"| class="propbar" viewBox="0 0 1000 12")|<iframe|<img src=x/i), "raw hostile markup in #{path}"
+    expect(response.body).not_to match(/<script>alert|<svg(?! class="qr" xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 \d+ \d+" role="img"| class="propbar" viewBox="0 0 1000 12"| class="burndown" viewBox="0 0 720 220" role="img")|<iframe|<img src=x/i), "raw hostile markup in #{path}"
   end
 
   # Text from the VM or operator appears as text, character for character (so nothing is silently rewritten and
@@ -218,11 +221,19 @@ RSpec.describe "Hostile input in every view", :signed_in, type: :request do
         triage_host
       end
 
+      # The Risk page's quick wins and a day of its burn-down (VT-RISK-PAGE #263): a source package, fixed version, and
+      # ecosystem as hostile as the findings they come from.
+      let!(:risk_data) do
+        now = Time.current
+        VulnerabilityQuickWin.insert_all!([ { kind: "upgrade", position: 1, ecosystem: fit(64), source: fit(128), fixed_version: fit(256), findings: 3, hosts: 1, built_at: now } ])
+        VulnerabilityDailyTotals.build!(now:)
+      end
+
       # [path, whether a value from above is shown on the page as text]
       def pages
         [
           [ "/", true ], [ "/?q=#{CGI.escape(text.first(200))}", false ], [ "/?tag=#{CGI.escape(text.first(30))}&status=#{CGI.escape(text.first(30))}", false ],
-          [ "/compliance", true ], [ "/compliance?tag=#{CGI.escape(text.first(32))}", false ],
+          [ "/compliance", true ], [ "/compliance?tag=#{CGI.escape(text.first(32))}", false ], [ "/risk", true ],
           [ "/compliance?q=#{CGI.escape(text.first(200))}&tag=#{CGI.escape(text.first(30))}&ecosystem=#{CGI.escape(text.first(30))}&status=#{CGI.escape(text.first(30))}&cis=#{CGI.escape(text.first(30))}" \
             "&vuln=#{CGI.escape(text.first(30))}&sort=#{CGI.escape(text.first(30))}&page=#{CGI.escape(text.first(30))}", false ],
           [ "/hosts/#{host.id}", true ], [ "/hosts/#{host.id}/edit", true ],
@@ -469,7 +480,7 @@ RSpec.describe "Hostile input in every view", :signed_in, type: :request do
   end
 
   it "names the same views the dashboard has, so a new one cannot be forgotten here" do
-    shown = %w[hosts#index hosts#show hosts#edit hosts#new compliance#index host_configs#show host_configs#compare host_packages#show host_packages#compare
+    shown = %w[hosts#index hosts#show hosts#edit hosts#new compliance#index risk#show host_configs#show host_configs#compare host_packages#show host_packages#compare
                host_vulnerabilities#show host_vulnerabilities#package finding_decisions#new finding_decisions#edit
                host_actions#confirm_revoke host_actions#confirm_retire host_actions#confirm_reenroll
                audit_entries#index agent_releases#index agent_installs#show approvals#index approvals#show failed_jobs#index settings#edit sessions#new
