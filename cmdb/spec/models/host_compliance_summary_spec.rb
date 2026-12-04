@@ -28,7 +28,7 @@ RSpec.describe HostComplianceSummary do
     pending_host = create(:host, name: "Media Server", hostname: "vm-01.example.lan", tags: %w[media lab])
     expect(summary(pending_host)).to have_attributes(enrollment_state: "pending", status_rank: 4, name_key: "media server", hostname: "vm-01.example.lan",
                                                      tags_key: "media,lab", agent_key: nil, os_name: nil, cis_counted: 0, vuln_open: 0,
-                                                     pass_rate: nil, nothing_evaluated: true, fleet_cis_key: nil, fleet_vulns_key: nil)
+                                                     pass_rate: nil, fleet_cis_key: nil, fleet_vulns_key: nil)
     host, = enrolled_host(name: "Web A", hostname: "vm-02.example.lan", tags: [])
     expect(summary(host)).to have_attributes(enrollment_state: "active", status_rank: 3, tags_key: nil, agent_key: [ 0, 1, 0 ])
     record_heartbeat(host, agent_version: "1.10.2-rc.1+build.5")
@@ -142,7 +142,7 @@ RSpec.describe HostComplianceSummary do
     expect(summary(host).vuln_evaluated).to be(false)
     HostVulnerabilityEvaluation.where(host_id: host.id).delete_all
     VulnerabilityFinding.where(host_id: host.id).delete_all
-    expect(summary(host)).to have_attributes(vuln_evaluated: false, vuln_open: 0, fleet_vulns_key: nil, nothing_evaluated: true)
+    expect(summary(host)).to have_attributes(vuln_evaluated: false, vuln_open: 0, fleet_vulns_key: nil)
     expect_consistent(host, other)
   end
 

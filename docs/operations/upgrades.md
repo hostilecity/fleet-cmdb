@@ -212,3 +212,23 @@ The upgrade adds the Risk page's tables (`vulnerability_daily_totals`, `vulnerab
 - `index_finding_decisions_due_expiry` (the active decisions by last day and id) replaces `index_finding_decisions_active_expiry`.
 - An index a stopped build left INVALID is dropped and built again on the next run.
 - Rolling back: `bin/rails db:migrate:down:primary VERSION=20261203329001` builds the old two and drops the new.
+
+## The summaries' nothing_evaluated column is dropped (#337)
+
+Migration `20261203337001` drops `host_compliance_summaries.nothing_evaluated`, a stored generated column that nothing has read since #335 ([compliance-summaries.md](compliance-summaries.md)). Nothing to do at any size.
+
+- **No rewrite.** The drop changes only the catalogue, so it takes the same few milliseconds at a million hosts as at ten. Old rows keep the value on disk, unread, until each is next written.
+- **The lock.** It needs an ACCESS EXCLUSIVE lock on the summaries for that moment. While it waits for the lock, every summary flush (CIS results, matching, liveness changes, inventory) and every fleet page waits behind it. So it waits at most 3 s (`lock_timeout`), then pauses 5 s and tries again, 5 times in all. If a long transaction holds the summaries through every try, the migration fails having changed nothing, and its error names the query below. To find the session holding the lock, at any time (the migration's own session is gone once it has given up):
+
+  ```sql
+  SELECT a.pid, a.state, now() - a.xact_start AS open_for, a.query
+    FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+   WHERE l.relation = 'host_compliance_summaries'::regclass AND a.pid <> pg_backend_pid()
+   ORDER BY a.xact_start;
+  ```
+
+  End that transaction (or wait for it), then let the migration run again:
+  - **One VM (the default deploy):** the container exits and `--restart unless-stopped` starts it again, so it keeps trying by itself. If the blocker lasts longer than `deploy.sh`'s 5-minute wait for `/up`, the deploy job fails with "the app did not answer /up", but the container keeps retrying in the background and serves once the migration succeeds. Check `docker logs fleet-cmdb` before deploying again: a new deploy is not needed.
+  - **A one-off migration container** (step 3 of the PgBouncer setup in [scaling.md](scaling.md)) runs with `--rm` and does not restart: run it again, then start the nodes.
+- **Write cost.** Each summary write no longer computes the column. Measured on 200,000 rows: no difference beyond noise (about 60 to 100 microseconds a row either way, dominated by the indexes), and the same heap size, since the boolean fitted in padding.
+- **Rolling back:** `bin/rails db:migrate:down:primary VERSION=20261203337001` adds the column back with the same expression. Adding a stored generated column computes it for every row, so that **rewrites the whole table** under the exclusive lock: fleet pages and summary flushes wait for it (4.5 s measured at 200,000 rows, so half a minute or more at a million). The drop itself took 1 ms on the same table. It takes the lock with the same timeout and retries.
