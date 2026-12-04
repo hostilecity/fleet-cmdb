@@ -184,6 +184,15 @@ The same container (2 CPUs shared with other work), PostgreSQL 16 defaults, deve
 | Of which: the by-last-day part | 1.3 to 2.7 ms, 51 index entries in order, first page or halfway | under 1 ms |
 | Risk page panel (`FleetRisk#due`, its whole sum and counts), for comparison | 202 ms | 130 ms |
 
+**After the review of #339** (the cursor carries the boundary; each host read newest first both ways), re-measured on a fresh seed of the same scenario, plus 5 hosts consecutive by name with 2,000 older suspended decisions each, superseded, on another advisory:
+
+| What | Result |
+| --- | --- |
+| First page; Next; halfway through the suspended, Next and Previous; their end into by last day; halfway through the 110,001 by last day sharing one day, Next and Previous; Previous from by last day into the suspended | 99 to 112 ms, 5 or 6 statements (the cursor needs no read now) |
+| The suspended part through the 5 long-history hosts, `EXPLAIN (ANALYZE, BUFFERS)`, 51 rows | Next 0.34 ms, 641 buffers; Previous 0.34 ms, 633 buffers. Before, Previous read each host oldest first: 42.3 ms, 72,529 buffers (the review measured 42.5 ms) |
+
+A host whose newest suspended decisions are superseded is still read down to its due one, in either direction; only older history is never read.
+
 **While the upgrade's recount is unfinished** (every summary's `vuln_decisions_suspended` NULL): with every host due, 622 ms a page, almost all of it the live count of the suspended decisions the panel also makes then (the panel 742 ms). With only 5 of the 100,001 due, 1.0 s: the list visits every host in name order to find them (1.4 million buffers), on top of the live count. It lasts until the recount finishes (62 s at 100,001 hosts, inline at the upgrade on most databases), and the page says it may be slower meanwhile.
 
 A KEV listing that suspends an accepted risk on every host moves those findings to Needs attention, so the summaries count them as "without a decision" and the list does not list them; its cost is the first column's with no suspended rows.

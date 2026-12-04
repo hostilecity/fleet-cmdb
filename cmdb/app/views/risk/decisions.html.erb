@@ -16,12 +16,12 @@
 <% end %>
 
 <p id="decisions_total"><strong><%= pluralize(number_with_delimiter(counts.total), "decision") %> due</strong> on the active hosts, as on the Risk page: <%= number_with_delimiter(counts.undecided) %> without a decision, <%= number_with_delimiter(counts.suspended) %> suspended, <%= number_with_delimiter(counts.lapsed) %> past <%= counts.lapsed == 1 ? "its" : "their" %> last day, <%= number_with_delimiter(counts.ending) %> ending within <%= pluralize(FindingDecisions::EXPIRING_WITHIN, "day") %>.</p>
-<p id="decisions_undecided"><%= pluralize(number_with_delimiter(counts.undecided), "Needs attention advisory", plural: "Needs attention advisories") %>, counted once per host, <%= counts.undecided == 1 ? "has" : "have" %> no decision in force, suspended ones in Needs attention included. They are not listed here: each host's Vulnerabilities tab lists its own.<% if counts.undecided.positive? %> <%= link_to "Show the hosts", root_path(vulns: "attention", sort: "exposure") %><% end %></p>
+<p id="decisions_undecided"><%= pluralize(number_with_delimiter(counts.undecided), "Needs attention advisory", plural: "Needs attention advisories") %>, counted once per host, <%= counts.undecided == 1 ? "has" : "have" %> no decision yet (accepted risks are not due). They are not listed here: each host's Vulnerabilities tab lists its own.<% if counts.undecided.positive? %> <%= link_to "Show the hosts", root_path(vulns: "attention", sort: "exposure") %><% end %></p>
 <% if totals.not_evaluated.positive? %>
   <p class="state-note" id="not_evaluated_note"><%= pluralize(number_with_delimiter(totals.not_evaluated), "host") %> not evaluated now <%= totals.not_evaluated == 1 ? "counts" : "count" %> only the findings kept from <%= totals.not_evaluated == 1 ? "its" : "their" %> last evaluation, so more decisions may be due than shown.</p>
 <% end %>
 <% if list.uncounted? %>
-  <p class="state-note" id="uncounted_note">Suspended decisions: not counted yet on <%= pluralize(number_with_delimiter(totals.suspended_uncounted), "host") %>'s summary (the upgrade's recount is unfinished). Until it is, they are counted and listed from the decisions themselves, so nothing is left out, but this page may be slower.</p>
+  <p class="state-note" id="uncounted_note">Suspended decisions: not counted yet on the <%= totals.suspended_uncounted == 1 ? "summary of 1 host" : "summaries of #{number_with_delimiter(totals.suspended_uncounted)} hosts" %> (the upgrade's recount is unfinished). Until it is, they are counted and listed from the decisions themselves, so nothing is left out, but this page may be slower.</p>
 <% end %>
 
 <ul class="chips" aria-label="Show decisions due by why they are due" id="due_kinds">
@@ -39,7 +39,8 @@
   </div>
 <% elsif page.items.empty? %>
   <div class="sheet empty" id="none_due">
-    <p><strong><%= list.kind ? "None is #{due_kind_label(list.kind).downcase} now." : "No recorded decision is due now." %></strong>
+    <p><strong><%= { nil => "No recorded decision is due now.", "suspended" => "No decision is suspended now.", "lapsed" => "No decision is past its last day now.",
+                      "ending" => "No decision ends within #{pluralize(FindingDecisions::EXPIRING_WITHIN, 'day')} now." }.fetch(list.kind) %></strong>
       <% if counts.undecided.positive? %>Needs attention advisories with no decision are counted above.<% end %></p>
   </div>
 <% else %>
@@ -50,7 +51,8 @@
       <% page.items.each do |item| %>
         <% d = item.decision %>
         <tr>
-          <td class="nowrap"><%= link_to d.host.name, vulnerabilities_host_path(d.host) %></td>
+          <%# The host and advisory head the row, so its decide link reads with them (WCAG 2.4.4; review of #339, S4). %>
+          <th scope="row" class="nowrap"><%= link_to d.host.name, vulnerabilities_host_path(d.host) %></th>
           <td class="mono"><%= d.advisory.advisory_id %></td>
           <td><%= due_tag(item, list.today) %> <%= due_words(item) %></td>
           <td><%= due_link(item) %></td>

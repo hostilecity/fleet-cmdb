@@ -85,12 +85,15 @@ module RiskHelper
     { "suspended" => "Suspended", "lapsed" => "Past their last day", "ending" => "Ending within #{pluralize(FindingDecisions::EXPIRING_WITHIN, 'day')}" }.fetch(kind)
   end
 
+  # The link to decide, naming its host and advisory to screen readers, since every row's reads the same (WCAG 2.4.4;
+  # review of #339, S4).
   def due_link(due)
     d = due.decision
+    words = ->(label) { safe_join([ label, tag.span(" for #{d.host.name}, #{d.advisory.advisory_id}", class: "visually-hidden") ]) }
     if due.why == "suspended"
-      link_to("Record a new decision…", new_vulnerability_decision_host_path(d.host, advisory_id: d.advisory_id))
+      link_to(words.("Record a new decision…"), new_vulnerability_decision_host_path(d.host, advisory_id: d.advisory_id))
     else
-      link_to(due.why == "lapsed" ? "See the decision" : "Change or end", vulnerability_decision_host_path(d.host, d))
+      link_to(words.(due.why == "lapsed" ? "See the decision" : "Change or end"), vulnerability_decision_host_path(d.host, d))
     end
   end
 

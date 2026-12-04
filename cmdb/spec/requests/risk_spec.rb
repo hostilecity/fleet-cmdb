@@ -244,7 +244,8 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(words(items[0])).to include("Web A, ")
     expect(words(items[0])).to include("the evidence got worse (known exploited: no, now yes). It no longer applies, and the finding is due a new decision. Record a new decision…")
     expect(items[0].at_css("a")["href"]).to start_with("/hosts/#{b.id}/vulnerabilities/decisions/new?advisory_id=")
-    expect(words(items[1])).to end_with("Its last day has passed; it ends within the hour. See the decision")
+    expect(words(items[1])).to include("Its last day has passed; it ends within the hour. See the decision for Print server, ")
+    expect(items[1].at_css("a .visually-hidden")).not_to be_nil # each link names its host and advisory (review of #339, S4)
     expect(words(items[3])).to include("“Port closed <b>by</b> the firewall” Change or end") # escaped, as typed
     expect(items[3].at_css("b")).to be_nil
     expect(words(page.at_css("#decisions_undecided"))).to eq("2 Needs attention advisories, counted once per host, have no decision yet (accepted risks are not due). Show the hosts")

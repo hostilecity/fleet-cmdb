@@ -29,12 +29,21 @@ RSpec.describe FleetDecisionsDue do
 
   def listed(due) = due.page.items.map { |item| [ item.why, item.decision.id ] }
 
+  # The cursors the list writes for a decision of each part (review of #339, S1: they carry the boundary).
+  def expiry_cursor(decision) = "expiry-#{decision.expires_on.iso8601}-#{decision.id}"
+
+  def suspended_cursor(decision)
+    name_key = HostComplianceSummary.where(host_id: decision.host_id).pick(:name_key)
+    "suspended-#{(decision.ended_at.to_r * 1_000_000).to_i}-#{decision.host_id}-#{decision.id}-#{Base64.urlsafe_encode64(name_key, padding: false)}"
+  end
+
   # Every item, page by page forward from the first, then back from the last: [forward, backward].
   def walk(params = {})
     forward = []
     pages = []
     cursor = nil
     loop do
+      raise "the list does not end: a page repeats" if pages.size > 100
       page = described_class.new(params.merge(after: cursor).compact, today:).page
       pages << page
       forward.concat(page.items.map { |item| item.decision.id })
@@ -43,6 +52,7 @@ RSpec.describe FleetDecisionsDue do
     backward = pages.last.items.map { |item| item.decision.id }
     cursor = pages.last.previous
     while cursor
+      raise "the list does not end: a page repeats" if backward.size > 1_000
       page = described_class.new(params.merge(before: cursor), today:).page
       backward = page.items.map { |item| item.decision.id } + backward
       cursor = page.previous
@@ -106,10 +116,10 @@ RSpec.describe FleetDecisionsDue do
     forward, backward, pages = walk
     expect([ forward, backward, pages ]).to eq([ everything, everything, 3 ])
     first = described_class.new({}, today:).page
-    expect(first.next).to eq("suspended-#{fleet[:beta_mid].id}") # a page boundary inside Beta's decisions
+    expect(first.next).to eq(suspended_cursor(fleet[:beta_mid])) # a page boundary inside Beta's decisions
     second = described_class.new({ after: first.next }, today:).page
     expect(second.items.map { |item| item.decision.id }).to eq(everything[3, 3]) # Beta's last, then the first by last day
-    expect(second.previous).to eq("suspended-#{fleet[:beta_old].id}")
+    expect(second.previous).to eq(suspended_cursor(fleet[:beta_old]))
     expect(second.next).to start_with("expiry-")
     expect(described_class.new({ before: second.previous }, today:).page).to eq(first) # back to the first page, whole
 
@@ -140,19 +150,21 @@ RSpec.describe FleetDecisionsDue do
 
   it "starts at the first page for a cursor that names no place in the list, and says when a page's decisions went" do
     first = listed(described_class.new({}, today:))
-    [ "nonsense", "suspended-0", "expiry-x", "suspended-#{fleet[:lapsed].id}", "suspended-99999999" ].each do |cursor|
+    [ "nonsense", "suspended-0", "expiry-x", "suspended-#{fleet[:lapsed].id}", "expiry-#{fleet[:lapsed].id}", "expiry-2026-02-30-5", "expiry-2026-12-01-0",
+      "suspended-1-2-3-#{'A' * 541}", "suspended-1-2-3-A", "suspended-1-2-3-#{Base64.urlsafe_encode64("\xFF\xFE".b, padding: false)}",
+      "suspended-1-2-3-#{Base64.urlsafe_encode64("a\0b", padding: false)}" ].each do |cursor|
       due = described_class.new({ after: cursor }, today:)
       expect([ due.invalid_cursor?, due.cursor?, listed(due) ]).to eq([ true, false, first ])
     end
-    wrong_part = described_class.new({ kind: "ending", after: "suspended-#{fleet[:alpha].id}" }, today:)
+    wrong_part = described_class.new({ kind: "ending", after: suspended_cursor(fleet[:alpha]) }, today:)
     expect(wrong_part.invalid_cursor?).to be(true)
     expect(described_class.new({}, today:).invalid_cursor?).to be(false)
-    both = described_class.new({ before: "expiry-#{fleet[:lapsed].id}", after: "nonsense" }, today:) # before wins
+    both = described_class.new({ before: expiry_cursor(fleet[:lapsed]), after: "nonsense" }, today:) # before wins
     expect(both.invalid_cursor?).to be(false)
 
-    last = described_class.new({ after: "expiry-#{fleet[:ending_late].id}" }, today:)
+    last = described_class.new({ after: expiry_cursor(fleet[:ending_late]) }, today:)
     expect([ last.cursor?, last.page.items, last.page.next, last.page.previous ]).to eq([ true, [], nil, nil ]) # nothing past it now
-    early = described_class.new({ before: "suspended-#{fleet[:beta_new].id}" }, today:) # less than a page before it: the first page
+    early = described_class.new({ before: suspended_cursor(fleet[:beta_new]) }, today:) # less than a page before it: the first page
     expect(listed(early)).to eq(first)
   end
 
@@ -183,15 +195,15 @@ RSpec.describe FleetDecisionsDue do
     count = ->(params) { statements { described_class.new(params, today:).tap { |due| due.page && due.counts } }.size }
     few = count.({})
     second = described_class.new({}, today:).page.next
-    expect(count.({ after: second })).to eq(few + 2) # the cursor's row, and the second part once the first runs out
+    expect(count.({ after: second })).to eq(few + 1) # the second part once the first runs out; the cursor needs no read
     6.times do |i|
       host = scored_host("Host #{i}", "high", "high", rule: "L2")
       VulnerabilityFinding.where(host:).each_with_index { |f, j| decide!(f, kind: "control", suspended_at: (i + j).hours.ago) }
     end
     HostComplianceSummary.rebuild!
     expect(count.({})).to eq(few)
-    expect(count.({ after: second })).to eq(few + 1) # the suspended part fills the page alone now
-    expect(count.({ before: described_class.new({ after: second }, today:).page.next })).to be <= few + 2
+    expect(count.({ after: second })).to eq(few) # the suspended part fills the page alone now
+    expect(count.({ before: described_class.new({ after: second }, today:).page.next })).to be <= few + 1
     expect(few).to eq(5) # the summaries' sums, the decisions' counts, the suspended part, the hosts, the advisories, and nothing else
 
     due = described_class.new({}, today:)
@@ -199,5 +211,92 @@ RSpec.describe FleetDecisionsDue do
     rows = rows_by_alias(ApplicationRecord.sanitize_sql_array([ sql, binds.merge(limit: 3) ]))
     expect(rows.fetch("s")[:read]).to be <= 3 # about a page of hosts, in name order, never every host with one due
     expect(rows.fetch("d")[:returned]).to be <= 6 # those hosts' suspended decisions (2 each), each host's read down to its count
+  end
+
+  # The rest of the list from a cursor, page by page.
+  def rest(params, cursor)
+    ids = []
+    while cursor
+      raise "the list does not end: a page repeats" if ids.size > 1_000
+      page = described_class.new(params.merge(after: cursor), today:).page
+      ids.concat(page.items.map { |item| item.decision.id })
+      cursor = page.next
+    end
+    ids
+  end
+
+  it "never skips a decision when the boundary's last day changes between pages (review of #339, S1)" do
+    host = scored_host("Store", "high", "high", "high", "high", "high", "high", rule: "N4")
+    VulnerabilityFinding.where(host:).order(:id).each_with_index { |finding, i| decide!(finding, expires_on: today + 1 + i) } # +1 to +6
+    order = listed(described_class.new({ kind: "ending" }, today:)).map(&:last) # with the fixture's today and +7
+    stub_const("#{described_class}::PER_PAGE", 2)
+    first = described_class.new({ kind: "ending" }, today:).page
+    expect(first.items.map { |item| item.decision.id }).to eq(order.first(2))
+    FindingDecision.find(order[1]).update!(expires_on: today + 6) # "Change or end" moves the boundary decision from +1 to +6
+    second = described_class.new({ kind: "ending", after: first.next }, today:).page
+    expect(second.items.map { |item| item.decision.id }).to eq(order[2, 2]) # +2 and +3: nothing between is skipped
+    expect(order.first(2) + rest({ kind: "ending" }, first.next) - [ order[1] ]).to match_array(order - [ order[1] ]) # each once
+    back = described_class.new({ kind: "ending", before: second.previous }, today:).page
+    expect(back.items.map { |item| item.decision.id }).to include(order[0])
+  end
+
+  it "never skips or repeats a decision when the boundary's host is renamed between pages (review of #339, S1)" do
+    hosts = %w[Host-c Host-d Host-e].map { |name| scored_host(name, "high", rule: "L2") }
+    hosts.each { |host| decide!(VulnerabilityFinding.find_by!(host:), kind: "control", suspended_at: 1.day.ago) }
+    HostComplianceSummary.rebuild!
+    order = listed(described_class.new({ kind: "suspended" }, today:)).map(&:last) # alpha, Beta's three, c, d, e
+    stub_const("#{described_class}::PER_PAGE", 2)
+    first = described_class.new({ kind: "suspended" }, today:).page # alpha's, then Beta's newest
+    expect(first.items.map { |item| item.decision.id }).to eq(order.first(2))
+    fleet[:hosts][:beta].update!(name: "Zeta") # the boundary's host moves to the end of the list
+    HostComplianceSummary.rebuild!
+    second = described_class.new({ kind: "suspended", after: first.next }, today:).page
+    expect(second.items.map { |item| item.decision.host_id }).to eq([ hosts[0].id, hosts[1].id ]) # c and d, not skipped
+    following = rest({ kind: "suspended" }, first.next)
+    # Every one, none skipped. Beta's decisions now come after e under its new name, so its newest, already shown, comes
+    # again there: a row whose keys change moves in the list, as in any keyset list. Only the boundary itself never moves.
+    expect(following.uniq).to eq(following)
+    expect(first.items.map { |item| item.decision.id } + following - [ order[1] ]).to match_array(order - [ order[1] ])
+    expect(following.last(3)).to eq(order[1, 3])
+  end
+
+  it "reads each host newest first in both directions, down to its count, never its older suspended history (review of #339, S2)" do
+    long = scored_host("Long", "high", "high", "high", "high", "high", rule: "L2")
+    *older, newest = VulnerabilityFinding.where(host: long).order(:id).to_a
+    older.each_with_index { |f, i| decide!(f, kind: "control", suspended_at: (10 + i).days.ago) && decide!(f, kind: "control", ended_why: "expired") } # superseded
+    decide!(newest, kind: "control", suspended_at: 1.hour.ago) # the one due, its summary's count
+    HostComplianceSummary.rebuild!
+    expect(HostComplianceSummary.where(host_id: long.id).pick(:vuln_decisions_suspended)).to eq(1)
+    due = described_class.new({}, today:)
+    sql = ->(boundary, reverse) { due.send(:suspended_sql, boundary, reverse:).then { |q, b| ApplicationRecord.sanitize_sql_array([ q, b.merge(limit: 10) ]) } }
+    after_alpha = described_class::Cursor.parse(suspended_cursor(fleet[:alpha]))
+    forward = rows_by_alias(sql.(after_alpha, false))
+    before_zeta = described_class::Cursor.new(part: "suspended", keys: { name_key: "zzzz", host_id: 1, ended_at: Time.current, id: 1 })
+    backward = rows_by_alias(sql.(before_zeta, true))
+    hosts = HostComplianceSummary.where("vuln_decisions_suspended > 0").count
+    [ forward, backward ].each do |rows|
+      # Each host's newest suspended decisions, down to its count (Beta 3, the others 1), never Long's four older ones.
+      expect(rows.fetch("d")[:read]).to be <= hosts + 2
+    end
+    expect(listed(described_class.new({ kind: "suspended" }, today:)).map(&:last)).to include(FindingDecision.where(host: long, ended_why: "suspended").order(:id).last.id)
+  end
+
+  it "leaves out hosts that are not active, and keeps two hosts with the same name apart across a page boundary" do
+    revoked = scored_host("Revoked", "high", rule: "N4")
+    decide!(VulnerabilityFinding.find_by!(host: revoked), expires_on: today + 2) # ending, but on a revoked host
+    revoked.revoke!(actor: operator)
+    twins = Array.new(2) { scored_host("Twin", "high", rule: "L2") }
+    twins.each { |host| decide!(VulnerabilityFinding.find_by!(host:), kind: "control", suspended_at: 1.day.ago) }
+    HostComplianceSummary.rebuild!
+    due = described_class.new({}, today:)
+    expect(due.totals.hosts).to eq(6) # the revoked one is not counted (nor the retired one)
+    expect(listed(due).map(&:last)).not_to include(FindingDecision.find_by!(host: revoked).id)
+    expect(listed(described_class.new({ kind: "ending" }, today:)).size).to eq(2)
+
+    stub_const("#{described_class}::PER_PAGE", 1)
+    forward, backward = walk(kind: "suspended")
+    twin_ids = FindingDecision.where(host: twins).order(:host_id).pluck(:id)
+    expect(forward.select { |id| twin_ids.include?(id) }).to eq(twin_ids) # both, in host order, one a page
+    expect(backward).to eq(forward)
   end
 end

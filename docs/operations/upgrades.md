@@ -206,6 +206,8 @@ The upgrade adds the Risk page's tables (`vulnerability_daily_totals`, `vulnerab
 
 `20261203329001` swaps two small indexes, each built `CONCURRENTLY` before the one it replaces is dropped `CONCURRENTLY`, so reports, flushes, and decisions go on meanwhile. Nothing else to do.
 
+`CREATE INDEX CONCURRENTLY` waits for every transaction older than it to finish, so a long-running transaction (a backup's dump, a stuck console session) holds the migration until it ends. Other reads and writes go on meanwhile. Measured in the review of #339: an open write held for 8 s made the swap take 7.8 s instead of 1.6 s at 100,001 hosts, and other writes took about 30 ms meanwhile.
+
 - `host_compliance_summaries_decisions_due` (the active hosts whose summary counts a suspended decision due, or has not counted them yet, by name) replaces `host_compliance_summaries_suspended_due`.
 - `index_finding_decisions_due_expiry` (the active decisions by last day and id) replaces `index_finding_decisions_active_expiry`.
 - An index a stopped build left INVALID is dropped and built again on the next run.

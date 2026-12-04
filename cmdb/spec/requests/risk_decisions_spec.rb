@@ -41,17 +41,18 @@ RSpec.describe "Decisions due list", :signed_in, type: :request do
     expect(page.at_css("nav a[aria-current=page]").text).to eq("Risk")
     expect(page.at_css("main a")["href"]).to eq("/risk#decisions")
     expect(words(page.at_css("#decisions_total"))).to eq("4 decisions due on the active hosts, as on the Risk page: 1 without a decision, 1 suspended, 1 past its last day, 1 ending within 7 days.")
-    expect(words(page.at_css("#decisions_undecided"))).to eq("1 Needs attention advisory, counted once per host, has no decision in force, suspended ones in Needs attention included. " \
+    expect(words(page.at_css("#decisions_undecided"))).to eq("1 Needs attention advisory, counted once per host, has no decision yet (accepted risks are not due). " \
                                                             "They are not listed here: each host's Vulnerabilities tab lists its own. Show the hosts")
     expect(page.at_css("#decisions_undecided a")["href"]).to eq("/?sort=exposure&vulns=attention")
     expect(page.css("#due_kinds a").map { |link| words(link) }).to eq([ "All listed 3", "Suspended 1", "Past their last day 1", "Ending within 7 days 1" ])
     expect(page.at_css("#due_kinds a[aria-current=true]")["href"]).to eq("/risk/decisions")
     rows = page.css("#decisions_due tbody tr")
-    expect(rows.map { |row| row.css("td").first.text }).to eq([ "Web A", "Print server", "Media server" ])
+    expect(rows.map { |row| row.at_css("th").text }).to eq([ "Web A", "Print server", "Media server" ])
     expect(rows.map { |row| row.at_css(".override-tag").text }).to eq([ "Suspended", "Past its last day", "Ends in 6 days" ])
-    expect(rows[0].at_css("td a")["href"]).to eq("/hosts/#{b.id}/vulnerabilities")
-    expect(rows[0].css("td")[1].text).to eq(VulnerabilityFinding.find_by!(host: b).advisory.advisory_id)
+    expect(rows[0].at_css("th[scope=row] a")["href"]).to eq("/hosts/#{b.id}/vulnerabilities") # the row's header (review of #339, S4)
+    expect(rows[0].css("td")[0].text).to eq(VulnerabilityFinding.find_by!(host: b).advisory.advisory_id)
     expect(rows[0].css("td").last.at_css("a")["href"]).to start_with("/hosts/#{b.id}/vulnerabilities/decisions/new?advisory_id=")
+    expect(rows[0].css("td").last.at_css("a").text).to eq("Record a new decision… for Web A, #{VulnerabilityFinding.find_by!(host: b).advisory.advisory_id}")
     expect(rows[1].css("td").last.at_css("a")["href"]).to eq("/hosts/#{c.id}/vulnerabilities/decisions/#{lapsed.id}")
     expect(words(rows[2])).to include("“Port closed <b>by</b> the firewall”") # escaped, as typed
     expect(rows[2].at_css("b")).to be_nil
@@ -68,7 +69,7 @@ RSpec.describe "Decisions due list", :signed_in, type: :request do
 
     FindingDecision.where(id: lapsed.id).update_all(ended_at: Time.current, ended_why: "expired")
     get "/risk/decisions", params: { kind: "lapsed" }
-    expect(words(page.at_css("#none_due"))).to eq("None is past their last day now. Needs attention advisories with no decision are counted above.")
+    expect(words(page.at_css("#none_due"))).to eq("No decision is past its last day now. Needs attention advisories with no decision are counted above.")
   end
 
   it "pages with Previous and Next, keeps the kind, and says when a link no longer points anywhere" do
@@ -83,24 +84,22 @@ RSpec.describe "Decisions due list", :signed_in, type: :request do
     expect(pager.at_css("span.off").text).to eq("Previous")
     expect(words(pager.at_css("span.muted"))).to eq("4 decisions shown of 6")
     following = pager.at_css("a[rel=next]")["href"]
-    expect(following).to match(%r{\A/risk/decisions\?after=suspended-\d+&kind=suspended\z})
+    expect(following).to match(%r{\A/risk/decisions\?after=suspended-\d+-#{hosts[1].id}-\d+-[A-Za-z0-9_-]+&kind=suspended\z}) # the boundary itself (review of #339, S1)
     get following
-    expect(page.css("#decisions_due tbody tr").map { |row| row.css("td").first.text }).to eq([ "Host 2", "Host 2" ])
+    expect(page.css("#decisions_due tbody tr").map { |row| row.at_css("th").text }).to eq([ "Host 2", "Host 2" ])
     expect(page.at_css("#decisions_pager a[rel=next]")).to be_nil
     get page.at_css("#decisions_pager a[rel=prev]")["href"]
-    expect(page.css("#decisions_due tbody tr").map { |row| row.css("td").first.text }).to eq([ "Host 0", "Host 0", "Host 1", "Host 1" ])
+    expect(page.css("#decisions_due tbody tr").map { |row| row.at_css("th").text }).to eq([ "Host 0", "Host 0", "Host 1", "Host 1" ])
 
     get "/risk/decisions", params: { after: "suspended-1x" }
     expect(words(page.at_css("#invalid_cursor"))).to eq("That page link no longer points to a place in this list, so it starts from the first page.")
     expect(page.css("#decisions_due tbody tr").size).to eq(4)
 
-    last = FindingDecision.order(:id).last
-    FindingDecision.where(host_id: hosts.last.id).each { |decision| decide!(VulnerabilityFinding.find_by!(host_id: decision.host_id, advisory_id: decision.advisory_id), kind: "control", expires_on: Date.current + 30) }
+    VulnerabilityFinding.where(host: hosts.last).each { |finding| decide!(finding, kind: "control", expires_on: Date.current + 30) } # Host 2's decided
     HostComplianceSummary.rebuild!
-    get "/risk/decisions", params: { after: "suspended-#{FindingDecision.where(host_id: hosts[1].id, ended_why: 'suspended').minimum(:id)}" }
+    get following # the old Next link, as a restored page still has it
     expect(words(page.at_css("#page_gone"))).to eq("No decisions are left on this page. The ones it followed have been decided or ended since. Go to the first page")
-    expect(page.at_css("#page_gone a")["href"]).to eq("/risk/decisions")
-    expect(last).to be_present
+    expect(page.at_css("#page_gone a")["href"]).to eq("/risk/decisions?kind=suspended")
   end
 
   it "says when hosts are not evaluated or the upgrade's recount is unfinished, never showing fewer as all" do
@@ -113,7 +112,7 @@ RSpec.describe "Decisions due list", :signed_in, type: :request do
     expect(words(page.at_css(".page-head p"))).to end_with("1 of 2 evaluated now; 1 not evaluated .") # the link is its own text node
     expect(page.at_css("#not_evaluated_link")["href"]).to eq("/?vulns=not_evaluated")
     expect(words(page.at_css("#not_evaluated_note"))).to eq("1 host not evaluated now counts only the findings kept from its last evaluation, so more decisions may be due than shown.")
-    expect(words(page.at_css("#uncounted_note"))).to start_with("Suspended decisions: not counted yet on 1 host's summary (the upgrade's recount is unfinished).")
+    expect(words(page.at_css("#uncounted_note"))).to start_with("Suspended decisions: not counted yet on the summary of 1 host (the upgrade's recount is unfinished).")
     expect(page.css("#decisions_due tbody tr").size).to eq(1) # still listed, from the decisions
   end
 

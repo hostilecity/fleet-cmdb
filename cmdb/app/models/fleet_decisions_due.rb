@@ -15,21 +15,29 @@
 # last day, then ending), soonest first. A kind filter shows one kind alone.
 #
 # A fixed number of statements a page, whatever the fleet size (ADR 0026): the summaries' sums, the decisions' counts
-# (FleetRisk.due_counts), the cursor's row, at most one read per part (suspended, then by last day), and the hosts and
-# advisories of the page. Each part reads at most a page and one more:
+# (FleetRisk.due_counts), at most one read per part (suspended, then by last day), and the hosts and advisories of the
+# page. Each part reads at most a page and one more:
 # - Suspended: the active hosts whose summaries count a suspended decision due, or have not counted them yet after the
-#   upgrade (the partial index host_compliance_summaries_decisions_due, by name), in order; for each, its suspended
-#   decisions newest first (index_finding_decisions_suspended), at most as many as its summary counts. So it reads about
-#   a page of hosts and their suspended decisions, never the fleet or its suspended history.
+#   upgrade (the partial index host_compliance_summaries_decisions_due, by name), in order, forward or back; for each,
+#   its suspended decisions newest first in both directions (index_finding_decisions_suspended), stopping once it has
+#   found as many due as its summary counts. So it reads about a page of hosts and their newest suspended decisions,
+#   never the fleet or a host's older suspended history (review of #339, S2). A host whose summary has not counted them
+#   yet (after the upgrade) is read down its whole suspended history, until its recount.
 # - By last day: index_finding_decisions_due_expiry (expires_on, id) on the active decisions, a range read in order.
 #
-# Cursors name a decision and its part ("suspended-ID", "expiry-ID"); the boundary is that decision's keys as they are
-# now, read in one statement. A cursor that does not parse, names no such decision, or names a part the kind filter
-# does not show starts at the first page and says so.
+# Cursors carry the page boundary itself, so changing the boundary decision (a new last day from "Change or end") or
+# renaming its host never moves the boundary and skips or repeats decisions (review of #339, S1):
+# - "expiry-YYYY-MM-DD-ID": the decision's last day and id;
+# - "suspended-USEC-HOST-ID-NAME": when it was suspended (microseconds since the epoch, UTC), its host's id, its id,
+#   and its host's name key, Base64 URL-safe without padding.
+# A cursor that does not parse, or names a part the kind filter does not show, starts at the first page and says so.
 class FleetDecisionsDue
   PER_PAGE = 50
   KINDS = %w[suspended lapsed ending].freeze
-  CURSOR_FORMAT = /\A(suspended|expiry)-([1-9]\d{0,17})\z/
+  ID = /[1-9]\d{0,17}/ # a positive bigint, without leading zeros
+  EXPIRY_CURSOR = /\Aexpiry-(\d{4}-\d{2}-\d{2})-(#{ID})\z/
+  # A host name is at most 100 characters, so its name key at most 400 bytes and 534 in Base64.
+  SUSPENDED_CURSOR = /\Asuspended-(\d{1,18})-(#{ID})-(#{ID})-([A-Za-z0-9_-]{1,540})\z/
 
   # The active hosts' summaries, summed: hosts, evaluated now, undecided advisories, suspended decisions due, and the
   # hosts whose summaries have not counted their suspended decisions yet (the upgrade's recount, #263).
@@ -43,15 +51,34 @@ class FleetDecisionsDue
   SQL
 
   Page = Data.define(:items, :previous, :next)
-  Cursor = Data.define(:part, :id, :keys)
+  # A page boundary: its part, and the keys the part orders by (the binds of its SQL).
+  Cursor = Data.define(:part, :keys) do
+    def self.parse(value)
+      if (m = EXPIRY_CURSOR.match(value))
+        new(part: "expiry", keys: { expires_on: Date.strptime(m[1], "%Y-%m-%d"), id: m[2].to_i })
+      elsif (m = SUSPENDED_CURSOR.match(value))
+        name_key = Base64.urlsafe_decode64(m[4]).force_encoding(Encoding::UTF_8)
+        return nil unless name_key.valid_encoding? && !name_key.include?("\0")
+
+        new(part: "suspended", keys: { ended_at: Time.at(Rational(m[1].to_i, 1_000_000)).utc, host_id: m[2].to_i, id: m[3].to_i, name_key: })
+      end
+    rescue ArgumentError, Date::Error
+      nil
+    end
+
+    # The cursor after (or before) a decision of the list, read from its row as the page read it.
+    def self.param(decision)
+      if decision.due_part == "suspended"
+        usec = (decision.ended_at.to_r * 1_000_000).to_i
+        "suspended-#{usec}-#{decision.host_id}-#{decision.id}-#{Base64.urlsafe_encode64(decision.host_name_key, padding: false)}"
+      else
+        "expiry-#{decision.expires_on.iso8601}-#{decision.id}"
+      end
+    end
+  end
 
   # The hosts the suspended part reads: as host_compliance_summaries_decisions_due's predicate.
   DUE_HOSTS = "s.enrollment_state = 'active' AND (s.vuln_decisions_suspended > 0 OR s.vuln_decisions_suspended IS NULL)".freeze
-  CURSOR_SUSPENDED = <<~SQL.squish.freeze
-    SELECT d.id, d.host_id, d.ended_at, s.name_key FROM finding_decisions d JOIN host_compliance_summaries s ON s.host_id = d.host_id
-     WHERE d.id = :id AND d.ended_why = 'suspended'
-  SQL
-  CURSOR_EXPIRY = "SELECT d.id, d.expires_on FROM finding_decisions d WHERE d.id = :id".freeze
 
   attr_reader :kind, :today
 
@@ -118,14 +145,8 @@ class FleetDecisionsDue
   def cursor
     return @cursor if defined?(@cursor)
 
-    match = CURSOR_FORMAT.match(@before || @after)
-    @cursor = match && match[1].in?(parts) ? lookup(match[1], match[2].to_i) : nil
-  end
-
-  def lookup(part, id)
-    sql = ApplicationRecord.sanitize_sql_array([ part == "suspended" ? CURSOR_SUSPENDED : CURSOR_EXPIRY, { id: } ])
-    row = ApplicationRecord.connection.select_all(sql).first or return nil
-    Cursor.new(part:, id:, keys: row.symbolize_keys)
+    parsed = (@before || @after) && Cursor.parse(@before || @after)
+    @cursor = parsed&.part.in?(parts) ? parsed : nil
   end
 
   # Forward from the cursor (or the first page): the cursor's part past it, then the later parts from their start, until
@@ -159,16 +180,18 @@ class FleetDecisionsDue
     end
   end
 
+  # The suspended part, forward or back from the boundary. Each host's decisions are read newest first in both
+  # directions (index_finding_decisions_suspended) and stop at its summary's count; going forward also at :limit, the
+  # nearest ones being the newest. Only the hosts' order and the outer order flip going back.
   def suspended_sql(boundary, reverse:)
     hosts, decisions = reverse ? %w[DESC ASC] : %w[ASC DESC]
-    past = boundary && <<~SQL.squish
-      AND (s.name_key, s.host_id) #{reverse ? '<=' : '>='} (:name_key, :host_id)
-    SQL
+    past = boundary && "AND (s.name_key, s.host_id) #{reverse ? '<=' : '>='} (:name_key, :host_id)"
     within = boundary && "AND (s.host_id <> :host_id OR (d.ended_at, d.id) #{reverse ? '>' : '<'} (:ended_at, :id))"
+    per_host = reverse ? "s.vuln_decisions_suspended" : "LEAST(:limit, s.vuln_decisions_suspended)" # NULL: no limit, or :limit
     sql = <<~SQL.squish
-      SELECT 'suspended' AS due_part, d.* FROM host_compliance_summaries s
+      SELECT 'suspended' AS due_part, s.name_key AS host_name_key, d.* FROM host_compliance_summaries s
         CROSS JOIN LATERAL (SELECT d.* FROM finding_decisions d WHERE d.host_id = s.host_id AND #{FleetRisk::SUSPENDED_DUE} #{within}
-                             ORDER BY d.ended_at #{decisions}, d.id #{decisions} LIMIT LEAST(:limit, s.vuln_decisions_suspended)) d
+                             ORDER BY d.ended_at DESC, d.id DESC LIMIT #{per_host}) d
        WHERE #{DUE_HOSTS} #{past}
        ORDER BY s.name_key #{hosts}, s.host_id #{hosts}, d.ended_at #{decisions}, d.id #{decisions} LIMIT :limit
     SQL
@@ -187,7 +210,7 @@ class FleetDecisionsDue
     [ sql, { from:, to:, **(boundary&.keys || {}) } ]
   end
 
-  def param(decision) = "#{decision.due_part}-#{decision.id}"
+  def param(decision) = Cursor.param(decision)
 
   # The page's decisions as FleetRisk::Due, with their hosts and advisories (two statements).
   def due(decisions)

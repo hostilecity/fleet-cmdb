@@ -111,7 +111,7 @@ class FleetRisk
   # The suspended decisions due, latest first, in one of two ways chosen by how many the summaries count (review of
   # #331, R1 and the third re-check's S1):
   # - SUSPENDED_PER_HOST, at most PER_HOST_MAX due: from the active hosts whose summaries count any (the partial index
-  #   host_compliance_summaries_suspended_due), each host's suspended decisions newest first (index_finding_decisions_
+  #   host_compliance_summaries_decisions_due, since #329), each host's suspended decisions newest first (index_finding_decisions_
   #   suspended, by host) until as many are found as its summary counts, or :limit. It reads only the hosts with one
   #   due, so it grows with them (about 5 microseconds a host), never with the fleet's suspended history.
   # - SUSPENDED_WALK, more due than that: every suspended decision newest first (index_finding_decisions_suspended_
