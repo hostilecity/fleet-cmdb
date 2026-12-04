@@ -13,9 +13,13 @@ class HostsController < ApplicationController
   REPORT_REQUEST_LIMIT = 10
 
   def index
-    @fleet = FleetList.new(params.permit(:q, :tag, :status, :recovery, :vulns, :restarts, :sort, :dir, :after, :before))
+    @fleet = FleetList.new(params.permit(:q, :tag, :status, :recovery, :vulns, :restarts, :terminated, :sort, :dir, :after, :before))
     @hosts = @fleet.hosts
     @counts = FleetList.counts
+    # "Likely terminated" (#343): the rows' flag and the note under the counts, from one cutoff; nil while the flag is off.
+    @terminated_after = LikelyTerminated.after
+    @terminated_cutoff = LikelyTerminated.cutoff(after: @terminated_after)
+    @likely_terminated = LikelyTerminated.count(cutoff: @terminated_cutoff)
     @total = @fleet.filtered? ? @fleet.total : @counts.values.sum
     @tags = FleetList.tags
     @awaiting_approval = OnboardingRequest.awaiting.count

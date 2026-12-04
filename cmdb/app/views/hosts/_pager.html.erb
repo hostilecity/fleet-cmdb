@@ -1,0 +1,9 @@
+<%# Previous and Next for the fleet list's keyset pages (#193). %>
+<% page = @fleet.page %>
+<% if page.previous || page.next %>
+  <nav class="pager" aria-label="Host pages" id="fleet_pager">
+    <% if page.previous %><%= link_to "Previous", root_path(@fleet.list_params.merge(page.previous)), rel: "prev" %><% else %><span class="off" aria-disabled="true">Previous</span><% end %>
+    <span class="muted"><%= pluralize(number_with_delimiter(@hosts.size), "host") %> shown of <%= number_with_delimiter(@total) %><%= " matching" if @fleet.filtered? %></span>
+    <% if page.next %><%= link_to "Next", root_path(@fleet.list_params.merge(page.next)), rel: "next" %><% else %><span class="off" aria-disabled="true">Next</span><% end %>
+  </nav>
+<% end %>

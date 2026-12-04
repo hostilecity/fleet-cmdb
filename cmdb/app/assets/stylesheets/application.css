@@ -63,6 +63,12 @@ main { max-width: 76rem; margin: 0 auto; padding: 1.5rem; }
 .lamp.awaiting::before { background: transparent; box-shadow: inset 0 0 0 2px var(--lamp-off); }
 /* Agent recovery mode (#180): a word in a box beside the lamp */
 .recovering { display: inline-block; margin-left: 0.5rem; font-size: 0.8125rem; font-weight: 700; padding: 0 0.4375rem; border: 1px solid var(--lamp-stale); border-radius: 3px; background: var(--warn-bg); white-space: nowrap; }
+/* Likely terminated (#343): a guess from silence beside the offline lamp, a word in a box like Recovering */
+.terminated { display: inline-block; margin-left: 0.5rem; font-size: 0.8125rem; font-weight: 700; padding: 0 0.4375rem; border: 1px solid var(--lamp-offline); border-radius: 3px; background: var(--error-bg); white-space: nowrap; }
+th.pick, td.pick { width: 1%; padding-right: 0; }
+th.pick input, td.pick input { width: 1.125rem; height: 1.125rem; margin: 0.125rem 0 0; }
+.bulk-bar { display: flex; gap: 0.5rem 1rem; flex-wrap: wrap; align-items: center; margin: 0 0 0.75rem; }
+.name-list { columns: 16rem auto; margin: 0 0 1rem; padding-left: 1.25rem; }
 .notice .agent-text { overflow-wrap: anywhere; font-family: var(--mono); }
 
 /* The lamp strip: fleet counts, the one bold element */

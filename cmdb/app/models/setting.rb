@@ -14,6 +14,9 @@ class Setting < ApplicationRecord
   DEFINITIONS = {
     "liveness.online_threshold_minutes" => { default: 3, range: 1..1_440 },
     "liveness.stale_threshold_minutes" => { default: 15, range: 2..10_080 },
+    # #343 (owner decision 2026-12-04): an active, offline host whose last heartbeat is older than this many days is
+    # flagged "Likely terminated" (LikelyTerminated). 0 turns the flag off. A guess from silence, never acted on alone.
+    "liveness.likely_terminated_days" => { default: 7, range: 0..365 },
     # The intervals the server asks agents to use (directives.intervals, ADR 0019). Unset by default: agents
     # then keep their configured intervals. The agent clamps them to its own bounds as well.
     "agent.heartbeat_seconds" => { default: nil, range: 10..3_600 },
@@ -74,6 +77,23 @@ class Setting < ApplicationRecord
       write!("liveness.online_threshold_minutes", online, actor:)
       write!("liveness.stale_threshold_minutes", stale, actor:)
     end
+  end
+
+  # #343: how long an offline host stays silent before it is flagged "Likely terminated", or nil when the flag is off
+  # (the setting is 0).
+  def self.likely_terminated_after
+    days = get("liveness.likely_terminated_days")
+    days.positive? ? days.days : nil
+  end
+
+  # Sets it in days, 0 to turn the flag off; audited.
+  def self.update_likely_terminated_days!(days, actor:)
+    key = "liveness.likely_terminated_days"
+    range = DEFINITIONS.fetch(key)[:range]
+    value = whole_number(days)
+    raise Invalid.new("Enter a whole number of days from #{range.min} (off) to #{range.max}.", field: :likely_terminated) unless value && range.cover?(value)
+
+    update_days!(key, value, actor:)
   end
 
   # The retention window for snapshots, report ids, and status events (DEC-07).

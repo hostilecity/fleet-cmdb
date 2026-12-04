@@ -17,6 +17,17 @@ namespace :settings do
     abort "Not changed: #{e.message}"
   end
 
+  desc "Set after how many days offline a host is flagged Likely terminated (#343): DAYS=7, or DAYS=0 to turn the flag off"
+  task likely_terminated: :environment do
+    Setting.update_likely_terminated_days!(ENV.fetch("DAYS"), actor: Audit::SYSTEM)
+    after = Setting.likely_terminated_after
+    puts after ? "An offline host is flagged Likely terminated after #{after.in_days.to_i} days without a heartbeat. Nothing is retired automatically." : "The Likely terminated flag is off."
+  rescue KeyError
+    abort "Usage: bin/rails settings:likely_terminated DAYS=7 (or DAYS=0 to turn the flag off)"
+  rescue Setting::Invalid => e
+    abort "Not changed: #{e.message}"
+  end
+
   desc "Set how many days snapshots, report ids, and status events are kept: DAYS=90"
   task retention: :environment do
     Setting.update_retention_days!(ENV.fetch("DAYS"), actor: Audit::SYSTEM)

@@ -1,0 +1,14 @@
+<%# The fleet list's table (FR-1.5). locals: pick, a box on each row to select it for the bulk retire (the "Likely terminated" filter, #343). %>
+<div class="table-wrap"><table>
+  <caption class="visually-hidden"><%= fleet_caption(@fleet) %></caption>
+  <%# VT-SCORES (#262, VT-D06): Exposure and Work replace Open vulnerabilities; the hostname and tags are under the name, so the table fits at 1,280 px. %>
+  <thead><tr>
+    <% if pick %><th class="pick"><span class="visually-hidden">Select</span></th><% end %>
+    <% [ %w[name Name], %w[status Status], [ "last_seen", "Last seen" ], [ "os", "Operating system" ], [ "cis", "CIS pass rate" ], %w[exposure Exposure], %w[work Work], %w[agent Agent] ].each do |column, label| %>
+      <th aria-sort="<%= @fleet.aria_sort(column) %>"><%= link_to label, root_path(@fleet.sort_params(column)) %></th>
+    <% end %>
+  </tr></thead>
+  <tbody>
+    <%= render partial: "hosts/row", collection: @hosts, as: :host, locals: { compliance: @compliance, rules_defined: @rules_defined, scores: @scores, terminated_cutoff: @terminated_cutoff, pick: } %>
+  </tbody>
+</table></div>

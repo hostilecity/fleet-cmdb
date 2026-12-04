@@ -1,5 +1,6 @@
 # The fleet list and its counts (FR-1.5, P1-D02). Built from query parameters so every view is linkable:
-# q (name or hostname), tag, status, recovery (#232), vulns (VT-SCORES #262; buckets and severities since #335), restarts (#251), sort, dir, and a keyset cursor, after or
+# q (name or hostname), tag, status, recovery (#232), vulns (VT-SCORES #262; buckets and severities since #335), restarts (#251),
+# terminated (#343), sort, dir, and a keyset cursor, after or
 # before (#193). Retired hosts are never
 # listed or counted. A page is 100 rows read in index order after the cursor host (KeysetPage), from each host's
 # HostComplianceSummary, which carries the sort keys, the operating system name, and FleetCompliance's counts, so the
@@ -100,7 +101,12 @@ class FleetList
   RESTART_FILTERS = %w[loop].freeze
   RESTART_LOOP = "hosts.agent_restart_loop_at >= :since AND hosts.agent_recent_restarts[:position] >= :since".freeze
 
-  attr_reader :q, :tag, :status, :recovery, :vulns, :restarts, :sort, :direction
+  # The "Likely terminated" filter (#343): active hosts offline for longer than the setting (LikelyTerminated). Read
+  # from the partial index host_compliance_summaries_likely_terminated, so it reads only the offline hosts. Ignored while
+  # the flag is off (the setting is 0).
+  TERMINATED_FILTERS = %w[likely].freeze
+
+  attr_reader :q, :tag, :status, :recovery, :vulns, :restarts, :terminated, :sort, :direction
 
   def initialize(params = {})
     @q = params[:q].to_s.strip.first(100).presence
@@ -111,6 +117,8 @@ class FleetList
     @sort = SORTS.key?(params[:sort]) || RANKED.key?(params[:sort]) ? params[:sort] : "name"
     @direction = RANKED.key?(@sort) || params[:dir] == "desc" ? "desc" : "asc"
     @restarts = RESTART_FILTERS.include?(params[:restarts]) ? params[:restarts] : nil
+    @terminated_cutoff = TERMINATED_FILTERS.include?(params[:terminated]) ? LikelyTerminated.cutoff : nil
+    @terminated = @terminated_cutoff ? params[:terminated] : nil
     @cursor = KeysetPage.cursor(params)
   end
 
@@ -126,6 +134,7 @@ class FleetList
     scope = scope.where(VULN_FILTERS.fetch(vulns).last) if vulns
     scope = scope.where(FRESH_REPORT, Time.current - Setting.vulnerability_badges[:report_max_age]) if vulns == "nothing_to_install"
     scope = scope.where(RESTART_LOOP, since: Time.current - Rollouts.restart_loop.window, position: Rollouts.restart_loop.limit + 1) if restarts
+    scope = scope.where(LikelyTerminated::SQL, cutoff: @terminated_cutoff) if terminated
     scope
   end
 
@@ -180,13 +189,18 @@ class FleetList
   # A bucket or severity filter: it lists a host not evaluated now for its kept findings only (#335).
   def kept_findings_filter? = BUCKET_FILTERS.key?(vulns) || SEVERITY_FILTERS.key?(vulns)
 
-  def filtered? = q.present? || tag.present? || status.present? || recovery.present? || vulns.present? || restarts.present?
+  def filtered? = q.present? || tag.present? || status.present? || recovery.present? || vulns.present? || restarts.present? || terminated.present?
 
   # Only the recovery-mode filter is set: an empty list then means every active host is covered (#232).
-  def only_recovery_filter? = recovery.present? && q.blank? && tag.blank? && status.blank? && vulns.blank? && restarts.blank?
+  def only_recovery_filter? = recovery.present? && only_filter?(:recovery)
 
   # Only the restart filter is set: an empty list then means no agent is in a restart loop (#251).
-  def only_restart_filter? = restarts.present? && q.blank? && tag.blank? && status.blank? && recovery.blank? && vulns.blank?
+  def only_restart_filter? = restarts.present? && only_filter?(:restarts)
+
+  # Only the "Likely terminated" filter is set: an empty list then means no host is flagged (#343).
+  def only_terminated_filter? = terminated.present? && only_filter?(:terminated)
+
+  def only_filter?(name) = (%i[q tag status recovery vulns restarts terminated] - [ name ]).all? { |other| public_send(other).blank? }
 
   # Whether the page was asked for by a cursor (Previous or Next), so an empty page may only mean its hosts moved on.
   def cursor? = @cursor.any?
@@ -195,12 +209,12 @@ class FleetList
   # Work sort highest first only). A new sort starts at the first page.
   def sort_params(column)
     dir = RANKED.key?(column) || (sort == column && direction == "asc") ? "desc" : "asc"
-    { q:, tag:, status:, recovery:, vulns:, restarts:, sort: column, dir: (dir unless RANKED.key?(column)) }.compact
+    { q:, tag:, status:, recovery:, vulns:, restarts:, terminated:, sort: column, dir: (dir unless RANKED.key?(column)) }.compact
   end
 
   # The filters and sort, defaults left out, for the pager's links (which add a cursor) and the first page.
   def list_params
-    { q:, tag:, status:, recovery:, vulns:, restarts:, sort: (sort unless sort == "name"), dir: (direction unless direction == "asc" || RANKED.key?(sort)) }.compact
+    { q:, tag:, status:, recovery:, vulns:, restarts:, terminated:, sort: (sort unless sort == "name"), dir: (direction unless direction == "asc" || RANKED.key?(sort)) }.compact
   end
 
   def aria_sort(column)

@@ -1,6 +1,8 @@
 <%# The host header, notices, summary tiles, and tab bar: the same on every host tab (P2-D02, approved mockups). %>
 <% content_for :title, local_assigns[:title] || (tab == :overview ? host.name : "#{host.name}: #{HostTabsHelper::TABS.fetch(tab).downcase}") %>
 <%= turbo_refreshes_with method: :morph, scroll: :preserve %>
+<%# #343: the setting is read only for an offline host, the only kind the flag can be on. %>
+<% terminated_cutoff = LikelyTerminated.cutoff if host.enrollment_state == "active" && host.liveness_status == "offline" %>
 <%= render "hosts/live_streams", host: %>
 <% if host.machine_id_mismatch? %>
   <div class="notice" role="status">
@@ -11,7 +13,7 @@
 <div class="host-head">
   <div>
     <h1><%= host.name %></h1>
-    <%= render "hosts/status", host: host %>
+    <%= render "hosts/status", host: host, terminated_cutoff: %>
   </div>
   <% unless host.retired? %>
     <div class="actions">
@@ -43,6 +45,14 @@
     <p>It kept failing on version <code><%= host.agent_version %></code>, which it had already confirmed, so there was nothing to roll back. Since <%= utc(host.agent_recovery_since) %> it only sends heartbeats and installs agent updates: inventory, configuration, packages, and tasks are paused, and what is shown here is from before.</p>
     <p>The agent says: <span class="agent-text"><%= host.agent_recovery_reason %></span></p>
     <p><strong>Next step:</strong> roll out a release newer than <code><%= host.agent_version %></code> that fixes this to the host from <%= link_to "Agents", agents_path %>; it installs through the usual signed update and the agent returns to normal once the new version confirms. If the cause is on the VM, fix it there and run <code>sudo systemctl reset-failed fleet-agent</code> and <code>sudo systemctl start fleet-agent</code>. The agent also tries normal mode again by itself about once an hour<% if host.agent_recovery_retry_at %> (next around <%= utc(host.agent_recovery_retry_at) %> by the VM's clock)<% end %>.</p>
+  </div>
+<% end %>
+<% if LikelyTerminated.host?(host, cutoff: terminated_cutoff) %>
+  <%# #343 (owner decision 2026-12-04): a note on an offline host, plain that it is a guess. Nothing is retired without the operator. %>
+  <div class="notice" role="status" id="<%= dom_id(host, :likely_terminated) %>">
+    <strong>This host is likely terminated.</strong>
+    <p>It has sent no heartbeat since <%= utc(host.last_seen_at) %>, more than <%= pluralize(LikelyTerminated.after.in_days.to_i, "day") %>. This is a guess from silence: a VM that is powered off, paused, or cut off from the network looks the same.</p>
+    <p><strong>Next step:</strong> if the VM is gone for good, <%= link_to "retire this host", retire_host_path(host) %>, or retire several from the <%= link_to "Likely terminated list", root_path(terminated: "likely") %>. If it still exists, start it or check its network: the flag clears with its next heartbeat.</p>
   </div>
 <% end %>
 <%= render "hosts/summary", host:, summary: %>

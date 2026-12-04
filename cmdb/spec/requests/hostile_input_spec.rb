@@ -315,6 +315,20 @@ RSpec.describe "Hostile input in every view", :signed_in, type: :request do
         expect_no_injected_markup("rule import problems")
       end
 
+      it "escapes a likely terminated host on the fleet list's filter, its page, and the bulk retire's confirmation (#343)" do
+        HostLiveness.insert!({ host_id: host.id, liveness_status: "offline", last_seen_at: 9.days.ago, agent_reported_at: 9.days.ago })
+        [ [ "/?terminated=likely", true ], [ "/hosts/#{host.id}", true ], [ "/hosts/retire-likely-terminated?host_ids[]=#{host.id}", true ],
+          [ "/hosts/retire-likely-terminated?host_ids[]=#{CGI.escape(text.first(30))}", false ] ].each do |path, shown|
+          get path
+          expect(response.status).to be_between(200, 399), "GET #{path} -> #{response.status}"
+          expect_no_injected_markup(path)
+          expect_shown_as_text(text, path) if shown
+        end
+        post "/hosts/retire-likely-terminated", params: { host_ids: [ host.id ], confirm_count: text.first(30) }
+        expect(response).to have_http_status(:unprocessable_content)
+        expect_no_injected_markup("POST /hosts/retire-likely-terminated")
+      end
+
       it "renders every view with the value escaped" do
         pages.each do |path, shown|
           get path
@@ -484,7 +498,7 @@ RSpec.describe "Hostile input in every view", :signed_in, type: :request do
   it "names the same views the dashboard has, so a new one cannot be forgotten here" do
     shown = %w[hosts#index hosts#show hosts#edit hosts#new compliance#index risk#show risk#decisions host_configs#show host_configs#compare host_packages#show host_packages#compare
                host_vulnerabilities#show host_vulnerabilities#package finding_decisions#new finding_decisions#edit
-               host_actions#confirm_revoke host_actions#confirm_retire host_actions#confirm_reenroll
+               host_actions#confirm_revoke host_actions#confirm_retire host_actions#confirm_reenroll likely_terminated_retirements#new
                audit_entries#index agent_releases#index agent_installs#show approvals#index approvals#show failed_jobs#index settings#edit sessions#new
                second_factors#show second_factors#setup second_factors#new_recovery_codes task_settings#show task_settings#confirm_remove
                tasks#index task_creations#type task_creations#parameters task_creations#targets task_creations#confirm task_batches#show

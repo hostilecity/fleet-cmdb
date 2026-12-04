@@ -17,6 +17,17 @@
       <% if field == :stale %><p class="hint" id="stale_hint">Defaults: 3 and 15 minutes.</p><% end %>
     </div>
   <% end %>
+  <%# #343 (owner decision 2026-12-04): a guess from silence, flagged for the operator; nothing is retired automatically. %>
+  <h3>Likely terminated</h3>
+  <p class="muted" id="likely_terminated_explainer">An offline host that has sent no heartbeat for this many days is flagged "Likely terminated" on the fleet list and its page, where you can retire it. It is only a guess: a VM that is powered off looks the same. Nothing is retired automatically.</p>
+  <% invalid = @error&.field == :likely_terminated %>
+  <div class="field<%= " invalid" if invalid %>">
+    <label for="likely_terminated_days">Likely terminated after (days offline)</label>
+    <%= number_field_tag :likely_terminated_days, @likely_terminated, id: "likely_terminated_days", min: 0, max: 365, required: true,
+          "aria-invalid": (invalid ? "true" : nil), "aria-describedby": "likely_terminated_hint#{' likely_terminated_error' if invalid}" %>
+    <% if invalid %><p class="error-text" id="likely_terminated_error"><%= @error.message %></p><% end %>
+    <p class="hint" id="likely_terminated_hint">Default: 7 days. Enter 0 to turn the flag off.</p>
+  </div>
   <div class="actions"><button class="btn" type="submit">Save settings</button></div>
 <% end %>
 
