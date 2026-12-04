@@ -21,7 +21,7 @@ milestones:
     description: "Approved by the owner 2026-11-19: triage buckets, exploitation signals, operator decisions, exposure tiers and scores, and the fleet risk page (VT-EPIC #264, ADR 0032). Built after Phase 2 acceptance (gate P2-ACCEPT); does not gate Phase 3."
     gate: P2-ACCEPT
   - title: "Operator API"
-    description: "Accepted by the owner 2026-12-04: service credentials and /api/operator/v1 for provisioning tools to pre-register, read, re-enroll and retire hosts (ADR 0033, FR-S.6). Three issues built one after another: OP-CREDS, OP-HOSTS, OP-COMPLIANCE. No gate (owner, 2026-12-04): built right after #343; does not gate Phase 3."
+    description: "Accepted by the owner 2026-12-04: service credentials and /api/operator/v1 for provisioning tools to pre-register, read, re-enroll and retire hosts, with replace for rotation (ADR 0033, FR-S.6). Three issues built one after another: OP-CREDS, OP-HOSTS, OP-COMPLIANCE. No gate (owner, 2026-12-04): built right after #343; does not gate Phase 3."
 
 labels:
   - { name: "area:server",    color: "D93F0B", description: "Rails server (cmdb/)" }

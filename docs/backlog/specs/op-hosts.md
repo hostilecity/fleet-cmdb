@@ -16,20 +16,20 @@ Implementation details for the GitHub issue with this key. The issue states only
 | `GET /api/operator/v1/hosts/:id` | `hosts:read` | One host, retired included |
 
 - **Pre-register request:** name, hostname, optional tags, description and notes (same validation as the dashboard form; unknown fields refused, [OP-S02](op-creds.md#op-s02-the-apioperatorv1-boundary)). Example hostnames use `vm-01.example.lan`.
-- **Read response:** id, name, hostname, enrollment state, liveness, agent version, first and last seen, tags, and `managed` (whether this credential pre-registered it, so the tool knows which hosts it may act on). Not the machine identifier: it is the clone-detection reference (FR-S.1), and the console does not need it; adding it later is a new decision.
+- **Read response:** id, name, hostname, enrollment state, liveness, agent version, first and last seen, tags, and `managed` (whether this credential pre-registered it, so the tool knows which hosts it may act on). Not the machine identifier: it is the clone-detection reference (FR-S.1), and the console does not need it (decided by the owner, 2026-12-04); adding it later is a new decision.
 - A token is in the response body only, once, with `Cache-Control: no-store`; never in a header, a log line or an audit value.
 - The audit actor is the service credential; the entry also names the operator who created it. Reads are not audited.
 
 ### Own hosts only
 
 - `hosts.created_by_service_credential_id` (nullable, set only by API pre-registration, never changed) records the credential that created the host.
-- `enrollment_token`, `reenroll` and `retire` find the host only among the hosts whose `created_by_service_credential_id` is the caller's credential. Any other host, whether made in the dashboard, by onboarding, before the API, or by another credential, gets the same `404 not_found` as an id that does not exist (the same body), so a write scope cannot tell which hosts exist. 404 rather than 403, for that reason (owner, 2026-12-04, "decide conservatively").
+- `enrollment_token`, `reenroll` and `retire` find the host only among the hosts whose `created_by_service_credential_id` is the caller's credential. Any other host, whether made in the dashboard, by onboarding, before the API, or by another credential, gets the same `404 not_found` as an id that does not exist (the same body), so a write scope cannot tell which hosts exist. 404 rather than 403, for that reason (decided by the owner, 2026-12-04).
 - A VM enrolled by hand or before the API is retired in the dashboard, or through the "Likely terminated" bulk retire (#343).
-- After a rotation, the new credential does not inherit the old one's hosts. Those are handled in the dashboard or by #343 (see the threat model and ADR 0033, Consequences).
+- Replacing a credential ([OP-CREDS](op-creds.md#replace-owner-2026-12-04)) moves its hosts to the new credential in the same transaction, so a rotated tool keeps managing them. Each write here locks its credential row `FOR SHARE` before the host, as that section says, so a replace never leaves a host behind.
 
 ### State checks under the host lock
 
-Every write checks the host's state after locking the host row, in the transaction that makes the change. A check made before the lock (in the controller) is not enough, since an agent may redeem a token, or an operator may revoke or re-enroll the host, in between.
+Every write checks the host's state after locking the host row, in the transaction that makes the change (after its credential row, [OP-CREDS](op-creds.md#replace-owner-2026-12-04)). A check made before the lock (in the controller) is not enough, since an agent may redeem a token, or an operator may revoke or re-enroll the host, in between.
 
 - `Enrollment::IssueToken` gains a `require:` argument: `:pending_never_enrolled` (pending, and no `agent_credentials` row ever) for `enrollment_token`, `:active` for `reenroll`. It checks it after `@host.lock!`, before `supersede_enrollment_paths!`, and raises; the API maps that, and `HostRetired`, to `409`. The dashboard keeps calling it without `require:`.
 - `retire` locks the host, then checks it is not retired (`409 host_retired`) and that the body's `hostname`, normalised as the model does (stripped, lowercased, trailing dot removed), equals the host's (`422 hostname_mismatch`). Retiring cannot be undone, and the dashboard asks the operator to type the hostname for the same reason: one stale id in the tool must not retire the wrong host.

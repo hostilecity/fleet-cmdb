@@ -12,6 +12,7 @@ Static HTML in `docs/mockups/operator-api/`, reusing `phase-1/mockup.css`. The o
 - **Create:** name; scopes as tick boxes, all unticked by default, with `hosts:reenroll` set apart with one line on what it allows (taking over the identity of the credential's own active hosts if it leaks); expiry as a choice of **90 days** (preselected), **1 year**, or **Never**, where choosing Never shows a short warning that the credential stays valid until it is revoked. Then the TOTP step-up.
 - **The credential shown once,** with the note that it cannot be shown again.
 - **Revoke** with confirmation and the TOTP step-up, available for every active credential, including one that never expires.
+- **Replace** for every active credential: the name and scopes shown read-only, the expiry chosen anew (90 days preselected, 1 year, Never, with the same warning), the number of hosts that will move, a line saying the old secret stops working at once, then the TOTP step-up and the new secret shown once.
 - **The expired and revoked states.**
 
 ## OP-S01: Service credential model and dashboard page
@@ -26,6 +27,19 @@ Static HTML in `docs/mockups/operator-api/`, reusing `phase-1/mockup.css`. The o
 - **Rake tasks,** for the first credential and for when the dashboard or Cloudflare Access cannot be reached:
   - `rake service_credentials:create NAME=... SCOPES=... EXPIRES_IN=90d|1y|never` prints the secret once. The default is `90d`. Audited with the `system` actor; the credential's "created by" shows "command line".
   - `rake service_credentials:revoke KEY_ID=svc_...` revokes at once, with no step-up (it needs a shell on the server). Audited with the `system` actor.
+  - `rake service_credentials:replace KEY_ID=svc_... EXPIRES_IN=90d|1y|never` replaces (below) and prints the new secret once. Audited with the `system` actor.
+
+### Replace (owner, 2026-12-04)
+
+- `ServiceCredentials::Replace`, used by the dashboard action (after the TOTP step-up) and the rake task. In **one transaction**:
+  1. lock the old credential row `FOR UPDATE`, and refuse (`ReplaceRefused`, nothing written) if it is revoked or expired;
+  2. create the new credential: same name and scopes, `replaced_from_id` set to the old one, expiry chosen anew from the fixed list, created by the acting operator (or none for the rake task);
+  3. move every host the old credential created: `UPDATE hosts SET created_by_service_credential_id = new WHERE created_by_service_credential_id = old`, in host id order;
+  4. revoke the old credential;
+  5. write **one** audit entry, "Service credential replaced", with both credential ids (key ids too), the new expiry, and the number of hosts moved. The actor is the operator, or `system` for the rake task.
+- The new secret is shown once, as at creation. Scopes cannot change through replace; a different set of scopes means a new credential.
+- **Lock order, so replace and in-flight writes never interleave.** Every operator API write runs in one transaction that locks its credential row `FOR SHARE` and re-checks that it is neither revoked nor expired, *before* it locks any host (the host lock and the state checks of [OP-HOSTS](op-hosts.md) follow), or takes the hostname lock for pre-registration. Replace takes the same row `FOR UPDATE` first. So a write by the old credential either holds its share lock first, and replace waits for it to commit and then moves the host it created or changed, or arrives after replace has the row and, once replace commits, finds the credential revoked and gets `401`, with nothing written. Both take the credential before any host, so they cannot deadlock.
+- **Last used** is written in its own statement after the request's transaction, never inside it: two writes by one credential each holding `FOR SHARE` would deadlock if both then updated that row.
 
 ### The new audit actor and the audit guard
 
@@ -42,6 +56,7 @@ Static HTML in `docs/mockups/operator-api/`, reusing `phase-1/mockup.css`. The o
 - **Order:** authentication, then the scope check (`403 scope_required`), then any host lookup. A credential without the scope learns nothing about which ids exist. An unknown host id, and a host the credential may not act on, is `404 not_found` ([OP-HOSTS](op-hosts.md)).
 - **Validation:** strict, as DEC-08, except that **unknown fields are rejected** on writes (`422 invalid_request`, naming the field), so a typo fails loudly.
 - **Limits:**
+  - The defaults below are decided by the owner (2026-12-04); each is a setting.
   - Reads: a per-credential limit, `FLEET_OPERATOR_API_RATE_LIMIT_PER_MINUTE` (default 120), counted per process in memory like the agent API's (FR-S.2).
   - Writes: a separate, lower per-credential limit, `FLEET_OPERATOR_API_WRITE_LIMIT_PER_MINUTE` (default 10). A leaked `hosts:preregister` credential cannot create hosts at the agent API's rate.
   - Never-enrolled pending hosts a credential pre-registered are capped, `FLEET_OPERATOR_API_MAX_PENDING_HOSTS` (default 25); beyond it, `409 too_many_pending_hosts`.
@@ -53,7 +68,7 @@ Static HTML in `docs/mockups/operator-api/`, reusing `phase-1/mockup.css`. The o
 
 ## OP-S03: Operations
 
-- `docs/operations/fleet-operations.md` gains "Service credentials": create one, give it to the tool, rotate (create a new one, update the tool, revoke the old one; hosts stay bound to the credential that created them, see [OP-HOSTS](op-hosts.md)), revoke a leaked one (dashboard, or the rake task), and read its last use.
+- `docs/operations/fleet-operations.md` gains "Service credentials": create one, give it to the tool, rotate (**Replace**, or `rake service_credentials:replace`, then give the new secret to the tool; the tool's hosts move with it, and the old secret stops working at once, so update the tool straight away), revoke a leaked one (dashboard, or the rake task; replace also works when the tool must keep its hosts), and read its last use.
 
 ### Acceptance criteria
 
@@ -64,3 +79,5 @@ Static HTML in `docs/mockups/operator-api/`, reusing `phase-1/mockup.css`. The o
 - [ ] Last used is written at most every 5 minutes, and at once from a new address (model spec)
 - [ ] An unknown field on a write is refused with `422`; writes over their limit get `429` with `Retry-After`; failed authentication from one address is locked out without touching the agent API's counters (request specs)
 - [ ] No secret appears in logs, and the secret page and token responses are `no-store` (spec over captured log output and headers)
+- [ ] Replace, in the dashboard after the TOTP step-up and through the rake task, creates a credential with the same scopes and the chosen expiry, shows its secret once, moves every host the old one created, and revokes the old one, in one transaction with one audit entry naming both credential ids; a revoked or expired credential cannot be replaced, and a failure leaves nothing changed (request and service specs)
+- [ ] A write by the old credential in flight during a replace either commits first and its host moves to the new credential, or is refused with `401` after it and writes nothing; no host is left on the revoked credential and nothing deadlocks (concurrency spec, for pre-register, re-enroll and retire)

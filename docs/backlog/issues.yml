@@ -664,7 +664,7 @@
   milestone: 5
   labels: ["area:server", "area:dashboard", "area:api", "security"]
   covers: [FR-S.6, FR-S.2, FR-S.3, NFR-1]
-  goal: "Operators create, list and revoke scoped service credentials with a chosen expiry (90 days, 1 year or never), and /api/operator/v1 authenticates them on the private agent hostname only."
+  goal: "Operators create, list, replace and revoke scoped service credentials with a chosen expiry (90 days, 1 year or never), and /api/operator/v1 authenticates them on the private agent hostname only."
   done:
     - "A credential is shown once, stored only as a hash, refused after expiry or revocation, and refused for any endpoint outside its scopes, before any host lookup (request specs)."
     - "/api/operator/v1 on the dashboard hostname returns 404; creating or revoking a credential in the dashboard needs the TOTP step-up, and every change is audited with the new actor type."
