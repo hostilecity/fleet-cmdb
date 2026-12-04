@@ -18,6 +18,16 @@ module LikelyTerminated
   # Hosts a bulk retire may name at once: one page of the fleet list.
   MAX_PER_REQUEST = FleetList::PER_PAGE
 
+  # Review of #345, S2 (owner decision 2026-12-04: warn only, no extra gate). When at least this share of the active
+  # hosts is flagged at once, the fleet list, its filter, and the bulk retire's confirmation page say plainly that so many
+  # silent hosts usually means the server or its network could not be reached (an outage longer than the setting, or a
+  # fleet-wide partition), not that the VMs were deleted. Half: a conservative mark, which a clean-up of a few deleted
+  # VMs rarely reaches and an outage longer than the setting reaches at once. Nothing else changes: the bulk retire
+  # stays as it is.
+  WIDESPREAD_SHARE = Rational(1, 2)
+  # The fleet counts' keys (FleetList.counts) that are active hosts.
+  ACTIVE_STATUSES = %w[online stale offline awaiting].freeze
+
   # The count's condition, over the summaries: active hosts last seen before :cutoff while offline.
   SQL = "summaries.enrollment_state = 'active' AND summaries.offline_last_seen_at < :cutoff".freeze
   # The fleet list's filter: the flagged host ids read first from the partial index (an InitPlan, run once), then their
@@ -54,6 +64,12 @@ module LikelyTerminated
 
     HostComplianceSummary.from("host_compliance_summaries summaries").where(SQL, cutoff:).count
   end
+
+  # The active hosts in FleetList.counts, which the fleet list has read already.
+  def active_in(counts) = counts.values_at(*ACTIVE_STATUSES).sum
+
+  # Whether flagged (count, nil while the flag is off) is at least WIDESPREAD_SHARE of active (active_in).
+  def widespread?(flagged, active) = flagged.to_i.positive? && flagged >= active * WIDESPREAD_SHARE
 
   # Retires the hosts in host_ids that are still flagged, each in its own transaction, under its row lock: a heartbeat
   # holds that lock while it records itself (AgentHostLock), so a host that came back between the confirmation page and

@@ -4,6 +4,7 @@
 <div class="dialog" role="dialog" aria-labelledby="dialog_title">
   <h2 id="dialog_title">Retire <%= pluralize(count, "host") %>?</h2>
   <p>Each of these hosts has sent no heartbeat for over <%= pluralize(LikelyTerminated.after.in_days.to_i, "day") %>. That is only a guess that its VM is gone: a VM that is powered off, paused, or cut off from the network looks the same. Check before you retire.</p>
+  <%= render "hosts/likely_terminated_widespread", flagged: @flagged, active: @active if LikelyTerminated.widespread?(@flagged, @active) %>
   <p>Retiring revokes each host's credential and removes it from the fleet list and counts. Its inventory, history, and audit entries are kept, and one audit entry is written for each host. This cannot be undone.</p>
   <ul class="name-list" id="retire_names" aria-label="Hosts to retire">
     <% @hosts.each do |host| %>

@@ -20,7 +20,8 @@ class SettingsController < ApplicationController
       Setting.update_liveness_thresholds!(online_minutes: @online, stale_minutes: @stale, actor: current_operator)
       Setting.update_likely_terminated_days!(@likely_terminated, actor: current_operator) if params.key?(:likely_terminated_days)
     end
-    redirect_to settings_path, notice: "Settings saved. They apply from the next liveness check."
+    # Review of #345, N2: the thresholds move hosts at the next liveness check; the days are read by each page.
+    redirect_to settings_path, notice: "Settings saved. The liveness thresholds apply from the next liveness check, and the Likely terminated days on the next page shown."
   rescue Setting::Invalid => e
     @error = e
     render :edit, status: :unprocessable_content

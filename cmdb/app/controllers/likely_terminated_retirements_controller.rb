@@ -16,7 +16,12 @@ class LikelyTerminatedRetirementsController < ApplicationController
     hosts = Host.in_fleet.where(id: @ids).includes(:liveness).order(:name, :id).to_a
     cutoff = LikelyTerminated.cutoff
     @hosts, @not_flagged = hosts.partition { |host| LikelyTerminated.host?(host, cutoff:) }
-    redirect_to back_path, alert: "None of the selected hosts is likely terminated now. Nothing was retired." if @hosts.empty?
+    return redirect_to back_path, alert: "None of the selected hosts is likely terminated now. Nothing was retired." if @hosts.empty?
+
+    # Review of #345, S2 (owner decision 2026-12-04: warn only): the same warning as the fleet list's, from the same two
+    # counts (the partial index's range count and the fleet counts). It holds nothing back.
+    @flagged = LikelyTerminated.count(cutoff:)
+    @active = LikelyTerminated.active_in(FleetList.counts)
   end
 
   def create
@@ -59,6 +64,8 @@ class LikelyTerminatedRetirementsController < ApplicationController
       parts << "#{helpers.pluralize(result.skipped.size, 'host was', plural: 'hosts were')} left as #{result.skipped.size == 1 ? 'it was' : 'they were'}, " \
                "no longer likely terminated (back online, or already retired): #{named(result.skipped)}."
     end
+    # Review of #345, N1: ids that match no host in the fleet are neither retired nor skipped.
+    parts << "None of the selected hosts was retired." if parts.empty?
     { (result.retired.any? ? :notice : :alert) => parts.join(" ") }
   end
 

@@ -21,7 +21,7 @@ RSpec.describe "Likely terminated hosts", :signed_in, type: :request do
   describe "the fleet list" do
     it "flags the hosts, notes them under the counts, and offers the filter" do
       get "/"
-      expect(words(page.at_css("tr#row_host_#{gone.id} td:nth-child(2)"))).to eq("OfflineLikely terminated")
+      expect(words(page.at_css("tr#row_host_#{gone.id} td:nth-child(2)"))).to eq("OfflineLikely terminatedA guess from silence") # shown, not only a tooltip (N3)
       expect(words(page.at_css("tr#row_host_#{outage.id} td:nth-child(2)"))).to eq("Offline")
       expect(page.css("#fleet_counts .count").map(&:text).first(4)).to eq(%w[1 0 3 0]) # still offline: not a status of its own
       note = page.at_css("#likely_terminated_note")
@@ -55,6 +55,55 @@ RSpec.describe "Likely terminated hosts", :signed_in, type: :request do
       get "/", params: { terminated: "likely" }
       expect(page.at_css("select#terminated")).to be_nil
       expect(page.css("tbody tr").size).to eq(4) # the parameter is ignored
+    end
+  end
+
+  # Review of #345, S2 (owner decision 2026-12-04: warn only). Here 2 of the 4 active hosts are flagged: half.
+  describe "the warning when half of the active hosts are flagged" do
+    let(:warning) { "2 of 4 active hosts (50%) are flagged Likely terminated at once. When this many hosts go silent together, it usually means " \
+                    "the server or the network could not be reached, not that the VMs were deleted." }
+
+    it "is on the fleet list, its filter, and the confirmation page, and holds nothing back" do
+      get "/"
+      expect(words(page.at_css("#likely_terminated_widespread"))).to start_with(warning)
+      get "/", params: { terminated: "likely" }
+      expect(words(page.at_css("#likely_terminated_widespread"))).to start_with(warning)
+      expect(page.at_css("form#bulk_retire button[type=submit]")).to be_present
+      get "/hosts/retire-likely-terminated", params: { host_ids: [ gone.id, also_gone.id ] }
+      expect(words(page.at_css(".dialog #likely_terminated_widespread"))).to start_with(warning)
+      post "/hosts/retire-likely-terminated", params: { host_ids: [ gone.id, also_gone.id ], confirm_count: "1" }
+      expect(words(page.at_css(".dialog #likely_terminated_widespread"))).to start_with(warning)
+
+      post "/hosts/retire-likely-terminated", params: { host_ids: [ gone.id ], confirm_count: "1" } # no extra gate
+      expect(gone.reload.enrollment_state).to eq("retired")
+    end
+
+    it "reads no more than the counts the fleet list already reads" do
+      get "/" # warm
+      queries = count_queries { get "/" }
+      Setting.update_likely_terminated_days!(0, actor: Audit::SYSTEM)
+      expect(count_queries { get "/" }).to eq(queries - 1) # the flag's own count only
+    end
+
+    it "is not shown below half, or while the flag is off" do
+      silent_host("Another online VM", 0.seconds) # 2 of 5
+      get "/"
+      expect(page.at_css("#likely_terminated_note")).to be_present
+      expect(page.at_css("#likely_terminated_widespread")).to be_nil
+      get "/", params: { terminated: "likely" }
+      expect(page.at_css("#likely_terminated_widespread")).to be_nil
+      get "/hosts/retire-likely-terminated", params: { host_ids: [ gone.id ] }
+      expect(page.at_css("#likely_terminated_widespread")).to be_nil
+
+      Setting.update_likely_terminated_days!(0, actor: Audit::SYSTEM)
+      get "/"
+      expect(page.at_css("#likely_terminated_widespread")).to be_nil
+    end
+
+    it "says is for a single flagged host" do
+      [ also_gone, outage, online ].each { |host| host.retire!(actor: Audit::SYSTEM) }
+      get "/"
+      expect(words(page.at_css("#likely_terminated_widespread"))).to start_with("1 of 1 active host (100%) is flagged Likely terminated at once.")
     end
   end
 
@@ -168,6 +217,12 @@ RSpec.describe "Likely terminated hosts", :signed_in, type: :request do
       expect(flash[:notice].to_s).not_to include("retired")
       expect(flash[:alert]).to eq("6 hosts were left as they were, no longer likely terminated (back online, or already retired): " \
                                   "Back 0, Back 1, Back 2, Back 3, Back 4, and 1 more.")
+    end
+
+    it "says nothing was retired when no selected id is a host (review of #345, N1)" do
+      post "/hosts/retire-likely-terminated", params: { host_ids: [ "999999999" ], confirm_count: "1" }
+      expect(response).to redirect_to("/?terminated=likely")
+      expect(flash[:alert]).to eq("None of the selected hosts was retired.")
     end
 
     it "refuses a request without a CSRF token" do

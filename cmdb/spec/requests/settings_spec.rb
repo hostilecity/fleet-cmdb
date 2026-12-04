@@ -72,7 +72,7 @@ RSpec.describe "Settings", :signed_in, type: :request do
     entries = AuditEntry.where(action: Audit::Actions::SETTING_CHANGED).chronological.last(2)
     expect(entries.map { |e| [ e.actor_type, e.actor_id ] }.uniq).to eq([ [ "operator", operator.id ] ])
     follow_redirect!
-    expect(page.at_css(".flash").text.squish).to eq("Settings saved. They apply from the next liveness check.")
+    expect(page.at_css(".flash").text.squish).to eq("Settings saved. The liveness thresholds apply from the next liveness check, and the Likely terminated days on the next page shown.")
   end
 
   {

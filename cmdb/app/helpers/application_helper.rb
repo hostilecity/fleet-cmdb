@@ -15,12 +15,14 @@ module ApplicationHelper
   end
 
   # "Likely terminated" beside the offline lamp of a host silent for longer than the setting (#343): a word, never colour
-  # alone. A guess from silence; the host page and the fleet list's filter say so in full. cutoff: LikelyTerminated.cutoff,
-  # read once a page.
-  def likely_terminated_badge(host, cutoff:)
+  # alone. cutoff: LikelyTerminated.cutoff, read once a page. With note (the fleet list), "A guess from silence" is shown
+  # under it as text, so keyboard, touch, and screen reader users read it on every row, not only in a tooltip (review of
+  # #345, N3). The host page leaves it out: its notice says so in full beside the badge.
+  def likely_terminated_badge(host, cutoff:, note: true)
     return unless LikelyTerminated.host?(host, cutoff:)
 
-    tag.span("Likely terminated", class: "terminated", title: "No heartbeat since #{utc(host.last_seen_at)}. A guess from silence: a powered-off VM looks the same")
+    badge = tag.span("Likely terminated", class: "terminated", title: "No heartbeat since #{utc(host.last_seen_at)}")
+    note ? safe_join([ badge, tag.span("A guess from silence", class: "state-note") ]) : badge
   end
 
   # "28 seconds ago", or "Never".

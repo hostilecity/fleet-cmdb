@@ -20,6 +20,9 @@ class HostsController < ApplicationController
     @terminated_after = LikelyTerminated.after
     @terminated_cutoff = LikelyTerminated.cutoff(after: @terminated_after)
     @likely_terminated = LikelyTerminated.count(cutoff: @terminated_cutoff)
+    # Review of #345, S2: the warning when half of the active hosts are flagged, from the counts already read.
+    @terminated_active = LikelyTerminated.active_in(@counts)
+    @terminated_widespread = LikelyTerminated.widespread?(@likely_terminated, @terminated_active)
     @total = @fleet.filtered? ? @fleet.total : @counts.values.sum
     @tags = FleetList.tags
     @awaiting_approval = OnboardingRequest.awaiting.count

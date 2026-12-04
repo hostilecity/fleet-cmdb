@@ -15,6 +15,7 @@
   <p class="applied" id="likely_terminated_note"><span><strong><%= pluralize(number_with_delimiter(@likely_terminated), "offline host is", plural: "offline hosts are") %> likely terminated:</strong> no heartbeat for over <%= pluralize(@terminated_after.in_days.to_i, "day") %>. This is a guess from silence: a VM that is powered off or cut off from the network looks the same.</span>
     <%= link_to "Review them", root_path(terminated: "likely") %></p>
 <% end %>
+<%= render "hosts/likely_terminated_widespread", flagged: @likely_terminated, active: @terminated_active if @terminated_widespread %>
 <%= render "hosts/compliance_summary", totals: @compliance_totals, rules_defined: @rules_defined, current: @fleet.vulns if @compliance_totals.hosts.positive? %>
 <%= form_with url: root_path, method: :get, class: "filters", role: "search", data: { turbo_action: "replace", controller: "keep-edits", action: "turbo:before-morph-element->keep-edits#protect turbo:submit-start->keep-edits#submitted" } do %>
   <label>Search name or hostname<%= search_field_tag :q, @fleet.q, placeholder: "vm-01 or Media server", maxlength: 100 %></label>
