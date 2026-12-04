@@ -17,7 +17,7 @@ Use it after a revocation, when a VM lost `/etc/fleet-agent/config.toml`, or whe
 - **Approve from the VM (recommended):** on the VM, as root, `fleet-agent install --reenroll`. It prints a code; approve it on the approval page, choosing **Re-enroll** of this host. Nothing changes until you approve.
 - **One-time token:** **Issue one-time token**, then on the VM `fleet-agent install --token`. The host moves to **Pending**; its current credential keeps working until the token is used.
 
-The old credential stops working the moment the new one is issued. **Check:** the host returns to **Online**, and its page shows the new credential's key id.
+The old credential stops working the moment the new one is issued. Until the agent on the new credential sends its first heartbeat, the host shows **Awaiting first contact**, so it is never flagged Likely terminated or offered for a bulk retire in that time (#343, review of #345). **Check:** the host returns to **Online**, and its page shows the new credential's key id.
 
 **Recovering a lost credential** is the same thing: the server stores only a hash, so a lost credential cannot be shown again; re-enroll instead. If a VM was cloned from another enrolled VM, agent config included, both use one credential and the host page warns of a machine ID mismatch; on the clone run `fleet-agent install --reenroll` and approve it as a **new host**. Then re-enroll the original as the same host: its credential stays the original's, but only a re-enrollment clears the warning. For VMs cloned from one template before the agent was installed, see [troubleshooting.md](troubleshooting.md#vms-cloned-from-one-template).
 
@@ -33,6 +33,8 @@ A terminated VM's agent just stops reporting, so its host stays **Offline**. An 
 2. Check each host: is its VM really gone? For a VM that still exists, start it or fix its network, or uninstall the agent first.
 3. Tick the hosts that are gone (or **Select every host on this page**), then **Retire selected hosts**. At most 100 at a time, one page.
 4. The confirmation page lists the count and every name. Type the count and press **Retire**. **Cancel** changes nothing.
+
+If half or more of the active hosts are flagged at once, the fleet list, the filter, and the confirmation page say so in a warning: that many silent hosts usually means the server or the network could not be reached (an outage longer than the setting, or a fleet-wide partition), not that the VMs were deleted. Check the server, its network, the tunnel, and DNS before you retire any. The warning holds nothing back (owner decision 2026-12-04).
 
 Each host is retired exactly as by its own **Retire**: its credential is revoked, its queued tasks are cancelled, and one `host.retired` audit entry is written for it with you as the actor. A host that sent a heartbeat after you selected it is left as it was, and the message names it.
 
