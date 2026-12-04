@@ -50,7 +50,7 @@
       <% page.items.each do |item| %>
         <% d = item.decision %>
         <tr>
-          <td><%= link_to d.host.name, vulnerabilities_host_path(d.host) %></td>
+          <td class="nowrap"><%= link_to d.host.name, vulnerabilities_host_path(d.host) %></td>
           <td class="mono"><%= d.advisory.advisory_id %></td>
           <td><%= due_tag(item, list.today) %> <%= due_words(item) %></td>
           <td><%= due_link(item) %></td>

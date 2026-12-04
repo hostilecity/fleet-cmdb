@@ -201,3 +201,12 @@ The upgrade adds the Risk page's tables (`vulnerability_daily_totals`, `vulnerab
 - **The recount.** It runs inline at container start when its estimate is at most 90 s, at the exposure scores' rates (0.5 ms a host and 20 microseconds an open finding). Measured: 45 s for 100,001 hosts, 1,501 of them with 3,560 open findings each. Above that the migration finishes anyway, and `ComplianceKernelRecountJob` recounts online. It runs hourly, for at most 50 minutes each time, from the last batch committed (`compliance_kernel_recounts`), and drops its progress table when every host is done. Each batch locks its 100 summary rows in host order in one statement, as a summary flush does, so it runs beside the server. To do it all at once, with the server up: `docker exec fleet-cmdb bin/rails compliance_summaries:recount_kernels` (resumable). The task and the job hold the same advisory lock while they recount. If the job is recounting when you run the task, the task says so and does nothing; run it again later, or let the job carry on. If the task is running, the job's hourly run does nothing.
 - **Size.** The partial index takes about 68 bytes an entry, so about 5.3 GB at a million hosts with 78 Fix available findings each. Its write cost: every update that moves a finding between buckets is no longer a HOT update, and neither is a rule change inside Fix available (for example K2 to K1 after a kernel install), since the index includes the rule (measured in [benchmark.md](benchmark.md#risk-page-263-vt-risk-page)).
 - **Rolling back:** `bin/rails db:migrate:down:primary VERSION=20261202263002` then `VERSION=20261202263001` drop the indexes, the tables, and the columns, and restore version 4 of the functions.
+
+## The decisions due list (#329)
+
+`20261203329001` swaps two small indexes, each built `CONCURRENTLY` before the one it replaces is dropped `CONCURRENTLY`, so reports, flushes, and decisions go on meanwhile. Nothing else to do.
+
+- `host_compliance_summaries_decisions_due` (the active hosts whose summary counts a suspended decision due, or has not counted them yet, by name) replaces `host_compliance_summaries_suspended_due`.
+- `index_finding_decisions_due_expiry` (the active decisions by last day and id) replaces `index_finding_decisions_active_expiry`.
+- An index a stopped build left INVALID is dropped and built again on the next run.
+- Rolling back: `bin/rails db:migrate:down:primary VERSION=20261203329001` builds the old two and drops the new.

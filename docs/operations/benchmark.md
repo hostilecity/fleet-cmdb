@@ -168,6 +168,28 @@ PostgreSQL makes an update non-HOT when it changes any column an index uses, inc
 
 At a million hosts the quick-wins scan would take about 2 minutes at this rate, inside the spec's "a few minutes", so it stays on the primary. axe-core 4.14 (WCAG 2.2 AA and best practices) found no violations at 1,280 px on the page with no host, with data (charts, quick wins, decisions due), and with no daily totals or quick wins yet.
 
+### Decisions due list (#329)
+
+The same container (2 CPUs shared with other work), PostgreSQL 16 defaults, development mode. Seed `--hosts 100000 --package-hosts 10` (small history), then in SQL with the triggers off, on every one of the 100,001 hosts: a Low risk finding under a control suspended 3 days ago, then an expired one, then the latest, suspended (due), so 200,002 suspended decisions of which 100,001 due; a Needs attention finding with an accepted risk, all 100,001 ending on the same day within 7 days; and on 10,000 hosts a control past its last day. Each host's summary counts its one suspended decision due. The list reads findings only by their unique index (host and advisory), so the hosts' other findings do not change its cost; no 4,000-finding hosts were seeded (disk). Times are medians of 5 with Active Record's query cache off, through `FleetDecisionsDue` in `bin/rails runner`; part times from `EXPLAIN (ANALYZE, BUFFERS)`, warm.
+
+| What | Many due (210,002 listed) | Few due (10 listed) |
+| --- | --- | --- |
+| First page, model | 120 ms, 5 statements | 43 ms, 6 statements |
+| First page, view without layout (with the freshness line) | 132 ms, 9 statements | 50 ms, 10 statements |
+| Second page; halfway through the suspended; at their end, into the by-last-day part (7 statements); halfway through the 110,001 by last day, all sharing one day; Previous from each | 100 to 121 ms, 6 or 7 statements | (one page) |
+| Each kind alone, first page | 109 to 111 ms | 38 to 46 ms |
+| Of which: the summaries' sum | 24 ms | the same |
+| Of which: the panel's counts of the active decisions due | 76 ms (grows with them, as on the Risk page) | under 1 ms |
+| Of which: the suspended part | 0.4 ms, 52 hosts read in name order and one suspended decision each (the next host's for the incremental sort); deep in the list 1.6 ms | 0.12 ms, 5 hosts, 72 buffers |
+| Of which: the by-last-day part | 1.3 to 2.7 ms, 51 index entries in order, first page or halfway | under 1 ms |
+| Risk page panel (`FleetRisk#due`, its whole sum and counts), for comparison | 202 ms | 130 ms |
+
+**While the upgrade's recount is unfinished** (every summary's `vuln_decisions_suspended` NULL): with every host due, 622 ms a page, almost all of it the live count of the suspended decisions the panel also makes then (the panel 742 ms). With only 5 of the 100,001 due, 1.0 s: the list visits every host in name order to find them (1.4 million buffers), on top of the live count. It lasts until the recount finishes (62 s at 100,001 hosts, inline at the upgrade on most databases), and the page says it may be slower meanwhile.
+
+A KEV listing that suspends an accepted risk on every host moves those findings to Needs attention, so the summaries count them as "without a decision" and the list does not list them; its cost is the first column's with no suspended rows.
+
+axe-core 4.14 (WCAG 2.2 AA and best practices) found no violations on the list empty, with data, on its second page, filtered, with a stale cursor, with its page gone, with a filter that has none, with the recount unfinished, and on `/risk`, at 1,280 px.
+
 ### Compliance CIS-only, filters on the fleet list (#335)
 
 The same container (2 CPUs shared with other work), PostgreSQL 16 defaults, development mode. Seed `--hosts 100000 --package-hosts 1001 --advisories-per-source 5` (history options at 1, triggers off, then `compliance_summaries:rebuild`): 1,002 hosts with about 3,560 open findings each, 3.57 million in all. Then in SQL, with the summaries recounted: 200 of them given a realistic mix (about 50 Needs attention and 2,030 Ignorable each), and 300 hosts made not evaluated now (100 of them keeping their findings). Wall times are medians of 5, with Active Record's query cache off; database times from `EXPLAIN (ANALYZE)`, medians of 11, interleaved.
