@@ -9,7 +9,9 @@
 # CIS, matching, heartbeat-status, or inventory commit) and every fleet page queues behind it. So it runs outside the
 # migration's transaction, in a short one of its own with lock_timeout (LOCK_TIMEOUT), and tries again after a pause
 # (PAUSE) when the lock is not granted, TRIES times in all, as Partitions#with_lock_timeout does. After the last try it
-# raises, having changed nothing; the container exits and its restart tries again (docs/operations/upgrades.md).
+# raises, having changed nothing, and names the query that finds the holder (HOLDERS). The server container then exits
+# and its restart tries again; a one-off migration container (step 3 of PgBouncer in docs/operations/scaling.md) does not
+# restart, so it is run again (docs/operations/upgrades.md).
 #
 # down adds the column back with the same expression. Adding a stored generated column computes it for every row, so
 # that rewrites the whole table under ACCESS EXCLUSIVE: fleet pages and summary flushes wait for the rewrite (4.5 s
@@ -26,6 +28,10 @@ class DropNothingEvaluatedFromComplianceSummaries < ActiveRecord::Migration[8.1]
   LOCK_TIMEOUT = "3s".freeze
   TRIES = 5
   PAUSE = 5 # seconds between tries
+  # The sessions holding a lock on the summaries, oldest transaction first: works at any time, after the migration has
+  # given up too (docs/operations/upgrades.md).
+  HOLDERS = "SELECT a.pid, a.state, now() - a.xact_start AS open_for, a.query FROM pg_locks l JOIN pg_stat_activity a USING (pid) " \
+            "WHERE l.relation = '#{TABLE}'::regclass AND a.pid <> pg_backend_pid() ORDER BY a.xact_start;".freeze
 
   def up
     with_lock_retries { |c| c.execute "ALTER TABLE #{TABLE} DROP COLUMN IF EXISTS #{COLUMN}" }
@@ -46,8 +52,9 @@ class DropNothingEvaluatedFromComplianceSummaries < ActiveRecord::Migration[8.1]
       ScopedLockTimeout.within(connection, LOCK_TIMEOUT, &)
     rescue ActiveRecord::LockWaitTimeout => e
       if attempt >= TRIES
-        raise e.class, "#{TABLE}: lock not granted in #{TRIES} tries of #{LOCK_TIMEOUT}; nothing changed. A long transaction holds the summaries " \
-                       "(see pg_stat_activity); the migration runs again when the container restarts. #{e.message}"
+        raise e.class, "#{TABLE}: lock not granted in #{TRIES} tries of #{LOCK_TIMEOUT}; nothing changed. A long transaction holds the summaries: " \
+                       "find it with #{HOLDERS} The migration runs again when the server container restarts; run a one-off " \
+                       "migration container again (docs/operations/upgrades.md). #{e.message}"
       end
 
       say "#{TABLE}: lock not granted in #{LOCK_TIMEOUT} (try #{attempt} of #{TRIES}); trying again in #{PAUSE} s"
