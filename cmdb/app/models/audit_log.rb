@@ -13,7 +13,7 @@
 class AuditLog
   PER_PAGE = 50
   PARAMS = %i[actor_type actor action target host_id from to hide_sign_ins before after].freeze
-  ACTOR_TYPES = { "operator" => "Operator", "host" => "Host", "system" => "System" }.freeze
+  ACTOR_TYPES = { "operator" => "Operator", "host" => "Host", "service_credential" => "Service credential", "system" => "System" }.freeze
   MAX_TEXT = 254 # the longest email or hostname
   MATCH_LIMIT = 500
   DATE_FORMAT = /\A\d{4}-\d{2}-\d{2}\z/
@@ -53,7 +53,7 @@ class AuditLog
   # What the page shows for the entries' actors and targets, loaded in a fixed number of queries however
   # many entries there are. Records may be gone (a removed allowlist entry, a pruned onboarding request);
   # the page then shows what the entry itself recorded.
-  Records = Data.define(:operators, :hosts, :requests, :request_hosts, :settings, :allowlist, :rules) do
+  Records = Data.define(:operators, :hosts, :requests, :request_hosts, :settings, :allowlist, :rules, :service_credentials) do
     def self.for(entries)
       ids = ->(type, kind) { entries.filter_map { |e| e.public_send(:"#{kind}_id") if e.public_send(:"#{kind}_type") == type }.uniq }
       request_ids = ids.("OnboardingRequest", :target)
@@ -63,6 +63,7 @@ class AuditLog
       setting_ids = ids.("Setting", :target)
       allowlist_ids = ids.("OperatorAllowlistEntry", :target)
       rule_ids = ids.("CisRule", :target)
+      credential_ids = ids.("service_credential", :actor) | ids.("ServiceCredential", :target)
       new(
         operators: operator_ids.any? ? Operator.where(id: operator_ids).index_by(&:id) : {},
         hosts: host_ids.any? ? Host.where(id: host_ids).index_by(&:id) : {},
@@ -70,7 +71,8 @@ class AuditLog
         request_hosts:,
         settings: setting_ids.any? ? Setting.where(id: setting_ids).pluck(:id, :key).to_h : {},
         allowlist: allowlist_ids.any? ? OperatorAllowlistEntry.where(id: allowlist_ids).pluck(:id, :email).to_h : {},
-        rules: rule_ids.any? ? CisRule.where(id: rule_ids).pluck(:id, :key).to_h : {}
+        rules: rule_ids.any? ? CisRule.where(id: rule_ids).pluck(:id, :key).to_h : {},
+        service_credentials: credential_ids.any? ? ServiceCredential.includes(:created_by_operator).where(id: credential_ids).index_by(&:id) : {}
       )
     end
   end
@@ -229,11 +231,13 @@ class AuditLog
     when "system" then scope.where(actor_type: "system")
     when "operator" then scope.where(actor_type: "operator").then { |s| actor ? s.where(actor_id: ids_or_query(operators_named(actor))) : s }
     when "host" then scope.where(actor_type: "host").then { |s| actor ? s.where(actor_id: ids_or_query(hosts_named(actor))) : s }
+    when "service_credential" then scope.where(actor_type: "service_credential").then { |s| actor ? s.where(actor_id: credentials_named(actor)) : s }
     else
       return scope unless actor
 
       scope.where(actor_type: "operator", actor_id: ids_or_query(operators_named(actor)))
         .or(scope.where(actor_type: "host", actor_id: ids_or_query(hosts_named(actor))))
+        .or(scope.where(actor_type: "service_credential", actor_id: credentials_named(actor)))
     end
   end
 
@@ -248,6 +252,9 @@ class AuditLog
   def hosts_named(text) = Host.where("hosts.name ILIKE :p OR hosts.hostname ILIKE :p", p: like(text)).select(:id)
 
   def operators_named(text) = Operator.where("operators.email ILIKE :p", p: like(text)).select(:id)
+
+  # Service credentials by name or key id (a few rows; OP-CREDS #346).
+  def credentials_named(text) = ServiceCredential.where("service_credentials.name ILIKE :p OR service_credentials.key_id ILIKE :p", p: like(text)).pluck(:id)
 
   def like(text) = "%#{ActiveRecord::Base.sanitize_sql_like(text)}%"
 

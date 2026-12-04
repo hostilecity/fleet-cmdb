@@ -190,7 +190,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.index ["occurred_at"], name: "index_audit_entries_on_occurred_at"
     t.index ["target_type", "target_id", "occurred_at"], name: "index_audit_entries_on_target"
     t.check_constraint "(actor_type::text = 'system'::text) = (actor_id IS NULL)", name: "audit_entries_actor_id_matches_type"
-    t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying::text, 'host'::character varying::text, 'system'::character varying::text])", name: "audit_entries_actor_type_valid"
+    t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying, 'host'::character varying, 'system'::character varying, 'service_credential'::character varying]::text[])", name: "audit_entries_actor_type_valid"
   end
 
   create_table "backport_source_versions", primary_key: ["ecosystem", "package"], force: :cascade do |t|
@@ -645,7 +645,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.string "agent_last_stop_exit_code", limit: 8
     t.integer "agent_last_stop_exit_status", limit: 2
     t.datetime "agent_last_stop_at"
+    t.bigint "created_by_service_credential_id"
     t.index ["agent_version"], name: "index_hosts_in_fleet_on_agent_version", where: "((enrollment_state)::text <> 'retired'::text)"
+    t.index ["created_by_service_credential_id", "id"], name: "index_hosts_on_created_by_service_credential_id", where: "(created_by_service_credential_id IS NOT NULL)"
     t.index ["enrollment_state"], name: "index_hosts_on_enrollment_state"
     t.index ["hostname"], name: "index_hosts_on_hostname"
     t.index ["hostname"], name: "index_hosts_on_hostname_trigram", opclass: :gin_trgm_ops, using: :gin
@@ -944,6 +946,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["operator_id"], name: "index_second_factors_on_operator_id", unique: true
+  end
+
+  create_table "service_credentials", force: :cascade do |t|
+    t.string "name", limit: 100, null: false
+    t.string "scopes", null: false, array: true
+    t.string "key_id", limit: 64, null: false
+    t.string "secret_digest", limit: 64, null: false
+    t.bigint "created_by_operator_id"
+    t.bigint "replaced_from_id"
+    t.datetime "expires_at"
+    t.datetime "revoked_at"
+    t.datetime "last_used_at"
+    t.string "last_used_from", limit: 45
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["key_id"], name: "index_service_credentials_on_key_id", unique: true
+    t.index ["replaced_from_id"], name: "index_service_credentials_on_replaced_from_id", unique: true
+    t.check_constraint "cardinality(scopes) > 0 AND scopes <@ ARRAY['hosts:preregister'::character varying, 'hosts:read'::character varying, 'compliance:read'::character varying, 'hosts:reenroll'::character varying, 'hosts:retire'::character varying]", name: "service_credentials_scopes_valid"
+    t.check_constraint "key_id::text ~~ 'svc\\_%'::text", name: "service_credentials_key_id_prefix"
   end
 
   create_table "settings", force: :cascade do |t|
@@ -1266,6 +1287,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
   add_foreign_key "host_liveness", "hosts"
   add_foreign_key "host_package_sets", "hosts"
   add_foreign_key "host_vulnerability_evaluations", "hosts"
+  add_foreign_key "hosts", "service_credentials", column: "created_by_service_credential_id"
   add_foreign_key "rule_import_previews", "operators", on_delete: :cascade
   add_foreign_key "signal_imports", "operators"
   add_foreign_key "task_allowed_services", "operators", column: "added_by_id"
@@ -1293,6 +1315,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
   add_foreign_key "rollouts", "operators", column: "started_by_id"
   add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
   add_foreign_key "second_factors", "operators"
+  add_foreign_key "service_credentials", "operators", column: "created_by_operator_id"
+  add_foreign_key "service_credentials", "service_credentials", column: "replaced_from_id"
 
   create_function :hosts_guard, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.hosts_guard()

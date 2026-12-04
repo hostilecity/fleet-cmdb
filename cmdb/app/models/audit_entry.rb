@@ -4,7 +4,8 @@ class AuditEntry < ApplicationRecord
   # Partitioned by time (ADR 0027): the table's key is (id, occurred_at), ids still come from one sequence.
   self.primary_key = :id
 
-  ACTOR_TYPES = %w[operator host system].freeze
+  # service_credential: an operator API write, or what it caused (OP-CREDS #346, ADR 0033).
+  ACTOR_TYPES = %w[operator host system service_credential].freeze
 
   validates :actor_type, inclusion: { in: ACTOR_TYPES }
   validates :action, inclusion: { in: Audit::Actions::ALL }

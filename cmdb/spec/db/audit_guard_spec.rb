@@ -847,4 +847,52 @@ RSpec.describe "ops/postgres/audit-guard.sql" do
       expect(problem).to be_nil
     end
   end
+
+  # Widening the audit log's actor types for service credentials (OP-CREDS #346): DDL on the audit log, which the app's
+  # role cannot do once the guard is installed, even with its event triggers disabled, because the constraint recurses
+  # into the superuser's default partition. The migration refuses with the upgrade-step text; the superuser pauses the
+  # guard as docs/operations/upgrades.md says (the SQL is read from there), the migration runs, and running the guard
+  # file again puts everything back.
+  describe "the service_credential actor upgrade (#346)" do
+    let(:migration) do
+      require Rails.root.join("db/migrate/20261204346004_add_service_credential_actor_type").to_s
+      AddServiceCredentialActorType.new.tap { |m| m.verbose = false }
+    end
+    # The superuser's pause, exactly as the upgrade notes print it, without its BEGIN and COMMIT (the example's own
+    # transaction holds it).
+    let(:pause) do
+      block = Rails.root.join("../docs/operations/upgrades.md").read.scan(/```sql\n(.*?)```/m).flatten.find { |sql| sql.include?("fleet_audit_guard_ddl DISABLE") }
+      block.lines.reject { |line| line.strip.in?(%w[BEGIN; COMMIT;]) || line.start_with?("--") }.join
+    end
+
+    def actor_types = c.select_value("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'audit_entries_actor_type_valid' AND conrelid = 'audit_entries'::regclass")
+
+    def credential_entry = attempt("INSERT INTO audit_entries (actor_type, actor_id, action) VALUES ('service_credential', 1, 'service_credential.created')")
+
+    it "refuses under the guard, changing nothing, then runs after the documented pause, and the guard comes back whole" do
+      as_owner { migration.migrate(:down) } # as before the upgrade
+      expect(actor_types).not_to include("service_credential")
+      install
+      expect(problem).to be_nil
+      as_owner { expect { migration.migrate(:up) }.to raise_error(/fleet-cmdb upgrade step needed: .*event triggers fleet_audit_guard_ddl and fleet_audit_guard_drop are enabled.*nothing was changed/m) }
+      expect(actor_types).not_to include("service_credential")
+      unguarded do # disabling the triggers alone is not enough
+        as_owner { expect { migration.migrate(:up) }.to raise_error(/upgrade step needed: .*audit_entries_default belongs to/m) }
+        expect { as_owner { attempt("ALTER TABLE audit_entries DROP CONSTRAINT audit_entries_actor_type_valid") } }.to raise_error(/must be owner of table audit_entries_default/)
+      end
+
+      c.execute(pause)
+      expect(problem).to be_present # /health warns while the guard is off
+      as_owner { migration.migrate(:up) }
+      expect(actor_types).to include("service_credential")
+      expect(c.select_value("SELECT convalidated FROM pg_constraint WHERE conname = 'audit_entries_actor_type_valid' AND conrelid = 'audit_entries'::regclass")).to be(true)
+
+      install # the step again: event triggers and default partition back
+      expect(problem).to be_nil
+      expect(superuser?).to be(false)
+      as_owner { credential_entry }
+      expect { as_owner { attempt("INSERT INTO audit_entries (actor_type, action) VALUES ('robot', 'host.edited')") } }.to raise_error(ActiveRecord::CheckViolation)
+      refused("ALTER TABLE audit_entries DROP CONSTRAINT audit_entries_actor_type_valid", /audit log|must be owner/)
+    end
+  end
 end
