@@ -67,6 +67,8 @@ RSpec.describe LikelyTerminated do
     expect(predicate).to eq("(((enrollment_state)::text = 'active'::text) AND (offline_last_seen_at IS NOT NULL))")
     expect(definition).to include("(offline_last_seen_at, host_id)")
     expect(described_class::SQL).to eq("summaries.enrollment_state = 'active' AND summaries.offline_last_seen_at < :cutoff")
+    # The fleet list reads the flagged ids first, by the same conditions, so no sort walks its whole index.
+    expect(described_class::FILTER_SQL).to include("summaries.host_id = ANY (ARRAY(SELECT", "flagged.enrollment_state = 'active' AND flagged.offline_last_seen_at < :cutoff")
   end
 
   describe ".retire!" do

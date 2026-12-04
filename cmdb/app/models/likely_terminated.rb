@@ -18,8 +18,14 @@ module LikelyTerminated
   # Hosts a bulk retire may name at once: one page of the fleet list.
   MAX_PER_REQUEST = FleetList::PER_PAGE
 
-  # The filter, over the fleet list's summaries: active hosts last seen before :cutoff while offline.
+  # The count's condition, over the summaries: active hosts last seen before :cutoff while offline.
   SQL = "summaries.enrollment_state = 'active' AND summaries.offline_last_seen_at < :cutoff".freeze
+  # The fleet list's filter: the flagged host ids read first from the partial index (an InitPlan, run once), then their
+  # rows by primary key, sorted. Written inline, the planner walked the page's sort index and dropped the hosts that did
+  # not match: 50,000 rows read for a page at 100,000 hosts, growing with the fleet. This reads only the flagged hosts on
+  # every sort (measured in #343).
+  FILTER_SQL = "summaries.host_id = ANY (ARRAY(SELECT flagged.host_id FROM host_compliance_summaries flagged " \
+               "WHERE flagged.enrollment_state = 'active' AND flagged.offline_last_seen_at < :cutoff))".freeze
 
   # retired: the hosts retired, in id order; skipped: those named but no longer flagged (back online, already retired,
   # or never flagged), left as they were.

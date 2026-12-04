@@ -101,9 +101,9 @@ class FleetList
   RESTART_FILTERS = %w[loop].freeze
   RESTART_LOOP = "hosts.agent_restart_loop_at >= :since AND hosts.agent_recent_restarts[:position] >= :since".freeze
 
-  # The "Likely terminated" filter (#343): active hosts offline for longer than the setting (LikelyTerminated). Read
-  # from the partial index host_compliance_summaries_likely_terminated, so it reads only the offline hosts. Ignored while
-  # the flag is off (the setting is 0).
+  # The "Likely terminated" filter (#343): active hosts offline for longer than the setting (LikelyTerminated). Its ids
+  # come from the partial index host_compliance_summaries_likely_terminated first (LikelyTerminated::FILTER_SQL), so a
+  # page reads only the flagged hosts, whatever the sort. Ignored while the flag is off (the setting is 0).
   TERMINATED_FILTERS = %w[likely].freeze
 
   attr_reader :q, :tag, :status, :recovery, :vulns, :restarts, :terminated, :sort, :direction
@@ -134,7 +134,7 @@ class FleetList
     scope = scope.where(VULN_FILTERS.fetch(vulns).last) if vulns
     scope = scope.where(FRESH_REPORT, Time.current - Setting.vulnerability_badges[:report_max_age]) if vulns == "nothing_to_install"
     scope = scope.where(RESTART_LOOP, since: Time.current - Rollouts.restart_loop.window, position: Rollouts.restart_loop.limit + 1) if restarts
-    scope = scope.where(LikelyTerminated::SQL, cutoff: @terminated_cutoff) if terminated
+    scope = scope.where(LikelyTerminated::FILTER_SQL, cutoff: @terminated_cutoff) if terminated
     scope
   end
 
