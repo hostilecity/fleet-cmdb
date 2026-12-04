@@ -9,22 +9,23 @@
 # liveness status changes, never by a steady heartbeat). Version 3 of host_compliance_summaries_sync and version 4 of
 # host_compliance_summaries_flush copy it.
 #
-# One transaction: a nullable column (metadata only), the two functions, then the copy for the offline hosts alone,
-# which takes their summary rows' locks until it commits (a few thousand rows on a fleet with that many offline hosts).
-# The index the filter reads is built concurrently by 20261204343002.
+# This step is DDL only, so it is short (review of #345, S3). add_column takes an ACCESS EXCLUSIVE lock on
+# host_compliance_summaries, held until this transaction commits; a nullable column without a default rewrites no row,
+# and replacing the two functions takes no lock on the table. While it waits for the lock, every fleet-list read and
+# every flush queues behind it, so it gives up if the lock is not granted within 3 s (as 20261124251001 does). From
+# commit on, every status change copies the column. The hosts already offline are copied by 20261204343002, in batches
+# under their host row locks; the index the filter reads is built concurrently by 20261204343003.
 class AddOfflineLastSeenToSummaries < ActiveRecord::Migration[8.1]
   FUNCTIONS = { host_compliance_summaries_sync: [ 3, 2 ], host_compliance_summaries_flush: [ 4, 3 ] }.freeze
 
   def up
+    execute "SET LOCAL lock_timeout = '3s'"
     add_column :host_compliance_summaries, :offline_last_seen_at, :datetime
     FUNCTIONS.each { |name, (version, _)| execute sql(name, version) }
-    execute <<~SQL.squish
-      UPDATE host_compliance_summaries s SET offline_last_seen_at = l.last_seen_at
-        FROM host_liveness l WHERE l.host_id = s.host_id AND l.liveness_status = 'offline'
-    SQL
   end
 
   def down
+    execute "SET LOCAL lock_timeout = '3s'"
     FUNCTIONS.each { |name, (_, version)| execute sql(name, version) }
     remove_column :host_compliance_summaries, :offline_last_seen_at
   end

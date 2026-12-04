@@ -1,8 +1,9 @@
-# After 20261204343001 (#343), outside a transaction (CREATE INDEX CONCURRENTLY needs it): the partial index the
-# "Likely terminated" filter and count read, on the active hosts that are offline, by their last heartbeat. It holds
-# only those hosts and changes only when a host goes offline or comes back, or its enrollment state changes, so it costs
-# the summaries' other updates nothing, and a heartbeat never writes it (ADR 0026, ADR 0029). An index a stopped build
-# left INVALID is dropped and built again.
+# After 20261204343001 and its backfill, 20261204343002 (#343), outside a transaction (CREATE INDEX CONCURRENTLY needs
+# it): the partial index the "Likely terminated" filter and count read, on the active hosts that are offline, by their
+# last heartbeat. It holds only those hosts and changes only when a host goes offline or comes back, or its enrollment
+# state changes, so it costs the summaries' other updates nothing, and a heartbeat never writes it (ADR 0026, ADR 0029).
+# Built after the backfill, so it is built once, from the copied values. An index a stopped build left INVALID is
+# dropped and built again.
 class IndexLikelyTerminated < ActiveRecord::Migration[8.1]
   disable_ddl_transaction!
 
