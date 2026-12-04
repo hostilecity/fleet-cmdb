@@ -7,7 +7,7 @@ RSpec.describe "Replica reads in a page", :signed_in, type: :request do
 
   def fail_first_read_with(error)
     roles = []
-    allow(FleetCompliance).to receive(:totals).and_wrap_original do |original|
+    allow(FleetCompliance).to receive(:cis_totals).and_wrap_original do |original|
       roles << ApplicationRecord.current_role
       raise error if roles.size == 1
 
@@ -34,7 +34,7 @@ RSpec.describe "Replica reads in a page", :signed_in, type: :request do
   # A page that always exceeds a statement_timeout set on the replica still loads: from the primary, on the next try.
   it "shows the error page on a cancelled replica query, and the next load reads the primary, even when every replica read is cancelled" do
     roles = []
-    allow(FleetCompliance).to receive(:totals).and_wrap_original do |original|
+    allow(FleetCompliance).to receive(:cis_totals).and_wrap_original do |original|
       roles << ApplicationRecord.current_role
       raise ActiveRecord::QueryCanceled.new("canceling statement due to statement timeout", connection_pool: replica_pool) if roles.last == :reading
 

@@ -144,7 +144,7 @@ RSpec.describe KeysetPage do
 
     it "reads each compliance sort from an index of the summaries" do
       cursor = hosts[2].id.to_s
-      { "worst" => "worst", "pass_rate" => "cis", "vulns" => "vulns_desc", "name" => "name" }.each do |sort, index|
+      { "worst" => "cis_worst", "pass_rate" => "cis", "name" => "name" }.each do |sort, index|
         [ {}, { after: cursor }, { before: cursor } ].each do |at|
           explained = plan(FleetCompliance.new(sort:, **at))
           expect(explained).to include("host_compliance_summaries_#{index} "), "#{sort} #{at}:\n#{explained}"

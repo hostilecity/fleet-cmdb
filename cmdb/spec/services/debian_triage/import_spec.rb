@@ -213,7 +213,7 @@ RSpec.describe DebianTriage::Import do
                                  severity: [ { "type" => "CVSS_V3", "score" => "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H" } ]), full: true, origin: "feed")
     VulnerabilityMatcher.match!([ host.id ])
     snapshot = -> { [ VulnerabilityFinding.order(:id).map(&:attributes), Advisory.order(:id).map(&:attributes), HostVulnerabilityEvaluation.order(:id).map(&:attributes),
-                      FleetCompliance.totals, FleetCompliance.rows_for(FleetCompliance.per_host.to_a).transform_values { |row| row.to_h.except(:host) } ] }
+                      FleetCompliance.totals, FleetCompliance.rows_for(FleetCompliance.with_counts(Host.active).to_a).transform_values { |row| row.to_h.except(:host) } ] }
     before = snapshot.call
     expect { import_triage(sample) }.not_to have_enqueued_job
     expect(snapshot.call).to eq(before)

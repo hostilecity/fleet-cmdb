@@ -1,7 +1,8 @@
 require "rails_helper"
 require "benchmark"
 
-# The fleet compliance view (P2-D05, FR-2.5; approved mockup compliance.html, owner decisions Q8 to Q10).
+# The fleet compliance view (P2-D05, FR-2.5; approved mockup compliance.html, owner decisions Q8 to Q10), CIS-aligned
+# checks only since the owner's decision of 2026-12-03 (#335).
 RSpec.describe "Compliance", :signed_in, type: :request do
   def words(node) = node.text.squish
 
@@ -75,76 +76,69 @@ RSpec.describe "Compliance", :signed_in, type: :request do
       results(retired, fail: %w[critical-0])
     end
 
-    it "shows the fleet-wide open counts by severity, each linking to the hosts behind it" do
+    it "shows the fleet-wide open CIS-aligned failures by severity, each linking to the hosts behind it, and no vulnerability data (#335)" do
       get "/compliance"
       expect(strip("cis_totals")).to eq("Critical" => 1, "High" => 1, "Medium" => 2, "Low" => 2)
-      expect(strip("vuln_totals")).to eq("Critical" => 1, "High" => 0, "Medium" => 0, "Low" => 1, "Unknown" => 0)
       expect(page.css("#cis_totals .sevstrip a").map { |a| a["href"] }).to eq(%w[critical high medium low].map { |s| "/compliance?cis=#{s}" })
-      expect(page.css("#vuln_totals .sevstrip a").map { |a| a["href"] }).to eq(%w[critical high medium low unknown].map { |s| "/compliance?vuln=#{s}" })
       expect(words(page.at_css("#cis_totals .strip-title .muted"))).to eq("3 of 4 hosts evaluated. Not evaluated hosts are not counted.")
       expect(words(page.at_css("#fleet_pass_rate"))).to eq("Fleet pass rate: 80.6%, 29 of 36 checks pass on the 3 hosts evaluated.")
-      expect(words(page.at_css("#vuln_totals .strip-title .muted"))).to eq("2 of 4 hosts evaluated. 2 hosts are not evaluated: see which and why.")
-      expect(page.at_css("#vuln_totals .strip-title a")["href"]).to eq("/compliance?status=not_evaluated")
+      expect(words(page.at_css(".page-head p"))).to eq("CIS-aligned check results for the 4 active hosts. Retired hosts are not counted.")
+      expect(page.css("#vuln_totals, #fleet_buckets, #bucket_filter, #advisory_freshness, select[name=bucket], input[name=vuln], .fix-detail, th .reason-line")).to be_empty
+      expect(words(page.at_css("main"))).not_to match(/vulnerab|advisor|fix available|need(s)? attention|low risk|ignorable/i)
     end
 
     it "makes each fleet-wide count the sum of the table's column" do
       get "/compliance"
-      # Columns after the pass rate: four CIS severities, then five vulnerability severities. A cell spanning several says
-      # none open or not evaluated, and adds nothing.
-      sums = Array.new(9, 0)
+      # Columns after the pass rate: the four CIS severities. A cell spanning several says none open or not evaluated,
+      # and adds nothing.
+      sums = Array.new(4, 0)
       page.css("#compliance_table tbody tr").each do |tr|
         grid = tr.css("td").flat_map { |td| [ td.css(".not-eval, .none-open").any? ? 0 : td.text.to_i ] * (td["colspan"] || 1).to_i }
-        grid[1, 9].each_with_index { |value, i| sums[i] += value }
+        grid[1, 4].each_with_index { |value, i| sums[i] += value }
       end
-      expect(strip("cis_totals").values).to eq(sums.first(4))
-      expect(strip("vuln_totals").values).to eq(sums.last(5))
-      expect(sums).to eq([ 1, 1, 2, 2, 1, 0, 0, 1, 0 ])
+      expect(strip("cis_totals").values).to eq(sums)
+      expect(sums).to eq([ 1, 1, 2, 2 ])
     end
 
     it "lists every active host worst first, with not evaluated, none open, and a grey zero drawn three different ways" do
       travel_to(Time.current) { get "/compliance" }
       expect(row_names).to eq([ "Build runner", "Web A", "Backup target", "DNS resolver" ])
       expect(response.body).not_to include("Gone")
+      expect(page.css("#compliance_table thead th").map { |th| words(th) }).to eq([ "Host", "CIS pass rate", "Open CIS-aligned check failures", "Last reports", "Critical", "High", "Medium", "Low" ])
 
       build_row = page.at_css("tr#compliance_host_#{build.id}")
-      expect(row_cells(build)).to eq([ "58.3% passes 7 of 12 checks", "1", "1", "1", "1", "Not evaluated No package report yet", "Config about 5 hours ago No package report yet" ])
+      expect(row_cells(build)).to eq([ "58.3% passes 7 of 12 checks", "1", "1", "1", "1", "Config about 5 hours ago No package report yet" ])
       expect(build_row.css("td.sevcount.hot").map(&:text)).to eq(%w[1 1])
-      expect(build_row.at_css("td[colspan='5'] .not-eval")).to be_present
       expect(build_row.at_css("th .lamp").text).to eq("Awaiting first contact")
       expect(build_row.at_css("th a.tag")["href"]).to eq("/compliance?tag=ci")
 
-      expect(row_cells(web)).to eq([ "83.3% passes 10 of 12 checks", "0", "0", "1", "1", "1", "0", "0", "1", "0", "Config about 2 hours ago Packages about 2 hours ago" ])
+      expect(row_cells(web)).to eq([ "83.3% passes 10 of 12 checks", "0", "0", "1", "1", "Config about 2 hours ago Packages about 2 hours ago" ])
       zero = page.css("tr#compliance_host_#{web.id} td.sevcount.zero")
-      expect(zero.size).to eq(5)
+      expect(zero.size).to eq(2)
       expect(zero.map(&:text).uniq).to eq([ "0" ])
 
       backup_row = page.at_css("tr#compliance_host_#{backup.id}")
-      expect(row_cells(backup)).to eq([ "100% passes 12 of 12 checks", "None open", "None open", "Config about 1 hour ago Packages about 1 hour ago" ])
-      expect(backup_row.css(".none-open").size).to eq(2)
+      expect(row_cells(backup)).to eq([ "100% passes 12 of 12 checks", "None open", "Config about 1 hour ago Packages about 1 hour ago" ])
+      expect(backup_row.css(".none-open").size).to eq(1)
       expect(backup_row.css(".not-eval, td.sevcount")).to be_empty
       expect(backup_row["class"]).not_to include("not-evaluated")
 
       dns_row = page.at_css("tr#compliance_host_#{dns.id}")
       expect(dns_row["class"]).to include("not-evaluated")
-      expect(row_cells(dns)).to eq([ "Not evaluated No config report yet", "Not evaluated No inventory yet, so the distribution is not known", "Never" ])
+      expect(row_cells(dns)).to eq([ "Not evaluated No config report yet", "Never" ])
       expect(dns_row.css(".none-open, td.sevcount, .meter")).to be_empty
       expect(dns_row.text).not_to match(/\b0%|\b0\b/)
       expect(words(page.at_css("#compliance_pager"))).to eq("4 of 4 active hosts.")
     end
 
-    it "says why vulnerabilities are not evaluated, and keeps findings from an earlier evaluation" do
-      vulns_evaluated!(dns, state: "not_evaluated", reason: "no_advisory_data")
+    it "shades a host with CIS-aligned checks not evaluated, whatever its vulnerability findings (#335)" do
       old = enrolled_host(name: "Old findings").first
       vulns_evaluated!(old, state: "not_evaluated", reason: "unsupported_package_manager")
       findings!(old, "high")
       get "/compliance", params: { sort: "name" }
-      expect(row_cells(dns).second).to eq("Not evaluated No advisory data imported for Debian:13")
-      expect(row_cells(old).first(1)).to eq([ "Not evaluated No config report yet" ])
-      expect(row_cells(old)[1..5]).to eq(%w[0 1 0 0 0])
-      expect(words(page.at_css("tr#compliance_host_#{old.id} th .reason-line"))).to eq(
-        "Vulnerabilities not evaluated now (its package manager is not supported); the open findings are from an earlier evaluation"
-      )
-      expect(strip("vuln_totals")["High"]).to eq(1)
+      expect(row_cells(old)).to eq([ "Not evaluated No config report yet", "Never" ])
+      expect(page.at_css("tr#compliance_host_#{old.id}")["class"]).to include("not-evaluated")
+      expect(page.at_css("tr#compliance_host_#{old.id} th .reason-line")).to be_nil
     end
 
     it "explains a host with every check not readable or not applicable apart from one with no report" do
@@ -154,38 +148,34 @@ RSpec.describe "Compliance", :signed_in, type: :request do
     end
 
     it "keeps filters and sort in the URL and composes them" do
-      get "/compliance", params: { q: "a", tag: "lab", status: "attention", sort: "pass_rate", vuln: "critical" }
+      get "/compliance", params: { q: "a", tag: "lab", status: "attention", sort: "pass_rate", cis: "medium" }
       expect(row_names).to eq([ "Web A" ])
       expect(page.at_css("input[name=q]")["value"]).to eq("a")
       expect(page.at_css("select[name=tag] option[selected]").text).to eq("lab")
-      expect(page.at_css("select[name=status] option[selected]").text).to eq("Has open failures or findings")
+      expect(page.at_css("select[name=status] option[selected]").text).to eq("Has open failures")
       expect(page.at_css("select[name=sort] option[selected]").text).to eq("Lowest CIS pass rate")
-      expect(page.at_css("input[name=vuln]")["value"]).to eq("critical")
+      expect(page.at_css("input[name=cis]")["value"]).to eq("medium")
       expect(page.at_css("th[aria-sort=ascending]").text).to eq("CIS pass rate")
-      expect(page.at_css("#vuln_totals a[aria-current=true] .sev").text).to eq("Critical")
-      expect(words(page.at_css("#severity_filter"))).to eq("Showing hosts with open critical vulnerability findings. Show every host")
-      expect(Rack::Utils.parse_query(URI(page.at_css("#severity_filter a")["href"]).query)).to eq("q" => "a", "tag" => "lab", "status" => "attention", "sort" => "pass_rate")
+      expect(page.at_css("#cis_totals a[aria-current=true] .sev").text).to eq("Medium")
+      expect(words(page.at_css("#severity_filter"))).to eq("Showing hosts with open medium CIS-aligned check failures. Show every host")
+      expect(query(page.at_css("#severity_filter a"))).to eq("q" => "a", "tag" => "lab", "status" => "attention", "sort" => "pass_rate")
       host_link = page.at_css("th a[href*='sort=name']")["href"]
-      expect(Rack::Utils.parse_query(URI(host_link).query)).to eq("q" => "a", "tag" => "lab", "status" => "attention", "vuln" => "critical", "sort" => "name")
-      expect(page.css("select[name=status] option").map(&:text)).to eq([ "All hosts", "Has open failures or findings", "Has critical or high", "No open findings", "Not evaluated" ])
+      expect(Rack::Utils.parse_query(URI(host_link).query)).to eq("q" => "a", "tag" => "lab", "status" => "attention", "cis" => "medium", "sort" => "name")
+      expect(page.css("select[name=status] option").map(&:text)).to eq([ "All hosts", "Has open failures", "Has critical or high failures", "No open failures", "Not evaluated" ])
+      expect(page.css("select[name=sort] option").map(&:text)).to eq([ "Worst first", "Lowest CIS pass rate", "Name" ])
       expect(page.css("select[name=tag] option").map(&:text)).to eq([ "All tags", "ci", "infra", "lab", "storage", "web" ])
 
       get "/compliance", params: { cis: "high", sort: "name" }
       expect(row_names).to eq([ "Build runner" ])
       expect(page.at_css("input[name=cis]")["value"]).to eq("high")
-      expect(words(page.at_css("#severity_filter"))).to start_with("Showing hosts with open high CIS-aligned check failures.")
 
-      get "/compliance", params: { cis: "high", vuln: "critical" } # both apply, and both are said (review of #128)
-      expect(row_names).to eq([])
-      get "/compliance", params: { cis: "medium", vuln: "critical" }
-      expect(row_names).to eq([ "Web A" ])
-      expect(words(page.at_css("#severity_filter"))).to eq(
-        "Showing hosts with open medium CIS-aligned check failures and open critical vulnerability findings. Show every host"
-      )
-
+      get "/compliance", params: { status: "critical_high" }
+      expect(row_names).to eq([ "Build runner" ]) # Web A's critical vulnerability finding is not counted here (#335)
+      get "/compliance", params: { status: "clean" }
+      expect(row_names).to eq([ "Backup target" ])
       get "/compliance", params: { status: "not_evaluated", sort: "name" }
-      expect(row_names).to eq([ "Build runner", "DNS resolver" ])
-      expect(words(page.at_css("#compliance_pager"))).to eq("2 of 4 active hosts.")
+      expect(row_names).to eq([ "DNS resolver" ])
+      expect(words(page.at_css("#compliance_pager"))).to eq("1 of 4 active hosts.")
     end
 
     it "filters by distribution from the URL, as the Data sources page links to it" do
@@ -200,42 +190,20 @@ RSpec.describe "Compliance", :signed_in, type: :request do
       expect(words(page.at_css("#no_matches strong"))).to eq(%(No hosts match tag "storage" with distribution Debian:13.))
     end
 
-    it "draws a line of bucket totals under the severity strip, each a filter, and each host's fix and attention counts (VT-SCORES #262)" do
-      findings!(web, "low", "low", fixed: "2.0-1", rule: "F1")
-      findings!(web, "high", rule: "N4")
-      findings!(web, "medium", rule: "I2")
-      old = enrolled_host(name: "Old findings").first
-      vulns_evaluated!(old, state: "not_evaluated", reason: "unsupported_package_manager")
-      findings!(old, "high", fixed: "2.0-1", rule: "F1") # kept from an earlier evaluation: in its bucket, no row detail
-      triage_all!(web)
-      get "/compliance"
-      expect(words(page.at_css("#fleet_buckets"))).to eq("3 fix available (1 work item on 2 scored hosts) · 1 needs attention · 2 low risk · 1 ignorable: open findings of the 5 active hosts, 2 evaluated now.")
-      expect(page.css("#fleet_buckets a").map { |a| query(a) }).to eq(%w[fix attention low_risk ignorable].map { |b| { "bucket" => b } })
-      detail = page.at_css("tr#compliance_host_#{web.id} th .fix-detail")
-      expect(words(detail)).to eq("2 fix available · 1 finding needs attention")
-      expect(detail.css("a").map { |a| a["href"] }).to eq([ "/hosts/#{web.id}/vulnerabilities?bucket=fix#fix", "/hosts/#{web.id}/vulnerabilities?bucket=attention#attn" ])
-      expect(page.at_css("tr#compliance_host_#{old.id} th .fix-detail")).to be_nil
-      expect(page.css("select[name=bucket] option").map { |o| o["value"] }).to eq([ "", "fix", "attention", "low_risk", "ignorable" ])
-
-      get "/compliance", params: { bucket: "attention" }
-      expect(row_names).to eq([ "Web A" ])
-      expect(words(page.at_css("#bucket_filter"))).to eq("Showing hosts with open findings in Needs attention. Show hosts in every bucket")
-      expect(page.at_css("#bucket_filter a")["href"]).to eq("/compliance")
-      expect(page.at_css("#fleet_buckets a[aria-current=true]").text).to eq("1 needs attention")
-      expect(page.at_css("select[name=bucket] option[selected]")["value"]).to eq("attention")
-      get "/compliance", params: { bucket: "fix", vuln: "high" }
-      expect(row_names).to eq([ "Web A", "Old findings" ]) # worst first: Web A has a critical too
-      expect(words(page.at_css("#bucket_filter span"))).to eq("Showing hosts with open findings in Fix available (and open high findings, not necessarily the same ones).")
-      get "/compliance", params: { bucket: "low_risk", tag: "storage" }
-      expect(words(page.at_css("#no_matches strong"))).to eq(%(No hosts match tag "storage" with open findings in Low risk.))
+    # #335: the vulnerability filters moved to the fleet list; their parameters are ignored here, as any unknown one is.
+    it "ignores the old vuln= and bucket= parameters" do
+      get "/compliance", params: { vuln: "critical", bucket: "fix", sort: "vulns" }
+      expect(response).to have_http_status(:ok)
+      expect(row_names).to eq([ "Build runner", "Web A", "Backup target", "DNS resolver" ])
+      expect(page.css("#severity_filter, #no_matches")).to be_empty
     end
 
     it "explains when nothing matches, with a way back" do
       get "/compliance", params: { tag: "storage", status: "not_evaluated", cis: "low" }
       expect(words(page.at_css("#no_matches strong"))).to eq(%(No hosts match tag "storage", status "Not evaluated", and open low CIS-aligned check failures.))
       expect(page.at_css("#no_matches a")["href"]).to eq("/compliance")
-      get "/compliance", params: { q: "zzz", vuln: "unknown" }
-      expect(words(page.at_css("#no_matches strong"))).to eq(%(No hosts match "zzz" with open unknown vulnerability findings.))
+      get "/compliance", params: { q: "zzz", cis: "critical" }
+      expect(words(page.at_css("#no_matches strong"))).to eq(%(No hosts match "zzz" with open critical CIS-aligned check failures.))
     end
 
     it "pages a large fleet by keyset, keeping the filters and the sort in every link (#193)" do
@@ -283,15 +251,14 @@ RSpec.describe "Compliance", :signed_in, type: :request do
 
     it "says no rules are defined, and never draws zeros for counts it does not have" do
       get "/compliance"
-      expect(cell_words(page.at_css("#no_rules"))).to eq("No rules are defined. CIS pass rates and failure counts are blank until rules are imported. Open vulnerability findings are not affected.")
+      expect(cell_words(page.at_css("#no_rules"))).to eq("No rules are defined. CIS pass rates and failure counts are blank until rules are imported.")
       expect(page.css(".sevstrip")).to be_empty
       expect(cell_words(page.at_css("#cis_totals p.sheet"))).to start_with("Not evaluated No active host has a pass, fail, or not readable result")
-      expect(cell_words(page.at_css("#vuln_totals p.sheet"))).to start_with("Not evaluated No active host is evaluated for vulnerabilities now")
-      expect(row_cells(host)).to eq([ "Not evaluated No rules are defined", "Not evaluated No inventory yet, so the distribution is not known", "Never" ])
+      expect(row_cells(host)).to eq([ "Not evaluated No rules are defined", "Never" ])
       expect(words(page.at_css("#cis_totals .muted"))).to eq("0 of 1 host evaluated. Not evaluated hosts are not counted.")
     end
 
-    it "says what is missing when every check is not applicable and every host's last matching could not evaluate it (review of #128)" do
+    it "says what is missing when every check is not applicable (review of #128)" do
       rules = compliance_rules(1).values.flatten
       cis_results!(host, rules.to_h { |r| [ r, "not_applicable" ] })
       host_config!(host)
@@ -300,17 +267,7 @@ RSpec.describe "Compliance", :signed_in, type: :request do
       expect(cell_words(page.at_css("#cis_totals p.sheet"))).to eq(
         "Not evaluated No active host has a pass, fail, or not readable result, so there is no failure to count. This is not zero failures."
       )
-      expect(cell_words(page.at_css("#vuln_totals p.sheet"))).to eq(
-        "Not evaluated No active host is evaluated for vulnerabilities now; each host's reason is in the table. This is not zero findings."
-      )
-    end
-
-    it "says when matching has not run yet" do
-      record_inventory(host)
-      package_set!(host)
-      import_advisories(osv_record) # advisory data for Debian:13, before the match job has run
-      get "/compliance"
-      expect(row_cells(host).second).to eq("Not evaluated Not matched against advisories yet")
+      expect(row_cells(host).first).to eq("Not evaluated No check has a pass or fail result yet")
     end
   end
 
@@ -341,7 +298,7 @@ RSpec.describe "Compliance", :signed_in, type: :request do
     build.(47, 3)
     many = count_queries { get "/compliance" }
     expect(many).to eq(few)
-    expect(many).to be <= 17 # one for the page's liveness, in its own table since #192; one for KEV's and EPSS's freshness (#257)
+    expect(many).to be <= 10 # one for the page's liveness, in its own table since #192; no advisory freshness or HostContext since #335
     timings = Array.new(3) { Benchmark.realtime { get "/compliance" } }
     expect(row_names.size).to eq(50)
     expect(timings.min).to be < 2.0

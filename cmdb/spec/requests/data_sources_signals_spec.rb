@@ -121,12 +121,14 @@ RSpec.describe "Data sources: exploitation signals", :signed_in, type: :request 
     expect(panel("epss").at_css("#epss_import_list").text).to include("Nothing imported: #{evil}")
   end
 
-  it "names KEV and EPSS in the freshness line on the fleet, Compliance, and host pages" do
+  it "names KEV and EPSS in the freshness line on the fleet, Risk, and host pages, and not on Compliance (CIS-aligned checks only, #335)" do
     host = debian_host
-    [ "/", "/compliance", "/hosts/#{host.id}/vulnerabilities" ].each do |path|
+    [ "/", "/risk", "/hosts/#{host.id}/vulnerabilities" ].each do |path|
       get path
       expect(page.at_css("#signal_freshness").text.squish).to include("Known exploited (CISA KEV): not imported yet.", "Exploit prediction (FIRST EPSS): not imported yet."), path
     end
+    get "/compliance"
+    expect(page.css("#signal_freshness, #advisory_freshness")).to be_empty
   end
 
   it "mentions the signals on the refresh confirmation and in the notice once it starts" do

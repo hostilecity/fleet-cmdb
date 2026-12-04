@@ -1,4 +1,4 @@
-# Display helpers for the fleet compliance view and the fleet list's compliance panel and columns (P2-D05, approved mockups
+# Display helpers for the fleet compliance view (CIS-aligned checks only since #335) and the fleet list's compliance panel and columns (P2-D05, approved mockups
 # compliance.html and fleet.html). Three things look different on purpose: a grey 0 is a severity with nothing open on a
 # host that has something open, "None open" is an evaluated host with nothing open, and "Not evaluated" with its reason is
 # a host the server could not judge. The product says "CIS-aligned" and "passes N of M checks", never "compliant" (ADR 0010).
@@ -70,9 +70,9 @@ module ComplianceHelper
     safe_join([ link_to(pass_percent(row.pass_rate), config_host_path(host, anchor: "results")), tag.span(detail, class: "rate-detail") ])
   end
 
-  # The fleet compliance line of bucket totals (VT-SCORES #262, VT-D06; mockup tiles.html, "On the Compliance page"):
+  # The fleet list panel's line of bucket totals (VT-SCORES #262, VT-D06; on the Compliance page until #335):
   # "412 fix available (61 work items) · 47 need attention · 11,280 low risk · 23,173 ignorable", each count a link
-  # (link: bucket => path), the current filter marked. Findings, so they add up to the open count.
+  # (link: bucket => path, the fleet list's filter), the current filter marked. Findings, so they add up to the open count.
   BUCKET_WORDS = { "fix" => "fix available", "attention" => "need attention", "low_risk" => "low risk", "ignorable" => "ignorable" }.freeze
   def bucket_totals_line(totals, link, current: nil)
     parts = FleetCompliance::BUCKETS.keys.map do |bucket|
@@ -84,17 +84,5 @@ module ComplianceHelper
     # Which hosts each number covers (review of #305, S6): the findings are every active host's open ones, kept findings
     # of hosts not evaluated now included, as the severity counts above; the work items only scored hosts'.
     safe_join([ safe_join(parts, " · "), ": open findings of the #{pluralize(totals.hosts, 'active host')}, #{totals.vulns_evaluated} evaluated now." ])
-  end
-
-  # A host's open findings in Fix available and Needs attention on the Compliance page, linking to its tab's sections:
-  # "12 fix available · 3 need attention". nil when nothing is open, or when the host is not evaluated now (its kept
-  # findings are counted in the severity columns, not here).
-  def bucket_detail(host, row)
-    return nil unless row.vulns_evaluated? && row.vulns_open.positive?
-
-    parts = { "fix" => "#{row.buckets['fix']} fix available", "attention" => attention_words(row.buckets["attention"]) }.map do |bucket, words|
-      row.buckets[bucket].positive? ? link_to(words, vulnerabilities_host_path(host, bucket:, anchor: bucket == "fix" ? "fix" : "attn")) : words
-    end
-    tag.span(safe_join(parts, " · "), class: "rate-detail fix-detail")
   end
 end

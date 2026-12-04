@@ -52,13 +52,18 @@ module FleetBenchmark
             FleetList.new(sort:, after: first.last.id.to_s).hosts.to_a
           end
         },
-        "compliance /compliance?bucket=attention (one page view)" => lambda {
-          FleetCompliance.new(bucket: "attention").rows
-          FleetCompliance.new(bucket: "attention").total
+        # #335: the bucket and severity filters, moved from the Compliance page to the fleet list, read the summaries only
+        # (the first page and the filtered count of each).
+        "fleet list ?vulns=low_risk and ?vulns=critical (first page and count each)" => lambda {
+          %w[low_risk critical].each do |vulns|
+            list = FleetList.new(vulns:)
+            list.hosts.to_a
+            list.total
+          end
         },
         "compliance /compliance (one page view)" => lambda {
           c = FleetCompliance.new
-          FleetCompliance.totals
+          FleetCompliance.cis_totals
           c.rows
           FleetCompliance.tags
         },

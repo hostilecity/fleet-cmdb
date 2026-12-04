@@ -32,7 +32,7 @@
 <h3>On a host's Configuration tab</h3>
 <div class="sheet"><p style="margin-top:0"><strong>No rules are defined, so nothing was evaluated.</strong></p><p class="muted" style="margin-bottom:0">Facts and snapshots are still shown. <a href="rules.html">Rules</a></p></div>
 <h3>On Compliance</h3>
-<div class="notice info" role="status"><strong>No rules are defined.</strong><p>CIS pass rates and failure counts are blank until rules are imported. Open vulnerability findings are not affected.</p></div>
+<div class="notice info" role="status"><strong>No rules are defined.</strong><p>CIS pass rates and failure counts are blank until rules are imported.</p></div><p class="note">Its vulnerability sentence was dropped when Compliance became CIS-aligned checks only (owner decision 2026-12-03, #335).</p>
 </section>
 <section aria-labelledby="nomatch-h" id="nomatch"><h2 id="nomatch-h" class="state-title">No matches</h2>
 <div class="sheet"><p style="margin-top:0"><strong>No rules match "zzz" with severity "critical".</strong></p><p><a href="rules.html">Clear the search and filters</a></p></div>
@@ -55,7 +55,7 @@
 <h3>Automatic refresh turned off</h3>
 <div class="notice info" role="status"><strong>Automatic advisory refresh is off.</strong><p>No feed is configured on the server, so advisory data changes only when you upload a file. <span class="mono">Debian:13</span> was last updated 5 days ago, which is older than 48 hours.</p></div>
 <h3>Several ecosystems</h3>
-<p class="freshness"><span>Advisory data last updated: <span class="mono">Debian:13</span> 3 hours ago, <span class="mono">Debian:12</span> <span class="stale-word">3 days ago, stale</span>.</span></p><p class="note">The indicator appears on the Fleet list, Compliance, each host's Vulnerabilities tab, and the data sources page. Fresh data is one quiet line. Stale or never refreshed data is a warning notice (amber, a heading in words, and a link to the fix) because stale data looks the same as "no vulnerabilities". The wording of the first three is the wording the server uses today (P2-S13). The fleet profile has one ecosystem today, so the last variant is for when it has more.</p>
+<p class="freshness"><span>Advisory data last updated: <span class="mono">Debian:13</span> 3 hours ago, <span class="mono">Debian:12</span> <span class="stale-word">3 days ago, stale</span>.</span></p><p class="note">The indicator appears on the Fleet list, the Risk page, each host's Vulnerabilities tab, and the data sources page (on Compliance too until it became CIS-aligned checks only, #335). Fresh data is one quiet line. Stale or never refreshed data is a warning notice (amber, a heading in words, and a link to the fix) because stale data looks the same as "no vulnerabilities". The wording of the first three is the wording the server uses today (P2-S13). The fleet profile has one ecosystem today, so the last variant is for when it has more.</p>
 </section>
 </main>
 </body>

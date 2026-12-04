@@ -10,20 +10,25 @@
 <% end %>
 <%= render "hosts/advisory_freshness", statuses: @advisory_freshness, signal_statuses: @signal_statuses %>
 <%= render "hosts/counts", counts: @counts %>
-<%= render "hosts/compliance_summary", totals: @compliance_totals, rules_defined: @rules_defined if @compliance_totals.hosts.positive? %>
+<%= render "hosts/compliance_summary", totals: @compliance_totals, rules_defined: @rules_defined, current: @fleet.vulns if @compliance_totals.hosts.positive? %>
 <%= form_with url: root_path, method: :get, class: "filters", role: "search", data: { turbo_action: "replace", controller: "keep-edits", action: "turbo:before-morph-element->keep-edits#protect turbo:submit-start->keep-edits#submitted" } do %>
   <label>Search name or hostname<%= search_field_tag :q, @fleet.q, placeholder: "vm-01 or Media server", maxlength: 100 %></label>
   <label>Tag<%= select_tag :tag, options_for_select(@tags, @fleet.tag), include_blank: "All tags" %></label>
   <label>Status<%= select_tag :status, options_for_select(FleetList::STATUSES.invert, @fleet.status), include_blank: "All statuses" %></label>
   <%# #232: hosts whose agent would stop for good after a crash loop, until their units are refreshed. %>
   <label>Recovery mode<%= select_tag :recovery, options_for_select(FleetList::RECOVERY_FILTERS.invert, @fleet.recovery), include_blank: "Any" %></label>
-  <%# VT-SCORES (#262, VT-D06). %>
-  <label>Vulnerabilities<%= select_tag :vulns, options_for_select(FleetList::VULN_FILTERS.transform_values(&:first).invert, @fleet.vulns), include_blank: "All hosts" %></label>
+  <%# VT-SCORES (#262, VT-D06); the buckets and severities moved here from the Compliance page (#335). %>
+  <label>Vulnerabilities<%= select_tag :vulns, grouped_options_for_select(FleetList::VULN_FILTER_GROUPS.transform_values { |keys| keys.map { |key| [ FleetList::VULN_FILTERS.dig(key, 0), key ] } }, @fleet.vulns), include_blank: "All hosts" %></label>
   <%# #251: agents systemd keeps restarting (a leak killed at its memory limit, say), which still heartbeat normally. %>
   <label>Restarted<%= select_tag :restarts, options_for_select({ FleetList.restart_filter_label => "loop" }, @fleet.restarts), include_blank: "Any" %></label>
   <%= hidden_field_tag :sort, @fleet.sort unless @fleet.sort == "name" %>
   <%= hidden_field_tag :dir, @fleet.direction unless @fleet.direction == "asc" %>
   <button class="btn quiet" type="submit">Apply</button>
+<% end %>
+<% if @fleet.kept_findings_filter? && @compliance_totals.vulns_not_evaluated.positive? %>
+  <%# #335: a host not evaluated now is listed for its kept findings only, so the list may leave out hosts that have such findings now. The count is the whole fleet's (the summed totals already read), so its link is to the whole fleet's, without this page's search, tag, or status (review of #336, N1). %>
+  <p class="applied" id="vulns_filter_note"><span><%= pluralize(number_with_delimiter(@compliance_totals.vulns_not_evaluated), "active host", plural: "active hosts") %> in the fleet <%= @compliance_totals.vulns_not_evaluated == 1 ? "is" : "are" %> not evaluated now. Each is listed here only for the findings kept from its last evaluation, if any, so it may have findings this list does not show.</span>
+    <%= link_to "Show every host not evaluated", root_path(vulns: "not_evaluated") %></p>
 <% end %>
 <% if @hosts.empty? && @fleet.cursor? && @total.positive? %>
   <div class="sheet empty" id="page_gone">

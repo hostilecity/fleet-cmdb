@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_335001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -493,11 +493,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_320002) do
     t.boolean "work_reboot", default: false, null: false
     t.integer "vuln_kernel_not_running", default: 0
     t.integer "vuln_decisions_suspended", default: 0
+    t.index "((- cis_critical)), ((- cis_high)), ((- cis_medium)), ((- cis_low)), COALESCE(pass_rate, (2)::numeric), name_key, host_id", name: "host_compliance_summaries_cis_worst", where: "((enrollment_state)::text = 'active'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_tier\n    ELSE NULL::smallint\nEND) DESC NULLS LAST, (\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_points\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_exposure", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN work_items\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_work", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index "lower(os_name) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_os_desc", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index "lower(os_name), name_key, host_id", name: "host_compliance_summaries_os", where: "((enrollment_state)::text <> 'retired'::text)"
-    t.index "nothing_evaluated, ((- (cis_critical + vuln_critical))), ((- (cis_high + vuln_high))), ((- (cis_medium + vuln_medium))), ((- (cis_low + vuln_low))), ((- vuln_unknown)), COALESCE(pass_rate, (2)::numeric), name_key, host_id", name: "host_compliance_summaries_worst", where: "((enrollment_state)::text = 'active'::text)"
     t.index ["agent_key", "name_key", "host_id"], name: "host_compliance_summaries_agent", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["agent_key", "name_key", "host_id"], name: "host_compliance_summaries_agent_desc", order: { agent_key: "DESC NULLS LAST" }, where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["fleet_cis_key", "name_key", "host_id"], name: "host_compliance_summaries_cis", where: "((enrollment_state)::text <> 'retired'::text)"

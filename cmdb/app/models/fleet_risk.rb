@@ -1,6 +1,7 @@
 # The fleet Risk page (VT-RISK-PAGE #263, VT-D07, FR-2.6; approved mockup docs/mockups/vuln-triage/risk-overview.html;
 # epic decision 20): the bucket totals, the hosts per tier, the 90-day burn-down, the most exposed hosts and the most
-# work, the quick wins, the hosts with no fixable critical and the longest run, and the decisions due.
+# work, the quick wins, the hosts with no fixable critical and the longest run, and the decisions due; and the open
+# findings by severity, moved here from the Compliance page (owner decision 2026-12-03, #335).
 #
 # A fixed number of statements a view, whatever the fleet size (the epic's VT-M6, ADR 0026): one sum over the active
 # hosts' summaries (with their package report's time and their evaluation's ecosystem, for the honesty rules); the last
@@ -11,7 +12,7 @@
 #
 # Honesty (the epic's VT-M5, owner decisions 7 and 38):
 # - Every count says how many hosts it covers; a host not evaluated now adds its kept findings to the bucket counts (as
-#   the Compliance page counts them) and nothing to the scores, the work, or the runs.
+#   the fleet list's panel counts them) and nothing to the scores, the work, or the runs.
 # - "No fixable critical" counts only scored hosts whose package report is within the badge setting and whose advisory
 #   data, and Debian tracker data where its release has any, are current; the others are withheld and counted as such,
 #   never as hosts with no fixable critical. The longest run is chosen among those only.
@@ -50,6 +51,8 @@ class FleetRisk
   TOTALS = [
     [ :hosts, "count(*)" ], [ :evaluated, "count(*) FILTER (WHERE summaries.vuln_evaluated)" ], [ :scored, "count(*) FILTER (WHERE #{SCORED})" ],
     [ :open, "COALESCE(sum(summaries.vuln_open), 0)" ],
+    # The severity line (#335, from the Compliance page): open findings per severity, as the buckets count them.
+    *FleetCompliance::VULN_SEVERITIES.map { |severity| [ :"severity_#{severity}", "COALESCE(sum(summaries.vuln_#{severity}), 0)" ] },
     *BUCKETS.flat_map { |bucket, column| [ [ :"#{bucket}", "COALESCE(sum(summaries.#{column}), 0)" ], [ :"#{bucket}_hosts", "count(*) FILTER (WHERE summaries.#{column} > 0)" ] ] },
     [ :kev_hosts, "count(*) FILTER (WHERE summaries.vuln_kev_advisories > 0)" ],
     [ :undecided, "COALESCE(sum(summaries.vuln_attention_undecided), 0)" ],
@@ -71,6 +74,7 @@ class FleetRisk
     # Open findings in no bucket yet: on hosts the re-triage has not reached (VT-BUCKETS' upgrade).
     def untriaged = open - BUCKETS.keys.sum { |name| bucket(name) }
     def tier(tier) = public_send(:"tier#{tier}")
+    def severity(name) = public_send(:"severity_#{name}")
   end
 
   # A decision due, as listed: why (suspended, lapsed, ending), and the decision with its host and advisory.

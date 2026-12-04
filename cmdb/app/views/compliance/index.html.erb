@@ -2,9 +2,9 @@
 <%= turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%= turbo_stream_from FleetBroadcast::STREAM, id: "fleet_stream", data: { turbo_permanent: true } %>
 <% totals = @totals %>
-<div class="page-head"><div><h1>Compliance</h1><p>CIS-aligned check results and open vulnerability findings for the <%= pluralize(totals.hosts, "active host") %>. Retired hosts are not counted.</p></div>
+<div class="page-head"><div><h1>Compliance</h1><p>CIS-aligned check results for the <%= pluralize(totals.hosts, "active host") %>. Retired hosts are not counted.</p></div>
   <div class="actions"><%= link_to "Manage rules", rules_path, class: "btn quiet" %><%= link_to "Data sources", data_sources_path, class: "btn quiet", id: "data_sources_link" %></div></div>
-<%= render "hosts/advisory_freshness", statuses: @advisory_freshness %>
+<%# CIS-aligned checks only (owner decision 2026-12-03, #335): open vulnerability findings are on the Risk page, the fleet list, and each host's Vulnerabilities tab. %>
 <% if totals.hosts.zero? %>
   <div class="sheet empty" id="no_active_hosts">
     <p><strong>No active hosts to show.</strong></p>
@@ -13,7 +13,7 @@
   </div>
 <% else %>
   <% unless @rules_defined %>
-    <div class="notice info" role="status" id="no_rules"><strong>No rules are defined.</strong><p>CIS pass rates and failure counts are blank until rules are imported. Open vulnerability findings are not affected.</p></div>
+    <div class="notice info" role="status" id="no_rules"><strong>No rules are defined.</strong><p>CIS pass rates and failure counts are blank until rules are imported.</p></div>
   <% end %>
   <section aria-labelledby="cis_totals_h" id="cis_totals">
     <div class="strip-title"><h2 id="cis_totals_h">Open CIS-aligned check failures</h2>
@@ -29,30 +29,13 @@
       <p class="muted" id="fleet_pass_rate">Fleet pass rate: <strong><%= pass_percent(totals.pass_rate) %></strong>, <%= totals.cis_passed %> of <%= pluralize(totals.cis_counted, "check") %> pass on the <%= pluralize(totals.cis_evaluated, "host") %> evaluated.</p>
     <% end %>
   </section>
-  <section aria-labelledby="vuln_totals_h" id="vuln_totals">
-    <div class="strip-title"><h2 id="vuln_totals_h">Open vulnerability findings</h2>
-      <span class="muted"><%= totals.vulns_evaluated %> of <%= pluralize(totals.hosts, "host") %> evaluated.<% if totals.vulns_not_evaluated.positive? %> <%= pluralize(totals.vulns_not_evaluated, "host is", plural: "hosts are") %> not evaluated: <%= link_to "see which and why", compliance_path(status: "not_evaluated") %>.<% end %></span></div>
-    <% if totals.vulns_evaluated.zero? && totals.vulns_open.zero? %>
-      <p class="sheet flat"><span class="not-eval">Not evaluated</span> No active host is evaluated for vulnerabilities now; each host's reason is in the table. This is not zero findings.</p>
-    <% else %>
-      <div class="sevstrip" role="group" aria-label="Open vulnerability findings by severity">
-        <% FleetCompliance::VULN_SEVERITIES.each do |severity| %>
-          <%= link_to compliance_path(vuln: severity), "aria-current": (@compliance.vuln == severity ? "true" : nil) do %><span class="count"><%= totals.vulns[severity] %></span><span class="sev <%= severity %>"><%= severity.capitalize %></span><% end %>
-        <% end %>
-      </div>
-      <%# VT-SCORES (#262, VT-D06): the same findings by triage bucket, each a filter; they add up to the open count once every host is triaged. %>
-      <p class="muted bucket-line" id="fleet_buckets"><%= bucket_totals_line(totals, ->(bucket) { compliance_path(@compliance.params_with(bucket:)) }, current: @compliance.bucket) %></p>
-    <% end %>
-  </section>
   <%= form_with url: compliance_path, method: :get, class: "filters", role: "search", data: { turbo_action: "replace", controller: "keep-edits", action: "turbo:before-morph-element->keep-edits#protect turbo:submit-start->keep-edits#submitted" } do %>
     <label>Search name or hostname<%= search_field_tag :q, @compliance.q, placeholder: "vm-01 or Media server", maxlength: FleetCompliance::QUERY_MAX %></label>
     <label>Tag<%= select_tag :tag, options_for_select(@tags, @compliance.tag), include_blank: "All tags" %></label>
     <label>Status<%= select_tag :status, options_for_select(FleetCompliance::STATUSES.invert, @compliance.status), include_blank: "All hosts" %></label>
-    <label>Triage<%= select_tag :bucket, options_for_select(FleetCompliance::BUCKETS.keys.map { |b| [ "Has findings in #{bucket_name(b)}", b ] }, @compliance.bucket), include_blank: "All hosts" %></label>
     <label>Sort<%= select_tag :sort, options_for_select(FleetCompliance::SORTS.invert, @compliance.sort) %></label>
     <%= hidden_field_tag :ecosystem, @compliance.ecosystem if @compliance.ecosystem %>
     <%= hidden_field_tag :cis, @compliance.cis if @compliance.cis %>
-    <%= hidden_field_tag :vuln, @compliance.vuln if @compliance.vuln %>
     <button class="btn quiet" type="submit">Apply</button>
   <% end %>
   <% if @compliance.ecosystem %>
@@ -61,16 +44,10 @@
       <%= link_to "Show every distribution", compliance_path(@compliance.params_with(ecosystem: nil)) %>
     </p>
   <% end %>
-  <% if @compliance.cis || @compliance.vuln %>
+  <% if @compliance.cis %>
     <p class="applied" id="severity_filter">
-      <span>Showing hosts with <%= [ ("open #{@compliance.cis} CIS-aligned check failures" if @compliance.cis), ("open #{@compliance.vuln} vulnerability findings" if @compliance.vuln) ].compact.join(" and ") %>.</span>
-      <%= link_to "Show every host", compliance_path(@compliance.params_with(cis: nil, vuln: nil)) %>
-    </p>
-  <% end %>
-  <% if @compliance.bucket %>
-    <p class="applied" id="bucket_filter">
-      <span>Showing hosts with open findings in <%= bucket_name(@compliance.bucket) %><%= " (and open #{@compliance.vuln} findings, not necessarily the same ones)" if @compliance.vuln %>.</span>
-      <%= link_to "Show hosts in every bucket", compliance_path(@compliance.params_with(bucket: nil)) %>
+      <span>Showing hosts with open <%= @compliance.cis %> CIS-aligned check failures.</span>
+      <%= link_to "Show every host", compliance_path(@compliance.params_with(cis: nil)) %>
     </p>
   <% end %>
   <% if @rows.empty? && @compliance.cursor? && @total.positive? %>
@@ -83,9 +60,7 @@
       <p><strong>No hosts match <%= [ (@compliance.q && %("#{@compliance.q}")), (@compliance.tag && %(tag "#{@compliance.tag}")),
                                        (@compliance.ecosystem && "distribution #{@compliance.ecosystem}"),
                                        (@compliance.status && %(status "#{FleetCompliance::STATUSES[@compliance.status]}")),
-                                       (@compliance.cis && %(open #{@compliance.cis} CIS-aligned check failures)),
-                                       (@compliance.vuln && %(open #{@compliance.vuln} vulnerability findings)),
-                                       (@compliance.bucket && "open findings in #{bucket_name(@compliance.bucket)}") ].compact.to_sentence(two_words_connector: " with ", last_word_connector: ", and ") %>.</strong></p>
+                                       (@compliance.cis && %(open #{@compliance.cis} CIS-aligned check failures)) ].compact.to_sentence(two_words_connector: " with ", last_word_connector: ", and ") %>.</strong></p>
       <p><%= link_to "Clear the search and filters", compliance_path %></p>
     </div>
   <% else %>
@@ -96,11 +71,10 @@
           <th rowspan="2" scope="col" aria-sort="<%= @compliance.aria_sort("name") %>"><%= link_to "Host", compliance_path(@compliance.params_with(sort: "name")) %></th>
           <th rowspan="2" scope="col" aria-sort="<%= @compliance.aria_sort("pass_rate") %>"><%= link_to "CIS pass rate", compliance_path(@compliance.params_with(sort: "pass_rate")) %></th>
           <th colspan="<%= FleetCompliance::CIS_SEVERITIES.size %>" scope="colgroup">Open CIS-aligned check failures</th>
-          <th colspan="<%= FleetCompliance::VULN_SEVERITIES.size %>" scope="colgroup">Open vulnerability findings</th>
           <th rowspan="2" scope="col">Last reports</th>
         </tr>
         <tr>
-          <% (FleetCompliance::CIS_SEVERITIES + FleetCompliance::VULN_SEVERITIES).each do |severity| %><th scope="col" class="num"><%= severity.capitalize %></th><% end %>
+          <% FleetCompliance::CIS_SEVERITIES.each do |severity| %><th scope="col" class="num"><%= severity.capitalize %></th><% end %>
         </tr>
       </thead>
       <tbody>
