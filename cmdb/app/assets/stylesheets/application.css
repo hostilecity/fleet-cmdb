@@ -876,3 +876,19 @@ ol.rank .line, ol.rank .rate-detail { display: block; font-size: 0.875rem; color
 @media (forced-colors: active) { svg.burndown .l-fix, svg.burndown .l-attn, svg.burndown .l-low, svg.burndown .event { stroke: CanvasText; } }
 /* Keeps a short phrase on one line (the Risk page, the decisions due list, #329). */
 .nowrap { white-space: nowrap; }
+
+/* Service credentials (OP-CREDS #346, mockup docs/mockups/operator-api): states, the high-risk scope, "Never expires",
+   and a row that expires within 14 days. Colours meet 4.5:1 on their backgrounds. */
+.cred-tag { display: inline-block; font-size: 0.75rem; padding: 0 0.375rem; border-radius: 3px; border: 1px solid var(--rule); font-weight: 700; white-space: nowrap; }
+.cred-tag.active { border-color: #1d5a2b; color: #1d5a2b; background: #e7f2e9; }
+.cred-tag.expired { border-color: #7a5410; color: #7a5410; background: var(--warn-bg); }
+.cred-tag.revoked { border-color: #55625f; color: #3c4744; background: #eceeed; }
+.cred-tag.never { border-color: #7a5410; color: #6b4a0e; background: var(--warn-bg); }
+.cred-tag.risk { border-color: #b42318; color: #8c1d13; background: #fbe3e0; }
+.scope-list { list-style: none; margin: 0; padding: 0; }
+.scope-list li { white-space: nowrap; }
+tr.expiring td { background: var(--warn-bg); }
+.scope-choice.risk { border-left: 3px solid #b42318; padding-left: 0.75rem; margin-top: 0.75rem; }
+/* The warning for "Never" shows when Never is chosen (no script). */
+.expiry-choice .never-warning { display: none; grid-column: 1 / -1; }
+.expiry-choice:has(#expiry_never:checked) .never-warning { display: block; }

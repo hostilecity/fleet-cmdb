@@ -88,11 +88,15 @@ module AuditEntriesHelper
     Audit::Actions::VULNERABILITY_DECISION_CHANGED => "Finding decision changed",
     Audit::Actions::VULNERABILITY_DECISION_ENDED => "Finding decision ended",
     Audit::Actions::VULNERABILITY_DECISION_EXPIRED => "Finding decision expired",
-    Audit::Actions::VULNERABILITY_DECISION_SUSPENDED => "Finding decision suspended (evidence got worse)"
+    Audit::Actions::VULNERABILITY_DECISION_SUSPENDED => "Finding decision suspended (evidence got worse)",
+    # Service credentials (OP-CREDS #346).
+    Audit::Actions::SERVICE_CREDENTIAL_CREATED => "Service credential created",
+    Audit::Actions::SERVICE_CREDENTIAL_REVOKED => "Service credential revoked",
+    Audit::Actions::SERVICE_CREDENTIAL_REPLACED => "Service credential replaced"
   }.freeze
 
   # Groups for the action filter, by the part before the dot. Actions added later group themselves.
-  AUDIT_GROUPS = { "host" => "Hosts", "onboarding" => "Onboarding", "operator" => "Operators", "release" => "Agent releases", "rollout" => "Rollouts", "update" => "Agent updates", "setting" => "Settings", "rule" => "CIS-aligned rules", "advisory" => "Advisory data", "signal" => "Exploitation signals", "task" => "Tasks", "task_setting" => "Task settings", "second_factor" => "Second factor", "vulnerability" => "Vulnerability decisions" }.freeze
+  AUDIT_GROUPS = { "host" => "Hosts", "onboarding" => "Onboarding", "operator" => "Operators", "release" => "Agent releases", "rollout" => "Rollouts", "update" => "Agent updates", "setting" => "Settings", "rule" => "CIS-aligned rules", "advisory" => "Advisory data", "signal" => "Exploitation signals", "task" => "Tasks", "task_setting" => "Task settings", "second_factor" => "Second factor", "vulnerability" => "Vulnerability decisions", "service_credential" => "Service credentials" }.freeze
 
   SETTING_NAMES = { "liveness.online_threshold_minutes" => "Online threshold", "liveness.stale_threshold_minutes" => "Stale threshold" }.freeze
   INTERVAL_SETTING_NAMES = { "agent.heartbeat_seconds" => "Agent heartbeat interval", "agent.inventory_seconds" => "Agent inventory interval" }.freeze
@@ -138,6 +142,12 @@ module AuditEntriesHelper
     "enabled" => [ "Enabled", true ],
     "origin" => [ "Origin", true ],
     "full" => [ "Full data set", false ],
+    # Service credentials (OP-CREDS #346): never the secret or its digest.
+    "scopes" => [ "Scopes", true ],
+    "expiry" => [ "Expiry chosen", true ],
+    "expires" => [ "Expires", true ],
+    "id" => [ "Credential", true ],
+    "hosts_moved" => [ "Hosts moved", true ],
     "ecosystems" => [ "Ecosystems", true ],
     "counts" => [ "Counts", true ],
     "next_allowed_at" => [ "Next refresh allowed", true ],
@@ -172,7 +182,7 @@ module AuditEntriesHelper
   }.freeze
 
   # Recorded as ISO 8601 and shown like every other time on the page.
-  TIME_FIELDS = %w[expires_at next_allowed_at valid_until locked_until].freeze
+  TIME_FIELDS = %w[expires_at expires next_allowed_at valid_until locked_until].freeze
 
   # /audit with these query parameters. Built by hand because url_for treats an :action key as the route's
   # action, and the filter is called action.
@@ -201,6 +211,13 @@ module AuditEntriesHelper
     when "host"
       host = records.hosts[entry.actor_id]
       safe_join([ host ? link_to(host.name, host_path(host)) : "Host #{entry.actor_id}", " ", tag.span("Host", class: "kind") ])
+    when "service_credential"
+      # Shown with the operator who created it, or "command line" for one the rake task made (OP-CREDS #346).
+      credential = records.service_credentials[entry.actor_id]
+      return safe_join([ "Service credential #{entry.actor_id}", " ", tag.span("Service credential", class: "kind") ]) unless credential
+
+      safe_join([ credential.name, " ", tag.span(credential.key_id, class: "kind mono"), " ",
+                  tag.span("Service credential, created by #{credential.created_by_label}", class: "kind") ])
     else
       "System"
     end
@@ -224,6 +241,9 @@ module AuditEntriesHelper
     when "AdvisoryImport" then link_to("Advisory import #{id}", advisory_import_path(id))
     when "CisRule" then safe_join([ "Rule", tag.span(records.rules[id] || id.to_s, class: "kind mono") ], " ")
     when "SecondFactor" then "Second factor"
+    when "ServiceCredential"
+      credential = records.service_credentials[id]
+      credential ? safe_join([ "Service credential", tag.span("#{credential.name} (#{credential.key_id})", class: "kind") ], " ") : "Service credential #{id}"
     # Tasks and batches are never deleted, so their pages always exist (P3-DASH-TASKS, #33).
     when "Task" then link_to("Task ##{id}", task_path(id))
     when "TaskBatch" then link_to("Batch #{id}", task_batch_path(id))

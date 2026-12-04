@@ -26,7 +26,7 @@
           <%= link_to "Data sources", data_sources_path, "aria-current": (controller_name == "data_sources" ? "page" : nil) %>
           <%= link_to "Agents", agents_path, "aria-current": (controller_name.in?(%w[agent_releases agent_installs rollouts]) ? "page" : nil) %>
           <%= link_to "Audit log", audit_path, "aria-current": (controller_name == "audit_entries" ? "page" : nil) %>
-          <%= link_to "Settings", settings_path, "aria-current": (controller_name.in?(%w[settings second_factors]) ? "page" : nil) %>
+          <%= link_to "Settings", settings_path, "aria-current": (controller_name.in?(%w[settings second_factors service_credentials]) ? "page" : nil) %>
         </nav>
         <div class="who">
           <span class="live" data-live-status-target="indicator" hidden><span class="lamp awaiting" data-live-status-target="lamp"></span><span data-live-status-target="label">Connecting</span></span>
@@ -52,6 +52,11 @@
           <strong><%= urgent ? "Database maintenance needs attention now: audited actions will fail when the audit log's months run out." : "Database maintenance needs attention." %></strong>
           <ul><% attention.each do |problem| %><li><%= problem.text %></li><% end %></ul>
           <p>The server owner's guide says what each of these means and what to do: <code>docs/operations/health-and-jobs.md</code>, section "Partitions" (in this server's repository). On the server, <code>bin/rails partitions:status</code> shows the details.</p></div>
+      <% end %>
+      <% if current_operator && (expiring = expiring_service_credentials).any? %>
+        <div class="notice" role="status" id="service_credentials_banner">
+          <strong><%= expiring.size == 1 ? "A service credential expires" : "Service credentials expire" %> within <%= ServiceCredential::EXPIRY_WARNING.in_days.to_i %> days: <%= expiring.map { |credential| "#{credential.name} (#{credential.expires_at.utc.strftime('%Y-%m-%d')})" }.to_sentence %>.</strong>
+          <p>The tool using <%= expiring.size == 1 ? "it" : "each" %> stops working then. <%= link_to "Replace it in Settings", service_credentials_path %> and give the tool the new secret.</p></div>
       <% end %>
       <% flash.each do |type, message| %>
         <div class="notice flash <%= type == "alert" ? "error" : "info" %>" role="<%= type == "alert" ? "alert" : "status" %>"><strong><%= message %></strong></div>

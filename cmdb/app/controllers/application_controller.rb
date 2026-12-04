@@ -16,7 +16,7 @@ class ApplicationController < ActionController::Base
   # Current.request_id, which audit entries record (FR-S.3), is set for every request by RequestContext.
   before_action :require_operator!
 
-  helper_method :current_operator, :failed_job_count, :maintenance_attention
+  helper_method :current_operator, :failed_job_count, :maintenance_attention, :expiring_service_credentials
 
   def self.allow_unauthenticated_access(**options)
     skip_before_action :require_operator!, **options
@@ -44,6 +44,17 @@ class ApplicationController < ActionController::Base
   rescue ActiveRecord::ActiveRecordError => e
     logger.error("[partitions] maintenance status unavailable: #{e.class}")
     @maintenance_attention = []
+  end
+
+  # Active service credentials that expire within 14 days, for the notice on every page (OP-CREDS #346): the tool using
+  # one stops working when it expires. A tiny table; it must not take the page down either.
+  def expiring_service_credentials
+    return @expiring_service_credentials if defined?(@expiring_service_credentials)
+
+    @expiring_service_credentials = ServiceCredential.expiring_soon.order(:expires_at, :id).limit(5).to_a
+  rescue ActiveRecord::ActiveRecordError => e
+    logger.error("[service_credentials] expiry notice unavailable: #{e.class}")
+    @expiring_service_credentials = []
   end
 
   def current_operator = Current.operator

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operator API mockups · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-3/phase3.css">
+<link rel="stylesheet" href="creds.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="../vuln-triage/fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="../vuln-triage/fleet.html">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="../phase-2/compliance.html">Compliance</a><a href="../vuln-triage/risk-overview.html">Risk</a><a href="../phase-2/rules.html">Rules</a><a href="../phase-2/data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-3/audit.html">Audit log</a><a href="service-credentials.html" aria-current="page">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<div class="page-head"><div><h1>Operator API mockups</h1><p>Static screens for the service credentials page (OP-D01 in <a href="../../backlog/specs/op-creds.md">OP-CREDS</a>, <a href="../../decisions/0033-operator-api.md">ADR 0033</a>, issue #346). Every name, key id, secret, and address is an invented example. Opens with no server; reuses the <a href="../phase-1/index.html">Phase 1</a> and <a href="../phase-3/index.html">Phase 3</a> styles. No JavaScript, no inline styles, no external requests.</p></div></div>
+<p class="note"><span class="review-q">Status.</span> Drawn with the page in the same pull request as the code (#346), so the owner reviews the screens and the built page together. Not yet approved: the page follows these screens exactly, and any change the owner asks for is made in both.</p>
+<div class="table-wrap"><table>
+<thead><tr><th scope="col">Screen</th><th scope="col">What it shows</th></tr></thead>
+<tbody>
+<tr><td><a href="service-credentials.html#list">The list</a></td><td>Name and key id, scopes (high-risk marked), created by (an operator or "command line"), expires ("Never expires" as a label, "expires in N days", the 14-day warning), last used (time and address), state; the dashboard notice.</td></tr>
+<tr><td><a href="service-credentials.html#create">Create</a></td><td>Name; scopes unticked, <span class="mono">hosts:reenroll</span> set apart; expiry 90 days preselected, 1 year, or Never with its warning; the TOTP step-up.</td></tr>
+<tr><td><a href="service-credentials.html#shown-once">Shown once</a></td><td>The secret, with the note that it cannot be shown again.</td></tr>
+<tr><td><a href="service-credentials.html#revoke">Revoke</a></td><td>Confirmation and the step-up, for any active credential, one that never expires included.</td></tr>
+<tr><td><a href="service-credentials.html#replace">Replace</a></td><td>Name and scopes read-only, expiry chosen anew, hosts that move, the old secret stops at once, the step-up, then the new secret once.</td></tr>
+<tr><td><a href="service-credentials.html#states">Expired and revoked</a></td><td>How each looks in the list, and what can still be done.</td></tr>
+</tbody></table></div>
+<h2>Choices made where the spec leaves room (for the owner's OK)</h2>
+<ul>
+  <li>Creating and replacing ask for a <strong>new code every time</strong>, even inside the 5-minute step-up window, because each mints a secret. Revoking accepts an open window, so an incident response is not slowed.</li>
+  <li>An <strong>expired</strong> credential can still be revoked (so the list says it is dead on purpose), but not replaced: a different expiry starts with a new credential.</li>
+  <li>The "Never" warning appears when Never is chosen (CSS only).</li>
+  <li>The list shows every credential, newest first, revoked and expired included, with no paging (a deployment has a handful).</li>
+</ul>
+</main>
+</body>
+</html>

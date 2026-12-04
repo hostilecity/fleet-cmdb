@@ -1,0 +1,10 @@
+<%# The expiry, from the fixed list only (owner, 2026-12-04): 90 days preselected, 1 year, or never, with a warning for never. %>
+<%# locals: (selected:, error: nil) %>
+<fieldset class="radio-cards expiry-choice<%= " invalid" if error %>" aria-describedby="<%= error ? "expiry_error expiry_never_warning" : "expiry_never_warning" %>">
+  <legend>Expires</legend>
+  <% ServiceCredentialsHelper::EXPIRY_LABELS.each do |value, label| %>
+    <label class="choice"><%= radio_button_tag :expiry, value, selected == value, id: "expiry_#{value}" %> <strong><%= value == "never" ? "Never" : "In #{label}" %></strong></label>
+  <% end %>
+  <% if error %><p class="error-text" id="expiry_error"><%= error %></p><% end %>
+  <p class="notice never-warning" id="expiry_never_warning" role="note"><strong>Never:</strong> the credential stays valid until it is revoked. The list shows it as "Never expires" so it is not forgotten.</p>
+</fieldset>

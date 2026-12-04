@@ -15,7 +15,7 @@
 <% when :locked %>
   <div class="stepup locked" role="alert">
     <h3>Second factor locked until <%= utc(result.locked_until) %></h3>
-    <p><%= SecondFactors::MAX_FAILURES %> wrong codes in <%= SecondFactors::FAILURE_PERIOD.in_minutes.to_i %> minutes. Until then no code is accepted for your account in any browser, so you cannot create or cancel tasks or change task settings. You can still read everything. Each attempt is in the audit log.</p>
+    <p><%= SecondFactors::MAX_FAILURES %> wrong codes in <%= SecondFactors::FAILURE_PERIOD.in_minutes.to_i %> minutes. Until then no code is accepted for your account in any browser, so you cannot do anything that needs it (tasks, task settings, service credentials). You can still read everything. Each attempt is in the audit log.</p>
     <p>If these were not your attempts, someone may be using your dashboard session or your Google account: sign out, check your Google account's recent activity, and tell the owner.</p>
   </div>
 <% when :passed %>
