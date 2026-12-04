@@ -658,17 +658,17 @@
     - "Every slice issue is closed, and the bucket counts add up to the open count on every page that shows them."
   blocked_by: [VT-RISK-PAGE, VT-HOST-TAB, VT-APPLICABILITY]
 
-# Operator API (ADR 0033, FR-S.6), accepted by the owner 2026-12-04 for hostilecity/op-works#15. Three issues built one after another: OP-CREDS, then OP-HOSTS, then OP-COMPLIANCE.
+# Operator API (ADR 0033, FR-S.6), accepted by the owner 2026-12-04 for hostilecity/op-works#15. Three issues built one after another, right after #343, with no Phase 2 gate: OP-CREDS, then OP-HOSTS, then OP-COMPLIANCE.
 - key: OP-CREDS
   title: "FR-S.6: service credentials and the /api/operator/v1 boundary"
   milestone: 5
   labels: ["area:server", "area:dashboard", "area:api", "security"]
-  covers: [FR-S.6, NFR-1]
+  covers: [FR-S.6, FR-S.2, FR-S.3, NFR-1]
   goal: "Operators create, list and revoke scoped service credentials with a chosen expiry (90 days, 1 year or never), and /api/operator/v1 authenticates them on the private agent hostname only."
   done:
-    - "A credential is shown once, stored only as a hash, refused after expiry or revocation, and refused for any endpoint outside its scopes (request specs)."
-    - "/api/operator/v1 on the dashboard hostname returns 404, and creating or revoking a credential needs the TOTP step-up and writes an audit entry."
-    - "The credential list shows \"Never expires\" for a credential with no expiry, and when and from where each credential was last used."
+    - "A credential is shown once, stored only as a hash, refused after expiry or revocation, and refused for any endpoint outside its scopes, before any host lookup (request specs)."
+    - "/api/operator/v1 on the dashboard hostname returns 404; creating or revoking a credential in the dashboard needs the TOTP step-up, and every change is audited with the new actor type."
+    - "The credential list shows \"Never expires\" for a credential with no expiry, \"expires in N days\" for the others, and when and from where each was last used."
   blocked_by: []
 
 - key: OP-HOSTS
@@ -676,11 +676,11 @@
   milestone: 5
   labels: ["area:server", "area:api", "security", "risk:high"]
   covers: [FR-S.6, FR-S.1, FR-S.3, FR-1.1]
-  goal: "A service credential with the right scopes can pre-register a host and receive its one-time token, issue a new token for a pending host, re-enroll an active host (hosts:reenroll only), read host state, and retire a host."
+  goal: "A service credential with the right scopes can pre-register a host and receive its one-time token, read host state, and issue a new token for, re-enroll (hosts:reenroll only) and retire the hosts it pre-registered."
   done:
     - "A host pre-registered, re-enrolled or retired through the API ends in exactly the state the dashboard's action leaves, with the same audit entries, except that the actor is the service credential (request specs)."
-    - "hosts:preregister can never re-enroll a host that has enrolled; only hosts:reenroll can, and only for an active host (request specs)."
-    - "The API never returns an agent credential, and a retired host's credential stops working at once (request specs)."
+    - "Writes act only on the credential's own hosts (any other host is 404), and every state check is made under the host row lock: a host whose state changes between request and issue is refused with 409 (concurrency spec)."
+    - "hosts:preregister can never re-enroll a host that has enrolled; only hosts:reenroll can, and only for its own active host (request specs)."
   blocked_by: [OP-CREDS]
 
 - key: OP-COMPLIANCE
@@ -688,8 +688,8 @@
   milestone: 5
   labels: ["area:server", "area:api"]
   covers: [FR-S.6, FR-2.2, FR-2.6]
-  goal: "A credential with compliance:read gets a host's CIS-aligned score, counts, failing rule ids and evaluation time, and its vulnerability bucket counts."
+  goal: "A credential with compliance:read gets a host's CIS-aligned score, counts, failing rule ids and evaluation time, and its vulnerability bucket counts, each from a named source."
   done:
-    - "The numbers match the host's Configuration and Vulnerabilities tabs for the same evaluation (spec over fixtures)."
-    - "A host never evaluated returns an explicit not-evaluated state, not zeros."
+    - "The CIS fields match the host's Configuration tab, and the bucket counts match the host's summary row, for the same fixtures (spec over fixtures)."
+    - "CIS and vulnerabilities each carry their own evaluated flag, and a part never evaluated returns no counts, not zeros."
   blocked_by: [OP-HOSTS]

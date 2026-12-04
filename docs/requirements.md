@@ -80,7 +80,7 @@ Build these in Phase 1 and reuse them unchanged in Phases 2 and 3.
 
 ### FR-S.1 Enrollment and agent identity
 
-- Each host has one agent identity, created through an enrollment flow the operator controls. Every enrolled host was approved or pre-registered by an operator; there is no automatic self-registration. (decided, DEC-04, DEC-17)
+- Each host has one agent identity, created through an enrollment flow the operator controls. Every enrolled host was approved or pre-registered by an operator, or pre-registered by a service credential an operator created (FR-S.6); there is no automatic self-registration. (decided, DEC-04, DEC-17, DEC-33)
 - **Onboarding (default, interactive).** The installer requests onboarding from the agent API and shows an approval URL and a short user code. A signed-in operator confirms the code, reviews the facts the VM reported, fills in the host's name, tags, description, and notes, and approves or rejects. The installer then collects its credential exactly once. An onboarding request is not a host: it expires (default 10 minutes), and a rejected, expired, or uncollected request leaves no host behind. When the reported machine identifier or hostname matches an existing host, the operator chooses between re-enrolling that host and adding a new one; nothing is attached to an existing host automatically. (decided, DEC-17)
 - **Pre-registration (unattended).** An operator creates the host record first, which issues a single-use enrollment token that expires (default 24 hours). The installer redeems the token once for the permanent credential. (decided, DEC-04, DEC-17)
 - Enrollment issues a unique, revocable, per-host credential. Credentials are never shared between hosts.
@@ -130,14 +130,17 @@ Build these in Phase 1 and reuse them unchanged in Phases 2 and 3.
 
 ### FR-S.6 Operator API for provisioning tools (DEC-33, accepted by the owner 2026-12-04)
 
-- A second API, `/api/operator/v1`, serves tools on the LAN that create and remove VMs. It is served only on the private agent hostname and refused on the dashboard hostname. (decided, ADR 0033)
-- Callers authenticate with a service credential: named, shown once, stored only as a hash, revocable at once, and created by a signed-in operator after the second factor (or the first one by a rake task).
-- Each credential's expiry is chosen when it is created: 90 days (the default), 1 year, or never. It cannot be changed later. The dashboard's credential list shows "Never expires" plainly for a credential with no expiry. Any credential can be revoked at any time.
-- Each credential has fixed scopes, none implying another: `hosts:preregister` (create a pre-registered host and receive its one-time token; issue a new token for a pending host that has never enrolled), `hosts:read`, `compliance:read`, `hosts:reenroll` (issue a new enrollment token for an active host), `hosts:retire`. No scope reaches tasks, rules, releases, rollouts, settings, operators, or any agent.
-- Pre-registering through the API behaves exactly like the dashboard's pre-registration (FR-S.1): the same token lifetime, the same Pending state, the same audit entry, with the service credential as actor.
-- Re-enrolling through the API behaves exactly like the dashboard's **Issue one-time token** for an active host (FR-S.1, FR-1.1): the host moves to pending, its other enrollment paths and unstarted tasks are cancelled, its current credential keeps authenticating until the new token is redeemed and is then revoked, and the same audit entries are written with the service credential as actor. A revoked, pending, or retired host is refused (`409`); letting a revoked host back in stays a dashboard action.
-- Writes and credential changes are audited; reads are not, but each credential records when and from where it was last used.
-- The contract (schemas and examples) lives in `docs/api/operator/` and follows the agent API's conventions (DEC-08): strict validation, one error shape, per-credential rate limits.
+- A second API, `/api/operator/v1`, serves tools on the LAN that create and remove VMs. It is served only on the private agent hostname and refused on the dashboard hostname. There is no per-credential source network allow-list. (decided, ADR 0033)
+- Callers authenticate with a service credential: named, shown once, stored only as a hash, with a key id starting `svc_`, and created by a signed-in operator after the second factor (or the first one by a rake task).
+- Each credential's expiry is chosen when it is created: 90 days (the default), 1 year, or never. It cannot be changed later. The dashboard's credential list shows "Never expires" plainly for a credential with no expiry, and "expires in N days" for the others, with a notice 14 days ahead.
+- Any credential can be revoked at any time: in the dashboard after the second factor, or with a rake task from a shell on the server.
+- Each credential has fixed scopes, none implying another: `hosts:preregister` (create a pre-registered host and receive its one-time token; issue a new token for its own pending host that has never enrolled), `hosts:read`, `compliance:read`, `hosts:reenroll` (issue a new enrollment token for its own active host), `hosts:retire` (retire its own host). No scope reaches tasks, rules, releases, rollouts, settings, operators, or any agent.
+- Writes on an existing host act only on hosts the same credential pre-registered; any other host gets the same `404` as an unknown id. A host enrolled by hand, before the API, or by another credential is retired in the dashboard or by the bulk retire (#343).
+- Pre-registering through the API behaves like the dashboard's pre-registration (FR-S.1): the same token lifetime, the same Pending state, the same audit entry, with the service credential as actor. One difference: the API refuses a hostname a non-retired host already has (`409 host_exists`, with that host's id), checked under a lock on the hostname. The dashboard still allows such hosts.
+- Re-enrolling through the API behaves exactly like the dashboard's **Issue one-time token** for an active host (FR-S.1, FR-1.1): the host moves to pending, its other enrollment paths and unstarted tasks are cancelled, its current credential keeps authenticating until the new token is redeemed and is then revoked, and the same audit entries are written with the service credential as actor. A pending, revoked, or retired host is refused (`409`); letting a revoked host back in stays a dashboard action. Every state check is made after the host row is locked, in the transaction that makes the change.
+- Retiring through the API needs the host's hostname as well as its id, as the dashboard asks the operator to type it.
+- Writes and credential changes are audited, with the service credential as actor; reads are not, but each credential records when and from where it was last used.
+- The contract (schemas and examples) lives in `docs/api/operator/` and follows the agent API's conventions (DEC-08), except that unknown fields are rejected on writes. Writes have their own, lower per-credential rate limit, and the failed-authentication lockout per address applies with its own counters.
 
 ## 5. Phase 1 — CMDB and fleet inventory
 
@@ -403,6 +406,6 @@ A phase is done only when all of these hold:
 
 ## 10. Decisions and traceability
 
-- DEC-33 (operator API for provisioning tools, [ADR 0033](decisions/0033-operator-api.md)) was accepted by the owner on 2026-12-04. It is built by OP-CREDS, OP-HOSTS, and OP-COMPLIANCE, one after another.
+- DEC-33 (operator API for provisioning tools, [ADR 0033](decisions/0033-operator-api.md)) was accepted by the owner on 2026-12-04. It is built by OP-CREDS, OP-HOSTS, and OP-COMPLIANCE, one after another, after #343, with no Phase 2 gate.
 - All twenty decisions (`DEC-01` to `DEC-20`) are recorded as ADRs; see the index in [`docs/decisions/README.md`](decisions/README.md). To change one, add an ADR that supersedes it.
 - Every `FR-*`, `NFR-*`, and `AC-*` ID in this document is covered by at least one issue in [`docs/backlog/issues.yml`](backlog/issues.yml), and every `DEC-*` has an ADR. `ruby docs/backlog/import.rb check` verifies both.
