@@ -865,3 +865,5 @@ ol.rank li { margin-bottom: 0.5rem; }
 ol.rank .line, ol.rank .rate-detail { display: block; font-size: 0.875rem; color: var(--ink-soft); }
 @media (max-width: 52rem) { .cols-3 { grid-template-columns: minmax(0, 1fr); } }
 @media (forced-colors: active) { svg.burndown .l-fix, svg.burndown .l-attn, svg.burndown .l-low, svg.burndown .event { stroke: CanvasText; } }
+/* Keeps a short phrase on one line (the Risk page, the decisions due list, #329). */
+.nowrap { white-space: nowrap; }

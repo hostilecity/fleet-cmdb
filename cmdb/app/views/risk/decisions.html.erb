@@ -1,0 +1,73 @@
+<% content_for :title, "Decisions due" %>
+<%# Every decision due on the active hosts (#329, owner decision 2026-12-03), linked from the Risk page's "Decisions due"
+    panel: host, advisory, why it is due, and a link to decide, in keyset pages (FleetDecisionsDue). Live, as the fleet pages. %>
+<%= turbo_refreshes_with method: :morph, scroll: :preserve %>
+<%= turbo_stream_from FleetBroadcast::STREAM, id: "fleet_stream", data: { turbo_permanent: true } %>
+<% list = @due %>
+<% totals = list.totals %>
+<% counts = list.counts %>
+<p><%= link_to "← Risk", risk_path(anchor: "decisions") %></p>
+<div class="page-head"><div><h1>Decisions due</h1>
+  <p>Every recorded decision due on the <%= pluralize(number_with_delimiter(totals.hosts), "active host") %>: suspended because the evidence got worse, past its last day, or ending within <%= pluralize(FindingDecisions::EXPIRING_WITHIN, "day") %>.
+    <%= number_with_delimiter(totals.evaluated) %> of <%= number_with_delimiter(totals.hosts) %> evaluated now<% if totals.not_evaluated.positive? %>; <%= link_to "#{number_with_delimiter(totals.not_evaluated)} not evaluated", root_path(vulns: "not_evaluated"), id: "not_evaluated_link" %><% end %>.</p></div></div>
+<%= render "hosts/advisory_freshness", statuses: @advisory_freshness, signal_statuses: @signal_statuses %>
+<% if list.invalid_cursor? %>
+  <div class="notice info" role="status" id="invalid_cursor"><p>That page link no longer points to a place in this list, so it starts from the first page.</p></div>
+<% end %>
+
+<p id="decisions_total"><strong><%= pluralize(number_with_delimiter(counts.total), "decision") %> due</strong> on the active hosts, as on the Risk page: <%= number_with_delimiter(counts.undecided) %> without a decision, <%= number_with_delimiter(counts.suspended) %> suspended, <%= number_with_delimiter(counts.lapsed) %> past <%= counts.lapsed == 1 ? "its" : "their" %> last day, <%= number_with_delimiter(counts.ending) %> ending within <%= pluralize(FindingDecisions::EXPIRING_WITHIN, "day") %>.</p>
+<p id="decisions_undecided"><%= pluralize(number_with_delimiter(counts.undecided), "Needs attention advisory", plural: "Needs attention advisories") %>, counted once per host, <%= counts.undecided == 1 ? "has" : "have" %> no decision yet (accepted risks are not due). They are not listed here: each host's Vulnerabilities tab lists its own.<% if counts.undecided.positive? %> <%= link_to "Show the hosts", root_path(vulns: "attention", sort: "exposure") %><% end %></p>
+<% if totals.not_evaluated.positive? %>
+  <p class="state-note" id="not_evaluated_note"><%= pluralize(number_with_delimiter(totals.not_evaluated), "host") %> not evaluated now <%= totals.not_evaluated == 1 ? "counts" : "count" %> only the findings kept from <%= totals.not_evaluated == 1 ? "its" : "their" %> last evaluation, so more decisions may be due than shown.</p>
+<% end %>
+<% if list.uncounted? %>
+  <p class="state-note" id="uncounted_note">Suspended decisions: not counted yet on the <%= totals.suspended_uncounted == 1 ? "summary of 1 host" : "summaries of #{number_with_delimiter(totals.suspended_uncounted)} hosts" %> (the upgrade's recount is unfinished). Until it is, they are counted and listed from the decisions themselves, so nothing is left out, but this page may be slower.</p>
+<% end %>
+
+<ul class="chips" aria-label="Show decisions due by why they are due" id="due_kinds">
+  <li><%= link_to risk_decisions_path, "aria-current": (list.kind.nil? ? "true" : nil) do %>All listed <span class="n"><%= number_with_delimiter(list.listed(nil)) %></span><% end %></li>
+  <% FleetDecisionsDue::KINDS.each do |kind| %>
+    <li><%= link_to risk_decisions_path(kind:), "aria-current": (list.kind == kind ? "true" : nil) do %><%= due_kind_label(kind) %> <span class="n"><%= number_with_delimiter(list.listed(kind)) %></span><% end %></li>
+  <% end %>
+</ul>
+
+<% page = list.page %>
+<% if page.items.empty? && list.cursor? && list.listed.positive? %>
+  <div class="sheet empty" id="page_gone">
+    <p><strong>No decisions are left on this page.</strong> The ones it followed have been decided or ended since.</p>
+    <p><%= link_to "Go to the first page", risk_decisions_path(list.filter_params) %></p>
+  </div>
+<% elsif page.items.empty? %>
+  <div class="sheet empty" id="none_due">
+    <p><strong><%= { nil => "No recorded decision is due now.", "suspended" => "No decision is suspended now.", "lapsed" => "No decision is past its last day now.",
+                      "ending" => "No decision ends within #{pluralize(FindingDecisions::EXPIRING_WITHIN, 'day')} now." }.fetch(list.kind) %></strong>
+      <% if counts.undecided.positive? %>Needs attention advisories with no decision are counted above.<% end %></p>
+  </div>
+<% else %>
+  <div class="table-wrap"><table id="decisions_due">
+    <caption class="visually-hidden">Decisions due<%= ": #{due_kind_label(list.kind).downcase}" if list.kind %></caption>
+    <thead><tr><th scope="col">Host</th><th scope="col">Advisory</th><th scope="col">Why it is due</th><th scope="col">Decide</th></tr></thead>
+    <tbody>
+      <% page.items.each do |item| %>
+        <% d = item.decision %>
+        <tr>
+          <%# The host and advisory head the row, so its decide link reads with them (WCAG 2.4.4; review of #339, S4). %>
+          <th scope="row" class="nowrap"><%= link_to d.host.name, vulnerabilities_host_path(d.host) %></th>
+          <td class="mono"><%= d.advisory.advisory_id %></td>
+          <td><%= due_tag(item, list.today) %> <%= due_words(item) %></td>
+          <td><%= due_link(item) %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table></div>
+  <% if page.previous || page.next %>
+    <nav class="pager" aria-label="Decision pages" id="decisions_pager">
+      <% if page.previous %><%= link_to "Previous", risk_decisions_path(list.filter_params.merge(before: page.previous)), rel: "prev" %><% else %><span class="off" aria-disabled="true">Previous</span><% end %>
+      <span class="muted"><%= pluralize(number_with_delimiter(page.items.size), "decision") %> shown of <%= number_with_delimiter(list.listed) %></span>
+      <% if page.next %><%= link_to "Next", risk_decisions_path(list.filter_params.merge(after: page.next)), rel: "next" %><% else %><span class="off" aria-disabled="true">Next</span><% end %>
+    </nav>
+  <% else %>
+    <p class="pager" id="decisions_pager"><span><%= pluralize(number_with_delimiter(page.items.size), "decision") %> due.</span></p>
+  <% end %>
+<% end %>
+<p class="note">Suspended decisions first, by host name and newest first on each host; then the decisions in force by last day, soonest first. A decision is not work: there may be nothing to do.</p>

@@ -2,7 +2,7 @@
 # from the summaries, the daily totals, the quick wins, and the decisions (FleetRisk), in a fixed number of statements
 # whatever the fleet size, on a caught-up replica when one is configured (#198, #237). Live, as the fleet pages.
 class RiskController < ApplicationController
-  reads_from_replica only: %i[show]
+  reads_from_replica only: %i[show decisions]
 
   def show
     @advisory_freshness = Advisories::Freshness.statuses
@@ -15,6 +15,14 @@ class RiskController < ApplicationController
     @badges = Setting.vulnerability_badges
     @package_interval = ReportSchedule.intervals.fetch("packages")
     @risk = FleetRisk.new(badges: @badges, stale_ecosystems: stale_ecosystems)
+  end
+
+  # Every decision due on the active hosts (#329, owner decision 2026-12-03), linked from the panel's "Show all N": by
+  # kind, in keyset pages (FleetDecisionsDue), in a fixed number of statements a page whatever the fleet size.
+  def decisions
+    @advisory_freshness = Advisories::Freshness.statuses
+    @signal_statuses = Signals::Freshness.statuses
+    @due = FleetDecisionsDue.new(params.permit(:kind, :after, :before))
   end
 
   private

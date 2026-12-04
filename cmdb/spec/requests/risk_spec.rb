@@ -244,7 +244,8 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(words(items[0])).to include("Web A, ")
     expect(words(items[0])).to include("the evidence got worse (known exploited: no, now yes). It no longer applies, and the finding is due a new decision. Record a new decision…")
     expect(items[0].at_css("a")["href"]).to start_with("/hosts/#{b.id}/vulnerabilities/decisions/new?advisory_id=")
-    expect(words(items[1])).to end_with("Its last day has passed; it ends within the hour. See the decision")
+    expect(words(items[1])).to include("Its last day has passed; it ends within the hour. See the decision for Print server, ")
+    expect(items[1].at_css("a .visually-hidden")).not_to be_nil # each link names its host and advisory (review of #339, S4)
     expect(words(items[3])).to include("“Port closed <b>by</b> the firewall” Change or end") # escaped, as typed
     expect(items[3].at_css("b")).to be_nil
     expect(words(page.at_css("#decisions_undecided"))).to eq("2 Needs attention advisories, counted once per host, have no decision yet (accepted risks are not due). Show the hosts")
@@ -252,9 +253,12 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     shown = words(page.at_css("main")).sub("it never says the host is safe", "")
     expect(shown).not_to match(/\b(secure|safe|clean|compliant|protected)\b/i) # VT-M5 rule 1
 
+    expect(words(page.at_css("#all_decisions_due"))).to eq("Show all 4") # the fleet-wide list (#329)
+    expect(page.at_css("#all_decisions_due a")["href"]).to eq("/risk/decisions")
     stub_const("FleetRisk::DUE_LISTED", 2)
     get "/risk"
-    expect(words(page.css("#decisions_due > li").last)).to eq("And 2 more: each host's Vulnerabilities tab lists its own.")
+    expect(page.css("#decisions_due > li").size).to eq(2)
+    expect(words(page.at_css("#all_decisions_due"))).to eq("And 2 more. Show all 4")
 
     HostPackageSet.update_all(received_at: 5.days.ago) # every host's report is old: every run withheld
     get "/risk"
@@ -269,6 +273,7 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(words(page.at_css("#no_work"))).to eq("None of the 0 scored hosts has a work item now.")
     expect(words(page.at_css("#runs_none"))).to eq("No host is scored yet, so none is counted here.")
     expect(page.at_css("#decisions_due")).to be_nil
+    expect(page.at_css("#all_decisions_due")).to be_nil
     expect(words(page.at_css("#decisions_undecided"))).to eq("0 Needs attention advisories, counted once per host, have no decision yet (accepted risks are not due).")
     scored_host("Web A", "high", rule: "N4")
     get "/risk"
