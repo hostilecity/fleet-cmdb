@@ -80,6 +80,11 @@ module RiskHelper
     end
   end
 
+  # A kind of decision due, as the fleet-wide list's filter names it (#329).
+  def due_kind_label(kind)
+    { "suspended" => "Suspended", "lapsed" => "Past their last day", "ending" => "Ending within #{pluralize(FindingDecisions::EXPIRING_WITHIN, 'day')}" }.fetch(kind)
+  end
+
   def due_link(due)
     d = due.decision
     if due.why == "suspended"

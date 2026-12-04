@@ -200,12 +200,19 @@ class FleetRisk
   end
 
   def due_counts
-    @due_counts ||= begin
-      sql = suspended_uncounted? ? DUE_COUNTS_UNCOUNTED : DUE_COUNTS
-      lapsed, ending, suspended = ApplicationRecord.connection.select_rows(ApplicationRecord.sanitize_sql_array([ sql, due_binds ])).first.map(&:to_i)
-      DueCounts.new(undecided: totals.undecided, suspended: suspended || totals.suspended_due, lapsed:, ending:)
-    end
+    @due_counts ||= self.class.due_counts(undecided: totals.undecided, suspended_due: totals.suspended_due, uncounted: suspended_uncounted?, today:)
   end
+
+  # The decisions due by kind, given the summaries' sums: their undecided advisories and suspended decisions due, and
+  # whether some active host's summary has not counted its suspended ones yet (then they are counted from the
+  # decisions). One statement. Shared with the fleet-wide list (FleetDecisionsDue, #329).
+  def self.due_counts(undecided:, suspended_due:, uncounted:, today:)
+    sql = uncounted ? DUE_COUNTS_UNCOUNTED : DUE_COUNTS
+    lapsed, ending, suspended = ApplicationRecord.connection.select_rows(ApplicationRecord.sanitize_sql_array([ sql, due_binds(today) ])).first.map(&:to_i)
+    DueCounts.new(undecided:, suspended: suspended || suspended_due, lapsed:, ending:)
+  end
+
+  def self.due_binds(today) = { today:, soon: today + FindingDecisions::EXPIRING_WITHIN, attention: VulnerabilityTriage::BUCKETS.fetch("attention") }
 
   # The first DUE_LISTED decisions due: suspended (latest first), then past their last day, then ending soonest. In one
   # statement; each kind is read only when its count is not 0.
@@ -237,7 +244,7 @@ class FleetRisk
     due_counts.suspended <= PER_HOST_MAX ? SUSPENDED_PER_HOST : SUSPENDED_WALK
   end
 
-  def due_binds = { today:, soon: today + FindingDecisions::EXPIRING_WITHIN, attention: VulnerabilityTriage::BUCKETS.fetch("attention") }
+  def due_binds = self.class.due_binds(today)
 
   def ranked(sort, condition)
     keys = FleetList::RANKED.fetch(sort).map { |key| "#{key} DESC NULLS LAST" }

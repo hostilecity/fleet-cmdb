@@ -151,10 +151,10 @@
           <% risk.due.each do |item| %>
             <li><%= due_tag(item, risk.today) %> <%= item.decision.host.name %>, <span class="mono"><%= item.decision.advisory.advisory_id %></span>: <%= due_words(item) %> <%= due_link(item) %></li>
           <% end %>
-          <% if (more = due.suspended + due.lapsed + due.ending - risk.due.size).positive? %>
-            <li>And <%= number_with_delimiter(more) %> more: each host's Vulnerabilities tab lists its own.</li>
-          <% end %>
         </ul>
+        <%# #329 (owner decision 2026-12-03): the fleet-wide list of every one, in pages. %>
+        <% listed = due.suspended + due.lapsed + due.ending %>
+        <p id="all_decisions_due"><% if (more = listed - risk.due.size).positive? %>And <%= number_with_delimiter(more) %> more. <% end %><%= link_to "Show all #{number_with_delimiter(listed)}", risk_decisions_path %></p>
       <% end %>
       <p id="decisions_undecided"><%= pluralize(number_with_delimiter(due.undecided), "Needs attention advisory", plural: "Needs attention advisories") %>, counted once per host, <%= due.undecided == 1 ? "has" : "have" %> no decision yet (accepted risks are not due).<% if due.undecided.positive? %> <%= link_to "Show the hosts", root_path(vulns: "attention", sort: "exposure") %><% end %></p>
     </section>

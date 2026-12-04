@@ -89,6 +89,8 @@ Rails.application.routes.draw do
     get "compliance", to: "compliance#index", as: :compliance
     # The fleet Risk page (VT-RISK-PAGE #263, VT-D07, epic decision 20): read-only.
     get "risk", to: "risk#show", as: :risk
+    # Every decision due, fleet-wide, in keyset pages (#329, owner decision 2026-12-03): read-only.
+    get "risk/decisions", to: "risk#decisions", as: :risk_decisions
     # CIS-aligned rules (P2-D06). Adding and editing preview first (a POST that writes nothing), then save; enable and
     # disable are a confirmation page (GET) and a CSRF-protected POST. An uploaded rules file is previewed from a
     # short-lived copy (RuleImportPreview, owner decision Q13) named by a token, then applied or cancelled.
