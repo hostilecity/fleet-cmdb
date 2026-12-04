@@ -14,6 +14,17 @@ module ApplicationHelper
     tag.span("Recovering", class: "recovering", title: "The agent is in recovery mode: it only heartbeats and installs agent updates")
   end
 
+  # "Likely terminated" beside the offline lamp of a host silent for longer than the setting (#343): a word, never colour
+  # alone. cutoff: LikelyTerminated.cutoff, read once a page. With note (the fleet list), "A guess from silence" is shown
+  # under it as text, so keyboard, touch, and screen reader users read it on every row, not only in a tooltip (review of
+  # #345, N3). The host page leaves it out: its notice says so in full beside the badge.
+  def likely_terminated_badge(host, cutoff:, note: true)
+    return unless LikelyTerminated.host?(host, cutoff:)
+
+    badge = tag.span("Likely terminated", class: "terminated", title: "No heartbeat since #{utc(host.last_seen_at)}")
+    note ? safe_join([ badge, tag.span("A guess from silence", class: "state-note") ]) : badge
+  end
+
   # "28 seconds ago", or "Never".
   def seen_ago(time)
     time ? "#{time_ago_in_words(time, include_seconds: true)} ago" : "Never"

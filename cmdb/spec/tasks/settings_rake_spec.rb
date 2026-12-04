@@ -28,6 +28,15 @@ RSpec.describe "settings rake tasks (P1-S09)" do
     expect { expect { run("settings:liveness", "ONLINE_MINUTES" => nil, "STALE_MINUTES" => nil) }.to output(/Usage/).to_stderr }.to raise_error(SystemExit)
   end
 
+  it "changes the Likely terminated days, turns the flag off, and explains invalid or missing values (#343)" do
+    expect(run("settings:show")).to include("liveness.likely_terminated_days = 7")
+    expect(run("settings:likely_terminated", "DAYS" => "14")).to include("flagged Likely terminated after 14 days without a heartbeat")
+    expect(run("settings:likely_terminated", "DAYS" => "0")).to include("The Likely terminated flag is off.")
+    expect(Setting.likely_terminated_after).to be_nil
+    expect { expect { run("settings:likely_terminated", "DAYS" => "-1") }.to output(/Not changed: Enter a whole number of days from 0 \(off\) to 365/).to_stderr }.to raise_error(SystemExit)
+    expect { expect { run("settings:likely_terminated", "DAYS" => nil) }.to output(/Usage/).to_stderr }.to raise_error(SystemExit)
+  end
+
   it "changes the retention window and explains invalid or missing values (P1-S10)" do
     expect(run("settings:show")).to include("retention.days = 90")
     expect(run("settings:retention", "DAYS" => "45")).to include("kept for at least 45 days, report ids for at least 7. Audit entries are never pruned.")

@@ -113,6 +113,25 @@ RSpec.describe FleetList do
       expect(described_class.new(restarts: "loop", recovery: "missing").only_restart_filter?).to be(false)
     end
 
+    it "filters by Likely terminated (#343), ignoring it while the flag is off" do
+      gone = enrolled_host(name: "Gone VM", hostname: "vm-09.example.lan", tags: %w[lab]).first
+      travel_to(8.days.ago) { record_heartbeat(gone) }
+      Liveness.evaluate!
+      expect(names(terminated: "likely")).to eq([ "Gone VM" ])
+      expect(names(terminated: "likely", tag: "web")).to eq([])
+      list = described_class.new(terminated: "likely", sort: "status")
+      expect([ list.filtered?, list.only_terminated_filter?, list.only_restart_filter? ]).to eq([ true, true, false ])
+      expect(list.list_params).to eq(terminated: "likely", sort: "status")
+      expect(list.sort_params("name")).to eq(terminated: "likely", sort: "name", dir: "asc")
+      expect(described_class.new(terminated: "yes").terminated).to be_nil
+      expect(described_class.new(terminated: "likely", q: "gone").only_terminated_filter?).to be(false)
+      record_heartbeat(gone) # back: the flag clears at once
+      expect(names(terminated: "likely")).to eq([])
+      Setting.update_likely_terminated_days!(0, actor: Audit::SYSTEM)
+      off = described_class.new(terminated: "likely")
+      expect([ off.terminated, off.filtered? ]).to eq([ nil, false ])
+    end
+
     it "reads the restart filter from a partial index of the hosts that loop (#251, review of #307, S1)" do
       # Structural, as for the recovery-mode index: the filter's first condition is a range on the indexed column,
       # which implies the index's predicate.

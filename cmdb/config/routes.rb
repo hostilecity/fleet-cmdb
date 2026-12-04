@@ -56,6 +56,12 @@ Rails.application.routes.draw do
   constraints(dashboard_host) do
     root "hosts#index"
     resources :hosts, only: %i[show new create edit update] do
+      # #343: retire likely terminated hosts in bulk, from the fleet list's filter. A confirmation page naming every host
+      # (GET) and a CSRF-protected POST, as the single Retire (FR-S.4).
+      collection do
+        get "retire-likely-terminated", to: "likely_terminated_retirements#new", as: :retire_likely_terminated
+        post "retire-likely-terminated", to: "likely_terminated_retirements#create"
+      end
       # Each destructive action is a confirmation page (GET) and a CSRF-protected POST (FR-S.4, P1-D04).
       member do
         get :revoke, to: "host_actions#confirm_revoke"

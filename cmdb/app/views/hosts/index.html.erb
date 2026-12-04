@@ -10,6 +10,12 @@
 <% end %>
 <%= render "hosts/advisory_freshness", statuses: @advisory_freshness, signal_statuses: @signal_statuses %>
 <%= render "hosts/counts", counts: @counts %>
+<% if @likely_terminated&.positive? && !@fleet.terminated %>
+  <%# #343 (owner decision 2026-12-04): a note on the offline count, never a status of its own, and plain that it is a guess. %>
+  <p class="applied" id="likely_terminated_note"><span><strong><%= pluralize(number_with_delimiter(@likely_terminated), "offline host is", plural: "offline hosts are") %> likely terminated:</strong> no heartbeat for over <%= pluralize(@terminated_after.in_days.to_i, "day") %>. This is a guess from silence: a VM that is powered off or cut off from the network looks the same.</span>
+    <%= link_to "Review them", root_path(terminated: "likely") %></p>
+<% end %>
+<%= render "hosts/likely_terminated_widespread", flagged: @likely_terminated, active: @terminated_active if @terminated_widespread %>
 <%= render "hosts/compliance_summary", totals: @compliance_totals, rules_defined: @rules_defined, current: @fleet.vulns if @compliance_totals.hosts.positive? %>
 <%= form_with url: root_path, method: :get, class: "filters", role: "search", data: { turbo_action: "replace", controller: "keep-edits", action: "turbo:before-morph-element->keep-edits#protect turbo:submit-start->keep-edits#submitted" } do %>
   <label>Search name or hostname<%= search_field_tag :q, @fleet.q, placeholder: "vm-01 or Media server", maxlength: 100 %></label>
@@ -21,6 +27,10 @@
   <label>Vulnerabilities<%= select_tag :vulns, grouped_options_for_select(FleetList::VULN_FILTER_GROUPS.transform_values { |keys| keys.map { |key| [ FleetList::VULN_FILTERS.dig(key, 0), key ] } }, @fleet.vulns), include_blank: "All hosts" %></label>
   <%# #251: agents systemd keeps restarting (a leak killed at its memory limit, say), which still heartbeat normally. %>
   <label>Restarted<%= select_tag :restarts, options_for_select({ FleetList.restart_filter_label => "loop" }, @fleet.restarts), include_blank: "Any" %></label>
+  <%# #343: shown only while the flag is on (liveness.likely_terminated_days above 0). %>
+  <% if @terminated_after %>
+    <label>Likely terminated<%= select_tag :terminated, options_for_select({ "Offline over #{pluralize(@terminated_after.in_days.to_i, 'day')}" => "likely" }, @fleet.terminated), include_blank: "Any" %></label>
+  <% end %>
   <%= hidden_field_tag :sort, @fleet.sort unless @fleet.sort == "name" %>
   <%= hidden_field_tag :dir, @fleet.direction unless @fleet.direction == "asc" %>
   <button class="btn quiet" type="submit">Apply</button>
@@ -51,30 +61,33 @@
     <p><strong>No agent restarted <%= FleetList.restart_filter_label.downcase %>.</strong></p>
     <p><%= link_to "Show the whole fleet", root_path %></p>
   </div>
+<% elsif @hosts.empty? && @fleet.only_terminated_filter? %>
+  <div class="sheet empty" id="no_likely_terminated">
+    <p><strong>No host is likely terminated.</strong> Every active host has sent a heartbeat in the last <%= pluralize(@terminated_after.in_days.to_i, "day") %>, or is not offline.</p>
+    <p><%= link_to "Show the whole fleet", root_path %></p>
+  </div>
 <% elsif @hosts.empty? %>
   <div class="sheet empty">
-    <p><strong>No hosts match <%= [ (@fleet.q && %("#{@fleet.q}")), (@fleet.tag && %(tag "#{@fleet.tag}")), (@fleet.status && "status #{FleetList::STATUSES[@fleet.status]}"), (@fleet.recovery && "recovery mode not set up"), (@fleet.restarts && "restarted #{FleetList.restart_filter_label.downcase}"), (@fleet.vulns && %(vulnerabilities "#{FleetList::VULN_FILTERS.dig(@fleet.vulns, 0)}")) ].compact.to_sentence(two_words_connector: " with ", last_word_connector: ", and ") %>.</strong></p>
+    <p><strong>No hosts match <%= [ (@fleet.q && %("#{@fleet.q}")), (@fleet.tag && %(tag "#{@fleet.tag}")), (@fleet.status && "status #{FleetList::STATUSES[@fleet.status]}"), (@fleet.recovery && "recovery mode not set up"), (@fleet.restarts && "restarted #{FleetList.restart_filter_label.downcase}"), (@fleet.terminated && "likely terminated"), (@fleet.vulns && %(vulnerabilities "#{FleetList::VULN_FILTERS.dig(@fleet.vulns, 0)}")) ].compact.to_sentence(two_words_connector: " with ", last_word_connector: ", and ") %>.</strong></p>
     <p><%= link_to "Clear the search and filters", root_path %></p>
   </div>
-<% else %>
-  <div class="table-wrap"><table>
-    <caption class="visually-hidden"><%= fleet_caption(@fleet) %></caption>
-    <%# VT-SCORES (#262, VT-D06): Exposure and Work replace Open vulnerabilities; the hostname and tags are under the name, so the table fits at 1,280 px. %>
-    <thead><tr>
-      <% [ %w[name Name], %w[status Status], [ "last_seen", "Last seen" ], [ "os", "Operating system" ], [ "cis", "CIS pass rate" ], %w[exposure Exposure], %w[work Work], %w[agent Agent] ].each do |column, label| %>
-        <th aria-sort="<%= @fleet.aria_sort(column) %>"><%= link_to label, root_path(@fleet.sort_params(column)) %></th>
-      <% end %>
-    </tr></thead>
-    <tbody>
-      <%= render partial: "hosts/row", collection: @hosts, as: :host, locals: { compliance: @compliance, rules_defined: @rules_defined, scores: @scores } %>
-    </tbody>
-  </table></div>
-  <% page = @fleet.page %>
-  <% if page.previous || page.next %>
-    <nav class="pager" aria-label="Host pages" id="fleet_pager">
-      <% if page.previous %><%= link_to "Previous", root_path(@fleet.list_params.merge(page.previous)), rel: "prev" %><% else %><span class="off" aria-disabled="true">Previous</span><% end %>
-      <span class="muted"><%= pluralize(number_with_delimiter(@hosts.size), "host") %> shown of <%= number_with_delimiter(@total) %><%= " matching" if @fleet.filtered? %></span>
-      <% if page.next %><%= link_to "Next", root_path(@fleet.list_params.merge(page.next)), rel: "next" %><% else %><span class="off" aria-disabled="true">Next</span><% end %>
-    </nav>
+<% elsif @fleet.terminated %>
+  <%# #343: select hosts for the bulk retire. A GET to the confirmation page, which changes nothing; the retire itself is its
+      CSRF-protected POST. keep-edits keeps the ticked boxes through live refreshes (P1-D05). %>
+  <%= form_with url: retire_likely_terminated_hosts_path, method: :get, id: "bulk_retire", data: { controller: "keep-edits select-all", action: "turbo:before-morph-element->keep-edits#protect turbo:submit-start->keep-edits#submitted" } do %>
+    <div class="notice" role="note" id="likely_terminated_explainer">
+      <strong>These hosts have sent no heartbeat for over <%= pluralize(@terminated_after.in_days.to_i, "day") %>.</strong>
+      <p>"Likely terminated" is a guess from silence: a VM that is powered off, paused, or cut off from the network looks the same. Nothing is retired unless you do it. Retiring revokes the credential and cannot be undone; if a VM still exists, uninstall its agent first.</p>
+    </div>
+    <div class="bulk-bar">
+      <label hidden data-select-all-target="reveal"><input type="checkbox" id="pick_all" data-select-all-target="all" data-action="select-all#toggle"> Select every host on this page</label>
+      <button class="btn danger quiet" type="submit">Retire selected hosts…</button>
+      <span class="muted">You confirm on the next page. At most <%= LikelyTerminated::MAX_PER_REQUEST %> at a time.</span>
+    </div>
+    <%= render "hosts/table", pick: true %>
   <% end %>
+  <%= render "hosts/pager" %>
+<% else %>
+  <%= render "hosts/table", pick: false %>
+  <%= render "hosts/pager" %>
 <% end %>

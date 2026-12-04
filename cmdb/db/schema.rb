@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_335001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_343003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -493,6 +493,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_335001) do
     t.boolean "work_reboot", default: false, null: false
     t.integer "vuln_kernel_not_running", default: 0
     t.integer "vuln_decisions_suspended", default: 0
+    t.datetime "offline_last_seen_at"
     t.index "((- cis_critical)), ((- cis_high)), ((- cis_medium)), ((- cis_low)), COALESCE(pass_rate, (2)::numeric), name_key, host_id", name: "host_compliance_summaries_cis_worst", where: "((enrollment_state)::text = 'active'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_tier\n    ELSE NULL::smallint\nEND) DESC NULLS LAST, (\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_points\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_exposure", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN work_items\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_work", where: "((enrollment_state)::text <> 'retired'::text)"
@@ -508,6 +509,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_335001) do
     t.index ["name_key", "host_id"], name: "host_compliance_summaries_decisions_due", where: "(((enrollment_state)::text = 'active'::text) AND ((vuln_decisions_suspended > 0) OR (vuln_decisions_suspended IS NULL)))"
     t.index ["name_key", "host_id"], name: "host_compliance_summaries_name", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["no_fixable_critical_since", "host_id"], name: "host_compliance_summaries_run", where: "(((enrollment_state)::text = 'active'::text) AND (no_fixable_critical_since IS NOT NULL))"
+    t.index ["offline_last_seen_at", "host_id"], name: "host_compliance_summaries_likely_terminated", where: "(((enrollment_state)::text = 'active'::text) AND (offline_last_seen_at IS NOT NULL))"
     t.index ["status_rank", "name_key", "host_id"], name: "host_compliance_summaries_status", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["status_rank", "name_key", "host_id"], name: "host_compliance_summaries_status_desc", order: { status_rank: :desc }, where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["tags_key", "name_key", "host_id"], name: "host_compliance_summaries_tags", where: "((enrollment_state)::text <> 'retired'::text)"
@@ -1790,7 +1792,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_335001) do
         -- Called from host_compliance_summaries_flush, which has already locked these rows in one sorted statement.
         PERFORM 1 FROM host_compliance_summaries s WHERE s.host_id = ANY (host_ids) ORDER BY s.host_id FOR UPDATE;
 
-        INSERT INTO host_compliance_summaries AS s (host_id, enrollment_state, status_rank, name_key, hostname, tags_key, agent_key, os_name)
+        INSERT INTO host_compliance_summaries AS s (host_id, enrollment_state, status_rank, name_key, hostname, tags_key, agent_key, os_name,
+                                                    offline_last_seen_at)
         SELECT h.id, h.enrollment_state,
                host_compliance_status_rank(h.enrollment_state, l.liveness_status),
                lower(h.name), h.hostname,
@@ -1800,18 +1803,23 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_335001) do
                -- SemVer components are unbounded (review of #53). Anything but dotted numbers sorts last, never fails.
                CASE WHEN h.agent_version ~ '^[0-9]+(\.[0-9]+)*([-+].*)?$'
                     THEN string_to_array(regexp_replace(h.agent_version, '[-+].*$', ''), '.')::numeric[] END,
-               i.stable #>> '{os,pretty_name}'
+               i.stable #>> '{os,pretty_name}',
+               -- v03 (#343): the last heartbeat of an offline host, for the "Likely terminated" flag. An offline host sends no
+               -- heartbeat (the next one makes it online, which changes the status and syncs this row again), so the copy
+               -- stays exact while it is offline. NULL for every other status.
+               CASE WHEN l.liveness_status = 'offline' THEN l.last_seen_at END
           FROM hosts h
           LEFT JOIN host_liveness l ON l.host_id = h.id -- the status (#192); no row is no heartbeat yet
           LEFT JOIN host_inventories i ON i.host_id = h.id
          WHERE h.id = ANY (host_ids)
         ON CONFLICT (host_id) DO UPDATE
            SET enrollment_state = EXCLUDED.enrollment_state, status_rank = EXCLUDED.status_rank, name_key = EXCLUDED.name_key,
-               hostname = EXCLUDED.hostname, tags_key = EXCLUDED.tags_key, agent_key = EXCLUDED.agent_key, os_name = EXCLUDED.os_name
-         WHERE (s.enrollment_state, s.status_rank, s.name_key, s.hostname, s.tags_key, s.agent_key, s.os_name)
+               hostname = EXCLUDED.hostname, tags_key = EXCLUDED.tags_key, agent_key = EXCLUDED.agent_key, os_name = EXCLUDED.os_name,
+               offline_last_seen_at = EXCLUDED.offline_last_seen_at
+         WHERE (s.enrollment_state, s.status_rank, s.name_key, s.hostname, s.tags_key, s.agent_key, s.os_name, s.offline_last_seen_at)
                IS DISTINCT FROM
                (EXCLUDED.enrollment_state, EXCLUDED.status_rank, EXCLUDED.name_key, EXCLUDED.hostname, EXCLUDED.tags_key,
-                EXCLUDED.agent_key, EXCLUDED.os_name);
+                EXCLUDED.agent_key, EXCLUDED.os_name, EXCLUDED.offline_last_seen_at);
       END;
       $function$
   SQL
@@ -1880,14 +1888,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_335001) do
                       SELECT a FROM unnest(all_ids) a WHERE NOT EXISTS (SELECT 1 FROM host_compliance_summaries s WHERE s.host_id = a))) h ORDER BY h);
         PERFORM host_compliance_summaries_sync(sync_ids);
 
-        -- Liveness alone moves only the status sort key: no join to hosts (the summary has its enrollment state), no regex,
+        -- Liveness alone moves only the status sort key and, since v04 (#343), the last heartbeat of an offline host (as
+        -- host_compliance_summaries_sync v03 copies it): no join to hosts (the summary has its enrollment state), no regex,
         -- no rewrite of the other copies. The status is in host_liveness (#192); no row there is no heartbeat yet.
         UPDATE host_compliance_summaries s
-           SET status_rank = host_compliance_status_rank(s.enrollment_state, l.liveness_status)
+           SET status_rank = host_compliance_status_rank(s.enrollment_state, l.liveness_status),
+               offline_last_seen_at = CASE WHEN l.liveness_status = 'offline' THEN l.last_seen_at END
           FROM (SELECT a AS host_id FROM unnest(status_ids) a) c
           LEFT JOIN host_liveness l ON l.host_id = c.host_id
          WHERE s.host_id = c.host_id AND NOT s.host_id = ANY (sync_ids)
-           AND s.status_rank IS DISTINCT FROM host_compliance_status_rank(s.enrollment_state, l.liveness_status);
+           AND (s.status_rank, s.offline_last_seen_at) IS DISTINCT FROM
+               (host_compliance_status_rank(s.enrollment_state, l.liveness_status), CASE WHEN l.liveness_status = 'offline' THEN l.last_seen_at END);
 
         -- v03 (VT-SCORES #262, review of #305 S4): kind 8 is a package report after a gap longer than the badge setting
         -- (host_compliance_summaries_changed, on host_package_sets). The server saw nothing in the gap, so the host's run

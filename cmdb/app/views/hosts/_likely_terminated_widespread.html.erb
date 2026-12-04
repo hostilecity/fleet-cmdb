@@ -1,0 +1,7 @@
+<%# Review of #345, S2 (owner decision 2026-12-04: warn only). Shown when at least half of the active hosts are flagged
+    (LikelyTerminated.widespread?), on the fleet list, its "Likely terminated" filter, and the bulk retire's confirmation
+    page. locals: flagged (LikelyTerminated.count), active (LikelyTerminated.active_in of the fleet counts). %>
+<div class="notice" role="status" id="likely_terminated_widespread">
+  <strong><%= number_with_delimiter(flagged) %> of <%= pluralize(number_with_delimiter(active), "active host") %> (<%= (flagged * 100 / active).floor %>%) <%= flagged == 1 ? "is" : "are" %> flagged Likely terminated at once.</strong>
+  <p>When this many hosts go silent together, it usually means the server or the network could not be reached, not that the VMs were deleted. Check the server, its network, the tunnel, and DNS, and whether the VMs are running, before you retire any of them. Nothing is retired unless you do it.</p>
+</div>

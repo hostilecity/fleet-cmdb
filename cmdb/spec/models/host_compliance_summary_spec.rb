@@ -177,13 +177,31 @@ RSpec.describe HostComplianceSummary do
     expect_consistent(host)
   end
 
-  it "moves only the status sort key when liveness alone changes" do
+  it "moves only the status sort key, and an offline host's last heartbeat (#343), when liveness alone changes" do
     host, = enrolled_host
     record_heartbeat(host)
     findings!(host, "low")
     before = summary(host).attributes
+    last_seen = HostLiveness.find(host.id).last_seen_at
+    HostLiveness.where(host_id: host.id).update_all(liveness_status: "stale")
+    expect(summary(host).attributes).to eq(before.merge("status_rank" => 1))
     HostLiveness.where(host_id: host.id).update_all(liveness_status: "offline")
-    expect(summary(host).attributes).to eq(before.merge("status_rank" => 2))
+    expect(summary(host).attributes).to eq(before.merge("status_rank" => 2, "offline_last_seen_at" => last_seen))
+    expect_consistent(host)
+    HostLiveness.where(host_id: host.id).update_all(liveness_status: "online", last_seen_at: last_seen + 1.minute)
+    expect(summary(host).attributes).to eq(before)
+    expect_consistent(host)
+  end
+
+  it "copies an offline host's last heartbeat when it syncs the host, and clears it for any other status (#343)" do
+    host, = enrolled_host
+    record_heartbeat(host)
+    HostLiveness.where(host_id: host.id).update_all(liveness_status: "offline", last_seen_at: 9.days.ago)
+    last_seen = HostLiveness.find(host.id).last_seen_at
+    host.edit!({ name: "Renamed" }, actor: Audit::SYSTEM) # a sync, not a status change
+    expect(summary(host)).to have_attributes(name_key: "renamed", offline_last_seen_at: last_seen)
+    host.revoke!(actor: Audit::SYSTEM)
+    expect(summary(host)).to have_attributes(enrollment_state: "revoked", offline_last_seen_at: last_seen) # the filter reads active hosts only
     expect_consistent(host)
   end
 

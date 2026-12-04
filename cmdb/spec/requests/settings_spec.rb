@@ -72,7 +72,7 @@ RSpec.describe "Settings", :signed_in, type: :request do
     entries = AuditEntry.where(action: Audit::Actions::SETTING_CHANGED).chronological.last(2)
     expect(entries.map { |e| [ e.actor_type, e.actor_id ] }.uniq).to eq([ [ "operator", operator.id ] ])
     follow_redirect!
-    expect(page.at_css(".flash").text.squish).to eq("Settings saved. They apply from the next liveness check.")
+    expect(page.at_css(".flash").text.squish).to eq("Settings saved. The liveness thresholds apply from the next liveness check, and the Likely terminated days on the next page shown.")
   end
 
   {
@@ -91,6 +91,36 @@ RSpec.describe "Settings", :signed_in, type: :request do
       expect(page.css("[aria-invalid]").size).to eq(1)
       expect(page.at_css("#online_minutes")["value"].to_s).to eq(params[:online_minutes].to_s)
       expect(Setting.liveness_thresholds).to eq(online: 3.minutes, stale: 15.minutes)
+    end
+  end
+
+  describe "Likely terminated (#343)" do
+    it "shows the days, 7 by default, with what the flag means" do
+      get "/settings"
+      expect(page.at_css("#likely_terminated_days")["value"]).to eq("7")
+      expect(page.at_css("#likely_terminated_days")["aria-describedby"]).to eq("likely_terminated_hint")
+      expect(page.at_css("#likely_terminated_explainer").text.squish).to include("only a guess", "Nothing is retired automatically")
+    end
+
+    it "changes the days or turns the flag off, audited" do
+      patch "/settings", params: { online_minutes: "3", stale_minutes: "15", likely_terminated_days: "14" }
+      expect(Setting.likely_terminated_after).to eq(14.days)
+      entries = AuditEntry.where(action: Audit::Actions::SETTING_CHANGED).select { |e| e.changeset.key?("liveness.likely_terminated_days") }
+      expect(entries.map { |e| [ e.changeset, e.actor_id ] }).to eq([ [ { "liveness.likely_terminated_days" => [ 7, 14 ] }, operator.id ] ])
+      patch "/settings", params: { online_minutes: "3", stale_minutes: "15", likely_terminated_days: "0" }
+      expect(Setting.likely_terminated_after).to be_nil
+      get "/settings"
+      expect(page.at_css("#likely_terminated_days")["value"]).to eq("0")
+    end
+
+    it "rejects days out of range in place and saves nothing, the thresholds included" do
+      expect { patch "/settings", params: { online_minutes: "5", stale_minutes: "20", likely_terminated_days: "400" } }.not_to change(AuditEntry, :count)
+      expect(response).to have_http_status(:unprocessable_content)
+      input = page.at_css("#likely_terminated_days")
+      expect([ input["aria-invalid"], input["value"] ]).to eq([ "true", "400" ])
+      expect(page.at_css("#likely_terminated_error").text).to eq("Enter a whole number of days from 0 (off) to 365.")
+      expect(Setting.liveness_thresholds).to eq(online: 3.minutes, stale: 15.minutes)
+      expect(Setting.likely_terminated_after).to eq(7.days)
     end
   end
 

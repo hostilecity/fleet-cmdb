@@ -123,11 +123,20 @@ class Host < ApplicationRecord
   # pending -> active with a new credential: an enrollment token was redeemed or an onboarding request collected.
   # The old credential is revoked, and a new credential starts a new machine identity, so any clone warning from
   # the old one is cleared. details are added to the audit entry. Returns the AgentCredential::Issued.
+  #
+  # A re-enrolled host's liveness row is removed (review of #345, S1), so it shows "awaiting first contact" until the
+  # agent on the new credential sends its first heartbeat, which inserts the row again. Otherwise it kept the old
+  # status and last heartbeat: a host silent for weeks and then re-enrolled was offline at once, and flagged "Likely
+  # terminated" (and could be bulk-retired) before its new agent had a chance to report. The row is deleted under the
+  # host row lock (activate! takes it; the callers hold it already), as every writer of host_liveness does; the
+  # summaries follow through their insert/delete trigger. The status history (host_status_events) is kept.
   def enroll!(machine_id:, agent_version:, schema_version:, details: {})
     previous = agent_credentials.active.lock.to_a.each(&:revoke!)
     issued = AgentCredential.issue!(host: self, machine_id:)
     update!(agent_version:, agent_schema_version: schema_version, machine_id_mismatch_at: nil, reported_machine_id: nil)
     activate!(actor: self, details: { "key_id" => [ previous.map(&:key_id).join(",").presence, issued.record.key_id ] }.merge(details))
+    HostLiveness.where(host_id: id).delete_all
+    association(:liveness).reset
     issued
   end
 

@@ -17,13 +17,28 @@ Use it after a revocation, when a VM lost `/etc/fleet-agent/config.toml`, or whe
 - **Approve from the VM (recommended):** on the VM, as root, `fleet-agent install --reenroll`. It prints a code; approve it on the approval page, choosing **Re-enroll** of this host. Nothing changes until you approve.
 - **One-time token:** **Issue one-time token**, then on the VM `fleet-agent install --token`. The host moves to **Pending**; its current credential keeps working until the token is used.
 
-The old credential stops working the moment the new one is issued. **Check:** the host returns to **Online**, and its page shows the new credential's key id.
+The old credential stops working the moment the new one is issued. Until the agent on the new credential sends its first heartbeat, the host shows **Awaiting first contact**, so it is never flagged Likely terminated or offered for a bulk retire in that time (#343, review of #345). **Check:** the host returns to **Online**, and its page shows the new credential's key id.
 
 **Recovering a lost credential** is the same thing: the server stores only a hash, so a lost credential cannot be shown again; re-enroll instead. If a VM was cloned from another enrolled VM, agent config included, both use one credential and the host page warns of a machine ID mismatch; on the clone run `fleet-agent install --reenroll` and approve it as a **new host**. Then re-enroll the original as the same host: its credential stays the original's, but only a re-enrollment clears the warning. For VMs cloned from one template before the agent was installed, see [troubleshooting.md](troubleshooting.md#vms-cloned-from-one-template).
 
 ## Retire a host
 
 Use it when the VM is gone for good. Uninstall the agent first if the VM still exists ([install-agent.md](install-agent.md#uninstall)), then on the host's page, **Retire**, typing the hostname to confirm. Its credential is revoked, it leaves the fleet list and counts, and its history stays in the audit log. Hosts are never deleted.
+
+### Retire likely terminated hosts (#343)
+
+A terminated VM's agent just stops reporting, so its host stays **Offline**. An active host offline for longer than the **Likely terminated** setting (7 days by default) is flagged **Likely terminated** on the fleet list and its page, and the fleet list notes how many there are under the counts. It is a guess from silence: a VM that is powered off, paused, or cut off from the network looks the same. Nothing is retired automatically, and the flag clears with the host's next heartbeat.
+
+1. On the fleet list, choose **Likely terminated** in the filters (or follow **Review them** under the counts).
+2. Check each host: is its VM really gone? For a VM that still exists, start it or fix its network, or uninstall the agent first.
+3. Tick the hosts that are gone (or **Select every host on this page**), then **Retire selected hosts**. At most 100 at a time, one page.
+4. The confirmation page lists the count and every name. Type the count and press **Retire**. **Cancel** changes nothing.
+
+If half or more of the active hosts are flagged at once, the fleet list, the filter, and the confirmation page say so in a warning: that many silent hosts usually means the server or the network could not be reached (an outage longer than the setting, or a fleet-wide partition), not that the VMs were deleted. Check the server, its network, the tunnel, and DNS before you retire any. The warning holds nothing back (owner decision 2026-12-04).
+
+Each host is retired exactly as by its own **Retire**: its credential is revoked, its queued tasks are cancelled, and one `host.retired` audit entry is written for it with you as the actor. A host that sent a heartbeat after you selected it is left as it was, and the message names it.
+
+**Check:** the hosts are gone from the fleet list and counts, and the audit log shows one `host.retired` entry per host. The flag is set from each host's summary row, so after restoring a database with triggers off, rebuild the summaries first ([compliance-summaries.md](compliance-summaries.md)).
 
 ## Change the liveness thresholds
 
@@ -34,7 +49,7 @@ docker exec fleet-cmdb bin/rails settings:show
 docker exec fleet-cmdb bin/rails settings:liveness ONLINE_MINUTES=3 STALE_MINUTES=15
 ```
 
-The next evaluation, within a minute, applies them. Data retention (90 days) is changed the same way: [health-and-jobs.md](health-and-jobs.md#retention). So are the vulnerability badge settings (#262): `bin/rails settings:vulnerability_badges REPORT_DAYS=3 GRACE_DAYS=7` sets how old a package report may be before a host's run badge and progress are withheld, and how long a run is kept through a new fixable critical ([configuration.md](configuration.md)).
+The next evaluation, within a minute, applies them. The **Likely terminated** days (#343; 7 by default, 1 to 365, 0 turns the flag off) are on the same page, or `bin/rails settings:likely_terminated DAYS=7`; they apply to the next page shown. Data retention (90 days) is changed the same way: [health-and-jobs.md](health-and-jobs.md#retention). So are the vulnerability badge settings (#262): `bin/rails settings:vulnerability_badges REPORT_DAYS=3 GRACE_DAYS=7` sets how old a package report may be before a host's run badge and progress are withheld, and how long a run is kept through a new fixable critical ([configuration.md](configuration.md)).
 
 ## Manage operators
 

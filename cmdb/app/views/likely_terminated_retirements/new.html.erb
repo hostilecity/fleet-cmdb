@@ -1,0 +1,27 @@
+<%# The bulk retire's confirmation (#343, FR-S.4): the count and every name, then the count typed, as the single Retire asks for the hostname. %>
+<% count = @hosts.size %>
+<% content_for :title, "Retire #{pluralize(count, 'likely terminated host')}" %>
+<div class="dialog" role="dialog" aria-labelledby="dialog_title">
+  <h2 id="dialog_title">Retire <%= pluralize(count, "host") %>?</h2>
+  <p>Each of these hosts has sent no heartbeat for over <%= pluralize(LikelyTerminated.after.in_days.to_i, "day") %>. That is only a guess that its VM is gone: a VM that is powered off, paused, or cut off from the network looks the same. Check before you retire.</p>
+  <%= render "hosts/likely_terminated_widespread", flagged: @flagged, active: @active if LikelyTerminated.widespread?(@flagged, @active) %>
+  <p>Retiring revokes each host's credential and removes it from the fleet list and counts. Its inventory, history, and audit entries are kept, and one audit entry is written for each host. This cannot be undone.</p>
+  <ul class="name-list" id="retire_names" aria-label="Hosts to retire">
+    <% @hosts.each do |host| %>
+      <li><strong><%= host.name %></strong> <span class="mono"><%= host.hostname %></span> <span class="muted">· last seen <%= utc(host.last_seen_at) %></span></li>
+    <% end %>
+  </ul>
+  <% if @not_flagged.any? %>
+    <p class="muted" id="not_flagged">Not included, because <%= @not_flagged.size == 1 ? "it is" : "they are" %> no longer likely terminated: <%= @not_flagged.map(&:name).to_sentence %>.</p>
+  <% end %>
+  <%= form_with url: retire_likely_terminated_hosts_path, method: :post do %>
+    <% @hosts.each do |host| %><%= hidden_field_tag "host_ids[]", host.id, id: nil %><% end %>
+    <div class="field<%= " invalid" if @confirm_error %>">
+      <label for="confirm_count">Type the number of hosts, <%= count %>, to confirm</label>
+      <%= text_field_tag :confirm_count, params[:confirm_count], id: "confirm_count", inputmode: "numeric", autocomplete: "off", size: 6,
+            "aria-invalid": (@confirm_error ? "true" : nil), "aria-describedby": (@confirm_error ? "confirm_count_error" : nil) %>
+      <% if @confirm_error %><p class="error-text" id="confirm_count_error"><%= @confirm_error %></p><% end %>
+    </div>
+    <div class="actions"><button class="btn danger" type="submit">Retire <%= pluralize(count, "host") %></button><%= link_to "Cancel", root_path(terminated: "likely"), class: "btn quiet" %></div>
+  <% end %>
+</div>

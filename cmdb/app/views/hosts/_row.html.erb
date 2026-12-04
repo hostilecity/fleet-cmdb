@@ -1,10 +1,14 @@
 <%# One fleet list row. locals: compliance ({ host id => FleetCompliance::Row } for active hosts), rules_defined, and scores: what the
     Exposure and Work cells read once a page (sources: the KEV and EPSS statuses and the tracker's by release, badges: Setting.vulnerability_badges,
-    package_interval: the package report interval, advisories_stale: { ecosystem => stale }). %>
+    package_interval: the package report interval, advisories_stale: { ecosystem => stale }), terminated_cutoff (LikelyTerminated.cutoff, #343),
+    and pick: a box to select the host for the bulk retire (the "Likely terminated" filter, #343). %>
 <% row = compliance[host.id] %>
 <tr id="<%= dom_id(host, :row) %>">
+  <% if local_assigns[:pick] %>
+    <td class="pick"><%= check_box_tag "host_ids[]", host.id, false, id: dom_id(host, :pick), "aria-label": "Select #{host.name}", data: { select_all_target: "item", action: "select-all#sync" } %></td>
+  <% end %>
   <td><%= link_to host.name, host_path(host) %><span class="host-line"><%= host.hostname %></span><% if host.tags.any? %><span class="state-note"><% host.tags.each do |t| %><%= link_to t, root_path(tag: t), class: "tag" %><% end %></span><% end %></td>
-  <td><%= status_lamp(host) %><%= recovery_badge(host) %></td>
+  <td><%= status_lamp(host) %><%= recovery_badge(host) %><%= likely_terminated_badge(host, cutoff: local_assigns[:terminated_cutoff]) %></td>
   <td class="muted"><%= seen_ago(host.last_seen_at) %></td>
   <td><%= host.os_name.presence || tag.span("Not reported", class: "unavailable") %></td>
   <td><%= fleet_cis_cell(host, row, rules_defined) %></td>
