@@ -39,6 +39,39 @@ RSpec.describe LikelyTerminated do
     expect(described_class.count(cutoff:)).to eq(1)
   end
 
+  # Review of #345, S1: the reviewer's case. A host silent for 30 days is re-enrolled (an operator issues a new token, and
+  # an agent redeems it). Until the new agent's first heartbeat it is awaiting first contact, never flagged, and the bulk
+  # retire leaves it alone.
+  it "never flags or bulk-retires a re-enrolled host awaiting its first heartbeat" do
+    returning = silent_host("Rebuilt VM", 30.days)
+    evaluate!
+    expect(described_class.host?(returning.reload, cutoff: described_class.cutoff(now:))).to be(true)
+
+    token = Enrollment::IssueToken.call(host: returning, actor: operator) # begins the re-enrollment (active -> pending)
+    expect(returning.reload.enrollment_state).to eq("pending")
+    Enrollment::Redeem.call(token:, machine_id: nil, agent_version: "0.1.1", schema_version: 1)
+    evaluate!
+
+    returning.reload
+    expect(returning.enrollment_state).to eq("active")
+    expect(returning.display_status).to eq("awaiting first contact")
+    expect(returning.last_seen_at).to be_nil
+    expect(described_class.host?(returning, cutoff: described_class.cutoff(now:))).to be(false)
+    expect(HostComplianceSummary.find(returning.id).offline_last_seen_at).to be_nil
+    expect(described_class.count(cutoff: described_class.cutoff(now:))).to eq(1) # only "Gone VM"
+    expect(FleetList.new(terminated: "likely").hosts.map(&:id)).not_to include(returning.id)
+
+    result = described_class.retire!(host_ids: [ returning.id ], actor: operator, now:)
+    expect(result.retired).to be_empty
+    expect(result.skipped).to eq([ returning ])
+    expect(returning.reload.enrollment_state).to eq("active")
+    expect(returning.status_events.count).to eq(2) # online, then offline: the history is kept
+
+    # Its first heartbeat on the new credential makes it online, as a first enrollment's does.
+    record_heartbeat(returning)
+    expect(returning.reload.liveness_status).to eq("online")
+  end
+
   it "clears the flag at the next heartbeat" do
     record_heartbeat(gone)
     expect(described_class.host?(gone.reload, cutoff: described_class.cutoff)).to be(false)
