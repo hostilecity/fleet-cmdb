@@ -44,7 +44,8 @@ Static HTML in `docs/mockups/operator-api/`, reusing `phase-1/mockup.css`. The o
 ### The new audit actor and the audit guard
 
 - The audit log gains `service_credential` as an actor type, shown with the operator who created the credential ("command line" for one the rake task made). It is used by every operator API write and by the task cancellations those writes cause (`Task#transition!` records the same actor).
-- Widening `audit_entries_actor_type_valid` (and `AuditEntry::ACTOR_TYPES`) is DDL on an audit table. Once `ops/postgres/audit-guard.sql` has run, its `fleet_audit_guard_ddl` event trigger refuses that DDL, so CD's migration step would fail. The deploy needs the superuser step that file's header describes: `ALTER EVENT TRIGGER fleet_audit_guard_ddl DISABLE` (and `fleet_audit_guard_drop`, if the migration drops the old constraint), deploy so CD runs the migration, re-enable them, then run `audit-guard.sql` again. Put this in the PR's delivery note, in `docs/operations/install-server.md` ("The audit log's guard"), and in the release's upgrade notes. `/health` warns while the guard is off.
+- Widening `audit_entries_actor_type_valid` (and `AuditEntry::ACTOR_TYPES`) is DDL on an audit table. Once `ops/postgres/audit-guard.sql` has run, its `fleet_audit_guard_ddl` event trigger refuses that DDL, so CD's migration step would fail. The deploy needs a superuser step: `ALTER EVENT TRIGGER fleet_audit_guard_ddl DISABLE` and `fleet_audit_guard_drop` (the migration drops the old constraint), deploy so CD runs the migration, then run `audit-guard.sql` again, which recreates both triggers. Put this in the PR's delivery note, in `docs/operations/install-server.md` ("The audit log's guard"), and in the release's upgrade notes. `/health` warns while the guard is off.
+  - **Found while building (#346):** disabling the triggers is not enough. A constraint on the partitioned parent recurses into every partition, including `audit_entries_default`, which the guard gives to the superuser, so the app's role gets "must be owner of table audit_entries_default". The superuser therefore also drops that partition (always empty: it refuses every row) in the same transaction as the two `DISABLE`s, and `audit-guard.sql` makes a new one when it runs again. The migration checks first and refuses with `fleet-cmdb upgrade step needed`, changing nothing, while the guard is in the way. The exact statements are in `docs/operations/upgrades.md`, and `spec/db/audit_guard_spec.rb` runs them from there. `audit-guard.sql`'s header now says so too.
 - `spec/db/audit_guard_spec.rb` keeps passing with the new constraint.
 
 ## OP-S02: The /api/operator/v1 boundary
@@ -69,6 +70,14 @@ Static HTML in `docs/mockups/operator-api/`, reusing `phase-1/mockup.css`. The o
 ## OP-S03: Operations
 
 - `docs/operations/fleet-operations.md` gains "Service credentials": create one, give it to the tool, rotate (**Replace**, or `rake service_credentials:replace`, then give the new secret to the tool; the tool's hosts move with it, and the old secret stops working at once, so update the tool straight away), revoke a leaked one (dashboard, or the rake task; replace also works when the tool must keep its hosts), and read its last use.
+
+### Delivered in #346, and what OP-HOSTS builds on
+
+- **The boundary is built; the endpoints are OP-HOSTS's and OP-COMPLIANCE's.** `OperatorApi::V1::BaseController` does everything in OP-S02 for every endpoint a controller declares with `requires_scope` (and `write: true` for writes): the lockout, authentication, the read and write limits, the scope check before any lookup, unknown fields refused, the write transaction under the credential's share lock (`OperatorApi::Write`), last use after it, and `render_with_token` (`no-store`). `/api/operator/v1` has only its JSON catch-all until OP-HOSTS adds routes. The request specs prove the boundary through spec-only endpoints shaped like OP-HOSTS's, on the real base controller.
+- **The concurrency criterion** is proven with `OperatorApi::Write`, the transaction every write runs in, around writes of the shape of pre-register, re-enroll, and retire, through the dashboard's own services (`Host.register!`, `Enrollment::IssueToken`, `Host#retire!`) with the credential as actor. OP-HOSTS repeats it through its endpoints.
+- **The pending-host cap** (`FLEET_OPERATOR_API_MAX_PENDING_HOSTS`) is a setting and `ServiceCredential#pending_host_cap_reached?`; OP-HOSTS's pre-register calls it under the credential's share lock and answers `409 too_many_pending_hosts`.
+- `Host.register!` takes `created_by_service_credential:` for OP-HOSTS's pre-register; `hosts.created_by_service_credential_id` is indexed (partial, `WHERE ... IS NOT NULL`) for replace and the cap.
+- **The mockup (OP-D01)** is in `docs/mockups/operator-api/`, delivered with the page in the same pull request rather than approved first; the owner reviews both together.
 
 ### Acceptance criteria
 

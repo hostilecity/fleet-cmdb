@@ -171,8 +171,48 @@ The task page shows the state and the reason in words, the reason code beside th
 
 On the VM, `journalctl -u fleet-agent` logs every task decision with the task's id: `task received`, `task not run: nothing was started` (with the reason), `task recorded as started`, `task program starting`, `task result accepted by the server`.
 
+## Service credentials
+
+A provisioning tool (a VM console) uses a **service credential** to pre-register, read, re-enroll, and retire the hosts it creates through the operator API, on the agent hostname only ([ADR 0033](../decisions/0033-operator-api.md), [docs/api/operator](../api/operator/README.md)). It never reaches tasks, rules, releases, settings, or agents, and its writes act only on hosts it created.
+
+### Create one and give it to the tool
+
+1. **Settings > Service credentials > New service credential.** Name it after the tool. Tick only the scopes it needs: a tool that only adds VMs needs `hosts:preregister` and `hosts:read`. Leave `hosts:reenroll` unticked unless the tool rebuilds VMs under the same name: it is high risk, because whoever holds the credential could take over the identity of the active hosts it created.
+2. **Choose the expiry:** 90 days (the default), 1 year, or Never. Never means it stays valid until revoked; the list shows it as "Never expires". Expiry and scopes cannot be changed later.
+3. Type a code from your authenticator app (each create asks for a new one). The secret is shown **once**, on the page that answers the form: copy it into the tool's secret store. Only a fingerprint is kept; it cannot be shown again.
+
+The first credential, or one made when the dashboard cannot be reached, comes from a shell on the server; it prints the secret once and its creator shows as "command line":
+
+```sh
+docker exec fleet-cmdb bin/rails service_credentials:create NAME="VM console" SCOPES=hosts:preregister,hosts:read EXPIRES_IN=90d
+```
+
+### Rotate (replace)
+
+Before a credential expires (the row and a notice on every page warn 14 days ahead), or whenever you want a new secret: **Replace** on its row. Choose the new expiry, type a code, and copy the new secret. The new credential keeps the name and scopes, and every host the old one created moves to it, so the tool keeps managing them. **The old secret stops working at once**, so give the tool the new one straight away. From a shell on the server:
+
+```sh
+docker exec fleet-cmdb bin/rails service_credentials:replace KEY_ID=svc_... EXPIRES_IN=90d
+```
+
+A different set of scopes means a new credential instead; hosts made by the old one stay with it, and are retired in the dashboard or with **Retire likely terminated hosts** once their VMs are gone.
+
+### Revoke a leaked one
+
+**Revoke** on its row, with a code: it stops working on the next request, whatever its expiry, including one that never expires. When the dashboard or Cloudflare Access cannot be reached, from a shell on the server (no code needed):
+
+```sh
+docker exec fleet-cmdb bin/rails service_credentials:revoke KEY_ID=svc_...
+```
+
+If the tool must keep its hosts, **Replace** works too: it revokes the leaked secret in the same step. Then check the audit log (filter **Actor type: Service credential**) for what it did. A credential with `hosts:reenroll` may have taken over a host: re-enroll that host's real VM with `fleet-agent install --reenroll` ([Re-enroll a host](#re-enroll-a-host-new-credential)).
+
+### Read its last use
+
+The list shows when and from which address each credential was last used. It is written at most every 5 minutes, and at once when the address changes, so use from an unexpected address shows straight away. Reads through the API are not in the audit log; every write and every credential change is, with the credential as actor and the operator who created it.
+
 ## Read the audit log
 
-**Audit log** in the top bar lists every entry, newest first: who (an operator, a host, or the system), what, on which host or object, and when (UTC), with the before and after values of edits. Filter by actor, action, host, and date range, or hide sign-ins; the filters are in the URL, so a filtered view can be bookmarked. A host's page shows its own entries, with **All entries for this host**.
+**Audit log** in the top bar lists every entry, newest first: who (an operator, a host, a service credential, or the system), what, on which host or object, and when (UTC), with the before and after values of edits. Filter by actor, action, host, and date range, or hide sign-ins; the filters are in the URL, so a filtered view can be bookmarked. A host's page shows its own entries, with **All entries for this host**.
 
 Entries are never edited or deleted, by the dashboard or in the database (a trigger refuses it), and are kept regardless of the retention setting.
