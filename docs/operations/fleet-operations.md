@@ -25,6 +25,19 @@ The old credential stops working the moment the new one is issued. **Check:** th
 
 Use it when the VM is gone for good. Uninstall the agent first if the VM still exists ([install-agent.md](install-agent.md#uninstall)), then on the host's page, **Retire**, typing the hostname to confirm. Its credential is revoked, it leaves the fleet list and counts, and its history stays in the audit log. Hosts are never deleted.
 
+### Retire likely terminated hosts (#343)
+
+A terminated VM's agent just stops reporting, so its host stays **Offline**. An active host offline for longer than the **Likely terminated** setting (7 days by default) is flagged **Likely terminated** on the fleet list and its page, and the fleet list notes how many there are under the counts. It is a guess from silence: a VM that is powered off, paused, or cut off from the network looks the same. Nothing is retired automatically, and the flag clears with the host's next heartbeat.
+
+1. On the fleet list, choose **Likely terminated** in the filters (or follow **Review them** under the counts).
+2. Check each host: is its VM really gone? For a VM that still exists, start it or fix its network, or uninstall the agent first.
+3. Tick the hosts that are gone (or **Select every host on this page**), then **Retire selected hosts**. At most 100 at a time, one page.
+4. The confirmation page lists the count and every name. Type the count and press **Retire**. **Cancel** changes nothing.
+
+Each host is retired exactly as by its own **Retire**: its credential is revoked, its queued tasks are cancelled, and one `host.retired` audit entry is written for it with you as the actor. A host that sent a heartbeat after you selected it is left as it was, and the message names it.
+
+**Check:** the hosts are gone from the fleet list and counts, and the audit log shows one `host.retired` entry per host. The flag is set from each host's summary row, so after restoring a database with triggers off, rebuild the summaries first ([compliance-summaries.md](compliance-summaries.md)).
+
 ## Change the liveness thresholds
 
 A host is **Online** if it sent a heartbeat within 3 minutes, **Stale** within 15, otherwise **Offline**. Change these on **Settings**, or:
@@ -34,7 +47,7 @@ docker exec fleet-cmdb bin/rails settings:show
 docker exec fleet-cmdb bin/rails settings:liveness ONLINE_MINUTES=3 STALE_MINUTES=15
 ```
 
-The next evaluation, within a minute, applies them. Data retention (90 days) is changed the same way: [health-and-jobs.md](health-and-jobs.md#retention). So are the vulnerability badge settings (#262): `bin/rails settings:vulnerability_badges REPORT_DAYS=3 GRACE_DAYS=7` sets how old a package report may be before a host's run badge and progress are withheld, and how long a run is kept through a new fixable critical ([configuration.md](configuration.md)).
+The next evaluation, within a minute, applies them. The **Likely terminated** days (#343; 7 by default, 1 to 365, 0 turns the flag off) are on the same page, or `bin/rails settings:likely_terminated DAYS=7`; they apply to the next page shown. Data retention (90 days) is changed the same way: [health-and-jobs.md](health-and-jobs.md#retention). So are the vulnerability badge settings (#262): `bin/rails settings:vulnerability_badges REPORT_DAYS=3 GRACE_DAYS=7` sets how old a package report may be before a host's run badge and progress are withheld, and how long a run is kept through a new fixable critical ([configuration.md](configuration.md)).
 
 ## Manage operators
 

@@ -137,7 +137,7 @@
   done:
     - "Approving an onboarding request with the matching code enrolls the waiting installer with the entered fields, and nothing is attached to an existing host without the operator choosing it."
     - "Pre-registering a host shows the one-time token and install command once and never again."
-    - "Revoke and retire require confirmation and take effect immediately, and each action writes an audit entry with before and after values."
+    - "Revoke and retire require confirmation and take effect immediately, and each action writes an audit entry with before and after values; hosts flagged Likely terminated can be retired in bulk after a confirmation naming them, one audit entry each (#343)."
   blocked_by: [P1-DASH-FLEET, P1-API-AUTH, P1-ONBOARD]
 
 - key: P1-AGENT-CORE

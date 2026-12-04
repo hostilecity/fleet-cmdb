@@ -159,6 +159,8 @@ Retired is terminal in Phase 1. Liveness applies to active hosts only; pending, 
 
 Retiring a host keeps its history and audit trail but removes it from the active fleet counts. Deleting a host outright is not offered in Phase 1.
 
+**Likely terminated** (owner decision 2026-12-04, #343). A terminated VM's agent just stops reporting, so its host stays offline until an operator retires it. As a safety net, an active, offline host whose last heartbeat is older than a setting (FR-1.4) is flagged **Likely terminated** on the fleet list, the host page, and in the fleet counts. The flag is a note on an offline host: it is not an enrollment state or a liveness status, and the host stays offline. It says plainly that it is a guess from silence, since a powered-off VM looks the same. A heartbeat clears it at once. An operator may retire flagged hosts in bulk (FR-1.5): each one exactly as a single retire, with one audit entry per host and its credential revoked. Nothing is ever retired automatically, and retired stays terminal. The main fix is op-works retiring the VMs it deletes through the operator API (#279, ADR 0033).
+
 ### FR-1.2 Agent heartbeat
 
 - The agent sends a heartbeat at a configurable interval, defaulting to 60 seconds, and sends the first heartbeat immediately on start.
@@ -184,12 +186,13 @@ Retiring a host keeps its history and audit trail but removes it from the active
 - A recurring server job evaluates liveness at least every 60 seconds. Other jobs cannot delay it: it runs on a queue with a worker of its own. (proposed, ADR 0025, S-7)
 - The dashboard updates a host's status without a manual page reload, within 30 seconds of the transition being recorded. (proposed)
 - Every status change is recorded in a host status history table (not the audit log) so an operator can see when a host went offline and returned.
+- **Likely terminated after N days offline** (owner decision 2026-12-04, #343): an operator setting, 7 days by default, from 1 to 365, or 0 to turn the flag off (FR-1.1). It is read when a page is shown, so a change applies at once. The fleet list's filter and count read each host's summary, never every host's heartbeat row ([ADR 0026](decisions/0026-dashboard-summaries-and-keyset-pages.md)).
 
 ### FR-1.5 Dashboard — Phase 1
 
-- **Fleet list:** every active host with name, hostname, tags, operating system, agent version, liveness status, and last seen. Sortable, searchable by name and hostname, and filterable by tag and status. Fleet counts by status appear at the top. A fleet larger than 100 hosts is shown in pages of 100, with Previous and Next keeping the sort and filters (#193, scope change: owner approval needed).
+- **Fleet list:** every active host with name, hostname, tags, operating system, agent version, liveness status, and last seen. Sortable, searchable by name and hostname, and filterable by tag and status. Fleet counts by status appear at the top, with a note counting the offline hosts that are likely terminated (FR-1.1, #343). A "Likely terminated" filter lists those hosts. A fleet larger than 100 hosts is shown in pages of 100, with Previous and Next keeping the sort and filters (#193, scope change: owner approval needed).
 - **Host detail:** full current inventory, inventory history with field-level change highlighting, enrollment and credential state, status history, and the host's audit entries.
-- **Operator actions:** approve or reject onboarding requests (with the host's name, tags, description, and notes), pre-register a host for an unattended install, edit name, description, notes and tags, revoke a credential, issue a new enrollment token, and retire a host.
+- **Operator actions:** approve or reject onboarding requests (with the host's name, tags, description, and notes), pre-register a host for an unattended install, edit name, description, notes and tags, revoke a credential, issue a new enrollment token, and retire a host. From the "Likely terminated" filter, retire several selected hosts in one action (#343): at most one page (100) a request, after a confirmation page that shows their count and names and asks for the count to be typed. A host that sent a heartbeat in the meantime is left as it was.
 - **Agent install and updates:** the install commands for the current release, the target agent version and rollout progress, and each host's update history (FR-S.5).
 
 ### FR-1.6 Agent packaging and operation
