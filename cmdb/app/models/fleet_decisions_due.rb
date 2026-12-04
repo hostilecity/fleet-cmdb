@@ -21,12 +21,15 @@
 #   upgrade (the partial index host_compliance_summaries_decisions_due, by name), in order, forward or back; for each,
 #   its suspended decisions newest first in both directions (index_finding_decisions_suspended), stopping once it has
 #   found as many due as its summary counts. So it reads about a page of hosts and their newest suspended decisions,
-#   never the fleet or a host's older suspended history (review of #339, S2). A host whose summary has not counted them
+#   never the fleet or a host's older suspended history (review of #339, S2), except on the boundary's own host: going
+#   forward it is read on past the boundary, looking for one more due than are left, so down its older history (one host a
+#   page; 8.46 ms at 2,000 old suspensions, re-check of #339). A host whose summary has not counted them
 #   yet (after the upgrade) is read down its whole suspended history, until its recount.
 # - By last day: index_finding_decisions_due_expiry (expires_on, id) on the active decisions, a range read in order.
 #
 # Cursors carry the page boundary itself, so changing the boundary decision (a new last day from "Change or end") or
-# renaming its host never moves the boundary and skips or repeats decisions (review of #339, S1):
+# renaming its host never moves the boundary, so no decision is skipped (review of #339, S1). A decision whose own keys
+# change moves in the list: after a rename, that host's decisions come again under its new name.
 # - "expiry-YYYY-MM-DD-ID": the decision's last day and id;
 # - "suspended-USEC-HOST-ID-NAME": when it was suspended (microseconds since the epoch, UTC), its host's id, its id,
 #   and its host's name key, Base64 URL-safe without padding.

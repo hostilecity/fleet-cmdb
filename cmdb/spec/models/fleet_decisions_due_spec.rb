@@ -152,7 +152,10 @@ RSpec.describe FleetDecisionsDue do
     first = listed(described_class.new({}, today:))
     [ "nonsense", "suspended-0", "expiry-x", "suspended-#{fleet[:lapsed].id}", "expiry-#{fleet[:lapsed].id}", "expiry-2026-02-30-5", "expiry-2026-12-01-0",
       "suspended-1-2-3-#{'A' * 541}", "suspended-1-2-3-A", "suspended-1-2-3-#{Base64.urlsafe_encode64("\xFF\xFE".b, padding: false)}",
-      "suspended-1-2-3-#{Base64.urlsafe_encode64("a\0b", padding: false)}" ].each do |cursor|
+      "suspended-1-2-3-#{Base64.urlsafe_encode64("a\0b", padding: false)}",
+      # Just past each cap (re-check of #339, Nit 1): loosened, these reach PostgreSQL out of range and give a 500.
+      "expiry-2026-12-01-#{'9' * 19}", "suspended-1-#{'9' * 19}-1-YQ", "suspended-1-1-#{'9' * 19}-YQ", "suspended-#{'9' * 19}-1-1-YQ",
+      "suspended-1-1-1-#{'YWJj' * 136}" ].each do |cursor|
       due = described_class.new({ after: cursor }, today:)
       expect([ due.invalid_cursor?, due.cursor?, listed(due) ]).to eq([ true, false, first ])
     end
@@ -166,6 +169,19 @@ RSpec.describe FleetDecisionsDue do
     expect([ last.cursor?, last.page.items, last.page.next, last.page.previous ]).to eq([ true, [], nil, nil ]) # nothing past it now
     early = described_class.new({ before: suspended_cursor(fleet[:beta_new]) }, today:) # less than a page before it: the first page
     expect(listed(early)).to eq(first)
+  end
+
+  it "takes cursors at exactly each cap as positions, never an error (re-check of #339, Nit 1)" do
+    max_id = "9" * 18 # within a bigint
+    [ "expiry-2026-12-01-#{max_id}", "expiry-9999-12-31-1", "suspended-#{'9' * 18}-1-1-YQ", "suspended-1-#{max_id}-#{max_id}-YQ",
+      "suspended-1-1-1-#{'YWJj' * 135}" ].each do |cursor| # 18-digit microseconds (year 33658); a 540-character key
+      [ { after: cursor }, { before: cursor } ].each do |params|
+        due = described_class.new(params, today:)
+        expect([ due.invalid_cursor?, due.cursor? ]).to eq([ false, true ]), cursor
+        expect { due.page }.not_to raise_error
+      end
+    end
+    expect(described_class::Cursor.parse("suspended-1-1-1-#{'YWJj' * 135}").keys[:name_key]).to eq("abc" * 135)
   end
 
   it "lists from the decisions on hosts whose summaries have not counted them yet, and from none whose summary counts none" do
@@ -240,7 +256,7 @@ RSpec.describe FleetDecisionsDue do
     expect(back.items.map { |item| item.decision.id }).to include(order[0])
   end
 
-  it "never skips or repeats a decision when the boundary's host is renamed between pages (review of #339, S1)" do
+  it "never skips a decision when the boundary's host is renamed between pages, and only that host's come again (review of #339, S1)" do
     hosts = %w[Host-c Host-d Host-e].map { |name| scored_host(name, "high", rule: "L2") }
     hosts.each { |host| decide!(VulnerabilityFinding.find_by!(host:), kind: "control", suspended_at: 1.day.ago) }
     HostComplianceSummary.rebuild!
@@ -260,7 +276,7 @@ RSpec.describe FleetDecisionsDue do
     expect(following.last(3)).to eq(order[1, 3])
   end
 
-  it "reads each host newest first in both directions, down to its count, never its older suspended history (review of #339, S2)" do
+  it "reads each host newest first in both directions, down to its count, not its older suspended history (review of #339, S2)" do
     long = scored_host("Long", "high", "high", "high", "high", "high", rule: "L2")
     *older, newest = VulnerabilityFinding.where(host: long).order(:id).to_a
     older.each_with_index { |f, i| decide!(f, kind: "control", suspended_at: (10 + i).days.ago) && decide!(f, kind: "control", ended_why: "expired") } # superseded

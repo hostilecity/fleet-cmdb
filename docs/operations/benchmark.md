@@ -188,10 +188,10 @@ The same container (2 CPUs shared with other work), PostgreSQL 16 defaults, deve
 
 | What | Result |
 | --- | --- |
-| First page; Next; halfway through the suspended, Next and Previous; their end into by last day; halfway through the 110,001 by last day sharing one day, Next and Previous; Previous from by last day into the suspended | 99 to 112 ms, 5 or 6 statements (the cursor needs no read now) |
+| First page; Next; halfway through the suspended, Next and Previous; their end into by last day; halfway through the 110,001 by last day sharing one day, Next and Previous; Previous from by last day into the suspended | 99 to 112 ms, 5 or 6 statements (the cursor needs no read now). Previous from the second page when the first spans both parts reads both parts back, finds less than a page, and reads the first page again: 8 statements (re-check of #339), still a fixed number |
 | The suspended part through the 5 long-history hosts, `EXPLAIN (ANALYZE, BUFFERS)`, 51 rows | Next 0.34 ms, 641 buffers; Previous 0.34 ms, 633 buffers. Before, Previous read each host oldest first: 42.3 ms, 72,529 buffers (the review measured 42.5 ms) |
 
-A host whose newest suspended decisions are superseded is still read down to its due one, in either direction; only older history is never read.
+A host whose newest suspended decisions are superseded is still read down to its due one, in either direction. Older history is not read, except on the boundary's own host going forward: the read goes on past the boundary looking for one more due than are left, so down that host's older history. One host a page: Next from a boundary on one of the 2,000-suspension hosts took 8.46 ms and 14,839 buffers, Previous 0.65 ms (re-check of #339; about 0.3 ms from an ordinary host). Bounding it would need a count of that host's due decisions at or before the boundary, one more read a page, so it is left.
 
 **While the upgrade's recount is unfinished** (every summary's `vuln_decisions_suspended` NULL): with every host due, 622 ms a page, almost all of it the live count of the suspended decisions the panel also makes then (the panel 742 ms). With only 5 of the 100,001 due, 1.0 s: the list visits every host in name order to find them (1.4 million buffers), on top of the live count. It lasts until the recount finishes (62 s at 100,001 hosts, inline at the upgrade on most databases), and the page says it may be slower meanwhile.
 
