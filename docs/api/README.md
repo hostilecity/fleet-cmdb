@@ -7,6 +7,8 @@ This directory is the single source of truth for the agent API (FR-S.2, NFR-5). 
 
 The conventions below are decided in [DEC-08](../decisions/0008-api-conventions.md).
 
+The operator API for provisioning tools (`/api/operator/v1`, ADR 0033) has its own contract in [`operator/`](operator/README.md), with service credentials instead of agent credentials and unknown fields rejected on writes.
+
 ## Layout
 
 ```

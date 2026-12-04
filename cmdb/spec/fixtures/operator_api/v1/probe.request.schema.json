@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Probe request (spec only)",
+  "description": "A write body for spec/requests/operator_api/boundary_spec.rb, shaped like OP-HOSTS's pre-register request.",
+  "type": "object",
+  "required": ["name", "hostname"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "hostname": { "type": "string", "minLength": 1, "maxLength": 253 },
+    "tags": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 32 } }
+  }
+}

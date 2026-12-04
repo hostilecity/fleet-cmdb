@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "scope_required",
+    "message": "This credential does not have the scope this endpoint needs."
+  }
+}
