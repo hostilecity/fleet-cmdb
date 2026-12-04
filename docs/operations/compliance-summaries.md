@@ -32,6 +32,8 @@ The exposure scores (#262) come the same way: `20261123262001` adds the columns 
 
 The findings on kernels that are not running (#263, rule I1) and the suspended decisions due come the same way. `20261202263001` adds `vuln_kernel_not_running` and `vuln_decisions_suspended` (NULL on the hosts there at the upgrade until each is recounted; 0 on a host enrolled later) and version 5 of the functions. `20261202263002` recounts every host inline when its estimate is at most 90 s; otherwise `ComplianceKernelRecountJob` does it online, or `bin/rails compliance_summaries:recount_kernels` with the server up ([upgrades.md](upgrades.md#kernels-not-running-and-the-risk-page-263)). The Risk page sums both: the Ignorable detail and the tidy-up row, and the suspended decisions due. While a host's suspended count is NULL, the page reads the decisions themselves.
 
+`20261203337001` (#337) drops the stored generated column `nothing_evaluated` (no CIS check counted and no vulnerability count shown). Its only reader was the old worst-first index, which #335 dropped. Dropping a column changes only the catalogue: no row is rewritten. It needs a moment of exclusive lock on the summaries, so it waits at most 3 s for it and tries again, 5 times in all ([upgrades.md](upgrades.md#the-summaries-nothing_evaluated-column-is-dropped-337)).
+
 ## Checking and rebuilding
 
 ```sh

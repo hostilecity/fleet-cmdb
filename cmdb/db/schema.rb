@@ -472,7 +472,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_343003) do
     t.virtual "cis_counted", type: :integer, as: "((cis_passed + cis_failed) + cis_not_readable)", stored: true
     t.virtual "vuln_open", type: :integer, as: "((((vuln_critical + vuln_high) + vuln_medium) + vuln_low) + vuln_unknown)", stored: true
     t.virtual "pass_rate", type: :decimal, as: "\nCASE\n    WHEN (((cis_passed + cis_failed) + cis_not_readable) > 0) THEN ((cis_passed)::numeric / (((cis_passed + cis_failed) + cis_not_readable))::numeric)\n    ELSE NULL::numeric\nEND", stored: true
-    t.virtual "nothing_evaluated", type: :boolean, as: "((((cis_passed + cis_failed) + cis_not_readable) = 0) AND (NOT (vuln_evaluated OR (((((vuln_critical + vuln_high) + vuln_medium) + vuln_low) + vuln_unknown) > 0))))", stored: true
     t.virtual "fleet_cis_key", type: :decimal, as: "\nCASE\n    WHEN (((enrollment_state)::text = 'active'::text) AND (((cis_passed + cis_failed) + cis_not_readable) > 0)) THEN ((cis_passed)::numeric / (((cis_passed + cis_failed) + cis_not_readable))::numeric)\n    ELSE NULL::numeric\nEND", stored: true
     t.virtual "fleet_vulns_key", type: :integer, as: "\nCASE\n    WHEN (((enrollment_state)::text = 'active'::text) AND (vuln_evaluated OR (((((vuln_critical + vuln_high) + vuln_medium) + vuln_low) + vuln_unknown) > 0))) THEN ((((vuln_critical + vuln_high) + vuln_medium) + vuln_low) + vuln_unknown)\n    ELSE NULL::integer\nEND", stored: true
     t.integer "vuln_fix", default: 0, null: false
