@@ -658,26 +658,28 @@
     - "Every slice issue is closed, and the bucket counts add up to the open count on every page that shows them."
   blocked_by: [VT-RISK-PAGE, VT-HOST-TAB, VT-APPLICABILITY]
 
-# Operator API (ADR 0033, FR-S.6), proposed 2026-11-22 for hostilecity/op-works#15. Create these issues only after the owner accepts ADR 0033.
+# Operator API (ADR 0033, FR-S.6), accepted by the owner 2026-12-04 for hostilecity/op-works#15. Three issues built one after another: OP-CREDS, then OP-HOSTS, then OP-COMPLIANCE.
 - key: OP-CREDS
   title: "FR-S.6: service credentials and the /api/operator/v1 boundary"
   milestone: 5
   labels: ["area:server", "area:dashboard", "area:api", "security"]
   covers: [FR-S.6, NFR-1]
-  goal: "Operators create, list and revoke scoped, expiring service credentials, and /api/operator/v1 authenticates them on the private agent hostname only."
+  goal: "Operators create, list and revoke scoped service credentials with a chosen expiry (90 days, 1 year or never), and /api/operator/v1 authenticates them on the private agent hostname only."
   done:
     - "A credential is shown once, stored only as a hash, refused after expiry or revocation, and refused for any endpoint outside its scopes (request specs)."
     - "/api/operator/v1 on the dashboard hostname returns 404, and creating or revoking a credential needs the TOTP step-up and writes an audit entry."
+    - "The credential list shows \"Never expires\" for a credential with no expiry, and when and from where each credential was last used."
   blocked_by: []
 
 - key: OP-HOSTS
-  title: "FR-S.6: pre-register, read and retire hosts through the operator API"
+  title: "FR-S.6: pre-register, read, re-enroll and retire hosts through the operator API"
   milestone: 5
-  labels: ["area:server", "area:api", "security"]
-  covers: [FR-S.6, FR-S.1, FR-S.3]
-  goal: "A service credential with the right scopes can pre-register a host and receive its one-time token, issue a new token for a pending host, read host state, and retire a host."
+  labels: ["area:server", "area:api", "security", "risk:high"]
+  covers: [FR-S.6, FR-S.1, FR-S.3, FR-1.1]
+  goal: "A service credential with the right scopes can pre-register a host and receive its one-time token, issue a new token for a pending host, re-enroll an active host (hosts:reenroll only), read host state, and retire a host."
   done:
-    - "A host pre-registered through the API is indistinguishable from one pre-registered in the dashboard, except that the audit actor is the service credential."
+    - "A host pre-registered, re-enrolled or retired through the API ends in exactly the state the dashboard's action leaves, with the same audit entries, except that the actor is the service credential (request specs)."
+    - "hosts:preregister can never re-enroll a host that has enrolled; only hosts:reenroll can, and only for an active host (request specs)."
     - "The API never returns an agent credential, and a retired host's credential stops working at once (request specs)."
   blocked_by: [OP-CREDS]
 
@@ -690,4 +692,4 @@
   done:
     - "The numbers match the host's Configuration and Vulnerabilities tabs for the same evaluation (spec over fixtures)."
     - "A host never evaluated returns an explicit not-evaluated state, not zeros."
-  blocked_by: [OP-CREDS]
+  blocked_by: [OP-HOSTS]

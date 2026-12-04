@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Proposed, awaiting the owner.** See [ADR 0033](../../decisions/0033-operator-api.md).
+**Accepted by the owner 2026-12-04** ([ADR 0033](../../decisions/0033-operator-api.md)). The third of three issues, built after [OP-HOSTS](op-hosts.md).
 
 ## Scope
 
