@@ -104,8 +104,6 @@ module Audit
     SERVICE_CREDENTIAL_CREATED = "service_credential.created"
     SERVICE_CREDENTIAL_REVOKED = "service_credential.revoked"
     SERVICE_CREDENTIAL_REPLACED = "service_credential.replaced"
-    # The end of a replace's batched move of the old credential's hosts to the successor (owner, 2026-12-04).
-    SERVICE_CREDENTIAL_HOSTS_MOVED = "service_credential.hosts_moved"
 
     ALL = constants.map { |name| const_get(name) }.freeze
   end

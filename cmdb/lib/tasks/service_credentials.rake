@@ -35,10 +35,8 @@ namespace :service_credentials do
     expiry = ENV.fetch("EXPIRES_IN", ServiceCredential::DEFAULT_EXPIRY)
     abort "EXPIRES_IN must be one of #{expiries}." unless ServiceCredential::EXPIRIES.key?(expiry)
 
-    # From a shell the move runs to the end here, in batches: no time budget, no job.
-    replace = ServiceCredentials::Replace.new(credential, expiry:, actor: Audit::SYSTEM, budget: nil)
-    issued = replace.call
-    puts "The old secret (#{credential.key_id}) stopped working at once; #{replace.hosts_to_move} #{'host'.pluralize(replace.hosts_to_move)} moved to the new one."
+    issued = ServiceCredentials::Replace.call(credential, expiry:, actor: Audit::SYSTEM)
+    puts "The old secret (#{credential.key_id}) stopped working at once. The new credential manages every host the old one did."
     ServiceCredentialsTask.print_secret(issued, "Replaced with")
   rescue ServiceCredentials::ReplaceRefused => e
     abort "Not replaced: #{e.message}. Nothing was changed."

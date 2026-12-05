@@ -54,143 +54,88 @@ RSpec.describe ServiceCredentials do
   describe ServiceCredentials::Replace do
     let!(:old) { ServiceCredentials.create!(name: "VM console", scopes: %w[hosts:preregister hosts:retire], expiry: "90d", actor: operator).record }
 
-    def replaced_entries = AuditEntry.where(action: [ Audit::Actions::SERVICE_CREDENTIAL_REPLACED, Audit::Actions::SERVICE_CREDENTIAL_HOSTS_MOVED ]).order(:id)
+    def preregistered(credential, count = 1) = Array.new(count) { Host.register!(attributes_for(:host), actor: credential, created_by_service_credential: credential) }
 
-    it "creates a successor with the same name and scopes and the chosen expiry, revokes and links the old one, moves every host, with a start and a finish entry" do
-      mine = create_list(:host, 3, created_by_service_credential: old)
-      others = [ create(:host), create(:host, created_by_service_credential: ServiceCredential.issue!(name: "x", scopes: %w[hosts:read], expiry: "90d", created_by: nil).record) ]
-      other_creator = others.last.created_by_service_credential_id
+    it "creates a successor in the old credential's lineage, with the same name and scopes and the chosen expiry, revokes the old one, with one entry" do
+      mine = preregistered(old, 3)
+      other = ServiceCredential.issue!(name: "x", scopes: %w[hosts:read], expiry: "90d", created_by: nil).record
+      theirs = preregistered(other).first
+      dashboard = create(:host)
       replacer = create(:operator, email: "replacer@example.com")
-      replace = ServiceCredentials::Replace.new(old, expiry: "never", actor: replacer)
-      issued = replace.call
-      successor = issued.record.reload
-      expect([ successor.name, successor.scopes, successor.expires_at, successor.replaced_from, successor.created_by_operator ])
-        .to eq([ "VM console", %w[hosts:preregister hosts:retire], nil, old, replacer ])
+      issued = ServiceCredentials::Replace.call(old, expiry: "never", actor: replacer)
+      successor = issued.record
+      expect([ successor.name, successor.scopes, successor.expires_at, successor.replaced_from, successor.created_by_operator, successor.lineage_id ])
+        .to eq([ "VM console", %w[hosts:preregister hosts:retire], nil, old, replacer, old.lineage_id ])
       expect(ServiceCredential.authenticate("Bearer #{issued.plaintext}")).to eq(successor)
       expect([ old.reload.revoked?, old.replaced_by ]).to eq([ true, successor ])
-      expect(Host.where(id: mine.map(&:id)).pluck(:created_by_service_credential_id).uniq).to eq([ successor.id ])
-      expect(others.map { |host| host.reload.created_by_service_credential_id }).to eq([ nil, other_creator ])
-      expect([ replace.hosts_to_move, replace.hosts_moved, replace.finished? ]).to eq([ 3, 3, true ])
-      expect([ successor.hosts_to_move, successor.host_move_finished_at.present?, successor.moving_hosts? ]).to eq([ 3, true, false ])
-      start, finish = replaced_entries.to_a
-      expect([ start.actor_type, start.actor_id, start.target_id ]).to eq([ "operator", replacer.id, successor.id ])
-      expect(start.changeset).to eq("name" => "VM console", "scopes" => %w[hosts:preregister hosts:retire], "id" => [ old.id, successor.id ],
+      expect(successor.managed_hosts).to match_array(mine) # every one at once
+      expect(old.managed_hosts).to be_empty # the old credential none
+      expect(other.managed_hosts).to eq([ theirs ])
+      expect(mine.map { |host| host.reload.created_by_service_credential_id }.uniq).to eq([ old.id ]) # the record of who made them stays
+      expect(dashboard.reload.created_by_lineage_id).to be_nil
+      entry = AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED).sole
+      expect([ entry.actor_type, entry.actor_id, entry.target_id ]).to eq([ "operator", replacer.id, successor.id ])
+      expect(entry.changeset).to eq("name" => "VM console", "scopes" => %w[hosts:preregister hosts:retire], "id" => [ old.id, successor.id ],
                                     "key_id" => [ old.key_id, successor.key_id ], "expiry" => "never",
-                                    "expires" => [ old.expires_at.utc.iso8601, "never" ], "hosts_to_move" => 3)
-      expect([ finish.action, finish.actor_id, finish.target_id ]).to eq([ Audit::Actions::SERVICE_CREDENTIAL_HOSTS_MOVED, replacer.id, successor.id ])
-      expect(finish.changeset).to eq("name" => "VM console", "key_id" => successor.key_id, "hosts_moved" => 3)
+                                    "expires" => [ old.expires_at.utc.iso8601, "never" ])
     end
 
-    it "writes one entry and moves nothing when the old credential has no hosts" do
-      replace = ServiceCredentials::Replace.new(old, expiry: "90d", actor: Audit::SYSTEM)
-      successor = replace.call.record
-      expect([ replace.hosts_to_move, replace.finished?, successor.reload.host_move_finished_at.present? ]).to eq([ 0, true, true ])
-      expect(replaced_entries.pluck(:action)).to eq([ Audit::Actions::SERVICE_CREDENTIAL_REPLACED ])
-    end
-
-    it "locks no host in the short transaction, then moves in batches, each its own transaction locking its hosts in id order" do
-      stub_const("ServiceCredentials::HostMove::BATCH_SIZE", 2)
-      create_list(:host, 5, created_by_service_credential: old)
+    it "touches no host, in one short transaction, so its cost does not grow with the lineage's hosts" do
+      preregistered(old, 5)
       statements = []
       callback = ->(*, payload) { statements << payload[:sql] }
-      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { ServiceCredentials::Replace.call(old, expiry: "1y", actor: Audit::SYSTEM, budget: nil) }
-      replaced = statements.index { |sql| sql.include?("INSERT INTO \"audit_entries\"") }
-      expect(statements.first(replaced).grep(/FROM hosts .*FOR UPDATE/)).to be_empty # the short transaction locks no host
-      batches = statements.grep(/created_by_service_credential_id = .* ORDER BY id LIMIT 2 FOR UPDATE/)
-      expect(batches.size).to eq(4) # 2 + 2 + 1, then one that finds none
-      expect(statements.grep(/FOR SHARE/).size).to be >= 4 # the target credential first, in every batch
-      expect(statements.grep(/\A(SAVEPOINT|BEGIN)/).size).to be >= 4 # each batch its own transaction
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { ServiceCredentials::Replace.call(old, expiry: "1y", actor: Audit::SYSTEM) }
+      expect(statements.grep(/\bhosts\b/i)).to be_empty
+      expect(statements.grep(/FOR UPDATE/).size).to eq(1)
+      expect(statements.index { |sql| sql.start_with?("UPDATE \"service_credentials\"") }).to be < statements.index { |sql| sql.start_with?("INSERT INTO \"service_credentials\"") }
     end
 
-    it "stops at the request's time budget, leaves the rest to the job, and the job finishes it once, as the system" do
-      stub_const("ServiceCredentials::HostMove::BATCH_SIZE", 2)
-      hosts = create_list(:host, 5, created_by_service_credential: old)
-      replace = ServiceCredentials::Replace.new(old, expiry: "90d", actor: operator, budget: 0)
-      successor = nil
-      expect { successor = replace.call.record }.to have_enqueued_job(ServiceCredentialHostMoveJob).with(kind_of(Integer))
-      expect([ replace.hosts_moved, replace.finished? ]).to eq([ 2, false ])
-      expect(successor.reload.moving_hosts?).to be(true)
-      expect(successor.managed_hosts.count).to eq(5) # every host already, moved or not
-      expect(old.reload.managed_hosts).to be_empty # the old one none
-      ServiceCredentialHostMoveJob.perform_now(successor.id)
-      ServiceCredentialHostMoveJob.perform_now(successor.id) # again: nothing more, no second entry
-      expect(hosts.map { |host| host.reload.created_by_service_credential_id }.uniq).to eq([ successor.id ])
-      finish = AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_HOSTS_MOVED).sole
-      expect([ finish.actor_type, finish.changeset["hosts_moved"] ]).to eq([ "system", 5 ])
+    it "lets a superseding replace take the lineage on: the newest credential manages every host, the earlier ones none" do
+      hosts = preregistered(old, 2)
+      middle = ServiceCredentials::Replace.call(old, expiry: "90d", actor: Audit::SYSTEM).record
+      hosts += preregistered(middle)
+      newest = ServiceCredentials::Replace.call(middle, expiry: "90d", actor: Audit::SYSTEM).record
+      expect([ newest.lineage_id, middle.lineage_id ]).to eq([ old.lineage_id, old.lineage_id ])
+      expect(newest.managed_hosts).to match_array(hosts)
+      expect([ old.reload.managed_hosts, middle.reload.managed_hosts ]).to all(be_empty)
+      expect(hosts.last.reload.created_by_service_credential_id).to eq(middle.id)
     end
 
-    it "resumes after a crash mid-move: the request still gets the secret, and the sweeper finishes the move" do
-      stub_const("ServiceCredentials::HostMove::BATCH_SIZE", 2)
-      hosts = create_list(:host, 5, created_by_service_credential: old)
-      calls = 0
-      allow_any_instance_of(ServiceCredentials::HostMove).to receive(:move_batch).and_wrap_original do |original| # rubocop:disable RSpec/AnyInstance
-        raise ActiveRecord::ConnectionFailed, "lost" if (calls += 1) == 2
-
-        original.call
-      end
-      replace = ServiceCredentials::Replace.new(old, expiry: "90d", actor: operator, budget: nil)
-      issued = nil
-      expect { issued = replace.call }.to have_enqueued_job(ServiceCredentialHostMoveJob)
-      expect(ServiceCredential.authenticate("Bearer #{issued.plaintext}")).to eq(issued.record)
-      expect([ replace.hosts_moved, replace.finished? ]).to eq([ 2, false ]) # the first batch had committed
-      ServiceCredentialHostMoveJob.perform_now # the recurring sweep, no argument (calls is past 2 now)
-      expect(hosts.map { |host| host.reload.created_by_service_credential_id }.uniq).to eq([ issued.record.id ])
-      expect(issued.record.reload.host_move_finished_at).to be_present
-      expect(AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_HOSTS_MOVED).count).to eq(1)
+    it "leaves a revoked lineage's hosts to no credential: a new credential starts its own lineage and cannot join it" do
+      hosts = preregistered(old, 2)
+      ServiceCredentials.revoke!(old, actor: operator)
+      fresh = ServiceCredentials.create!(name: "VM console", scopes: %w[hosts:preregister hosts:retire], expiry: "90d", actor: operator).record
+      expect(fresh.lineage_id).to eq(fresh.id)
+      expect(fresh.managed_hosts).to be_empty
+      expect(old.reload.managed_hosts).to be_empty
+      expect { ServiceCredentials::Replace.call(old, expiry: "90d", actor: operator) }.to raise_error(ServiceCredentials::ReplaceRefused, /is revoked/)
+      expect(Host.where(id: hosts.map(&:id), created_by_lineage_id: old.lineage_id).count).to eq(2) # theirs still, for the dashboard
     end
 
-    it "reports nothing moved when even the read-back fails after a crash" do
-      create_list(:host, 2, created_by_service_credential: old)
-      allow_any_instance_of(ServiceCredentials::HostMove).to receive(:run).and_raise(ActiveRecord::ConnectionFailed) # rubocop:disable RSpec/AnyInstance
-      lineage_calls = 0
-      allow_any_instance_of(ServiceCredential).to receive(:lineage_ids).and_wrap_original do |original| # rubocop:disable RSpec/AnyInstance
-        (lineage_calls += 1) > 1 ? raise(ActiveRecord::ConnectionFailed) : original.call
-      end
-      replace = ServiceCredentials::Replace.new(old, expiry: "90d", actor: operator)
-      expect(replace.call.record).to be_persisted
-      expect(replace.hosts_moved).to eq(0)
-    end
-
-    it "lets a newer replace take over a move it supersedes: the older move stops, the newest credential gets every host" do
-      stub_const("ServiceCredentials::HostMove::BATCH_SIZE", 2)
-      hosts = create_list(:host, 5, created_by_service_credential: old)
-      middle = ServiceCredentials::Replace.call(old, expiry: "90d", actor: Audit::SYSTEM, budget: 0).record
-      newest = ServiceCredentials::Replace.new(middle, expiry: "90d", actor: Audit::SYSTEM, budget: 0).then { |r| [ r.call.record, r.hosts_to_move ] }
-      expect(newest.last).to eq(5) # the whole lineage's hosts, moved or not
-      expect(ServiceCredentials::HostMove.new(middle, actor: Audit::SYSTEM).run).to have_attributes(superseded: true, moved: 0)
-      expect([ middle.reload.managed_hosts.count, newest.first.managed_hosts.count ]).to eq([ 0, 5 ])
-      ServiceCredentialHostMoveJob.perform_now
-      expect(hosts.map { |host| host.reload.created_by_service_credential_id }.uniq).to eq([ newest.first.id ])
-      expect(AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_HOSTS_MOVED).pluck(:target_id)).to eq([ newest.first.id ])
-    end
-
-    it "goes round again when a pass finds nothing but a row it went past is still there, and finishes only when none is left" do
-      hosts = create_list(:host, 2, created_by_service_credential: old)
-      successor = ServiceCredentials::Replace.call(old, expiry: "90d", actor: Audit::SYSTEM, budget: 0).record
-      Host.where(id: hosts.map(&:id)).update_all(created_by_service_credential_id: old.id)
-      ServiceCredential.where(id: successor.id).update_all(host_move_finished_at: nil)
-      move = ServiceCredentials::HostMove.new(successor, actor: Audit::SYSTEM)
-      batches = 0
-      allow(move).to receive(:move_batch).and_wrap_original do |original|
-        original.call.tap do
-          # After the first batch, as if another mover had held this row when the pass went by: it is behind the cursor.
-          Host.where(id: hosts.first.id).update_all(created_by_service_credential_id: old.id) if (batches += 1) == 1
-        end
-      end
-      expect(move.run).to have_attributes(finished: true, moved: 3)
-      expect(Host.where(created_by_service_credential_id: old.id)).to be_empty
+    it "keeps the lineage honest in the database" do
+      successor = ServiceCredentials::Replace.call(old, expiry: "90d", actor: operator).record
+      savepoint = ->(&change) { ServiceCredential.transaction(requires_new: true, &change) }
+      fresh = ServiceCredential.issue!(name: "x", scopes: %w[hosts:read], expiry: "90d", created_by: nil).record
+      expect { savepoint.() { fresh.update_column(:lineage_id, old.lineage_id) } }.to raise_error(ActiveRecord::StatementInvalid, /service_credentials_lineage_root/)
+      ServiceCredentials.revoke!(fresh, actor: operator) # so only the lineage rule can refuse the next one
+      expect { savepoint.() { successor.update_column(:lineage_id, fresh.id) } }.to raise_error(ActiveRecord::StatementInvalid, /successor_inherits_lineage/)
+      expect { savepoint.() { old.update_column(:revoked_at, nil) } }.to raise_error(ActiveRecord::StatementInvalid, /one_live_per_lineage/)
+      expect { savepoint.() { old.update_column(:replaced_from_id, successor.id) } }.to raise_error(ActiveRecord::StatementInvalid, /replaced_from_earlier|lineage_root/)
+      successor.reload # the refused update_column left its value in memory
+      host = Host.register!(attributes_for(:host), actor: successor, created_by_service_credential: successor)
+      expect { savepoint.() { host.update_column(:created_by_lineage_id, fresh.id) } }.to raise_error(ActiveRecord::StatementInvalid, /fk_hosts_created_by_service_credential/)
+      expect { savepoint.() { host.update_column(:created_by_lineage_id, nil) } }.to raise_error(ActiveRecord::StatementInvalid, /hosts_created_by_lineage_with_credential/)
     end
 
     it "is the system's from the command line" do
-      create_list(:host, 2, created_by_service_credential: old)
-      issued = ServiceCredentials::Replace.call(old, expiry: "1y", actor: Audit::SYSTEM, budget: nil)
+      issued = ServiceCredentials::Replace.call(old, expiry: "1y", actor: Audit::SYSTEM)
       expect(issued.record.created_by_operator).to be_nil
-      expect(replaced_entries.pluck(:actor_type)).to eq(%w[system system])
+      expect(AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED).sole.actor_type).to eq("system")
     end
 
     it "refuses a revoked or expired credential, or another expiry, and writes nothing" do
-      create(:host, created_by_service_credential: old)
-      counts = -> { [ ServiceCredential.count, AuditEntry.count, Host.where(created_by_service_credential: old).count ] }
+      preregistered(old)
+      counts = -> { [ ServiceCredential.count, AuditEntry.count ] }
       before = counts.()
       expect { ServiceCredentials::Replace.call(old, expiry: "30d", actor: operator) }.to raise_error(ArgumentError)
       expect { ServiceCredentials::Replace.call(old, expiry: "90d", actor: operator, now: old.expires_at) }
@@ -202,21 +147,15 @@ RSpec.describe ServiceCredentials do
       expect(counts.()).to eq(before)
     end
 
-    it "leaves everything as it was when the short transaction fails" do
-      hosts = create_list(:host, 2, created_by_service_credential: old)
+    it "leaves everything as it was when any step fails" do
+      hosts = preregistered(old, 2)
       allow(Audit).to receive(:record).and_call_original
       allow(Audit).to receive(:record).with(hash_including(action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED)).and_raise(ActiveRecord::StatementInvalid, "boom")
       before = [ ServiceCredential.count, AuditEntry.count ]
       expect { ServiceCredentials::Replace.call(old, expiry: "90d", actor: operator) }.to raise_error(ActiveRecord::StatementInvalid)
       expect([ ServiceCredential.count, AuditEntry.count ]).to eq(before)
-      expect([ old.reload.usable?, old.replaced_by_id ]).to eq([ true, nil ])
-      expect(hosts.map { |host| host.reload.created_by_service_credential_id }.uniq).to eq([ old.id ])
-    end
-
-    it "refuses a replaced credential that is not revoked, in the database" do
-      successor = ServiceCredentials::Replace.call(old, expiry: "90d", actor: operator).record
-      expect { old.update_column(:revoked_at, nil) }.to raise_error(ActiveRecord::StatementInvalid, /service_credentials_replaced_is_revoked/)
-      expect(successor).to be_persisted
+      expect(old.reload.usable?).to be(true)
+      expect(old.managed_hosts).to match_array(hosts)
     end
   end
 
@@ -237,7 +176,7 @@ RSpec.describe ServiceCredentials do
   it "records the credential as actor on the entries a write makes, task cancellations included" do
     credential = ServiceCredentials.create!(name: "VM console", scopes: %w[hosts:reenroll], expiry: "90d", actor: Audit::SYSTEM).record
     host = task_host
-    host.update_column(:created_by_service_credential_id, credential.id)
+    host.update_columns(created_by_service_credential_id: credential.id, created_by_lineage_id: credential.lineage_id)
     task = create_task(host)
     OperatorApi::Write.run(credential.id) { |locked| Enrollment::IssueToken.call(host: locked.created_hosts.lock.find(host.id), actor: locked) }
     expect(task.reload.state).to eq("cancelled")

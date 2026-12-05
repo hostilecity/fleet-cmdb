@@ -208,7 +208,7 @@ RSpec.describe "Settings: Service credentials", type: :request do
       create_list(:host, 2, created_by_service_credential: credential)
       get "/settings/service-credentials/#{credential.id}/replace"
       expect(page.at_css("h2").text).to eq("Replace VM console (#{credential.key_id})")
-      expect(page.at_css("#hosts_moving").text).to eq("2 hosts")
+      expect(page.at_css("#hosts_taken_over").text).to eq("2 hosts")
       expect(page.text).to include("The old secret stops working at once.", "Cannot change here")
       expect(page.css("input[name=expiry]").map { |radio| [ radio["value"], radio["checked"] ] }).to eq([ %w[90d checked], [ "1y", nil ], [ "never", nil ] ])
       expect(page.css("input[name='scopes[]'], input[name=name]")).to be_empty
@@ -228,28 +228,13 @@ RSpec.describe "Settings: Service credentials", type: :request do
       successor = ServiceCredential.authenticate("Bearer #{plaintext}")
       expect([ successor.name, successor.scopes, successor.replaced_from ]).to eq([ "VM console", %w[hosts:preregister hosts:retire], credential ])
       expect(page.text).to include("The old secret (#{credential.key_id}) stopped working at once.")
-      expect(page.at_css("#hosts_moved").text).to eq("2 hosts moved to the new credential.")
+      expect(page.at_css("#hosts_moved").text).to start_with("The new credential manages every host the old one did")
       expect(ServiceCredential.authenticate("Bearer #{issued.plaintext}")).to be_nil
-      expect(hosts.map { |host| host.reload.created_by_service_credential_id }.uniq).to eq([ successor.id ])
+      expect(successor.managed_hosts).to match_array(hosts)
       entry = AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED).sole
       expect(entry.changeset["id"]).to eq([ credential.id, successor.id ])
-      expect(AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_HOSTS_MOVED).sole.changeset["hosts_moved"]).to eq(2)
       get "/settings/service-credentials"
       expect(cells(credential)["State"]).to include("replaced by #{successor.key_id}")
-    end
-
-    it "says when the rest of the hosts move in the background, and the list shows the move until it ends" do
-      stub_const("ServiceCredentials::Replace::INLINE_BUDGET", 0)
-      stub_const("ServiceCredentials::HostMove::BATCH_SIZE", 1)
-      create_list(:host, 3, created_by_service_credential: credential)
-      post "/settings/service-credentials/#{credential.id}/replace", params: { expiry: "90d", **code }
-      expect(page.at_css("#hosts_moved").text).to eq("1 of 3 hosts moved so far; the rest move in the background, in small batches. The new credential manages all of them already.")
-      successor = ServiceCredential.find_by!(replaced_from: credential)
-      get "/settings/service-credentials"
-      expect(cells(successor)["State"]).to include("Moving 3 hosts from the credential it replaced")
-      ServiceCredentialHostMoveJob.perform_now(successor.id)
-      get "/settings/service-credentials"
-      expect(cells(successor)["State"]).not_to include("Moving")
     end
 
     it "refuses another expiry in place, and an inactive credential with nothing changed" do

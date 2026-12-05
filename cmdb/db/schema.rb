@@ -646,8 +646,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.integer "agent_last_stop_exit_status", limit: 2
     t.datetime "agent_last_stop_at"
     t.bigint "created_by_service_credential_id"
+    t.bigint "created_by_lineage_id"
     t.index ["agent_version"], name: "index_hosts_in_fleet_on_agent_version", where: "((enrollment_state)::text <> 'retired'::text)"
-    t.index ["created_by_service_credential_id", "id"], name: "index_hosts_on_created_by_service_credential_id", where: "(created_by_service_credential_id IS NOT NULL)"
+    t.index ["created_by_lineage_id", "id"], name: "index_hosts_on_created_by_lineage_id", where: "(created_by_lineage_id IS NOT NULL)"
+    t.index ["created_by_lineage_id", "id"], name: "index_hosts_pending_by_lineage", where: "((created_by_lineage_id IS NOT NULL) AND ((enrollment_state)::text = 'pending'::text))"
     t.index ["enrollment_state"], name: "index_hosts_on_enrollment_state"
     t.index ["hostname"], name: "index_hosts_on_hostname"
     t.index ["hostname"], name: "index_hosts_on_hostname_trigram", opclass: :gin_trgm_ops, using: :gin
@@ -660,6 +662,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.check_constraint "agent_recovery_coverage::text = ANY (ARRAY['set_up'::character varying, 'not_set_up'::character varying, 'unchecked'::character varying]::text[])", name: "hosts_agent_recovery_coverage_valid"
     t.check_constraint "agent_restarts >= 0 AND agent_restarts <= '4294967295'::bigint", name: "hosts_agent_restarts_valid"
     t.check_constraint "cardinality(agent_recent_restarts) <= 32", name: "hosts_agent_recent_restarts_capped"
+    t.check_constraint "(created_by_service_credential_id IS NULL) = (created_by_lineage_id IS NULL)", name: "hosts_created_by_lineage_with_credential"
     t.check_constraint "enrollment_state::text = ANY (ARRAY['pending'::character varying::text, 'active'::character varying::text, 'revoked'::character varying::text, 'retired'::character varying::text])", name: "hosts_enrollment_state_valid"
   end
 
@@ -953,24 +956,23 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.string "scopes", null: false, array: true
     t.string "key_id", limit: 64, null: false
     t.string "secret_digest", limit: 64, null: false
+    t.bigint "lineage_id", null: false
     t.bigint "created_by_operator_id"
     t.bigint "replaced_from_id"
-    t.bigint "replaced_by_id"
-    t.integer "hosts_to_move"
-    t.datetime "host_move_finished_at"
     t.datetime "expires_at"
     t.datetime "revoked_at"
     t.datetime "last_used_at"
     t.string "last_used_from", limit: 45
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["id"], name: "index_service_credentials_moving_hosts", where: "((replaced_from_id IS NOT NULL) AND (host_move_finished_at IS NULL))"
+    t.index ["id", "lineage_id"], name: "index_service_credentials_on_id_and_lineage_id", unique: true
     t.index ["key_id"], name: "index_service_credentials_on_key_id", unique: true
-    t.index ["replaced_by_id"], name: "index_service_credentials_on_replaced_by_id", unique: true
+    t.index ["lineage_id"], name: "index_service_credentials_one_live_per_lineage", unique: true, where: "(revoked_at IS NULL)"
     t.index ["replaced_from_id"], name: "index_service_credentials_on_replaced_from_id", unique: true
+    t.check_constraint "(replaced_from_id IS NULL) = (lineage_id = id)", name: "service_credentials_lineage_root"
     t.check_constraint "cardinality(scopes) > 0 AND scopes <@ ARRAY['hosts:preregister'::character varying, 'hosts:read'::character varying, 'compliance:read'::character varying, 'hosts:reenroll'::character varying, 'hosts:retire'::character varying]", name: "service_credentials_scopes_valid"
     t.check_constraint "key_id::text ~~ 'svc\\_%'::text", name: "service_credentials_key_id_prefix"
-    t.check_constraint "replaced_by_id IS NULL OR revoked_at IS NOT NULL", name: "service_credentials_replaced_is_revoked"
+    t.check_constraint "replaced_from_id IS NULL OR replaced_from_id < id", name: "service_credentials_replaced_from_earlier"
   end
 
   create_table "settings", force: :cascade do |t|
@@ -1293,7 +1295,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
   add_foreign_key "host_liveness", "hosts"
   add_foreign_key "host_package_sets", "hosts"
   add_foreign_key "host_vulnerability_evaluations", "hosts"
-  add_foreign_key "hosts", "service_credentials", column: "created_by_service_credential_id"
+  add_foreign_key "hosts", "service_credentials", column: ["created_by_service_credential_id", "created_by_lineage_id"], primary_key: ["id", "lineage_id"], name: "fk_hosts_created_by_service_credential"
   add_foreign_key "rule_import_previews", "operators", on_delete: :cascade
   add_foreign_key "signal_imports", "operators"
   add_foreign_key "task_allowed_services", "operators", column: "added_by_id"
@@ -1322,8 +1324,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
   add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
   add_foreign_key "second_factors", "operators"
   add_foreign_key "service_credentials", "operators", column: "created_by_operator_id"
-  add_foreign_key "service_credentials", "service_credentials", column: "replaced_by_id"
-  add_foreign_key "service_credentials", "service_credentials", column: "replaced_from_id"
+  add_foreign_key "service_credentials", "service_credentials", column: ["replaced_from_id", "lineage_id"], primary_key: ["id", "lineage_id"], name: "fk_service_credentials_successor_inherits_lineage"
 
   create_function :hosts_guard, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.hosts_guard()

@@ -54,8 +54,7 @@ class ServiceCredentialsController < ApplicationController
       @hosts = @credential.managed_hosts.count
       return render :confirm_replace, status: :unprocessable_content
     end
-    @replace = ServiceCredentials::Replace.new(@credential, expiry: @expiry, actor: current_operator)
-    issued = @replace.call
+    issued = ServiceCredentials::Replace.call(@credential, expiry: @expiry, actor: current_operator)
     @replaced = @credential
     show_secret(issued, created: false)
   rescue ServiceCredentials::ReplaceRefused

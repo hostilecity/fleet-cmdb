@@ -170,6 +170,10 @@ RSpec.describe "Operator API boundary", type: :request do
       expect_operator_error(:internal_server_error, "internal_error")
       expect(OperatorApi::Schema.unfollowed_keywords({ "properties" => { "allOf" => { "type" => "string" }, "x" => { "$ref" => "#/a" } }, "oneOf" => [] }))
         .to contain_exactly("$ref", "oneOf") # a property named allOf is a field, not the keyword
+      array = { "type" => "array", "prefixItems" => [ { "type" => "object" } ], "contains" => {}, "unevaluatedItems" => false }
+      expect(OperatorApi::Schema.unfollowed_keywords(array)).to contain_exactly("prefixItems", "contains", "unevaluatedItems")
+      expect(OperatorApi::Schema.unfollowed_keywords({ "items" => [ { "type" => "object" } ] })).to eq([ "items" ]) # the old tuple form
+      expect(OperatorApi::Schema.unfollowed_keywords({ "items" => { "type" => "object", "properties" => {} } })).to eq([])
     end
 
     it "refuses with 401 and writes nothing when the credential was revoked or replaced after authentication" do

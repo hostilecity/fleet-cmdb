@@ -403,7 +403,7 @@ RSpec.describe "Hostile input in every view", :signed_in, type: :request do
       it "escapes Settings: Service credentials, its forms and confirmations, and the credential actor in the audit log (#346)" do
         credential = ServiceCredentials.create!(name: "x", scopes: %w[hosts:read hosts:reenroll], expiry: "never", actor: hostile_operator).record
         credential.update_columns(name: fit(100), last_used_from: fit(45), last_used_at: Time.current)
-        host.update_column(:created_by_service_credential_id, credential.id)
+        host.update_columns(created_by_service_credential_id: credential.id, created_by_lineage_id: credential.lineage_id)
         AuditEntry.create!(actor_type: "service_credential", actor_id: credential.id, action: Audit::Actions::HOST_EDITED, target_type: "Host",
                            target_id: host.id, changeset: { "name" => [ text, text ] }, occurred_at: Time.current)
         AuditEntry.create!(actor_type: "operator", actor_id: hostile_operator.id, action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED, target_type: "ServiceCredential",

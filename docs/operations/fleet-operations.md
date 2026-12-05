@@ -189,13 +189,13 @@ docker exec fleet-cmdb bin/rails service_credentials:create NAME="VM console" SC
 
 ### Rotate (replace)
 
-Before a credential expires (the row and a notice on every page warn 14 days ahead), or whenever you want a new secret: **Replace** on its row. Choose the new expiry, type a code, and copy the new secret. The new credential keeps the name and scopes, and manages every host the old one did at once, so the tool keeps managing them. Their records move to it in small batches; with many hosts the page says how many moved so far and the rest move in the background within minutes (the list shows "Moving N hosts" until then). **The old secret stops working at once**, so give the tool the new one straight away. From a shell on the server:
+Before a credential expires (the row and a notice on every page warn 14 days ahead), or whenever you want a new secret: **Replace** on its row. Choose the new expiry, type a code, and copy the new secret. The new credential keeps the name and scopes, and manages every host the old one did at once (it inherits their lineage; the hosts do not change), so the tool keeps managing them. **The old secret stops working at once**, so give the tool the new one straight away. From a shell on the server:
 
 ```sh
 docker exec fleet-cmdb bin/rails service_credentials:replace KEY_ID=svc_... EXPIRES_IN=90d
 ```
 
-A different set of scopes means a new credential instead; hosts made by the old one stay with it, and are retired in the dashboard or with **Retire likely terminated hosts** once their VMs are gone.
+A different set of scopes means a new credential instead, which starts a lineage of its own: hosts made by the old one stay with its lineage, which no credential can act for once the old one is revoked, and are retired in the dashboard or with **Retire likely terminated hosts** once their VMs are gone.
 
 ### Revoke a leaked one
 

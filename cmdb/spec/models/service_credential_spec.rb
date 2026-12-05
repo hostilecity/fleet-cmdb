@@ -142,29 +142,31 @@ RSpec.describe ServiceCredential do
   end
 
   describe "lineage and managed hosts" do
-    it "manages the hosts its lineage created, moved yet or not, and a replaced credential manages none" do
+    it "starts a lineage named after itself, which only a replace passes on, and manages exactly that lineage's hosts" do
       first = issue.record
+      expect(first.lineage_id).to eq(first.id)
       mine = create(:host, created_by_service_credential: first)
-      second = ServiceCredentials::Replace.call(first, expiry: "90d", actor: Audit::SYSTEM, budget: 0).record
-      third = ServiceCredentials::Replace.call(second, expiry: "90d", actor: Audit::SYSTEM, budget: 0).record
-      Host.where(id: mine.id).update_all(created_by_service_credential_id: first.id) # as if never moved
-      own = create(:host, created_by_service_credential: third)
+      expect(mine.created_by_lineage_id).to eq(first.lineage_id) # set with the creator
+      second = ServiceCredentials::Replace.call(first, expiry: "90d", actor: Audit::SYSTEM).record
+      own = create(:host, created_by_service_credential: second)
       create(:host) # the dashboard's
-      expect(third.lineage_ids).to eq([ third.id, second.id, first.id ]) # newest first
-      expect(third.managed_hosts).to contain_exactly(mine, own)
-      expect([ first.reload.managed_hosts, second.reload.managed_hosts ]).to all(be_empty)
-      expect(third.never_enrolled_pending_hosts).to contain_exactly(mine, own)
-      expect(issue.record.lineage_ids.size).to eq(1)
+      expect(second.lineage_id).to eq(first.lineage_id)
+      expect(second.managed_hosts).to contain_exactly(mine, own)
+      expect(first.reload.managed_hosts).to be_empty
+      expect(second.never_enrolled_pending_hosts).to contain_exactly(mine, own)
+      expect(issue.record.managed_hosts).to be_empty
     end
 
-    it "is moving hosts from the replace until the move has finished" do
-      first = issue.record
-      create(:host, created_by_service_credential: first)
-      expect(first.moving_hosts?).to be(false)
-      second = ServiceCredentials::Replace.call(first, expiry: "90d", actor: Audit::SYSTEM, budget: 0).record
-      expect(second.reload.moving_hosts?).to be(true)
-      ServiceCredentialHostMoveJob.perform_now(second.id)
-      expect(second.reload.moving_hosts?).to be(false)
+    it "finds a managed host by id with one index probe, however long the lineage" do
+      credential = issue.record
+      host = create(:host, created_by_service_credential: credential)
+      # A tiny test table may be read whole; with that ruled out, the lineage index must serve the lookup.
+      plan = Host.transaction do
+        Host.connection.execute("SET LOCAL enable_seqscan = off")
+        Host.connection.select_values("EXPLAIN #{credential.managed_hosts.where(id: host.id).to_sql}").join("\n")
+      end
+      expect(plan).to include("index_hosts_on_created_by_lineage_id")
+      expect(count_queries { credential.managed_hosts.find(host.id) }).to eq(1)
     end
   end
 

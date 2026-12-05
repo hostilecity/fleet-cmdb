@@ -12,11 +12,6 @@
 # Recurring jobs run by Solid Queue's scheduler. Later issues add their jobs here
 # (for example the liveness evaluation job, one entry per environment that needs it).
 development:
-  # OP-CREDS #346: a replaced service credential's hosts still waiting to move to its successor (a replace whose request
-  # ended early, a lost job, a crash) are moved. Usually finds nothing: one indexed query.
-  service_credential_host_moves:
-    class: ServiceCredentialHostMoveJob
-    schedule: every 5 minutes
   liveness_evaluation:
     class: LivenessEvaluationJob
     schedule: every minute
@@ -68,11 +63,6 @@ development:
     schedule: every hour at minute 12
 
 production:
-  # OP-CREDS #346: a replaced service credential's hosts still waiting to move to its successor (a replace whose request
-  # ended early, a lost job, a crash) are moved. Usually finds nothing: one indexed query.
-  service_credential_host_moves:
-    class: ServiceCredentialHostMoveJob
-    schedule: every 5 minutes
   # FR-1.4: at least once a minute.
   liveness_evaluation:
     class: LivenessEvaluationJob

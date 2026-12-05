@@ -92,8 +92,7 @@ module AuditEntriesHelper
     # Service credentials (OP-CREDS #346).
     Audit::Actions::SERVICE_CREDENTIAL_CREATED => "Service credential created",
     Audit::Actions::SERVICE_CREDENTIAL_REVOKED => "Service credential revoked",
-    Audit::Actions::SERVICE_CREDENTIAL_REPLACED => "Service credential replaced",
-    Audit::Actions::SERVICE_CREDENTIAL_HOSTS_MOVED => "Service credential's hosts moved"
+    Audit::Actions::SERVICE_CREDENTIAL_REPLACED => "Service credential replaced"
   }.freeze
 
   # Groups for the action filter, by the part before the dot. Actions added later group themselves.
@@ -148,8 +147,6 @@ module AuditEntriesHelper
     "expiry" => [ "Expiry chosen", true ],
     "expires" => [ "Expires", true ],
     "id" => [ "Credential", true ],
-    "hosts_moved" => [ "Hosts moved", true ],
-    "hosts_to_move" => [ "Hosts to move", true ],
     "ecosystems" => [ "Ecosystems", true ],
     "counts" => [ "Counts", true ],
     "next_allowed_at" => [ "Next refresh allowed", true ],

@@ -69,10 +69,10 @@ RSpec.describe "service_credentials rake tasks" do
     hosts = create_list(:host, 2, created_by_service_credential: issued.record)
     output, = run("service_credentials:replace", "KEY_ID" => issued.record.key_id, "EXPIRES_IN" => "1y")
     successor = ServiceCredential.authenticate("Bearer #{secret_line(output)}")
-    expect(output).to include("The old secret (#{issued.record.key_id}) stopped working at once; 2 hosts moved to the new one.", "Replaced with VM console (#{successor.key_id})")
+    expect(output).to include("The old secret (#{issued.record.key_id}) stopped working at once. The new credential manages every host the old one did.", "Replaced with VM console (#{successor.key_id})")
     expect([ successor.scopes, successor.created_by_operator, successor.replaced_from ]).to eq([ %w[hosts:retire], nil, issued.record ])
     expect(ServiceCredential.authenticate("Bearer #{issued.plaintext}")).to be_nil
-    expect(hosts.map { |host| host.reload.created_by_service_credential_id }.uniq).to eq([ successor.id ])
+    expect(successor.managed_hosts).to match_array(hosts)
     expect(AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED).sole.actor_type).to eq("system")
   end
 

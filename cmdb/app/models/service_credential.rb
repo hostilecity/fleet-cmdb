@@ -6,11 +6,11 @@
 # Scopes and expiry are fixed at creation; nothing about a credential is edited later. It is revoked, or replaced
 # (ServiceCredentials::Replace), never deleted. created_by_operator is nil for one the rake task made ("command line").
 #
-# Replace links the old credential and its successor both ways (replaced_by, replaced_from) and moves the old one's hosts
-# to the successor in batches afterwards (ServiceCredentials::HostMove). So a host belongs to a lineage: a credential
-# manages the hosts that it or any credential it replaced, directly or not, created (#managed_hosts). The successor
-# therefore manages every host at once, moved or not, and a replaced credential (revoked in the same transaction)
-# manages none.
+# Lineage (owner, 2026-12-04, re-check of #349): a new credential starts a lineage (lineage_id is its own id); replace
+# gives the successor the old credential's lineage_id. A host records the lineage that pre-registered it
+# (hosts.created_by_lineage_id), so a credential manages exactly its lineage's hosts (#managed_hosts) and replace moves no
+# host. The database allows at most one unrevoked credential per lineage, and a successor only its predecessor's lineage,
+# so the successor manages every host at once and a revoked or replaced credential none.
 class ServiceCredential < ApplicationRecord
   # No scope implies another (ADR 0033). hosts:reenroll is the high-risk one: it can take over the identity of the
   # credential's own active hosts if it leaks.
@@ -36,7 +36,7 @@ class ServiceCredential < ApplicationRecord
 
   belongs_to :created_by_operator, class_name: "Operator", optional: true
   belongs_to :replaced_from, class_name: "ServiceCredential", optional: true
-  belongs_to :replaced_by, class_name: "ServiceCredential", optional: true
+  has_one :replaced_by, class_name: "ServiceCredential", foreign_key: :replaced_from_id, inverse_of: :replaced_from, dependent: nil
   has_many :created_hosts, class_name: "Host", foreign_key: :created_by_service_credential_id, inverse_of: :created_by_service_credential, dependent: nil
 
   validates :name, presence: true, length: { maximum: NAME_MAX }
@@ -53,7 +53,9 @@ class ServiceCredential < ApplicationRecord
   def self.issue!(name:, scopes:, expiry:, created_by:, replaced_from: nil, now: Time.current)
     key_id = "#{KEY_PREFIX}#{SecureRandom.alphanumeric(20)}"
     secret = SecureRandom.urlsafe_base64(32) # 256 bits, 43 characters
-    record = create!(name: name.to_s.squish, scopes: Array(scopes).map(&:to_s).uniq.sort_by { |scope| SCOPES.index(scope) || SCOPES.size },
+    # The id first, so a new lineage can be named after it: a root's lineage_id is its own id (a check constraint).
+    id = connection.select_value("SELECT nextval(pg_get_serial_sequence('service_credentials', 'id'))")
+    record = create!(id:, lineage_id: replaced_from ? replaced_from.lineage_id : id, name: name.to_s.squish, scopes: Array(scopes).map(&:to_s).uniq.sort_by { |scope| SCOPES.index(scope) || SCOPES.size },
                      key_id:, secret_digest: AgentApi.digest(secret), expires_at: expires_at_for(expiry, now),
                      created_by_operator: created_by, replaced_from:)
     Issued.new(record:, plaintext: "#{key_id}.#{secret}")
@@ -111,29 +113,15 @@ class ServiceCredential < ApplicationRecord
   # Who made it, as the dashboard and the audit log show it.
   def created_by_label = created_by_operator ? created_by_operator.email : "command line"
 
-  # Its id and those of every credential it replaced, directly or not, newest first: one recursive query over a chain
-  # that grows by one per replace.
-  def lineage_ids
-    self.class.connection.select_values(self.class.sanitize_sql_array([ <<~SQL.squish, id ])).map(&:to_i)
-      WITH RECURSIVE lineage(id, replaced_from_id, depth) AS (
-        SELECT id, replaced_from_id, 0 FROM service_credentials WHERE id = ?
-        UNION ALL
-        SELECT s.id, s.replaced_from_id, l.depth + 1 FROM service_credentials s JOIN lineage l ON s.id = l.replaced_from_id
-      ) SELECT id FROM lineage ORDER BY depth
-    SQL
-  end
-
-  # The hosts it may act on (ADR 0033 "Own hosts only"): those its lineage created, moved to it yet or not. None for a
-  # credential that was replaced, whatever its hosts' column still says mid-move. Every operator API write on an existing
-  # host finds the host here, under the credential's share lock (OperatorApi::Write).
+  # The hosts it may act on (ADR 0033 "Own hosts only"): those its lineage pre-registered, through any credential of the
+  # lineage. None for a revoked credential (a replaced one is revoked too). Every operator API write on an existing host
+  # finds the host here, under the credential's share lock (OperatorApi::Write); one index probe
+  # (index_hosts_on_created_by_lineage_id), whatever the lineage's length.
   def managed_hosts
-    return Host.none if replaced_by_id
+    return Host.none if revoked?
 
-    Host.where(created_by_service_credential_id: lineage_ids)
+    Host.where(created_by_lineage_id: lineage_id)
   end
-
-  # Whether hosts from the credentials it replaced are still being moved to it.
-  def moving_hosts? = replaced_from_id.present? && host_move_finished_at.nil? && replaced_by_id.nil?
 
   # The never-enrolled pending hosts it manages: those count against FLEET_OPERATOR_API_MAX_PENDING_HOSTS. A pending host
   # that has ever had an agent credential is mid re-enrollment, not new, and does not count.
