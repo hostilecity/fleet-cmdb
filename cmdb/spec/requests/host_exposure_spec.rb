@@ -155,7 +155,7 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     expect(kev_badge.()).to eq("Known exploited badge withheld: the advisory data is out of date")
     AdvisoryImport.update_all(finished_at: Time.current)
 
-    TriageImport.update_all(finished_at: 10.days.ago) # rules I3 to I5 read it to put a finding in Ignorable
+    TriageImport.update_all(finished_at: 10.days.ago) # rules I3 and I4 read it to put a KEV finding in Ignorable
     get tab
     expect(kev_badge.()).to eq("Known exploited badge withheld: Debian's tracker data is out of date or not imported")
     TriageImport.update_all(finished_at: Time.current)
@@ -193,7 +193,7 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
   # so the summary's count) change only when the re-triage has reached every host. Until then the badge is withheld.
   it "withholds No known exploited exposure while a re-triage is pending, running, or failed, whatever the data's age" do
     kev_badge = -> { words(page.at_css("#progress #kev_badge")) }
-    pending = "Known exploited badge withheld: a re-triage after a data change has not finished"
+    pending = "Known exploited badge withheld: the findings are waiting for a re-triage after a data change"
     retriaged!
     fixable = findings!(host, "critical", rule: "F1", kev: false).first
     fixable.advisory.update!(advisory_id: "DEBIAN-CVE-2026-98001")
@@ -215,9 +215,11 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     run = EvaluationRun.create!(kind: "triage", scope: { "reason" => "kev" }, state: "running", started_at: Time.current)
     get tab
     expect(kev_badge.()).to eq(pending)
-    run.update!(state: "failed", finished_at: Time.current) # until it is retried
+    run.update!(state: "failed", finished_at: Time.current) # until it is retried, whatever else waits (N3)
+    TriageSignalChange.record!(:tracker, cve_ids: [ "CVE-2026-98003" ])
     get tab
-    expect(kev_badge.()).to eq(pending)
+    expect(kev_badge.()).to eq("Known exploited badge withheld: a re-triage failed and waits for a retry on the Data sources page")
+    TriageSignalChange.delete_all
     run.update!(state: "finished")
     fixable.update!(kev: true) # what the run's transitions write
     get tab
@@ -239,6 +241,39 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
       expect(kev_badge.()).to eq(pending), kind.to_s
       TriageSignalChange.where(kind: kind.to_s).delete_all
     end
+  end
+
+  # Review of #352, S1: a new package report moves the host's set at once and queues its match job; until the job has
+  # run, the summary still counts the old set, and the report reads as fresh. The badge is withheld meanwhile.
+  it "withholds No known exploited exposure while the latest package report waits for its match job" do
+    import_advisories(osv_record(id: "DEBIAN-CVE-2026-97001", package: "glibc", fixed: "2.41-12"))
+    import_kev(kev_file("CVE-2026-99999", "CVE-2026-97001"))
+    reported = debian_host(name: "Build server", packages: [ [ "openssl", "3.5.0-1", "openssl" ] ])
+    VulnerabilityMatcher.match!([ reported.id ])
+    retriaged!
+    tab = "/hosts/#{reported.id}/vulnerabilities"
+    get tab
+    expect(words(page.at_css("#kev_badge"))).to eq("No known exploited exposure")
+
+    report_packages(reported, [ [ "openssl", "3.5.0-1", "openssl" ], [ "libc6", "2.41-11", "glibc" ] ]) # glibc's CVE is in KEV
+    expect(VulnerabilityMatchJob).to have_received(:perform_later).at_least(:once) # queued, not run
+    expect(HostPackageSet.find_by(host: reported).package_set_id).not_to eq(HostVulnerabilityEvaluation.find_by(host: reported).package_set_id)
+    get tab
+    expect(words(page.at_css("#kev_badge"))).to eq("Known exploited badge withheld: the latest package report is not evaluated yet")
+
+    VulnerabilityMatcher.match!([ reported.id ]) # the job runs: the KEV advisory is counted, and the tier says so
+    get tab
+    expect(HostComplianceSummary.find_by(host_id: reported.id)).to have_attributes(exposure_tier: 4, vuln_kev_advisories: 1)
+    expect(page.at_css("#kev_badge")).to be_nil
+  end
+
+  # Re-check of #352, N2: freshness first, so KEV's retriage never reads older than the summary's count.
+  it "reads the signals' freshness before the host's summary" do
+    calls = []
+    allow(Signals::Freshness).to receive(:statuses).and_wrap_original { |m, *a, **k| calls << :statuses && m.call(*a, **k) }
+    allow(HostSummary).to receive(:new).and_wrap_original { |m, *a, **k| calls << :summary && m.call(*a, **k) }
+    get tab
+    expect(calls.first(2)).to eq(%i[statuses summary])
   end
 
   it "names a stale or never-imported KEV source beside the tier, never a lower tier" do

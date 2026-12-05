@@ -64,7 +64,6 @@ class HostVulnerabilitiesController < ApplicationController
     # VT-FIXABLE's ?fix=available is gone (#301): the bucket strip is the tab's only "Fix available", and an old link's
     # parameter is ignored like any other unknown one.
     load_triage_context
-    @signals = Signals::Freshness.statuses
     scope = filtered(host_findings)
     unless @state == "resolved"
       # The chip counts every open and reopened finding Debian plans no security update for, whatever the severity and
@@ -124,7 +123,6 @@ class HostVulnerabilitiesController < ApplicationController
     # How many the row drew: a resolved row's link says state=resolved and drew fewer (#319).
     @tab_drawn = @state == "resolved" ? HostTriageSections::RESOLVED_NESTED_MAX : HostTriageSections::NESTED_MAX
     @findings = @page.findings
-    @signals = Signals::Freshness.statuses
     @set = @package_set
     @evaluated = @evaluation.present? && !@evaluation.not_evaluated?
     # The package and advisory pairs the matcher could not compare for this package, and whether the list it keeps was cut
@@ -140,6 +138,14 @@ class HostVulnerabilitiesController < ApplicationController
   end
 
   private
+
+  # The exploitation signals' freshness, read before the host's summary (HostTab): KEV's retriage then never reads
+  # older than the counts, so a run that commits between the two statements cannot leave an old count beside "no
+  # re-triage" (review of #352, N2).
+  def load_host_tab
+    @signals = Signals::Freshness.statuses
+    super
+  end
 
   # The host's release and its triage freshness, for the freshness line, the stale notice, and the stale reason's
   # date (T8). One query.

@@ -126,10 +126,11 @@ module ExposureHelper
   # summary row. Withheld, saying why (VulnerabilityExposure.kev_withheld), as the run is. nil when the host has a KEV
   # advisory outside Ignorable: there is nothing to withhold, and its tier and tile already say so.
   # evaluated: HostSummary#vulnerabilities_evaluated?; kev: KEV's Signals::Freshness::Status, as the page read it.
-  def kev_badge(scores, evaluated:, kev:, badges:, advisories_stale:, tracker_stale: false, id: nil, now: Time.current)
+  # report_pending: the host's latest package set is not the one it was last evaluated against (HostSummary, no query).
+  def kev_badge(scores, evaluated:, kev:, badges:, advisories_stale:, tracker_stale: false, report_pending: false, id: nil, now: Time.current)
     return nil if scores&.scored? && scores.vuln_kev_advisories.positive?
 
-    reason = VulnerabilityExposure.kev_withheld(scores, evaluated:, kev:, advisories_stale:, tracker_stale:, now:, max_age: badges[:report_max_age])
+    reason = VulnerabilityExposure.kev_withheld(scores, evaluated:, kev:, advisories_stale:, tracker_stale:, report_pending:, now:, max_age: badges[:report_max_age])
     return tag.span("No known exploited exposure", class: "honest kev-badge", id:) unless reason
 
     why = case reason
@@ -141,7 +142,9 @@ module ExposureHelper
   end
 
   KEV_WITHHELD = RUN_WITHHELD.merge(not_evaluated: "this host is not evaluated now", not_triaged: "this host's open findings are not all triaged yet",
-                                    kev_never: "the KEV data has never been imported", retriage: "a re-triage after a data change has not finished").freeze
+                                    report_pending: "the latest package report is not evaluated yet", kev_never: "the KEV data has never been imported",
+                                    retriage_pending: "the findings are waiting for a re-triage after a data change",
+                                    retriage_failed: "a re-triage failed and waits for a retry on the Data sources page").freeze
 
   # The host summary tiles (mockup tiles.html): [big, detail] of Vulnerability exposure for a scored host.
   # qualifiers: VulnerabilityExposure.qualifiers for the host.

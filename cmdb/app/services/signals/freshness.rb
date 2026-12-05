@@ -10,13 +10,14 @@ module Signals
   module Freshness
     # updated_at: the last successful import (nil: never imported). version: KEV's catalog version or EPSS's model
     # version; score_date: EPSS's. configured: the URL setting is set (false: turned off, its last data kept).
-    # retriage (KEV's status only; false otherwise): the findings may not reflect the stored data yet, because a change
-    # a KEV finding's bucket depends on is waiting for the triage run (RETRIAGE_KINDS), or a re-matching or re-triage
-    # run is unfinished or failed (as EvaluationRun.shown_for_advisories reads them). A KEV import commits its entries
-    # and its succeeded import at once, but the findings' kev flags change only when the run has reached every host
-    # (review of #352, B1).
+    # retriage (KEV's status only; nil otherwise, and nil when nothing waits): the findings may not reflect the stored
+    # data yet (review of #352, B1). "failed": a re-matching or re-triage run failed, and only a retry from the Data
+    # sources page finishes it; "pending": a change a KEV finding's bucket or KEV flag depends on waits for the triage
+    # run (RETRIAGE_KINDS: KEV starts one at once, tracker and advisory changes wait for the daily run), or such a run is
+    # queued or running (the runs EvaluationRun.shown_for_advisories reads). A KEV import commits its entries and its
+    # succeeded import at once, but the findings' kev flags change only when the run has reached every host.
     Status = Data.define(:signal, :updated_at, :stale, :version, :score_date, :configured, :retriage) do
-      def initialize(retriage: false, **) = super
+      def initialize(retriage: nil, **) = super
       def never? = updated_at.nil?
       def off? = !configured
     end
@@ -26,11 +27,18 @@ module Signals
     # I5, so only I1 to I4 can put one in Ignorable, and EPSS decides none of them.
     RETRIAGE_KINDS = %w[kev kev_all advisory tracker].freeze
     RETRIAGE_RUN_KINDS = %w[advisories triage].freeze
-    # KEV's row of statuses: whether such a change is pending or such a run is not finished (fixed lists, quoted here).
+    RUN_KINDS_SQL = RETRIAGE_RUN_KINDS.map { |kind| "'#{kind}'" }.join(", ").freeze
+    # KEV's retriage, in the statuses statement. The pending changes are tested once for each of the table's partial
+    # indexes (CVE rows, advisory rows, the kev_all row), so each test is an index-only probe whatever the EPSS rows
+    # pending; one IN over every kind matches none of them and scans the table (review of #352, S2). A spec checks
+    # these tests cover RETRIAGE_KINDS.
     RETRIAGE_SQL = <<~SQL.squish.freeze
-      EXISTS (SELECT 1 FROM triage_signal_changes t WHERE t.kind IN (#{RETRIAGE_KINDS.map { |kind| "'#{kind}'" }.join(', ')}))
-      OR EXISTS (SELECT 1 FROM evaluation_runs r WHERE r.kind IN (#{RETRIAGE_RUN_KINDS.map { |kind| "'#{kind}'" }.join(', ')})
-                 AND r.state IN ('queued', 'running', 'failed'))
+      CASE WHEN EXISTS (SELECT 1 FROM evaluation_runs r WHERE r.kind IN (#{RUN_KINDS_SQL}) AND r.state = 'failed') THEN 'failed'
+           WHEN EXISTS (SELECT 1 FROM triage_signal_changes t WHERE t.kind IN ('kev', 'tracker') AND t.cve_id IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM triage_signal_changes t WHERE t.kind = 'advisory' AND t.advisory_id IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM triage_signal_changes t WHERE t.kind = 'kev_all')
+             OR EXISTS (SELECT 1 FROM evaluation_runs r WHERE r.kind IN (#{RUN_KINDS_SQL}) AND r.state IN ('queued', 'running')) THEN 'pending'
+      END
     SQL
 
     module_function
@@ -38,11 +46,11 @@ module Signals
     def status(signal, now: Time.current, max_age: Signals.config.max_age) = statuses(now:, max_age:).find { |status| status.signal == signal }
 
     # Both signals' Status, in one query (the freshness line is on every fleet and host page): each signal's newest
-    # successful import after its last clear, and on KEV's row whether a re-triage is pending (Status#retriage; two
-    # index probes on small tables: the pending changes, and the runs not finished).
+    # successful import after its last clear, and on KEV's row whether a re-triage waits or failed (Status#retriage:
+    # index probes on two small tables).
     def statuses(now: Time.current, max_age: Signals.config.max_age)
       rows = SignalImport.connection.select_rows(<<~SQL.squish).to_h { |signal, *rest| [ signal, rest ] }
-        SELECT v.signal, l.finished_at, l.version, l.score_date, v.signal = '#{KEV}' AND (#{RETRIAGE_SQL})
+        SELECT v.signal, l.finished_at, l.version, l.score_date, CASE WHEN v.signal = '#{KEV}' THEN #{RETRIAGE_SQL} END
         FROM (VALUES ('#{KEV}'), ('#{EPSS}')) AS v(signal)
         LEFT JOIN LATERAL (
           SELECT s.finished_at, s.version, s.score_date FROM signal_imports s
