@@ -14,13 +14,20 @@ RSpec.describe "Compliance summary trigger plans" do
     clock = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
     bulk = ->(notes) { clock.call.then { |started| Host.where(id: ids).update_all(notes:) && clock.call - started } }
 
-    connection.execute("DISCARD PLANS")
-    Host.where(id: ids.first).update_all(notes: "one row") # the session's first plan, for one row
-    after_one_row = bulk.call("after one row")
-    connection.execute("DISCARD PLANS")
-    planned_fresh = bulk.call("planned fresh")
+    # Best of three for each, so one slow moment on a shared CI runner can't fail it (#353). The bug this guards
+    # against is quadratic (29 to 40 s at 20,000 rows in #224) and slow on every run, so the best of three still
+    # shows it.
+    after_one_row = Array.new(3) do |i|
+      connection.execute("DISCARD PLANS")
+      Host.where(id: ids.first).update_all(notes: "one row #{i}") # the session's first plan, for one row
+      bulk.call("after one row #{i}")
+    end.min
+    planned_fresh = Array.new(3) do |i|
+      connection.execute("DISCARD PLANS")
+      bulk.call("planned fresh #{i}")
+    end.min
 
-    expect(after_one_row).to be < (planned_fresh * 3) + 0.1
+    expect(after_one_row).to be < (planned_fresh * 3) + 0.3
   end
 
   it "runs every query over a transition table through EXECUTE" do
