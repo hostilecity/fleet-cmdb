@@ -471,6 +471,19 @@ RSpec.describe "POST /api/v1/reports/packages", type: :request do
       end
     end
 
+    it "refuses more than 50,000 package names across the listeners, as the agent counts them, and writes nothing" do # review of #356, S2
+      names = Array.new(20_000) { |i| "pkg-#{i}" } # the schema's most for one entry
+      use = ->(listener, packages) { { "listener" => listener, "service" => "#{listener}.service", "class" => "network", "sockets" => [ "0.0.0.0:22/tcp" ], "packages" => packages } }
+      at_limit = [ use.("a", names), use.("b", names), use.("c", names.first(10_000)) ] # 50,000: a name in two entries counts twice
+      send_report(report(in_use: scanned["in_use"].merge("loaded_by_listeners" => at_limit)))
+      expect(response).to have_http_status(:ok)
+      expect(stored.network_listener_packages.size).to eq(20_000)
+      over = at_limit + [ use.("d", [ "libc6" ]) ]
+      expect { send_report(report(in_use: scanned["in_use"].merge("loaded_by_listeners" => over))) }.not_to change { stored.reload.loaded_by_listeners }
+      expect_error(:bad_request, "validation_failed")
+      expect(JSON.parse(response.body)["error"]["details"]).to eq([ { "pointer" => "/in_use/loaded_by_listeners", "problem" => "lists 50001 package names across its entries, more than 50000" } ])
+    end
+
     it "writes only when what is in use changes" do
       send_report(report(in_use: scanned["in_use"]))
       changed_at = stored.in_use_changed_at

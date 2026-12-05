@@ -59,6 +59,13 @@ class HostApplicability < ApplicationRecord
   # NULL), for the host tab (#260) to say why nothing is escalated.
   def listeners_known? = !loaded_by_listeners.nil?
 
+  # Every package a process holding a socket on the network loads, by the stored scan whatever its age (the caller
+  # checks it is current: ListenerSource.evidence), sorted: the tab's "Listening on the network" filter (#280), the
+  # packages for which in_use_by_listener?(package, now:, network: true) is true while the scan is current.
+  def network_listener_packages
+    Array(loaded_by_listeners).select { |use| use["class"] == "network" }.flat_map { |use| use["packages"] }.uniq.sort
+  end
+
   # Whether a process holding a listening socket loads package (VT-BUCKETS' escalation, #277): it then cannot be
   # demoted by L2 to L5, counts toward Needs attention, and adds exposure points (VT-SCORES). network: true asks for a
   # socket on the network.
