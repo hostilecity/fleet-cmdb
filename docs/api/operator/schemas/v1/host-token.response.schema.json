@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Host with a one-time enrollment token",
+  "description": "Body of POST /hosts (201), POST /hosts/:id/enrollment_token (201), and POST /hosts/:id/reenroll (201). Sent once, with Cache-Control: no-store; the token is never in a header, a log line, or an audit entry. Give it to the VM's installer (fleet-agent install --token). Never the machine identifier (owner, 2026-12-04) or anything about an agent credential.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "host",
+    "enrollment_token"
+  ],
+  "properties": {
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "hostname",
+        "enrollment_state",
+        "liveness",
+        "agent_version",
+        "first_seen_at",
+        "last_seen_at",
+        "tags",
+        "managed"
+      ],
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "hostname": {
+          "type": "string",
+          "maxLength": 253
+        },
+        "enrollment_state": {
+          "enum": [
+            "pending",
+            "active",
+            "revoked",
+            "retired"
+          ]
+        },
+        "liveness": {
+          "description": "online, stale, or offline for an active host; null for any other state and before the first heartbeat.",
+          "enum": [
+            "online",
+            "stale",
+            "offline",
+            null
+          ]
+        },
+        "agent_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "first_seen_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "The first heartbeat, or null."
+        },
+        "last_seen_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "The latest heartbeat, or null."
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 32
+          }
+        },
+        "managed": {
+          "description": "Whether this credential's lineage pre-registered the host, so its write scopes may act on it.",
+          "type": "boolean"
+        }
+      }
+    },
+    "enrollment_token": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "token",
+        "expires_at"
+      ],
+      "properties": {
+        "token": {
+          "description": "Single use; earlier unused tokens for the host have expired.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{32,128}$"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

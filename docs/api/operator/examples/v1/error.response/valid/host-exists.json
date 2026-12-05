@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "host_exists",
+    "message": "A host that is not retired already has this hostname; host_id names it. Nothing was created.",
+    "request_id": "00000000-0000-4000-8000-000000000201",
+    "host_id": 1201
+  }
+}

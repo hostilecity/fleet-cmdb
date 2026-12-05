@@ -1,0 +1,14 @@
+{
+  "host": {
+    "id": 88,
+    "name": "vm-07",
+    "hostname": "vm-07.example.lan",
+    "enrollment_state": "retired",
+    "liveness": null,
+    "agent_version": "0.2.0",
+    "first_seen_at": "2026-11-02T08:00:00Z",
+    "last_seen_at": "2026-11-20T17:12:00Z",
+    "tags": [],
+    "managed": false
+  }
+}

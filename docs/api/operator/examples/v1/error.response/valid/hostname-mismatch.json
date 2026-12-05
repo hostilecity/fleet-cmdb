@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "hostname_mismatch",
+    "message": "The hostname in the body is not this host's. Check the host id. Nothing was done.",
+    "request_id": "00000000-0000-4000-8000-000000000202"
+  }
+}

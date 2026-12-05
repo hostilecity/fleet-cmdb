@@ -82,6 +82,13 @@ module OperatorApi
         render json: body, status:
       end
 
+      # The agent API's envelope; 409 host_exists also names the existing host (error.host_id, OP-HOSTS #347).
+      def render_api_error(error)
+        return super unless error.is_a?(OperatorApi::HostExists)
+
+        render json: { error: { code: error.code, message: error.message, request_id: request.request_id, host_id: error.host_id } }, status: error.status
+      end
+
       def authenticate_service_credential!
         @current_credential = ServiceCredential.authenticate(request.authorization) or failed_authentication!
         OperatorApi.recent_credentials.remember(current_credential.key_id, expires_in: AgentApi::RECENT_CREDENTIAL_TTL)
