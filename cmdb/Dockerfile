@@ -29,6 +29,7 @@ ENV RAILS_ENV="production" \
     BUNDLE_WITHOUT="development:test" \
     LD_PRELOAD="/usr/local/lib/libjemalloc.so" \
     FLEET_API_SCHEMAS_DIR="/rails/api-schemas" \
+    FLEET_OPERATOR_API_SCHEMAS_DIR="/rails/api-operator-schemas" \
     FLEET_RULES_SCHEMA_DIR="/rails/api-rules" \
     FLEET_TASK_CATALOG_DIR="/rails/api-tasks" \
     FLEET_AGENT_TRUST_DIR="/rails/agent-trust" \
@@ -59,6 +60,8 @@ RUN mkdir -p storage/releases storage/backup
 
 # Agent API JSON Schemas, the single source of truth in docs/api (named build context "api").
 COPY --from=api schemas ./api-schemas
+# The operator API's JSON Schemas (ADR 0033, OP-CREDS #346), from the same build context.
+COPY --from=api operator/schemas ./api-operator-schemas
 # The CIS-aligned rule file schema (P2-S04), from the same build context.
 COPY --from=api rules ./api-rules
 # The task catalog (P3-S01), the same file the agent compiles in; loaded and linted at boot.

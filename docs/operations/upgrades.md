@@ -4,6 +4,35 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 
 **How such an upgrade shows itself.** A migration that would take too long at container start refuses before it changes anything, with a log line that starts `fleet-cmdb upgrade step needed:`. The container then stays up without serving: it does not restart into the migration again. `docker ps` still shows it `Up` (the image has no health check), while `/up` refuses connections, so the deploy's wait for `/up` fails and prints the container's log. **The dashboard and the agent API are down until the step is done**, for its whole length (hours on a very large database). Agents keep running and retry. They do not queue or replay what they missed (requirements, FR-1.2): when the server is back they send their current state. So changes in between are recorded as the state they led to, not one by one, and the hosts' status history has a gap for the outage.
 
+## The service_credential audit actor (#346)
+
+**A step for the PostgreSQL superuser, if the audit log's guard is installed** (it is on every server set up as [install-server.md](install-server.md#the-audit-logs-guard-once-as-the-postgresql-superuser) says). Service credentials for the operator API ([ADR 0033](../decisions/0033-operator-api.md)) add a new kind of actor to the audit log, `service_credential`. The migration `AddServiceCredentialActorType` widens the audit log's `audit_entries_actor_type_valid` constraint, which is a change to the audit log itself. Once the guard is installed the app cannot make it: the guard's event triggers refuse it, and the constraint also reaches `audit_entries_default`, the superuser's default partition, which the app's role does not own. So disabling the event triggers alone is not enough.
+
+The deploy shows itself as above: the container logs `fleet-cmdb upgrade step needed: the audit log's actor types must be widened …`, nothing is changed, and the dashboard and the agent API are down until the step is done. It takes a minute. **Pause the guard only once the deploy has stopped at the step**, so the guard is never off while an app is serving (review of #349):
+
+1. **Wait for the deploy to stop at the step** (the log line above; the old container is already gone). Then **pause the guard**, as the superuser, in a session connected as install-server.md says ("How the superuser connects, every time", with `PIN` set for your PostgreSQL version):
+
+   ```sh
+   docker exec -it -e PGOPTIONS="$PIN" postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d cmdb_production'
+   ```
+
+   and paste this at the prompt. It disables both event triggers and drops the default partition, which is always empty (it refuses every row), in one transaction, so it does all of it or nothing:
+
+   ```sql
+   BEGIN;
+   SET LOCAL lock_timeout = '5s';
+   ALTER EVENT TRIGGER fleet_audit_guard_ddl DISABLE;
+   ALTER EVENT TRIGGER fleet_audit_guard_drop DISABLE;
+   DROP TABLE public.audit_entries_default;
+   COMMIT;
+   ```
+
+   Dropping a table evaluates nothing, so none of `cmdb`'s code runs as the superuser. From here until step 3 the guard does not hold, so do the three steps together.
+2. **Restart the waiting container:** `docker restart fleet-cmdb` on the server VM. Until step 3, `/health` shows `"audit_guard":"warning"`. The migration adds the new constraint without checking the rows (`NOT VALID`, under a 3-second lock timeout), then validates it with a lock that lets audit writes carry on. Every existing entry already passes.
+3. **Run the guard's step again**, exactly as at install time ([install-server.md](install-server.md#the-audit-logs-guard-once-as-the-postgresql-superuser)): `ops/postgres/audit-guard.sql`, connected the same way. It recreates both event triggers and the default partition, and checks everything as it always does. `/health` then shows `"audit_guard":"ok"` again.
+
+A server without the guard (development, CI, or one where the step was never run) needs nothing: the migration runs at container start as usual. `spec/db/audit_guard_spec.rb` runs these exact statements from this page against an installed guard.
+
 ## Re-matching only the hosts whose chunk verdicts changed (#273)
 
 Nothing to do. The migration `AddVerdictsVersionToChunkEvaluations` adds `chunk_evaluations.verdicts_version` with a constant default, then attaches its sequence, so the table is not rewritten. Then it builds one index. On 1.8 million rows (ADR 0028's count at a million hosts) the column took 20 ms and the index 0.4 s. `CreateAdvisoryRunSets` adds an empty table.

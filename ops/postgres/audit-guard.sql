@@ -65,8 +65,11 @@
 -- The superuser must not otherwise query or alter the audit tables (psql, a migration, a restore): planning a query
 -- over them runs the code their indexes name as the superuser. This file checks that first; ad hoc work does not.
 -- A later migration that alters audit_entries or its guard function needs the superuser to disable the event
--- triggers for it (ALTER EVENT TRIGGER fleet_audit_guard_ddl DISABLE; ... ENABLE), and to run this file again after.
--- That is deliberate. /health shows audit_guard as "warning" until this has run.
+-- triggers for it (ALTER EVENT TRIGGER fleet_audit_guard_ddl DISABLE; and fleet_audit_guard_drop), and to run this file
+-- again after, which recreates them. A change that recurses into every partition (a constraint or a column default on
+-- the parent) also reaches audit_entries_default, which the app's role does not own: the superuser drops that empty
+-- partition in the same transaction, and this file makes a new one (docs/operations/upgrades.md, #346, has the exact
+-- statements). That is deliberate. /health shows audit_guard as "warning" until this has run.
 
 BEGIN;
 -- The session's own role, even if the database or the login set another one (ALTER DATABASE ... SET role).

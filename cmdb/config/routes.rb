@@ -49,6 +49,15 @@ Rails.application.routes.draw do
         match "*path", to: "base#not_found", via: :all, format: false
       end
     end
+
+    # The operator API (OP-CREDS #346, ADR 0033, FR-S.6, docs/api/operator), for provisioning tools on the LAN: on the
+    # private agent hostname only, like /api/v1. Every endpoint needs a service credential with its scope; none reaches
+    # tasks, rules, releases, rollouts, settings, operators, or any agent (DEC-14). OP-HOSTS and OP-COMPLIANCE add the
+    # endpoints. Keep the catch-all last so unknown paths get the JSON error envelope.
+    scope "api/operator/v1", module: "operator_api/v1", as: "operator_api_v1" do
+      match "", to: "base#not_found", via: :all
+      match "*path", to: "base#not_found", via: :all, format: false
+    end
   end
 
   # Dashboard, on the dashboard hostname only. Every controller requires a signed-in operator unless it opts
@@ -146,6 +155,18 @@ Rails.application.routes.draw do
       get "services/:id/remove", action: :confirm_remove, as: :remove_task_setting_service, constraints: { id: /\d+/ }
       post "services/:id/remove", action: :remove_service, constraints: { id: /\d+/ }
       patch "limits", action: :update_limits, as: :task_setting_limits
+    end
+    # Settings: Service credentials (OP-CREDS #346, mockup docs/mockups/operator-api): the list, then creating, revoking,
+    # and replacing one, each a page (GET) and a CSRF-protected POST that needs the second factor. Creating and replacing
+    # answer the POST with the secret, shown once, never redirected.
+    scope "settings/service-credentials", controller: "service_credentials" do
+      get "", action: :index, as: :service_credentials
+      get "new", action: :new, as: :new_service_credential
+      post "", action: :create
+      get ":id/revoke", action: :confirm_revoke, as: :revoke_service_credential, constraints: { id: /\d{1,18}/ }
+      post ":id/revoke", action: :revoke, constraints: { id: /\d{1,18}/ }
+      get ":id/replace", action: :confirm_replace, as: :replace_service_credential, constraints: { id: /\d{1,18}/ }
+      post ":id/replace", action: :replace, constraints: { id: /\d{1,18}/ }
     end
     # Creating tasks (P3-S08, mockups create-*.html): four GET steps that write nothing (type, parameters, targets,
     # confirm), then one CSRF-protected POST that needs a recent second factor and the confirmation page's token.

@@ -1,0 +1,36 @@
+<% content_for :title, "Settings: service credentials" %>
+<% now = Time.current %>
+<div class="page-head"><div><h1>Settings</h1><p>Credentials that provisioning tools use for the operator API, on the agent hostname only. Each has fixed scopes and an expiry chosen when it was made. Creating, replacing, and revoking need the second factor and are recorded in the audit log.</p></div>
+  <div class="actions"><%= link_to "New service credential", new_service_credential_path, class: "btn" %></div></div>
+<%= render "settings/tabs" %>
+
+<% if @credentials.empty? %>
+  <div class="sheet empty"><p><strong>No service credentials yet.</strong></p><p>A tool such as a VM console needs one to pre-register, read, re-enroll, or retire hosts through <span class="mono">/api/operator/v1</span>. The first one can also be made on the server: <span class="mono">bin/rails service_credentials:create</span>.</p></div>
+<% else %>
+  <div class="table-wrap"><table class="stack" id="service_credentials">
+    <caption class="visually-hidden">Service credentials</caption>
+    <thead><tr><th scope="col">Name</th><th scope="col">Scopes</th><th scope="col">Created by</th><th scope="col">Expires</th><th scope="col">Last used</th><th scope="col">State</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      <% @credentials.each do |credential| %>
+        <tr id="<%= dom_id(credential) %>"<%= ' class="expiring"'.html_safe if credential.expiring_soon?(now) || (credential.expired?(now) && !credential.revoked?) %>>
+          <td data-label="Name"><strong><%= credential.name %></strong><br><span class="mono muted"><%= credential.key_id %></span></td>
+          <td data-label="Scopes"><%= credential_scopes(credential) %></td>
+          <td data-label="Created by"><%= credential.created_by_label %><br><span class="muted"><%= utc(credential.created_at) %></span></td>
+          <td data-label="Expires"><%= credential_expiry(credential, now) %>
+            <% if credential.expiring_soon?(now) %><br><span class="small">The tool using it stops working then. Replace it before.</span><% end %>
+            <% if credential.expired?(now) && !credential.revoked? %><br><span class="small">The tool has stopped working. Replace it to give the tool its hosts back; revoking it leaves them to the dashboard for good.</span><% end %></td>
+          <td data-label="Last used"><%= credential_last_used(credential) %></td>
+          <td data-label="State"><%= credential_state(credential, now) %>
+            <% if credential.revoked? %><br><span class="muted">on <%= utc(credential.revoked_at) %><%= ", replaced by #{credential.replaced_by.key_id}" if credential.replaced_by %></span><% end %></td>
+          <td data-label="Actions">
+            <% if credential.replaceable? %>
+              <%= link_to "Replace", replace_service_credential_path(credential), class: "btn quiet", "aria-label": "Replace #{credential.name} (#{credential.key_id})" %>
+              <%= link_to "Revoke", revoke_service_credential_path(credential), class: "btn danger quiet", "aria-label": "Revoke #{credential.name} (#{credential.key_id})" %>
+            <% end %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table></div>
+<% end %>
+<p class="muted small">Last used is written at most every 5 minutes, and at once when the client address changes, so use from a new address shows here straight away. Reads through the API are not audited; every change is.</p>

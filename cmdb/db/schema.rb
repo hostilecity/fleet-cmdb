@@ -190,7 +190,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.index ["occurred_at"], name: "index_audit_entries_on_occurred_at"
     t.index ["target_type", "target_id", "occurred_at"], name: "index_audit_entries_on_target"
     t.check_constraint "(actor_type::text = 'system'::text) = (actor_id IS NULL)", name: "audit_entries_actor_id_matches_type"
-    t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying::text, 'host'::character varying::text, 'system'::character varying::text])", name: "audit_entries_actor_type_valid"
+    t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying, 'host'::character varying, 'system'::character varying, 'service_credential'::character varying]::text[])", name: "audit_entries_actor_type_valid"
   end
 
   create_table "backport_source_versions", primary_key: ["ecosystem", "package"], force: :cascade do |t|
@@ -645,7 +645,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.string "agent_last_stop_exit_code", limit: 8
     t.integer "agent_last_stop_exit_status", limit: 2
     t.datetime "agent_last_stop_at"
+    t.bigint "created_by_service_credential_id"
+    t.bigint "created_by_lineage_id"
     t.index ["agent_version"], name: "index_hosts_in_fleet_on_agent_version", where: "((enrollment_state)::text <> 'retired'::text)"
+    t.index ["created_by_lineage_id", "id"], name: "index_hosts_on_created_by_lineage_id", where: "(created_by_lineage_id IS NOT NULL)"
+    t.index ["created_by_lineage_id", "id"], name: "index_hosts_pending_by_lineage", where: "((created_by_lineage_id IS NOT NULL) AND ((enrollment_state)::text = 'pending'::text))"
     t.index ["enrollment_state"], name: "index_hosts_on_enrollment_state"
     t.index ["hostname"], name: "index_hosts_on_hostname"
     t.index ["hostname"], name: "index_hosts_on_hostname_trigram", opclass: :gin_trgm_ops, using: :gin
@@ -653,6 +657,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.index ["tags"], name: "index_hosts_on_tags", using: :gin
     t.index ["agent_restart_loop_at"], name: "index_hosts_restart_loops", where: "(agent_restart_loop_at IS NOT NULL)"
     t.index ["id"], name: "index_hosts_without_recovery_mode", where: "(((enrollment_state)::text = 'active'::text) AND (first_seen_at IS NOT NULL) AND ((agent_recovery_coverage)::text IS DISTINCT FROM 'set_up'::text))"
+    t.check_constraint "(created_by_service_credential_id IS NULL) = (created_by_lineage_id IS NULL)", name: "hosts_created_by_lineage_with_credential"
     t.check_constraint "agent_last_stop_exit_code::text = ANY (ARRAY['exited'::character varying, 'killed'::character varying, 'dumped'::character varying]::text[])", name: "hosts_agent_last_stop_exit_code_valid"
     t.check_constraint "agent_last_stop_exit_status >= 0 AND agent_last_stop_exit_status <= 255", name: "hosts_agent_last_stop_exit_status_valid"
     t.check_constraint "agent_recovery_coverage::text = ANY (ARRAY['set_up'::character varying, 'not_set_up'::character varying, 'unchecked'::character varying]::text[])", name: "hosts_agent_recovery_coverage_valid"
@@ -944,6 +949,30 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["operator_id"], name: "index_second_factors_on_operator_id", unique: true
+  end
+
+  create_table "service_credentials", force: :cascade do |t|
+    t.string "name", limit: 100, null: false
+    t.string "scopes", null: false, array: true
+    t.string "key_id", limit: 64, null: false
+    t.string "secret_digest", limit: 64, null: false
+    t.bigint "lineage_id", null: false
+    t.bigint "created_by_operator_id"
+    t.bigint "replaced_from_id"
+    t.datetime "expires_at"
+    t.datetime "revoked_at"
+    t.datetime "last_used_at"
+    t.string "last_used_from", limit: 45
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["id", "lineage_id"], name: "index_service_credentials_on_id_and_lineage_id", unique: true
+    t.index ["key_id"], name: "index_service_credentials_on_key_id", unique: true
+    t.index ["lineage_id"], name: "index_service_credentials_one_live_per_lineage", unique: true, where: "(revoked_at IS NULL)"
+    t.index ["replaced_from_id"], name: "index_service_credentials_on_replaced_from_id", unique: true
+    t.check_constraint "(replaced_from_id IS NULL) = (lineage_id = id)", name: "service_credentials_lineage_root"
+    t.check_constraint "cardinality(scopes) > 0 AND scopes <@ ARRAY['hosts:preregister'::character varying, 'hosts:read'::character varying, 'compliance:read'::character varying, 'hosts:reenroll'::character varying, 'hosts:retire'::character varying]", name: "service_credentials_scopes_valid"
+    t.check_constraint "key_id::text ~~ 'svc\\_%'::text", name: "service_credentials_key_id_prefix"
+    t.check_constraint "replaced_from_id IS NULL OR replaced_from_id < id", name: "service_credentials_replaced_from_earlier"
   end
 
   create_table "settings", force: :cascade do |t|
@@ -1266,6 +1295,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
   add_foreign_key "host_liveness", "hosts"
   add_foreign_key "host_package_sets", "hosts"
   add_foreign_key "host_vulnerability_evaluations", "hosts"
+  add_foreign_key "hosts", "service_credentials", column: ["created_by_service_credential_id", "created_by_lineage_id"], primary_key: ["id", "lineage_id"], name: "fk_hosts_created_by_service_credential"
   add_foreign_key "rule_import_previews", "operators", on_delete: :cascade
   add_foreign_key "signal_imports", "operators"
   add_foreign_key "task_allowed_services", "operators", column: "added_by_id"
@@ -1293,6 +1323,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
   add_foreign_key "rollouts", "operators", column: "started_by_id"
   add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
   add_foreign_key "second_factors", "operators"
+  add_foreign_key "service_credentials", "operators", column: "created_by_operator_id"
+  add_foreign_key "service_credentials", "service_credentials", column: ["replaced_from_id", "lineage_id"], primary_key: ["id", "lineage_id"], name: "fk_service_credentials_successor_inherits_lineage"
 
   create_function :hosts_guard, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.hosts_guard()
@@ -1313,6 +1345,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
               USING ERRCODE = 'check_violation';
           END IF;
           RETURN NEW;
+        END IF;
+
+        -- The credential and lineage that pre-registered a host are set when it is created and never change (OP-CREDS #346,
+        -- owner 2026-12-05): a host never moves between lineages, and no host made elsewhere joins one.
+        IF NEW.created_by_service_credential_id IS DISTINCT FROM OLD.created_by_service_credential_id
+           OR NEW.created_by_lineage_id IS DISTINCT FROM OLD.created_by_lineage_id THEN
+          RAISE EXCEPTION 'the service credential and lineage that created a host never change'
+            USING ERRCODE = 'check_violation';
         END IF;
 
         -- Only the FR-1.1 transitions, whichever code path writes the column; retired is terminal.
@@ -2137,6 +2177,59 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
       $function$
   SQL
 
+  create_function :service_credentials_guard, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.service_credentials_guard()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      DECLARE
+        predecessor service_credentials%ROWTYPE;
+      BEGIN
+        -- Credentials are revoked or replaced, never deleted (OP-CREDS #346).
+        IF TG_OP IN ('DELETE', 'TRUNCATE') THEN
+          RAISE EXCEPTION 'service credentials are revoked, never deleted: % is not allowed', TG_OP
+            USING ERRCODE = 'insufficient_privilege';
+        END IF;
+
+        -- A credential joins a lineage only as the replace of the lineage's live credential (owner, 2026-12-05): the
+        -- predecessor must be unrevoked (expired is allowed), and inserting its successor revokes it, here, in the same
+        -- statement. So no row can adopt a lineage whose live credential was revoked, or fork one (the unique index on
+        -- replaced_from_id refuses a second successor; the constraints and the composite foreign key keep the lineage id).
+        -- A predecessor this statement cannot see (one another session inserted and has not committed) is refused here, never
+        -- skipped. This runs before any conflict check, so an INSERT ... ON CONFLICT DO NOTHING whose row is skipped still
+        -- revokes the predecessor, at the time the insert gives (created_at): plain SQL only, and no worse than the role
+        -- setting revoked_at itself, which it may do once.
+        IF TG_OP = 'INSERT' THEN
+          IF NEW.replaced_from_id IS NOT NULL THEN
+            SELECT * INTO predecessor FROM service_credentials WHERE id = NEW.replaced_from_id FOR UPDATE;
+            IF NOT FOUND THEN
+              RAISE EXCEPTION 'service credential % does not exist (or is not visible to this transaction): a successor needs its predecessor', NEW.replaced_from_id
+                USING ERRCODE = 'foreign_key_violation';
+            END IF;
+            IF predecessor.revoked_at IS NOT NULL THEN
+              RAISE EXCEPTION 'service credential % is revoked: a credential joins a lineage only by replacing its live credential', NEW.replaced_from_id
+                USING ERRCODE = 'check_violation';
+            END IF;
+            UPDATE service_credentials SET revoked_at = COALESCE(NEW.created_at, now()), updated_at = COALESCE(NEW.created_at, now())
+             WHERE id = NEW.replaced_from_id;
+          END IF;
+          RETURN NEW;
+        END IF;
+
+        -- A credential's place in its lineage never changes, and a revocation is never undone or rewritten.
+        IF NEW.id IS DISTINCT FROM OLD.id OR NEW.lineage_id IS DISTINCT FROM OLD.lineage_id OR NEW.replaced_from_id IS DISTINCT FROM OLD.replaced_from_id THEN
+          RAISE EXCEPTION 'a service credential''s id, lineage, and predecessor never change'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        IF OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at THEN
+          RAISE EXCEPTION 'a revoked service credential stays revoked'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+      END;
+      $function$
+  SQL
+
   create_trigger :audit_entries_no_update_or_delete, sql_definition: <<-SQL
       CREATE TRIGGER audit_entries_no_update_or_delete BEFORE DELETE OR UPDATE ON public.audit_entries FOR EACH ROW EXECUTE FUNCTION audit_entries_append_only()
   SQL
@@ -2147,6 +2240,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
 
   create_trigger :hosts_enrollment_state_guard, sql_definition: <<-SQL
       CREATE TRIGGER hosts_enrollment_state_guard BEFORE INSERT OR UPDATE OF enrollment_state ON public.hosts FOR EACH ROW EXECUTE FUNCTION hosts_guard()
+  SQL
+
+  create_trigger :hosts_created_by_guard, sql_definition: <<-SQL
+      CREATE TRIGGER hosts_created_by_guard BEFORE UPDATE OF created_by_service_credential_id, created_by_lineage_id ON public.hosts FOR EACH ROW EXECUTE FUNCTION hosts_guard()
   SQL
 
   create_trigger :hosts_no_delete, sql_definition: <<-SQL
@@ -2251,6 +2348,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
 
   create_trigger :host_compliance_summaries_findings_insert, sql_definition: <<-SQL
       CREATE TRIGGER host_compliance_summaries_findings_insert AFTER INSERT ON public.vulnerability_findings REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
+  create_trigger :service_credentials_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER service_credentials_no_truncate BEFORE TRUNCATE ON public.service_credentials FOR EACH STATEMENT EXECUTE FUNCTION service_credentials_guard()
+  SQL
+
+  create_trigger :service_credentials_guard, sql_definition: <<-SQL
+      CREATE TRIGGER service_credentials_guard BEFORE INSERT OR DELETE OR UPDATE ON public.service_credentials FOR EACH ROW EXECUTE FUNCTION service_credentials_guard()
   SQL
 
   create_trigger :host_liveness_no_truncate, sql_definition: <<-SQL

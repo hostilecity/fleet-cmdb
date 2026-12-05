@@ -99,6 +99,12 @@ module Audit
     VULNERABILITY_DECISION_EXPIRED = "vulnerability.decision_expired"
     VULNERABILITY_DECISION_SUSPENDED = "vulnerability.decision_suspended"
 
+    # Service credentials for the operator API (OP-CREDS #346, ADR 0033): created, revoked, and replaced, in the dashboard
+    # (after the second factor, by the operator) or with the rake tasks (by the system).
+    SERVICE_CREDENTIAL_CREATED = "service_credential.created"
+    SERVICE_CREDENTIAL_REVOKED = "service_credential.revoked"
+    SERVICE_CREDENTIAL_REPLACED = "service_credential.replaced"
+
     ALL = constants.map { |name| const_get(name) }.freeze
   end
 end

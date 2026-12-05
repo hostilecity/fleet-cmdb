@@ -1,0 +1,34 @@
+<% content_for :title, "New service credential" %>
+<% turbo_exempts_page_from_cache %>
+<div class="page-head"><div><h1>Settings</h1><p>Credentials that provisioning tools use for the operator API.</p></div></div>
+<%= render "settings/tabs" %>
+<% errors = @errors || {} %>
+<%= form_with url: service_credentials_path, method: :post, class: "form wide", id: "new_service_credential", data: { turbo: false } do %>
+  <h2>New service credential</h2>
+  <% if errors.any? %>
+    <div class="notice error" role="alert"><strong>Not created: <%= errors.values.first %></strong><p>Nothing was saved.</p></div>
+  <% end %>
+  <div class="field<%= " invalid" if errors["name"] %>">
+    <label for="name">Name</label>
+    <%= text_field_tag :name, @form["name"], id: "name", maxlength: ServiceCredential::NAME_MAX, required: true, autocomplete: "off", spellcheck: false,
+          "aria-invalid": (errors["name"] ? "true" : nil), "aria-describedby": (errors["name"] ? "name_error name_hint" : "name_hint") %>
+    <% if errors["name"] %><p class="error-text" id="name_error"><%= errors["name"] %></p><% end %>
+    <p class="hint" id="name_hint">What uses it, for example "VM console". Up to <%= ServiceCredential::NAME_MAX %> characters.</p>
+  </div>
+  <fieldset class="<%= "invalid" if errors["scopes"] %>" aria-describedby="<%= "scopes_error " if errors["scopes"] %>scopes_hint">
+    <legend>Scopes</legend>
+    <p class="hint" id="scopes_hint">Tick only what the tool needs. No scope includes another. Scopes cannot be changed later: make a new credential instead.</p>
+    <% ServiceCredential::SCOPES.each do |scope| %>
+      <% risk = ServiceCredential::HIGH_RISK_SCOPES.include?(scope) %>
+      <div class="field check scope-choice<%= " risk" if risk %>">
+        <label for="scope_<%= scope.tr(':', '_') %>"><%= check_box_tag "scopes[]", scope, @form["scopes"].include?(scope), id: "scope_#{scope.tr(':', '_')}", "aria-describedby": "scope_#{scope.tr(':', '_')}_hint" %>
+          <span><%= credential_scope(scope) %></span></label>
+        <p class="hint" id="scope_<%= scope.tr(':', '_') %>_hint"><%= ServiceCredentialsHelper::SCOPE_DESCRIPTIONS.fetch(scope) %></p>
+      </div>
+    <% end %>
+    <% if errors["scopes"] %><p class="error-text" id="scopes_error"><%= errors["scopes"] %></p><% end %>
+  </fieldset>
+  <%= render "service_credentials/expiry_choice", selected: @form["expiry"], error: errors["expiry"] %>
+  <%= render "second_factors/prompt", result: second_factor_result, ask: true, intro: "Creating a service credential needs a new code from your authenticator app." %>
+  <div class="actions"><button class="btn" type="submit">Create</button><%= link_to "Cancel", service_credentials_path, class: "btn quiet" %></div>
+<% end %>

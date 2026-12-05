@@ -18,7 +18,7 @@ module Audit
 
   module_function
 
-  # actor:   Audit::SYSTEM, or a record that responds to audit_actor_type ("host", later "operator").
+  # actor:   Audit::SYSTEM, or a record that responds to audit_actor_type ("host", "operator", "service_credential").
   # changes: { "field" => [before, after] } for edits; any JSON-serialisable hash otherwise.
   def record(actor:, action:, target: nil, changes: {}, request_id: Current.request_id)
     raise UnknownAction, "unknown audit action #{action.inspect}" unless Actions::ALL.include?(action)

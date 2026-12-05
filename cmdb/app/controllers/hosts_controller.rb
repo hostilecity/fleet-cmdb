@@ -100,14 +100,17 @@ class HostsController < ApplicationController
     @update_results = @host.agent_updates.where(rollout_id: @update_history.map(&:rollout_id)).order(:received_at, :id).index_by(&:rollout_id)
   end
 
-  # Display names for audit actors, loaded in two queries.
+  # Display names for audit actors, loaded in two queries (three when a service credential acted).
   def audit_actors(entries)
     operators = Operator.where(id: entries.select { |e| e.actor_type == "operator" }.map(&:actor_id)).index_by(&:id)
     hosts = Host.where(id: entries.select { |e| e.actor_type == "host" }.map(&:actor_id)).index_by(&:id)
+    credential_ids = entries.select { |e| e.actor_type == "service_credential" }.map(&:actor_id)
+    credentials = credential_ids.any? ? ServiceCredential.where(id: credential_ids).index_by(&:id) : {}
     entries.to_h do |e|
       name = case e.actor_type
       when "operator" then operators[e.actor_id]&.display_name || "A former operator"
       when "host" then hosts[e.actor_id] ? "the host" : "a host"
+      when "service_credential" then credentials[e.actor_id] ? "service credential #{credentials[e.actor_id].name}" : "a service credential"
       else "the system"
       end
       [ e.id, name ]

@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "invalid_request",
+    "message": "Unknown field: /tag.",
+    "request_id": "00000000-0000-4000-8000-000000000103",
+    "details": [
+      { "pointer": "/tag", "problem": "unknown field" }
+    ]
+  }
+}

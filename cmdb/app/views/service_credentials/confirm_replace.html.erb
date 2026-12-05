@@ -1,0 +1,22 @@
+<% content_for :title, "Replace #{@credential.name}" %>
+<% turbo_exempts_page_from_cache %>
+<div class="page-head"><div><h1>Settings</h1><p>Credentials that provisioning tools use for the operator API.</p></div></div>
+<%= render "settings/tabs" %>
+<%= form_with url: replace_service_credential_path(@credential), method: :post, class: "form wide", "aria-labelledby": "replace_title", data: { turbo: false } do %>
+  <h2 id="replace_title">Replace <%= @credential.name %> (<span class="mono"><%= @credential.key_id %></span>)</h2>
+  <p>A new credential with the same name and scopes takes over the hosts this one manages, and this one is revoked, in one step.</p>
+  <% if @credential.expired? %><div class="notice" role="note"><strong>This credential expired <%= utc(@credential.expires_at) %>.</strong><p>Replacing it gives the tool a working secret and its hosts back.</p></div><% end %>
+  <dl class="facts">
+    <dt>Name</dt><dd><%= @credential.name %></dd>
+    <dt>Scopes</dt><dd><%= credential_scopes(@credential) %><span class="muted small">Cannot change here: a different set of scopes means a new credential.</span></dd>
+    <dt>Hosts it takes over</dt><dd id="hosts_taken_over"><%= pluralize(@hosts, "host") %></dd>
+  </dl>
+  <%= render "service_credentials/expiry_choice", selected: @expiry, error: @expiry_error %>
+  <% if @credential.expired? %>
+    <div class="notice" role="note"><strong>The old secret stopped working when it expired.</strong><p>Give the tool the new secret straight away.</p></div>
+  <% else %>
+    <div class="notice" role="note"><strong>The old secret stops working at once.</strong><p>Give the tool the new secret straight away; until then its requests get 401.</p></div>
+  <% end %>
+  <%= render "second_factors/prompt", result: second_factor_result, ask: true, intro: "Replacing a service credential needs a new code from your authenticator app." %>
+  <div class="actions"><button class="btn" type="submit">Replace</button><%= link_to "Cancel", service_credentials_path, class: "btn quiet" %></div>
+<% end %>

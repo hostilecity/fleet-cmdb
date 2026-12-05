@@ -22,10 +22,10 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ### Own hosts only
 
-- `hosts.created_by_service_credential_id` (nullable, set only by API pre-registration, never changed) records the credential that created the host.
-- `enrollment_token`, `reenroll` and `retire` find the host only among the hosts whose `created_by_service_credential_id` is the caller's credential. Any other host, whether made in the dashboard, by onboarding, before the API, or by another credential, gets the same `404 not_found` as an id that does not exist (the same body), so a write scope cannot tell which hosts exist. 404 rather than 403, for that reason (decided by the owner, 2026-12-04).
+- `hosts.created_by_service_credential_id` and `hosts.created_by_lineage_id` (nullable, set only by API pre-registration, never changed) record the credential that created the host and its lineage; authorization reads the lineage.
+- `enrollment_token`, `reenroll` and `retire` find the host only among the caller's managed hosts (`ServiceCredential#managed_hosts`): those whose `created_by_lineage_id` is the caller's lineage, that is, those the caller or a credential it replaced pre-registered ([OP-CREDS](op-creds.md#replace-owner-2026-12-04)). `managed` in reads and the pending-host cap use the same. Pre-registration sets both `created_by_service_credential_id` (the record) and `created_by_lineage_id` (`Host.register!` with `created_by_service_credential:`).
 - A VM enrolled by hand or before the API is retired in the dashboard, or through the "Likely terminated" bulk retire (#343).
-- Replacing a credential ([OP-CREDS](op-creds.md#replace-owner-2026-12-04)) moves its hosts to the new credential in the same transaction, so a rotated tool keeps managing them. Each write here locks its credential row `FOR SHARE` before the host, as that section says, so a replace never leaves a host behind.
+- Replacing a credential ([OP-CREDS](op-creds.md#replace-owner-2026-12-04)) passes its lineage to the new credential, so a rotated tool keeps managing its hosts with no change to them.
 
 ### State checks under the host lock
 
