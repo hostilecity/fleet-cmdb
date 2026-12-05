@@ -253,10 +253,13 @@ RSpec.describe "Settings: Service credentials", type: :request do
       credential.update_column(:expires_at, 1.day.ago)
       get "/settings/service-credentials/#{credential.id}/replace"
       expect(page.at_css(".notice[role=note] strong").text).to start_with("This credential expired")
+      expect(page.text).to include("The old secret stopped working when it expired.")
+      expect(page.text).not_to include("until then its requests get 401")
       post "/settings/service-credentials/#{credential.id}/replace", params: { expiry: "90d", **code }
       expect(response).to have_http_status(:ok)
       successor = ServiceCredential.authenticate("Bearer #{page.at_css('#service_credential_secret').text}")
       expect(successor.managed_hosts).to match_array(hosts)
+      expect(page.text).to include("had already stopped working when it expired")
     end
 
     it "refuses another expiry in place, and an inactive credential with nothing changed" do

@@ -12,7 +12,11 @@
     <dt>Hosts it takes over</dt><dd id="hosts_taken_over"><%= pluralize(@hosts, "host") %></dd>
   </dl>
   <%= render "service_credentials/expiry_choice", selected: @expiry, error: @expiry_error %>
-  <div class="notice" role="note"><strong>The old secret stops working at once.</strong><p>Give the tool the new secret straight away; until then its requests get 401.</p></div>
+  <% if @credential.expired? %>
+    <div class="notice" role="note"><strong>The old secret stopped working when it expired.</strong><p>Give the tool the new secret straight away.</p></div>
+  <% else %>
+    <div class="notice" role="note"><strong>The old secret stops working at once.</strong><p>Give the tool the new secret straight away; until then its requests get 401.</p></div>
+  <% end %>
   <%= render "second_factors/prompt", result: second_factor_result, ask: true, intro: "Replacing a service credential needs a new code from your authenticator app." %>
   <div class="actions"><button class="btn" type="submit">Replace</button><%= link_to "Cancel", service_credentials_path, class: "btn quiet" %></div>
 <% end %>

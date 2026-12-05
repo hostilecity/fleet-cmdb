@@ -2195,10 +2195,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
         -- predecessor must be unrevoked (expired is allowed), and inserting its successor revokes it, here, in the same
         -- statement. So no row can adopt a lineage whose live credential was revoked, or fork one (the unique index on
         -- replaced_from_id refuses a second successor; the constraints and the composite foreign key keep the lineage id).
+        -- A predecessor this statement cannot see (one another session inserted and has not committed) is refused here, never
+        -- skipped. This runs before any conflict check, so an INSERT ... ON CONFLICT DO NOTHING whose row is skipped still
+        -- revokes the predecessor, at the time the insert gives (created_at): plain SQL only, and no worse than the role
+        -- setting revoked_at itself, which it may do once.
         IF TG_OP = 'INSERT' THEN
           IF NEW.replaced_from_id IS NOT NULL THEN
             SELECT * INTO predecessor FROM service_credentials WHERE id = NEW.replaced_from_id FOR UPDATE;
-            IF FOUND AND predecessor.revoked_at IS NOT NULL THEN
+            IF NOT FOUND THEN
+              RAISE EXCEPTION 'service credential % does not exist (or is not visible to this transaction): a successor needs its predecessor', NEW.replaced_from_id
+                USING ERRCODE = 'foreign_key_violation';
+            END IF;
+            IF predecessor.revoked_at IS NOT NULL THEN
               RAISE EXCEPTION 'service credential % is revoked: a credential joins a lineage only by replacing its live credential', NEW.replaced_from_id
                 USING ERRCODE = 'check_violation';
             END IF;

@@ -52,8 +52,9 @@ class ApplicationController < ActionController::Base
   EXPIRING_NAMED = 5
   SERVICE_CREDENTIAL_NOTICE_PAGES = %w[hosts#index settings#edit task_settings#show second_factors#show service_credentials#index].freeze
 
-  # Active service credentials that expire within 14 days, for that notice: the tool using one stops working when it
-  # expires. A tiny table; it must not take the page down either.
+  # Unrevoked service credentials that expire within 14 days or have expired, for that notice: the tool using one stops
+  # working at expiry, and an expired one keeps its hosts out of the API's reach until it is replaced. A tiny table; it
+  # must not take the page down either.
   def expiring_service_credentials
     return @expiring_service_credentials if defined?(@expiring_service_credentials)
     return @expiring_service_credentials = [] unless SERVICE_CREDENTIAL_NOTICE_PAGES.include?("#{controller_name}##{action_name}")

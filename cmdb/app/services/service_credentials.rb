@@ -88,8 +88,7 @@ module ServiceCredentials
         before = ServiceCredentials.expires_text(old)
         issued = ServiceCredential.issue!(name: old.name, scopes: old.scopes, expiry: @expiry, created_by: ServiceCredentials.operator(@actor),
                                           replaced_from: old, now: @now)
-        successor = issued.record
-        old.reload # revoked by the guard, as the successor was inserted
+        successor = issued.record # the guard revoked the old credential as this row was inserted
         Audit.record(actor: @actor, action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED, target: successor,
                      changes: { "name" => successor.name, "scopes" => successor.scopes, "id" => [ old.id, successor.id ],
                                 "key_id" => [ old.key_id, successor.key_id ], "expiry" => @expiry,

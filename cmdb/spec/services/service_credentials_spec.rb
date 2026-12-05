@@ -159,6 +159,11 @@ RSpec.describe ServiceCredentials do
         refused(insert_credential(id:, lineage: old.lineage_id), /service_credentials_lineage_root/) # nor as a root with a foreign lineage
       end
 
+      it "refuses a successor whose predecessor it cannot see, rather than skipping its check" do
+        id = c.select_value("SELECT nextval(pg_get_serial_sequence('service_credentials', 'id'))")
+        refused(insert_credential(id:, lineage: old.lineage_id, replaced_from: id - 1 + 1_000_000), /does not exist \(or is not visible to this transaction\): a successor needs its predecessor/)
+      end
+
       it "revokes the predecessor when a successor is inserted in plain SQL, so a lineage never has two live credentials" do
         live = successor
         id = c.select_value("SELECT nextval(pg_get_serial_sequence('service_credentials', 'id'))")
@@ -171,6 +176,9 @@ RSpec.describe ServiceCredentials do
         fresh = ServiceCredential.issue!(name: "x", scopes: %w[hosts:read], expiry: "90d", created_by: nil).record
         refused("UPDATE service_credentials SET lineage_id = #{fresh.id} WHERE id = #{successor.id}", /id, lineage, and predecessor never change/)
         refused("UPDATE service_credentials SET replaced_from_id = NULL WHERE id = #{successor.id}", /never change/)
+        # A successor with no successor and no host passes every constraint with a new id; only the guard keeps the id
+        # its audit entries point at.
+        refused("UPDATE service_credentials SET id = id + 1000000 WHERE id = #{successor.id}", /id, lineage, and predecessor never change/)
         refused("DELETE FROM service_credentials WHERE id = #{fresh.id}", /revoked, never deleted/)
         refused("TRUNCATE service_credentials CASCADE", /revoked, never deleted/)
       end

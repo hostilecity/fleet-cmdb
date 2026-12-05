@@ -64,7 +64,7 @@ RSpec.describe "service_credentials rake tasks" do
     expect(errors).to include("Usage: KEY_ID=svc_...")
   end
 
-  it "replaces: a new secret with the same scopes, the hosts move, the old one is revoked, in one audited step" do
+  it "replaces: a new secret with the same scopes and lineage, which manages the hosts, the old one revoked, in one audited step" do
     issued = ServiceCredentials.create!(name: "VM console", scopes: %w[hosts:retire], expiry: "90d", actor: Audit::SYSTEM)
     hosts = create_list(:host, 2, created_by_service_credential: issued.record)
     output, = run("service_credentials:replace", "KEY_ID" => issued.record.key_id, "EXPIRES_IN" => "1y")
