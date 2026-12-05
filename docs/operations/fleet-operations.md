@@ -177,6 +177,8 @@ A provisioning tool (a VM console) uses a **service credential** to pre-register
 
 The API refuses to pre-register a hostname that a host in the fleet already has (`409 host_exists`, with that host's id), even though the dashboard allows it. When a VM is rebuilt under the same name, the tool either re-enrolls its own host (`hosts:reenroll`) or retires it first (`hosts:retire`); a host the tool did not create is retired in the dashboard first.
 
+Each refused pre-registration is in the audit log as **Pre-registration refused**, on the credential. One that names the tool's own host is a retry after a timeout, as the API documents. Many that name other hosts, or a stream of them from an address in "last used from" you do not expect, mean the credential is probing hostnames: revoke it.
+
 ### Create one and give it to the tool
 
 1. **Settings > Service credentials > New service credential.** Name it after the tool. Tick only the scopes it needs: a tool that only adds VMs needs `hosts:preregister` and `hosts:read`. Leave `hosts:reenroll` unticked unless the tool rebuilds VMs under the same name: it is high risk, because whoever holds the credential could take over the identity of the active hosts it created.

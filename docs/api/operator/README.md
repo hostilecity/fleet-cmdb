@@ -57,8 +57,8 @@ Every request: the failed-authentication lockout for the client address, then au
 - **One host per hostname, for the API:** if a host that is not retired has the hostname, whoever made it, the answer is `409 host_exists` with that host's id in `error.host_id`, and nothing is created. The dashboard still allows such hosts. The check and the insert run under a lock on the hostname, so two requests at once create one host.
 - **Retry story:** the token is shown once. If a `POST /hosts` timed out, send it again: `409 host_exists` gives the id; if the host is yours (`GET /hosts/:id` says `managed: true`) and still pending, `POST /hosts/:id/enrollment_token` gives a new token.
 - Past the credential's cap of never-enrolled pending hosts (below), `409 too_many_pending_hosts`. The hostname is checked first, so a retry still learns its host's id.
-- Both refusals are in the audit log ("Pre-registration refused", with the hostname and the reason), so probing hostnames leaves a trace.
-- If another pre-registration of the same hostname, or by the same credential, holds its lock for more than 2 seconds, the answer is `503 overloaded` with `Retry-After`, and nothing is created.
+- Both refusals are in the audit log ("Pre-registration refused", with the hostname, the reason, and for `host_exists` whether the host is the credential's own), so probing hostnames leaves a trace, and a retry of your own host reads as one.
+- If another pre-registration of the same hostname, or by the same credential, holds its lock for more than 2 seconds, the answer is `503 overloaded` with `Retry-After: 5`, and nothing is created. Retry after that many seconds (owner, 2026-12-05).
 - The response: the host (as reads show it) and `enrollment_token` (`token`, `expires_at`; 24 hours by default), `Cache-Control: no-store`. Give the token to the VM's installer (`fleet-agent install --token`).
 
 ### Own hosts only
