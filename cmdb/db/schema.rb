@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_347001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -651,7 +651,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.index ["created_by_lineage_id", "id"], name: "index_hosts_on_created_by_lineage_id", where: "(created_by_lineage_id IS NOT NULL)"
     t.index ["created_by_lineage_id", "id"], name: "index_hosts_pending_by_lineage", where: "((created_by_lineage_id IS NOT NULL) AND ((enrollment_state)::text = 'pending'::text))"
     t.index ["enrollment_state"], name: "index_hosts_on_enrollment_state"
-    t.index ["hostname"], name: "index_hosts_on_hostname"
+    t.index ["hostname", "id"], name: "index_hosts_on_hostname"
     t.index ["hostname"], name: "index_hosts_on_hostname_trigram", opclass: :gin_trgm_ops, using: :gin
     t.index ["name"], name: "index_hosts_on_name_trigram", opclass: :gin_trgm_ops, using: :gin
     t.index ["tags"], name: "index_hosts_on_tags", using: :gin

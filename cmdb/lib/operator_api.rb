@@ -45,4 +45,31 @@ module OperatorApi
   NotFound = AgentApi.error(:not_found, "not_found", "No such resource.")
   TooManyPendingHosts = AgentApi.error(:conflict, "too_many_pending_hosts",
                                        "This credential already has the most never-enrolled pending hosts it may have. Enroll or retire some first.")
+
+  # OP-HOSTS (#347): the host endpoints' state checks, each made after the host row lock (docs/api/operator/README.md).
+  HostEnrolled = AgentApi.error(:conflict, "host_enrolled",
+                                "This host has enrolled, so a new token would re-enroll it. Only the hosts:reenroll scope can do that, " \
+                                "for an active host (POST /hosts/:id/reenroll). Nothing was done.")
+  HostNotActive = AgentApi.error(:conflict, "host_not_active",
+                                 "Only an active host can be re-enrolled through the API. A pending, revoked, or retired host is handled in the dashboard. " \
+                                 "Nothing was done.")
+  HostRetired = AgentApi.error(:conflict, "host_retired", "This host is retired. Nothing was done.")
+  HostnameMismatch = AgentApi.error(:unprocessable_content, "hostname_mismatch",
+                                    "The hostname in the body is not this host's. Check the host id. Nothing was done.")
+
+  # 409 host_exists: a host that is not retired has the hostname (one host per hostname, for the API; owner, 2026-12-04).
+  # The body names that host's id (error.host_id), so a client whose request timed out can find its host and, if it is
+  # its own and never enrolled, ask for a new token.
+  class HostExists < AgentApi::Error
+    self.status = :conflict
+    self.code = "host_exists"
+    self.default_message = "A host that is not retired already has this hostname; host_id names it. Nothing was created."
+
+    attr_reader :host_id
+
+    def initialize(host_id)
+      super()
+      @host_id = host_id
+    end
+  end
 end

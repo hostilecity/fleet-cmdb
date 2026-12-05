@@ -1,0 +1,10 @@
+{
+  "name": "vm-01",
+  "hostname": "vm-01.example.lan",
+  "tags": [
+    "web",
+    "lab"
+  ],
+  "description": "Web server built by the console",
+  "notes": "Image 2026-12-01"
+}

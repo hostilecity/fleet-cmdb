@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Re-enroll request",
+  "description": "Body of POST /api/operator/v1/hosts/:id/reenroll (scope hosts:reenroll): an empty object, {}. The endpoint takes no options; any field is refused (422 invalid_request).",
+  "type": "object",
+  "properties": {}
+}

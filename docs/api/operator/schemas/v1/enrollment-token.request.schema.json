@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "New token request",
+  "description": "Body of POST /api/operator/v1/hosts/:id/enrollment_token (scope hosts:preregister): an empty object, {}. The endpoint takes no options; any field is refused (422 invalid_request).",
+  "type": "object",
+  "properties": {}
+}

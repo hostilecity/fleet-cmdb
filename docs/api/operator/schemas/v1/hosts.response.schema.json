@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Hosts by hostname",
+  "description": "Body of GET /api/operator/v1/hosts?hostname= (scope hosts:read): the hosts with that hostname, by id, at most 50. Pass next_after as after= for the next page; null on the last. Never the machine identifier (owner, 2026-12-04) or anything about an agent credential.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "hosts",
+    "next_after"
+  ],
+  "properties": {
+    "hosts": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "hostname",
+          "enrollment_state",
+          "liveness",
+          "agent_version",
+          "first_seen_at",
+          "last_seen_at",
+          "tags",
+          "managed"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "hostname": {
+            "type": "string",
+            "maxLength": 253
+          },
+          "enrollment_state": {
+            "enum": [
+              "pending",
+              "active",
+              "revoked",
+              "retired"
+            ]
+          },
+          "liveness": {
+            "description": "online, stale, or offline for an active host; null for any other state and before the first heartbeat.",
+            "enum": [
+              "online",
+              "stale",
+              "offline",
+              null
+            ]
+          },
+          "agent_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          },
+          "first_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The first heartbeat, or null."
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The latest heartbeat, or null."
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 32
+            }
+          },
+          "managed": {
+            "description": "Whether this credential's lineage pre-registered the host, so its write scopes may act on it.",
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "next_after": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    }
+  }
+}
