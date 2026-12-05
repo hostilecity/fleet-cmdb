@@ -2,12 +2,13 @@
 # replacing one when the dashboard or Cloudflare Access cannot be reached. Audited with the system actor; a credential
 # made here shows "command line" as its creator. No second factor: these need a shell on the server. The secret is
 # printed once, to standard output only, and never logged.
+# Rake files load before the app, so the descriptions name the scopes and expiries as text; the tasks check them against
+# ServiceCredential::SCOPES and ::EXPIRIES.
 namespace :service_credentials do
-  scopes_list = ServiceCredential::SCOPES.join(",")
-  expiries = ServiceCredential::EXPIRIES.keys.join("|")
-
-  desc "Create a service credential and print its secret once: NAME=... SCOPES=#{scopes_list} EXPIRES_IN=#{expiries} (default 90d)"
+  desc "Create a service credential and print its secret once: NAME=... SCOPES=hosts:preregister,hosts:read,compliance:read,hosts:reenroll,hosts:retire EXPIRES_IN=90d|1y|never (default 90d)"
   task create: :environment do
+    scopes_list = ServiceCredential::SCOPES.join(",")
+    expiries = ServiceCredentialsTask.expiries
     name = ENV.fetch("NAME") { abort "Usage: bin/rails service_credentials:create NAME=\"VM console\" SCOPES=hosts:preregister,hosts:read [EXPIRES_IN=#{expiries}]" }
     scopes = ENV.fetch("SCOPES", "").split(",").map(&:strip).compact_blank
     expiry = ENV.fetch("EXPIRES_IN", ServiceCredential::DEFAULT_EXPIRY)
@@ -27,8 +28,9 @@ namespace :service_credentials do
     end
   end
 
-  desc "Replace a service credential: a new secret, same name and scopes, its hosts move, the old one is revoked: KEY_ID=svc_... EXPIRES_IN=#{expiries}"
+  desc "Replace a service credential: a new secret, same name and scopes, its hosts move, the old one is revoked: KEY_ID=svc_... EXPIRES_IN=90d|1y|never"
   task replace: :environment do
+    expiries = ServiceCredentialsTask.expiries
     credential = ServiceCredentialsTask.find!
     expiry = ENV.fetch("EXPIRES_IN", ServiceCredential::DEFAULT_EXPIRY)
     abort "EXPIRES_IN must be one of #{expiries}." unless ServiceCredential::EXPIRIES.key?(expiry)
@@ -45,6 +47,8 @@ end
 # Helpers for the tasks above.
 module ServiceCredentialsTask
   module_function
+
+  def expiries = ServiceCredential::EXPIRIES.keys.join("|")
 
   def find!
     key_id = ENV.fetch("KEY_ID") { abort "Usage: KEY_ID=svc_... (the key id is on Settings, Service credentials)" }
