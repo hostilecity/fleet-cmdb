@@ -1,5 +1,7 @@
 # The operator's second factor (P3-S09, DEC-06, DEC-14): a TOTP authenticator, its recovery codes, and the step-up
-# check that creating or cancelling tasks and changing task allowlists and limits require. The owner's numbers
+# check that creating or cancelling tasks and changing task allowlists and limits require, and the other actions in
+# PURPOSES (re-enrolling a host that has enrolled before, #344, among them). A window opened for any purpose passes
+# every other purpose that does not ask for a fresh code (owner item 4 on #350). The owner's numbers
 # (docs/mockups/phase-3/index.html, Q26 to Q30) are the constants below.
 #
 # Everything here runs on the server. Controllers reach it through SecondFactorRequired (the step-up check) and
@@ -14,6 +16,9 @@ module SecondFactors
 
   # Why the code was asked for, as recorded in the audit log ("For creating a task").
   PURPOSES = {
+    # #344 (owner, 2026-12-04): a new one-time token for a host that has enrolled before hands over its identity.
+    "reenroll_host" => "re-enrolling a host",
+
     "create_task" => "creating a task",
     "cancel_task" => "cancelling a task",
     "change_task_settings" => "changing task settings",

@@ -38,6 +38,14 @@
     <%= form_field f, :tags, label: "Tags", value: @host.tags.join(", "), placeholder: "web, lab", hint: "Comma-separated, optional." %>
     <%= form_field f, :description, label: "Description (optional)", kind: :text_area %>
     <%= form_field f, :notes, label: "Notes (optional)", kind: :text_area %>
+    <%# #344: the VM that collects becomes the chosen host, so re-enrolling one that has enrolled before needs the step-up. %>
+    <%# The hosts this page asked a code for, so a refusal can tell a host that enrolled after it was drawn (re-check of #350). %>
+    <%= hidden_field_tag :step_up_host_ids, @step_up_hosts.map(&:id).join(","), id: nil %>
+    <% if @step_up_hosts.any? %>
+      <%= render "second_factors/prompt", result: second_factor_result, label: "Code from your authenticator app", required: false,
+            intro: "Re-enrolling #{@step_up_hosts.map(&:name).to_sentence(two_words_connector: ' or ', last_word_connector: ', or ')} needs a code from your authenticator app, " \
+                   "since this VM then becomes that host. A new host needs none." %>
+    <% end %>
     <div class="actions">
       <button class="btn" type="submit">Approve</button>
       <button class="btn danger quiet" type="submit" formaction="<%= reject_onboard_request_path(request.user_code) %>" formnovalidate>Reject</button>

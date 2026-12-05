@@ -4,6 +4,11 @@
 #
 # Requesting fresh reports (P2-S03, the host page button of P2-D02) changes nothing on the VM but what the agent
 # reports next, so it is a CSRF-protected POST with no confirmation page. ReportRequests audits and rate limits it.
+#
+# A new one-time token for a host that has enrolled before (active, revoked, or pending after a re-enrollment) hands
+# its identity to whoever redeems it, so it needs the TOTP step-up (DEC-06; owner, 2026-12-04, #344), as the operator
+# API's hosts:reenroll needs a credential made behind it. A pre-registered host that never enrolled needs none, as
+# pre-registering needs none.
 class HostActionsController < ApplicationController
   include ShowsEnrollmentToken
 
@@ -36,8 +41,22 @@ class HostActionsController < ApplicationController
   # The unattended way to re-enroll: a new one-time token. The interactive way needs nothing here: the
   # operator runs the installer with --reenroll and approves the request (P1-D07).
   def reenroll
-    token = Enrollment::IssueToken.call(host: @host, actor: current_operator)
+    if @host.enrolled_before?
+      return unless require_second_factor!(purpose: "reenroll_host").passed?
+
+      token = Enrollment::IssueToken.call(host: @host, actor: current_operator)
+    else
+      token = Enrollment::IssueToken.call(host: @host, actor: current_operator, require: :pending_never_enrolled)
+    end
     show_token(token, created: false)
+  rescue Enrollment::IssueToken::HostEnrolled
+    # The host enrolled between this request's check and the row lock: nothing was done. The confirmation is drawn
+    # again (now with the code box), but the VM most likely needs no token any more.
+    enrolled_meanwhile
+    render_confirm_reenroll(:conflict)
+  rescue Enrollment::IssueToken::HostRetired
+    # Retired between load_host and the row lock (review of #350): nothing was done; a retired host keeps its page.
+    redirect_to host_path(@host), alert: "Nothing was done: #{@host.name} was retired a moment ago."
   end
 
   def request_reports
@@ -72,6 +91,26 @@ class HostActionsController < ApplicationController
                "Try again after #{result.retry_at.utc.strftime('%H:%M:%S')} UTC."
     end
     { (result.requested.empty? && result.rate_limited.any? ? :alert : :notice) => parts.join(" ") }
+  end
+
+  # A refused code on the re-enroll POST (the only action here that asks for one): nothing was done, and the
+  # confirmation is drawn again with why (the code box says it). If the page was drawn without the box (step_up_shown,
+  # from the form) and no code was typed, the host enrolled after it was drawn: the same message and 409 as the race
+  # after the lock (re-check of #350). A POST without the field did not come from the page and gets 403. The field only
+  # chooses the message; the step-up was refused either way.
+  def second_factor_refused(result)
+    unseen = params[SecondFactorRequired::PARAM].blank? && params[:step_up_shown] == "0"
+    enrolled_meanwhile if unseen
+    render_confirm_reenroll(if result.status == :locked then :too_many_requests elsif unseen then :conflict else :forbidden end)
+  end
+
+  def enrolled_meanwhile
+    flash.now[:alert] = "Nothing was done: #{@host.name} enrolled a moment ago and does not need a token. Re-enroll it only if that was not your VM."
+  end
+
+  def render_confirm_reenroll(status)
+    response.headers["Cache-Control"] = "no-store"
+    render :confirm_reenroll, status:
   end
 
   def load_host
