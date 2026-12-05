@@ -17,7 +17,7 @@ Authorization: Bearer svc_<20 letters and digits>.<43-character secret>
 - A missing, malformed, unknown, wrong, expired, or revoked credential gets the same `401 unauthorized`. The secret is compared in constant time, against a dummy digest when the key id is unknown, so nothing tells which key ids exist.
 - Expiry is chosen at creation: 90 days, 1 year, or never. It cannot be changed: replace the credential (below) to rotate.
 - Revoking (dashboard after the second factor, or `bin/rails service_credentials:revoke KEY_ID=...`) takes effect on the next request.
-- **Replacing** (dashboard after the second factor, or `bin/rails service_credentials:replace KEY_ID=... EXPIRES_IN=...`) makes a new secret with the same name and scopes, moves every host the old credential created to it, and revokes the old one, in one step. Update the tool straight away: the old secret gets `401` at once. A write by the old credential that was in flight either completed first (and its host moved too) or gets `401` with nothing written.
+- **Replacing** (dashboard after the second factor, or `bin/rails service_credentials:replace KEY_ID=... EXPIRES_IN=...`) makes a new secret with the same name and scopes and revokes the old one, in one step. Update the tool straight away: the old secret gets `401` at once. The new credential manages every host the old one did at once; the hosts' records move to it in batches afterwards, which changes nothing a client sees. A write by the old credential that was in flight either completed first (and its host moved too) or gets `401` with nothing written.
 
 ## Scopes
 
@@ -35,7 +35,7 @@ No scope reaches tasks, rules, releases, rollouts, settings, operators, or any a
 
 ## Order of checks
 
-Every request: the failed-authentication lockout for the client address, then authentication, then the rate limit, then the scope check (`403 scope_required`), then the body (writes), then any host lookup. A credential without the scope learns nothing about which ids exist.
+Every request: the failed-authentication lockout for the client address, then authentication, then the rate limit, then the scope check (`403 scope_required`), then the body (before any transaction), then any host lookup. A credential without the scope learns nothing about which ids exist.
 
 ## Endpoints
 
@@ -54,7 +54,7 @@ None is served yet: OP-CREDS (#346) builds the boundary every endpoint goes thro
 ## Requests and responses
 
 - JSON over HTTPS, `Content-Type: application/json`. A body is at most 64 KiB; a number longer than 32 digits outside a string is refused before parsing. The version is the path's (`v1`); bodies carry no `schema_version`.
-- **Unknown fields are rejected** on writes (`422 invalid_request`, with a `details` entry naming each one), unlike the agent API, which ignores and logs them: a typo such as `tag` for `tags` fails loudly. Wrong types and out-of-range values are `400 validation_failed`, as in the agent API.
+- **Unknown fields are rejected** on writes (schemas here use only `properties`, `items`, and `additionalProperties`, so the check always applies; a composed schema is refused by the server and the contract spec) (`422 invalid_request`, with a `details` entry naming each one), unlike the agent API, which ignores and logs them: a typo such as `tag` for `tags` fails loudly. Wrong types and out-of-range values are `400 validation_failed`, as in the agent API.
 - A response that carries an enrollment token sends it in the body only, once, with `Cache-Control: no-store`; never in a header, a log line, or an audit entry.
 - Writes run in one transaction: a failed request leaves nothing half-written.
 

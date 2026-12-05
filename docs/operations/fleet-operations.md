@@ -189,7 +189,7 @@ docker exec fleet-cmdb bin/rails service_credentials:create NAME="VM console" SC
 
 ### Rotate (replace)
 
-Before a credential expires (the row and a notice on every page warn 14 days ahead), or whenever you want a new secret: **Replace** on its row. Choose the new expiry, type a code, and copy the new secret. The new credential keeps the name and scopes, and every host the old one created moves to it, so the tool keeps managing them. **The old secret stops working at once**, so give the tool the new one straight away. From a shell on the server:
+Before a credential expires (the row and a notice on every page warn 14 days ahead), or whenever you want a new secret: **Replace** on its row. Choose the new expiry, type a code, and copy the new secret. The new credential keeps the name and scopes, and manages every host the old one did at once, so the tool keeps managing them. Their records move to it in small batches; with many hosts the page says how many moved so far and the rest move in the background within minutes (the list shows "Moving N hosts" until then). **The old secret stops working at once**, so give the tool the new one straight away. From a shell on the server:
 
 ```sh
 docker exec fleet-cmdb bin/rails service_credentials:replace KEY_ID=svc_... EXPIRES_IN=90d
