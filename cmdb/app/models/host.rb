@@ -75,6 +75,10 @@ class Host < ApplicationRecord
     tag.to_s.strip.downcase.gsub(/\s+/, "-")
   end
 
+  # A hostname as hosts store it: stripped, lowercased, without a trailing dot. The operator API's hostname rules compare
+  # and look up in this form (OP-HOSTS #347).
+  def self.normalize_hostname(value) = value&.strip&.downcase&.delete_suffix(".")
+
   # Creates a pending host and audits it. The enrollment token is issued separately (P1-API-AUTH).
   # created_by_service_credential: the credential an operator API pre-registration acts for (OP-CREDS #346, ADR 0033),
   # recorded with its lineage; nil for the dashboard and onboarding.
@@ -271,7 +275,7 @@ class Host < ApplicationRecord
   end
 
   def hostname=(value)
-    super(value&.strip&.downcase&.delete_suffix("."))
+    super(self.class.normalize_hostname(value))
   end
 
   def delete
