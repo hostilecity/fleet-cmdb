@@ -140,6 +140,100 @@ RSpec.describe "Operator API hosts", type: :request do
       expect_operator_error(:conflict, "too_many_pending_hosts")
     end
 
+    it "answers a retry at the cap with 409 host_exists and its own host's id, and a new name with the cap (hostname first)" do
+      allow(OperatorApi.config).to receive(:max_pending_hosts).and_return(1)
+      preregister
+      own = json.dig("host", "id")
+      preregister # the same request again, as after a timeout, now at the cap
+      expect_operator_error(:conflict, "host_exists")
+      expect(json.dig("error", "host_id")).to eq(own)
+      preregister("vm-02.example.lan")
+      expect_operator_error(:conflict, "too_many_pending_hosts")
+    end
+
+    describe "refusals are audited (owner, 2026-12-05)" do
+      def refusals = AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_PREREGISTRATION_REFUSED).chronological
+
+      it "records each 409 with the credential as actor and target, the hostname and the reason, after the rollback" do
+        allow(OperatorApi.config).to receive(:max_pending_hosts).and_return(1)
+        taken = create(:host, hostname: "vm-01.example.lan")
+        preregister("VM-01.example.lan.")
+        expect_operator_error(:conflict, "host_exists")
+        preregister("vm-02.example.lan")
+        expect(response).to have_http_status(:created)
+        token = json.dig("enrollment_token", "token")
+        preregister("vm-03.example.lan")
+        expect_operator_error(:conflict, "too_many_pending_hosts")
+        entries = refusals.to_a
+        expect(entries.map { |entry| [ entry.actor_type, entry.actor_id, entry.target_type, entry.target_id ] })
+          .to eq([ [ "service_credential", console.record.id, "ServiceCredential", console.record.id ] ] * 2)
+        expect(entries.map(&:changeset)).to eq([ { "hostname" => "vm-01.example.lan", "reason" => "host_exists", "host_id" => taken.id },
+                                                 { "hostname" => "vm-03.example.lan", "reason" => "too_many_pending_hosts" } ])
+        expect(entries.to_json).not_to include(token)
+        expect(Host.where(hostname: "vm-03.example.lan")).to be_empty # the refusal's entry, not its host, is kept
+      end
+
+      it "audits nothing else: a created host, a refused body, or a request over the write limit" do
+        preregister
+        preregister("not a hostname")
+        expect_operator_error(:bad_request, "validation_failed")
+        9.times { preregister } # nine host_exists refusals, each audited, up to the write limit (10 a minute)
+        expect(refusals.count).to eq(8)
+        preregister
+        expect_operator_error(:too_many_requests, "rate_limited")
+        expect(refusals.count).to eq(8)
+      end
+    end
+
+    describe "the advisory locks" do
+      # Another session, holding a transaction-level advisory lock until the block ends.
+      def holding(lock_sql)
+        session = ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.new(ApplicationRecord.connection_db_config.configuration_hash)
+        session.execute("SET lock_timeout = '5s'") # never wait for this example's own transaction-level locks
+        session.execute("BEGIN")
+        session.execute("SELECT #{lock_sql}")
+        yield
+      ensure
+        session&.execute("ROLLBACK")
+        session&.disconnect!
+      end
+
+      it "waits at most the lock timeout for the hostname's lock, then answers 503 with Retry-After, writing nothing" do
+        holding("pg_advisory_xact_lock(#{OperatorApi::V1::HostsController::HOSTNAME_LOCK_NAMESPACE}, hashtext('vm-01.example.lan'))") do
+          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          preregister
+          expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 10
+        end
+        expect_operator_error(:service_unavailable, "overloaded")
+        expect(response.headers["Retry-After"]).to eq("5")
+        expect(Host.count).to eq(0)
+        expect(AuditEntry.where(actor_type: "service_credential")).to be_empty
+      end
+
+      it "waits at most the lock timeout for the lineage's lock too" do
+        holding("pg_advisory_xact_lock(#{OperatorApi::V1::HostsController::LINEAGE_LOCK_NAMESPACE}, #{console.record.lineage_id})") { preregister }
+        expect_operator_error(:service_unavailable, "overloaded")
+      end
+
+      # The example's own requests keep their transaction-level locks until it ends (transactional tests), so each holder
+      # here takes its lock before the request.
+      [ "pg_advisory_xact_lock(hashtext('vm-01.example.lan'))", "pg_advisory_xact_lock(hashtext('operator_api:preregister:hostname:vm-01.example.lan'))",
+        "pg_advisory_xact_lock(%<lineage>d)", "pg_advisory_xact_lock(196, hashtext('vm-01.example.lan'))" ].each do |lock_sql|
+        it "is not held up by another app lock: #{lock_sql}" do
+          holding(format(lock_sql, lineage: console.record.lineage_id)) { preregister }
+          expect(response).to have_http_status(:created)
+        end
+      end
+
+      it "takes namespaces no other two-number lock in the app uses" do
+        namespaces = [ OperatorApi::V1::HostsController::LINEAGE_LOCK_NAMESPACE, OperatorApi::V1::HostsController::HOSTNAME_LOCK_NAMESPACE ]
+        expect(namespaces.uniq.size).to eq(2)
+        expect(namespaces & [ VulnerabilityMatcher::Chunks::LOCK_NAMESPACE, VulnerabilityMatcher::Chunks::SIGNALS_LOCK.first ]).to be_empty
+        uses = Rails.root.glob("{app,lib}/**/*.rb").flat_map { |path| path.read.scan(/advisory_(?:xact_)?lock(?:_shared)?\((\d+),/).flatten.map(&:to_i) }
+        expect(uses & namespaces).to be_empty # literal namespaces elsewhere; the constants above are the only other ones
+      end
+    end
+
     it "refuses what the dashboard form refuses with 400 naming each field, and an unknown field with 422, creating nothing" do
       preregister("not a hostname", tags: [ "no/slash" ], name: "x\u0001")
       expect_operator_error(:bad_request, "validation_failed")
@@ -390,6 +484,20 @@ RSpec.describe "Operator API hosts", type: :request do
       expect(AuditEntry.where(actor_type: "service_credential", action: Audit::Actions::HOST_CREATED).count).to eq(1) # reads write no entry
     end
 
+    it "shows liveness only for an active host: null for a revoked or retired one that kept its heartbeat row" do
+      revoked, revoked_agent = own_enrolled_host
+      retired, retired_agent = own_enrolled_host("vm-02.example.lan")
+      [ revoked_agent, retired_agent ].each { |agent| heartbeat(agent) }
+      revoked.revoke!(actor: Audit::SYSTEM)
+      retired.retire!(actor: Audit::SYSTEM)
+      [ revoked, retired ].each do |host|
+        expect(HostLiveness.where(host_id: host.id)).to exist # the row is kept; only the read hides it
+        op_get("/hosts/#{host.id}")
+        expect(json["host"]["liveness"]).to be_nil
+        expect(json["host"]["last_seen_at"]).to be_present
+      end
+    end
+
     it "lists by hostname: required, exact after normalisation, without retired hosts unless asked, 50 a page with a cursor" do
       ids = Array.new(52) { create(:host, hostname: "vm-01.example.lan").id }
       retired = create(:host, :retired, hostname: "vm-01.example.lan")
@@ -422,6 +530,31 @@ RSpec.describe "Operator API hosts", type: :request do
         op_get("/hosts", params.merge(hostname: "vm-01.example.lan"))
         expect_operator_error(:bad_request, "validation_failed")
       end
+    end
+
+    it "refuses a hostname no host could have with 400, before any query: a NUL, over 253 characters, or not RFC 1123" do
+      [ "a\u0000b.example.lan", "#{'a' * 60}.#{'b' * 60}.#{'c' * 60}.#{'d' * 60}.example.lan", "under_score.example.lan" ].each do |hostname|
+        statements = []
+        callback = ->(*, payload) { statements << payload[:sql] if payload[:sql].include?("FROM \"hosts\"") }
+        ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { op_get("/hosts", { hostname: }) }
+        expect_operator_error(:bad_request, "validation_failed")
+        expect(statements).to be_empty
+      end
+      op_get("/hosts", { hostname: "a" * 253 }) # the longest a label rule allows is still refused by the label length
+      expect_operator_error(:bad_request, "validation_failed")
+    end
+
+    it "answers a malformed query string with the JSON 400, and still an empty 404 on the dashboard hostname" do
+      [ "hostname=vm-01.example.lan&hostname[]=b", "hostname=%ff", "hostname=%C3%28" ].each do |query|
+        get "/api/operator/v1/hosts?#{query}", headers: api_headers(credential)
+        expect_operator_error(:bad_request, "validation_failed")
+        expect(json.dig("error", "message")).to eq("The query string is malformed.")
+        expect(json.dig("error", "request_id")).to eq(response.headers["X-Request-Id"])
+      end
+      host! dashboard_host
+      get "/api/operator/v1/hosts?hostname=%ff", headers: api_headers(credential)
+      expect(response).to have_http_status(:not_found)
+      expect(response.body).to eq("")
     end
 
     it "needs hosts:read" do

@@ -17,11 +17,17 @@ module OperatorApi
       # hostname, include_retired, after: anything else in a list's query is refused, so a typo fails loudly.
       LIST_PARAMETERS = %w[hostname include_retired after].freeze
       CURSOR = /\A\d{1,18}\z/
-      # Advisory lock keys, taken only by pre-registration, in this order, after the credential's share lock: the
-      # lineage's (so the pending-host cap is exact under concurrent requests) and then the hostname's (so two requests
-      # cannot both find it free).
-      LINEAGE_LOCK = "operator_api:preregister:lineage:%d".freeze
-      HOSTNAME_LOCK = "operator_api:preregister:hostname:%s".freeze
+      # Transaction-level advisory locks, taken only by pre-registration, in this order, after the credential's share
+      # lock: the lineage's (so the pending-host cap is exact under concurrent requests), then the hostname's (so two
+      # requests cannot both find it free). Each in PostgreSQL's two-number form, under a namespace of its own: that
+      # keyspace is apart from the one-number locks (hashtext keys, Onboarding::Start's, Rollouts', Partitions'), and no
+      # other two-number lock uses these namespaces (VulnerabilityMatcher::Chunks takes 196 and 259; ADR 0031 lists
+      # them). So a caller-chosen hostname can only ever wait for another pre-registration (review of #357, S3).
+      LINEAGE_LOCK_NAMESPACE = 3471
+      HOSTNAME_LOCK_NAMESPACE = 3472
+      # Every wait for those locks is bounded: past it, 503 overloaded with Retry-After, nothing written.
+      LOCK_TIMEOUT = "2s".freeze
+      RETRY_AFTER = 5
       # A field the model refuses, as the 400's detail says it (fixed text, never the value sent).
       FIELD_RULES = {
         "name" => "must be 1 to 100 characters, without control characters",
@@ -47,16 +53,14 @@ module OperatorApi
         attributes = payload.slice(*Host::EDITABLE_ATTRIBUTES)
         check_host_fields!(attributes)
         hostname = Host.normalize_hostname(attributes["hostname"])
-        advisory_lock(format(LINEAGE_LOCK, current_credential.lineage_id))
-        advisory_lock(format(HOSTNAME_LOCK, hostname))
+        lock_for_preregistration(hostname)
         # The hostname first: a client retrying a request that timed out learns its host's id even at the cap.
         existing = Host.in_fleet.where(hostname:).order(:id).pick(:id)
-        raise OperatorApi::HostExists.new(existing) if existing
-        raise OperatorApi::TooManyPendingHosts if current_credential.pending_host_cap_reached?
+        refuse_preregistration!(OperatorApi::HostExists.new(existing), hostname, "host_id" => existing) if existing
+        refuse_preregistration!(OperatorApi::TooManyPendingHosts.new, hostname) if current_credential.pending_host_cap_reached?
 
         host = Host.register!(attributes, actor: current_credential, created_by_service_credential: current_credential)
-        token = Enrollment::IssueToken.call(host:, actor: current_credential)
-        render_token(host, token, status: :created)
+        render_token(host, Enrollment::IssueToken.new(host:, actor: current_credential), status: :created)
       end
 
       # POST /hosts/:id/enrollment_token: a new token for the credential's own pending host that has never enrolled; its
@@ -64,8 +68,7 @@ module OperatorApi
       # may hand over an enrolled host's identity.
       def enrollment_token
         host = managed_host
-        token = Enrollment::IssueToken.call(host:, actor: current_credential, require: :pending_never_enrolled)
-        render_token(host, token, status: :created)
+        render_token(host, Enrollment::IssueToken.new(host:, actor: current_credential, require: :pending_never_enrolled), status: :created)
       rescue Enrollment::IssueToken::HostEnrolled
         raise OperatorApi::HostEnrolled
       rescue Enrollment::IssueToken::HostRetired
@@ -76,8 +79,7 @@ module OperatorApi
       # starts its re-enrollment (threat model K2). Pending, revoked, and retired hosts are 409 host_not_active.
       def reenroll
         host = managed_host
-        token = Enrollment::IssueToken.call(host:, actor: current_credential, require: :active)
-        render_token(host, token, status: :created)
+        render_token(host, Enrollment::IssueToken.new(host:, actor: current_credential, require: :active), status: :created)
       rescue Enrollment::IssueToken::HostNotActive, Enrollment::IssueToken::HostRetired
         raise OperatorApi::HostNotActive
       end
@@ -118,9 +120,42 @@ module OperatorApi
       # needs no lock; the state is checked after the row lock by the action.
       def managed_host = current_credential.managed_hosts.find_by(id: params[:id]) || raise(OperatorApi::NotFound)
 
-      def render_token(host, token, status:)
-        record = host.enrollment_tokens.redeemable.order(id: :desc).first
-        render_with_token({ host: host_json(host.reload), enrollment_token: { token:, expires_at: record.expires_at.utc.iso8601 } }, status:)
+      # Issues the token (the issuer's checks run under the host lock) and answers with it and its expiry, once.
+      def render_token(host, issuer, status:)
+        token = issuer.call
+        render_with_token({ host: host_json(host.reload), enrollment_token: { token:, expires_at: issuer.expires_at.utc.iso8601 } }, status:)
+      end
+
+      # The two advisory locks, each wait bounded by LOCK_TIMEOUT. They are held to the end of the write's transaction.
+      def lock_for_preregistration(hostname)
+        lineage_key = current_credential.lineage_id % (2**31) # an int4; two lineages sharing a key only take turns
+        ScopedLockTimeout.within(ApplicationRecord.connection, LOCK_TIMEOUT) do |connection|
+          connection.execute("SELECT pg_advisory_xact_lock(#{LINEAGE_LOCK_NAMESPACE}, #{Integer(lineage_key)})")
+          connection.execute("SELECT pg_advisory_xact_lock(#{HOSTNAME_LOCK_NAMESPACE}, hashtext(#{connection.quote(hostname)}))")
+        end
+      rescue ActiveRecord::LockWaitTimeout
+        @retry_after = RETRY_AFTER
+        raise AgentApi::Overloaded
+      end
+
+      # Raises the refusal, and remembers it so render_api_error audits it once the write's transaction has rolled back.
+      def refuse_preregistration!(error, hostname, details = {})
+        @refused_preregistration = { "hostname" => hostname, "reason" => error.code }.merge(details)
+        raise error
+      end
+
+      # Refused pre-registrations are audited (owner, 2026-12-05), so probing hostnames leaves a trace: the credential as
+      # actor and target, the hostname, the reason, and the existing host's id for host_exists. Never a token: none was
+      # issued. rescue_from runs after the write's transaction rolled back, so the entry is written in a transaction of
+      # its own and kept.
+      def render_api_error(error)
+        if (refused = @refused_preregistration)
+          @refused_preregistration = nil
+          AuditEntry.transaction do
+            Audit.record(actor: current_credential, action: Audit::Actions::SERVICE_CREDENTIAL_PREREGISTRATION_REFUSED, target: current_credential, changes: refused)
+          end
+        end
+        super
       end
 
       # What a tool may read (OP-HOSTS "Read response"): never the machine identifier or anything about a credential.
@@ -150,6 +185,10 @@ module OperatorApi
 
         hostname = Host.normalize_hostname(query["hostname"].is_a?(String) ? query["hostname"] : nil)
         raise OperatorApi::InvalidRequest.new("The hostname query parameter is required: this endpoint never lists the fleet.") if hostname.blank?
+        # The model's rules, before any query: no host can have another hostname, and a NUL never reaches PostgreSQL.
+        unless hostname.length <= 253 && hostname.match?(Host::HOSTNAME_FORMAT)
+          raise AgentApi::ValidationFailed.new("hostname must be a hostname of RFC 1123 labels, at most 253 characters.")
+        end
 
         include_retired = { nil => false, "false" => false, "true" => true }.fetch(query["include_retired"]) do
           raise AgentApi::ValidationFailed.new("include_retired must be true or false.")
@@ -158,11 +197,6 @@ module OperatorApi
         raise AgentApi::ValidationFailed.new("after must be a host id from next_after.") unless after.nil? || (after.is_a?(String) && after.match?(CURSOR))
 
         [ hostname, include_retired, after&.to_i ]
-      end
-
-      def advisory_lock(key)
-        connection = ApplicationRecord.connection
-        connection.execute("SELECT pg_advisory_xact_lock(hashtext(#{connection.quote(key)}))")
       end
     end
   end

@@ -19,6 +19,9 @@ module Enrollment
 
     def self.call(...) = new(...).call
 
+    # When the token #call issued expires (nil before #call), for a caller that shows it, such as the operator API.
+    attr_reader :expires_at
+
     REQUIREMENTS = %i[pending_never_enrolled active].freeze
 
     def initialize(host:, actor:, ttl: Rails.configuration.x.enrollment.token_ttl, require: nil)
@@ -39,6 +42,7 @@ module Enrollment
 
         transitioning = @host.supersede_enrollment_paths!(actor: @actor)
         issued = EnrollmentToken.issue!(host: @host, ttl: @ttl)
+        @expires_at = issued.record.expires_at
         Audit.record(actor: @actor, action: Audit::Actions::HOST_ENROLLMENT_TOKEN_ISSUED, target: @host,
                      changes: { "expires_at" => [ nil, issued.record.expires_at ] })
         # A new or pending host changes no state here, but open dashboards show its row, counts, and token

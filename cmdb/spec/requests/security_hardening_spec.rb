@@ -203,10 +203,11 @@ RSpec.describe "Security hardening", type: :request do
       Rails.application.routes.routes.filter_map do |route|
         controller = route.defaults[:controller]
         verb = route.verb.presence&.split("|")&.first
-        # The agent API and the operator API (OP-HOSTS #347) take a bearer credential, never the cookie session, on the agent
-        # hostname only.
-        next if controller.nil? || controller.start_with?("api/", "operator_api/", "rails/") || controller == "health"
+        next if controller.nil? || controller.start_with?("rails/") || controller == "health"
         next if verb.nil? || verb == "GET"
+        # Controllers with no cookie session, and so no CSRF to forge (the agent API and the operator API, which take a
+        # bearer credential), by what they are rather than by name, so a cookie controller cannot hide under a prefix.
+        next if "#{controller}_controller".camelize.constantize <= ActionController::API
 
         { name: "#{controller}##{route.defaults[:action]}", verb: verb.downcase.to_sym, path: route.path.spec.to_s.sub("(.:format)", "").gsub(/[:*]\w+/, "1") }
       end

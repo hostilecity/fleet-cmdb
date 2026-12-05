@@ -159,21 +159,28 @@ RSpec.describe ServiceCredential do
       expect(issue.record.managed_hosts).to be_empty
     end
 
-    it "finds a managed host by id with one index probe, however long the lineage" do
-      credential = issue.record
-      host = create(:host, created_by_service_credential: credential)
-      # A tiny test table may be read whole, and any index with id in it (index_hosts_on_hostname is (hostname, id),
-      # #347) scanned whole for the same cost as a probe. With 2,000 other hosts and fresh statistics, only a probe is
-      # cheap, and the lineage index must serve it.
-      now = Time.current
-      Host.insert_all(Array.new(2_000) { |i| { name: "other-#{i}", hostname: "other-#{i}.example.lan", created_at: now, updated_at: now } })
-      plan = Host.transaction do
-        Host.connection.execute("ANALYZE hosts")
-        Host.connection.execute("SET LOCAL enable_seqscan = off")
-        Host.connection.select_values("EXPLAIN #{credential.managed_hosts.where(id: host.id).to_sql}").join("\n")
+    context "with planner statistics for 2,000 hosts" do
+      # ANALYZE writes pg_class.reltuples and relpages in place, not transactionally, so the example's rollback leaves
+      # them at about 2,000 on an empty table. Analyse it again once the rows are gone, so no later plan spec in this
+      # process plans against them (review of #357, N6).
+      after(:all) { ActiveRecord::Base.connection.execute("ANALYZE hosts") } # rubocop:disable RSpec/BeforeAfterAll
+
+      it "finds a managed host by id with one index probe, however long the lineage" do
+        credential = issue.record
+        host = create(:host, created_by_service_credential: credential)
+        # A tiny test table may be read whole, and any index with id in it (index_hosts_on_hostname is (hostname, id),
+        # #347) scanned whole for the same cost as a probe. With 2,000 other hosts and fresh statistics, only a probe is
+        # cheap, and the lineage index must serve it.
+        now = Time.current
+        Host.insert_all(Array.new(2_000) { |i| { name: "other-#{i}", hostname: "other-#{i}.example.lan", created_at: now, updated_at: now } })
+        plan = Host.transaction do
+          Host.connection.execute("ANALYZE hosts")
+          Host.connection.execute("SET LOCAL enable_seqscan = off")
+          Host.connection.select_values("EXPLAIN #{credential.managed_hosts.where(id: host.id).to_sql}").join("\n")
+        end
+        expect(plan).to include("index_hosts_on_created_by_lineage_id")
+        expect(count_queries { credential.managed_hosts.find(host.id) }).to eq(1)
       end
-      expect(plan).to include("index_hosts_on_created_by_lineage_id")
-      expect(count_queries { credential.managed_hosts.find(host.id) }).to eq(1)
     end
   end
 

@@ -104,6 +104,10 @@ module Audit
     SERVICE_CREDENTIAL_CREATED = "service_credential.created"
     SERVICE_CREDENTIAL_REVOKED = "service_credential.revoked"
     SERVICE_CREDENTIAL_REPLACED = "service_credential.replaced"
+    # An operator API pre-registration refused because a host in the fleet has the hostname (409 host_exists) or the
+    # credential is at its cap of never-enrolled pending hosts (409 too_many_pending_hosts), so probing hostnames leaves
+    # a trace (owner, 2026-12-05, OP-HOSTS #347). Written after the refused request's transaction rolled back.
+    SERVICE_CREDENTIAL_PREREGISTRATION_REFUSED = "service_credential.preregistration_refused"
 
     ALL = constants.map { |name| const_get(name) }.freeze
   end
