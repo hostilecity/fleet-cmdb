@@ -835,6 +835,9 @@ td.decision .state-note { display: block; overflow-wrap: anywhere; }
 .honest.withheld { border-style: dashed; border-color: var(--lamp-off); background: var(--panel); color: var(--ink-soft); }
 .honest.withheld::before { content: "\2205"; content: "\2205" / ""; }
 td .honest { display: flex; width: fit-content; margin-top: 0.25rem; }
+/* The host tab's badge row (the run and "No known exploited exposure", #300): spaced, and a long reason wraps under its label. */
+.badges { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.badges .honest { flex-wrap: wrap; border-radius: 0.75rem; }
 .host-line { display: block; font-family: var(--mono); font-size: 0.8125rem; color: var(--ink-soft); overflow-wrap: anywhere; }
 section.score { margin: 0 0 1.25rem; }
 details.score-table { margin-top: 0.75rem; }

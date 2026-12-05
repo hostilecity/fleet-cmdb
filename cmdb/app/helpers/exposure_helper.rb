@@ -121,6 +121,28 @@ module ExposureHelper
     tag.span(safe_join([ "Run withheld", tag.span(why, class: "scope") ], ": "), class: "honest withheld run-badge", id:)
   end
 
+  # The "No known exploited exposure" badge (#300; mockup states.html), on the host tab's Progress beside the run
+  # only (owner decision 2026-12-04: not on the tiles or the Risk page): no KEV advisory outside Ignorable, from the
+  # summary row. Withheld, saying why (VulnerabilityExposure.kev_withheld), as the run is. nil when the host has a KEV
+  # advisory outside Ignorable: there is nothing to withhold, and its tier and tile already say so.
+  # evaluated: HostSummary#vulnerabilities_evaluated?; kev: KEV's Signals::Freshness::Status, as the page read it.
+  def kev_badge(scores, evaluated:, kev:, badges:, advisories_stale:, tracker_stale: false, id: nil, now: Time.current)
+    return nil if scores&.scored? && scores.vuln_kev_advisories.positive?
+
+    reason = VulnerabilityExposure.kev_withheld(scores, evaluated:, kev:, advisories_stale:, tracker_stale:, now:, max_age: badges[:report_max_age])
+    return tag.span("No known exploited exposure", class: "honest kev-badge", id:) unless reason
+
+    why = case reason
+    when :report_old then "last package report #{seen_ago(scores.packages_received_at)}"
+    when :kev_stale then "the KEV data was last imported #{seen_ago(kev.updated_at)}"
+    else KEV_WITHHELD.fetch(reason)
+    end
+    tag.span(safe_join([ "Known exploited badge withheld", tag.span(why, class: "scope") ], ": "), class: "honest withheld kev-badge", id:)
+  end
+
+  KEV_WITHHELD = RUN_WITHHELD.merge(not_evaluated: "this host is not evaluated now", not_triaged: "its open findings are not all triaged yet",
+                                    kev_never: "the KEV data has never been imported").freeze
+
   # The host summary tiles (mockup tiles.html): [big, detail] of Vulnerability exposure for a scored host.
   # qualifiers: VulnerabilityExposure.qualifiers for the host.
   def exposure_tile_parts(scores, qualifiers:, badges:, now: Time.current)

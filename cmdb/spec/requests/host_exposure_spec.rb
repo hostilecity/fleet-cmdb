@@ -59,7 +59,7 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     backdate(fixable_critical_since: 3.days)
     get tab
     expect(words(page.at_css("#run_badge"))).to eq("12-day run · 1 fixable critical, 4 days left")
-    shown = %w[#host_summary #score #run].map { |id| words(page.at_css(id)) }.join(" ")
+    shown = %w[#host_summary #score #badges].map { |id| words(page.at_css(id)) }.join(" ")
     expect(shown).not_to match(/\b(secure|safe|clean|compliant|protected)\b/i) # VT-M5 rule 1
   end
 
@@ -112,6 +112,71 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     findings!(host, "low", rule: "F1")
     get "/"
     expect(words(page.at_css("tr#row_host_#{host.id} td:nth-child(7)"))).to eq("1 work item 1 upgrade not re-checked against Debian's tracker since 2026-11-01")
+  end
+
+  # #300, owner decision 2026-12-04: in the tab's Progress beside the run only, from the summary row, withheld while
+  # any data its claim stands on is not current, saying why (VT-M5 rule 2).
+  it "shows No known exploited exposure beside the run while no KEV advisory is outside Ignorable, and says why it is withheld" do
+    kev_badge = -> { words(page.at_css("#progress #kev_badge")) }
+    findings!(host, "critical", rule: "I1", kev: true) # Ignorable: not counted
+    findings!(host, "high", rule: "N4")
+    get tab
+    expect(words(page.at_css("#progress #badges"))).to eq("No fixable critical for less than a day No known exploited exposure")
+    expect(page.at_css("#kev_badge.honest.kev-badge:not(.withheld)")).not_to be_nil
+    expect(page.at_css("#host_summary .kev-badge")).to be_nil # not on the tiles
+    expect(words(page.at_css("#host_summary"))).not_to include("No known exploited")
+    get "/risk"
+    expect(response.body).not_to include("No known exploited exposure") # nor on the Risk page
+
+    exploited = findings!(host, "medium", rule: "L2", kev: true) # Low risk is outside Ignorable: the tier and tile say so, no badge
+    get tab
+    expect(page.at_css("#kev_badge")).to be_nil
+    expect(words(page.at_css("#badges"))).to eq("No fixable critical for less than a day")
+    VulnerabilityFinding.where(id: exploited.map(&:id)).delete_all
+    get tab
+    expect(kev_badge.()).to eq("No known exploited exposure")
+
+    SignalImport.where(signal: "kev").update_all(finished_at: 9.days.ago)
+    get tab
+    expect(kev_badge.()).to eq("Known exploited badge withheld: the KEV data was last imported 9 days ago")
+    expect(page.at_css("#kev_badge.honest.withheld")).not_to be_nil
+    SignalImport.where(signal: "kev").delete_all # never imported (or cleared since)
+    get tab
+    expect(kev_badge.()).to eq("Known exploited badge withheld: the KEV data has never been imported")
+    import_kev(kev_file("CVE-2026-99999"))
+
+    AdvisoryImport.update_all(finished_at: 10.days.ago)
+    get tab
+    expect(kev_badge.()).to eq("Known exploited badge withheld: the advisory data is out of date")
+    AdvisoryImport.update_all(finished_at: Time.current)
+
+    TriageImport.update_all(finished_at: 10.days.ago) # rules I3 to I5 read it to put a finding in Ignorable
+    get tab
+    expect(kev_badge.()).to eq("Known exploited badge withheld: Debian's tracker data is out of date or not imported")
+    TriageImport.update_all(finished_at: Time.current)
+    get tab
+    expect(kev_badge.()).to eq("No known exploited exposure")
+
+    HostPackageSet.where(host:).update_all(received_at: 5.days.ago)
+    get tab
+    expect(kev_badge.()).to eq("Known exploited badge withheld: last package report 5 days ago")
+    HostPackageSet.where(host:).delete_all
+    get tab
+    expect(kev_badge.()).to eq("Known exploited badge withheld: no package report yet")
+    package_set!(host)
+
+    untriaged = findings!(host, "low") # not scored while a finding has no bucket
+    get tab
+    expect(kev_badge.()).to eq("Known exploited badge withheld: its open findings are not all triaged yet")
+    expect(page.at_css("#run_badge")).to be_nil
+    VulnerabilityFinding.where(id: untriaged.map(&:id)).delete_all
+
+    HostVulnerabilityEvaluation.where(host:).update_all(state: "not_evaluated", reason: "no_package_report")
+    get tab
+    expect(kev_badge.()).to eq("Known exploited badge withheld: this host is not evaluated now")
+    expect(words(page.at_css("#progress_withheld"))).to start_with("Withheld: this host is not evaluated now")
+    shown = %w[#host_summary #badges].map { |id| words(page.at_css(id)) }.join(" ")
+    expect(shown).not_to match(/\b(secure|safe|clean|compliant|protected)\b/i) # VT-M5 rule 1
   end
 
   it "names a stale or never-imported KEV source beside the tier, never a lower tier" do
