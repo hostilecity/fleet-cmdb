@@ -227,7 +227,8 @@ RSpec.describe "Onboarding approval", :signed_in, type: :request do
 
     it "approves as the re-enrollment of the chosen matching host" do
       media, credential = enrolled_host(name: "Media server", hostname: "vm-08.example.lan")
-      post "/onboard/#{code}/approve", params: { choice: "reenroll-#{media.id}", host: { name: "ignored" } }
+      secret = enrol_second_factor(operator).first
+      post "/onboard/#{code}/approve", params: { choice: "reenroll-#{media.id}", host: { name: "ignored" }, second_factor_code: totp_code(secret) }
       expect(request_record.reload).to have_attributes(state: "approved", reenroll: true, host: media)
       result = collect_onboarding(started.device_code)
       expect(result.host).to eq(media)
@@ -349,10 +350,121 @@ RSpec.describe "Onboarding approval", :signed_in, type: :request do
     end
   end
 
+  describe "re-enrolling a host that has enrolled before needs the step-up (#344)" do
+    let!(:enrolled) { enrolled_host(name: "Media server", hostname: "vm-08.example.lan") } # matched on the VM's reported hostname
+    let(:media) { enrolled.first }
+    let(:secret) { @secret }
+
+    before { @secret = enrol_second_factor(operator).first }
+
+    def approve(choice, **params) = post("/onboard/#{code}/approve", params: { choice:, host: { name: "VM" }, **params })
+
+    def expect_nothing_done(status)
+      expect(response).to have_http_status(status)
+      expect(response.headers["Cache-Control"]).to include("no-store")
+      expect(page.at_css("#user_code").text).to eq(code) # the review again, with why
+      expect(page.at_css("input[name=choice][value='reenroll-#{media.id}']")["checked"]).to be_present # the choice is kept
+      expect(request_record.reload.state).to eq("open")
+      expect(media.reload.enrollment_state).to eq("active")
+      expect(AgentCredential.authenticate("Bearer #{enrolled.last}")).to be_present
+      expect(AuditEntry.where(action: [ Audit::Actions::ONBOARDING_APPROVED, Audit::Actions::HOST_REENROLLMENT_STARTED ], actor_type: "operator")).to be_empty
+    end
+
+    it "shows the code box, not required, naming the hosts that need it" do
+      get "/onboard/#{code}"
+      box = page.at_css("#approval_form .stepup")
+      expect(box.text.squish).to include("Re-enrolling Media server needs a code from your authenticator app, since this VM then becomes that host. A new host needs none.")
+      expect(box.at_css("input#second_factor_code")["required"]).to be_nil
+    end
+
+    it "approves the re-enrollment with a code, audited as before plus the step-up's entry" do
+      approve("reenroll-#{media.id}", second_factor_code: totp_code(secret))
+      expect(response).to redirect_to("/onboard/#{code}")
+      expect(request_record.reload).to have_attributes(state: "approved", reenroll: true, host: media)
+      expect(media.reload.enrollment_state).to eq("pending")
+      expect(AuditEntry.where(actor_type: "operator", action: [ Audit::Actions::ONBOARDING_APPROVED, Audit::Actions::HOST_REENROLLMENT_STARTED ]).order(:id).pluck(:action))
+        .to eq([ Audit::Actions::HOST_REENROLLMENT_STARTED, Audit::Actions::ONBOARDING_APPROVED ])
+      expect(second_factor_audits.pluck(:action, :changeset)).to match([ [ Audit::Actions::SECOND_FACTOR_STEP_UP_PASSED, a_hash_including("purpose" => "reenroll_host") ] ])
+    end
+
+    it "refuses with no code, a wrong code, or a window that ran out: nothing is done" do
+      approve("reenroll-#{media.id}")
+      expect_nothing_done(:forbidden)
+      expect(second_factor_audits).to be_empty
+
+      approve("reenroll-#{media.id}", second_factor_code: "000000")
+      expect_nothing_done(:forbidden)
+      expect(page.at_css(".stepup .error-text").text).to include("That code was not accepted, and nothing was done.")
+
+      SecondFactors.step_up(operator_session: OperatorSession.order(:id).last, code: totp_code(secret), purpose: "reenroll_host")
+      travel 6.minutes
+      approve("reenroll-#{media.id}")
+      expect_nothing_done(:forbidden)
+      expect(page.at_css(".stepup .notice.error").text).to include("Nothing was done: your second factor check ran out.")
+    end
+
+    it "answers 429 while the step-up is locked" do
+      5.times { approve("reenroll-#{media.id}", second_factor_code: "000000") }
+      expect_nothing_done(:too_many_requests)
+      expect(page.at_css(".stepup.locked h3").text).to start_with("Second factor locked until")
+    end
+
+    it "needs the code for a revoked host too, so revoking first does not skip it" do
+      media.revoke!(actor: operator)
+      approve("reenroll-#{media.id}")
+      expect(response).to have_http_status(:forbidden)
+      expect(request_record.reload.state).to eq("open")
+      expect(media.reload.enrollment_state).to eq("revoked")
+    end
+
+    it "needs no code to approve a new host, even when an enrolled host matches" do
+      approve("new")
+      expect(response).to redirect_to("/onboard/#{code}")
+      expect(request_record.reload).to have_attributes(state: "approved", reenroll: false)
+      expect(second_factor_audits).to be_empty
+    end
+  end
+
+  describe "re-enrolling a pre-registered host that never enrolled (#344)" do
+    let!(:registered) { Enrollment::RegisterHost.call(attributes_for(:host, name: "Lab sandbox", hostname: "vm-08.example.lan"), actor: Audit::SYSTEM) }
+    let(:lab) { registered.first }
+
+    it "needs no code, and shows no code box" do
+      enrol_second_factor(operator)
+      get "/onboard/#{code}"
+      expect(page.at_css("#approval_form .stepup")).to be_nil
+      post "/onboard/#{code}/approve", params: { choice: "reenroll-#{lab.id}" }
+      expect(response).to redirect_to("/onboard/#{code}")
+      expect(request_record.reload).to have_attributes(state: "approved", reenroll: true, host: lab)
+      expect(second_factor_audits).to be_empty
+    end
+
+    it "refuses with 409 when the host enrolls between the check and the row lock" do
+      enrol_second_factor(operator)
+      allow(Onboarding::Approve).to receive(:new).and_wrap_original do |original, **args|
+        Enrollment::Redeem.call(token: registered.last, machine_id: nil, agent_version: "0.1.0", schema_version: 1) # its token wins the race
+        original.call(**args)
+      end
+
+      post "/onboard/#{code}/approve", params: { choice: "reenroll-#{lab.id}" }
+      expect(response).to have_http_status(:conflict)
+      expect(page.at_css(".flash.error").text.squish).to eq("Nothing was done: Lab sandbox enrolled a moment ago and does not need this VM. Re-enroll it only if that was not your VM.")
+      expect(page.at_css("#approval_form .stepup input#second_factor_code")).to be_present
+      expect(request_record.reload.state).to eq("open")
+      expect(lab.reload.enrollment_state).to eq("active")
+    end
+  end
+
   it "refuses approvals without the CSRF token (FR-S.4)" do
+    media = enrolled_host(name: "Media server", hostname: "vm-08.example.lan").first
+    secret = enrol_second_factor(operator).first
     ActionController::Base.allow_forgery_protection = true
     post "/onboard/#{code}/approve", params: { choice: "new", host: { name: "VM" } }
+    post "/onboard/#{code}/approve", params: { choice: "reenroll-#{media.id}", second_factor_code: totp_code(secret) } # a right code does not help (#344)
+    expect(response).to have_http_status(:unprocessable_content)
     expect(request_record.reload.state).to eq("open")
+    expect(media.reload.enrollment_state).to eq("active")
+    expect(second_factor_audits).to be_empty # refused before the step-up: the code was not even checked
   ensure
     ActionController::Base.allow_forgery_protection = false
   end

@@ -14,7 +14,7 @@ The agent's next request is refused with `401` at once; the host shows as **Revo
 
 Use it after a revocation, when a VM lost `/etc/fleet-agent/config.toml`, or when it was rebuilt under the same name. On the host's page, **Re-enroll**, then either:
 
-- **Approve from the VM (recommended):** on the VM, as root, `fleet-agent install --reenroll`. It prints a code; approve it on the approval page, choosing **Re-enroll** of this host. Nothing changes until you approve.
+- **Approve from the VM (recommended):** on the VM, as root, `fleet-agent install --reenroll`. It prints a code; approve it on the approval page, choosing **Re-enroll** of this host. Nothing changes until you approve. For a host that has enrolled before, approving needs a code from your authenticator app, as the token does (#344).
 - **One-time token:** **Issue one-time token**, then on the VM `fleet-agent install --token`. The host moves to **Pending**; its current credential keeps working until the token is used. Whoever uses the token becomes this host, so for a host that has enrolled before (active, revoked, or already pending a re-enrollment) the page asks for a code from your authenticator app, as tasks do ([the second factor](#the-second-factor-step-up)); a pre-registered host that never enrolled needs none (#344).
 
 The old credential stops working the moment the new one is issued. Until the agent on the new credential sends its first heartbeat, the host shows **Awaiting first contact**, so it is never flagged Likely terminated or offered for a bulk retire in that time (#343, review of #345). **Check:** the host returns to **Online**, and its page shows the new credential's key id.
@@ -114,10 +114,10 @@ Removing a service, revoking a host's credential, re-enrolling it, or retiring i
 
 ### The second factor (step-up)
 
-Creating a task, cancelling one, changing **Settings > Tasks**, and issuing a one-time token for a host that has enrolled before ([Re-enroll a host](#re-enroll-a-host-new-credential)) each need a 6-digit code from the authenticator app you set up under **Settings > Your second factor** (P3-S09). The server checks it on every one of those requests, however it was sent.
+Creating a task, cancelling one, changing **Settings > Tasks**, and re-enrolling a host that has enrolled before, by one-time token or by approval ([Re-enroll a host](#re-enroll-a-host-new-credential)), each need a 6-digit code from the authenticator app you set up under **Settings > Your second factor** (P3-S09). The server checks it on every one of those requests, however it was sent.
 
 - The code box is on the confirmation page itself: one submit checks the code and does the action.
-- After an accepted code, the same browser session needs no new code for 5 minutes (the page says "Checked" and until when). The window is fixed from that code and is not extended by use; another browser or session needs its own code.
+- After an accepted code, the same browser session needs no new code for 5 minutes (the page says "Checked" and until when). The window is fixed from that code and is not extended by use; another browser or session needs its own code. The window counts for every one of these actions, whichever one asked for the code: a code typed to record a finding decision also lets a re-enrollment through for the rest of its 5 minutes, and the audit log then has only that first entry. Moving to a new phone, making new recovery codes, and a decision on a KEV-listed advisory always ask for a new code.
 - Each code is accepted once. 5 wrong codes in 15 minutes lock the step-up for that operator for 15 minutes, in every browser; the refusal and the lock are in the audit log.
 - A recovery code works wherever a code is asked for. With neither phone nor recovery code, see [Reset an operator's second factor](#reset-an-operators-second-factor).
 - Without a second factor set up, **New task** and the cancel buttons are replaced by an explanation.

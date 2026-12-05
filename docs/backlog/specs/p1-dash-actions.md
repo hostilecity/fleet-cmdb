@@ -45,7 +45,7 @@ Static mockups in `docs/mockups/phase-1/`, delivered as their own pull request (
 - [ ] The token and command are shown once and never retrievable afterwards
 - [ ] Each action creates the expected audit entry with before/after values
 - [ ] AC-1.5: after Revoke in the UI, the agent's next request is rejected
-- [x] Issuing a one-time token for a host that has enrolled before (active, revoked, or pending a re-enrollment) needs a recent TOTP step-up, checked on the server; without one, or with the window run out, nothing is done (owner, 2026-12-04, #344)
+- [x] Issuing a one-time token for a host that has enrolled before (active, revoked, or pending a re-enrollment), or approving an onboarding request as its re-enrollment, needs a recent TOTP step-up, checked on the server; without one, or with the window run out, nothing is done (owner, 2026-12-04, #344)
 
 ## Likely terminated hosts and bulk retire (#343)
 

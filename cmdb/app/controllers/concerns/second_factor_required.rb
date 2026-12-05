@@ -1,5 +1,7 @@
 # The step-up check for dashboard actions that need a recent second factor (P3-S09, DEC-14): creating a task or batch,
-# cancelling a task, and changing task allowlists or limits. Enforced on the server for every request to the action,
+# cancelling a task, changing task allowlists or limits, and the other purposes in SecondFactors::PURPOSES. An action
+# that needs it only in some cases calls require_second_factor! itself (re-enrolling a host that has enrolled before,
+# #344, from the host page and the onboarding approval). Enforced on the server for every request to the action,
 # so a forged POST that skips the page is refused the same way as one from it.
 #
 #   class TaskBatchesController < ApplicationController

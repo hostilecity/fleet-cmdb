@@ -88,7 +88,7 @@ Build these in Phase 1 and reuse them unchanged in Phases 2 and 3.
 - The agent stores its credential in a configuration file readable only by the agent's service account (mode `0600`) and sends it on every request.
 - Revoking a credential immediately blocks that agent's requests and marks the host's credential as revoked in the dashboard.
 - Re-enrollment replaces the old credential. The operator triggers it by issuing a new enrollment token for the existing host, or by approving an onboarding request as a re-enrollment of that host; the old credential stops working at the moment the new credential is issued.
-- Issuing a new enrollment token in the dashboard for a host that has enrolled before (active, revoked, or pending after a re-enrollment started) requires a recent second factor, the same TOTP step-up as tasks (FR-3.4, DEC-06), checked on the server after the host row is locked: whoever redeems the token takes over the host's identity, and the operator API's path to the same action needs a credential created behind the step-up. A new token for a pre-registered host that has never enrolled needs none, as pre-registering needs none. (decided by the owner, 2026-12-04, #344)
+- In the dashboard, issuing a new enrollment token for a host that has enrolled before (active, revoked, or pending after a re-enrollment started), or approving an onboarding request as a re-enrollment of such a host, requires a recent second factor: the same TOTP step-up as tasks (FR-3.4, DEC-06), checked on the server for every request, before anything changes. Whoever redeems the token, or the VM that collects the approved request (matched on a hostname it reports itself), takes over the host's identity, and the operator API's path to the same action needs a credential created behind the step-up. A host that has never enrolled (pre-registered, pending) needs no code, as pre-registering needs none; that is checked again after the host row is locked, so a host that enrolls at the same moment is refused and nothing is done. An open step-up window from any purpose passes, as for tasks. (decided by the owner, 2026-12-04, #344)
 - Where the agent can identify the machine (for example `machine-id`), the server warns when the same credential is used from a machine that does not match the host's recorded identity, which catches cloned VMs.
 
 ### FR-S.2 API rules
@@ -171,7 +171,7 @@ Enrollment state transitions:
 | active | pending | Operator issues a new enrollment token, or approves an onboarding request as a re-enrollment; the old credential keeps working until the new credential is issued |
 | any | retired | Operator retires the host; retiring also revokes the credential |
 
-A new enrollment token for an active or revoked host (the two "Operator issues a new enrollment token" rows) needs the second factor (FR-S.1, #344).
+A new enrollment token, or an onboarding approval as a re-enrollment, for an active or revoked host (the two rows above), or for a pending host that has enrolled before, needs the second factor (FR-S.1, #344).
 
 Retired is terminal in Phase 1. Liveness applies to active hosts only; pending, revoked, and retired hosts show their enrollment state instead of a liveness status. Fleet counts cover active hosts by liveness status and show pending and revoked counts separately.
 
@@ -342,7 +342,7 @@ Phase 3 starts only after Phase 2 is accepted, and the task catalog starts small
 ### FR-3.4 Dashboard and audit — Phase 3
 
 - Create-task flow: choose task type, see exactly what it will do in plain language, set validated parameters, choose target hosts, confirm.
-- Creating or cancelling a task, and changing task allowlists, requires a recent second factor (a TOTP code enrolled in the application, independent of Google, because Google sign-in cannot be forced to re-authenticate). The check is enforced on the server for every relevant endpoint, and a hijacked operator session is otherwise one click from fleet-wide execution. (decided, DEC-06, DEC-14) The same step-up guards a new enrollment token for a host that has enrolled (FR-S.1, owner 2026-12-04, #344).
+- Creating or cancelling a task, and changing task allowlists, requires a recent second factor (a TOTP code enrolled in the application, independent of Google, because Google sign-in cannot be forced to re-authenticate). The check is enforced on the server for every relevant endpoint, and a hijacked operator session is otherwise one click from fleet-wide execution. (decided, DEC-06, DEC-14) The same step-up guards a new enrollment token for a host that has enrolled, and approving an onboarding request as its re-enrollment (FR-S.1, owner 2026-12-04, #344).
 - Task list and task detail: state, target host, parameters, timeline, output, and result, filterable by host, type, and state.
 - Every task creation, claim, cancellation, expiry, and result is written to the audit log with the operator who created it.
 - Fleet-wide task actions show per-host progress counts — for example, 6 succeeded, 1 running, 1 failed — not just a single aggregate state.

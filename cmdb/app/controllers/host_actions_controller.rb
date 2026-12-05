@@ -50,10 +50,13 @@ class HostActionsController < ApplicationController
     end
     show_token(token, created: false)
   rescue Enrollment::IssueToken::HostEnrolled
-    # The host enrolled between this request's check and the row lock: nothing was done, and the confirmation is drawn
-    # again, now with the code box.
-    flash.now[:alert] = "Nothing was done: #{@host.name} enrolled a moment ago, so a new token now needs your second factor."
+    # The host enrolled between this request's check and the row lock: nothing was done. The confirmation is drawn
+    # again (now with the code box), but the VM most likely needs no token any more.
+    flash.now[:alert] = "Nothing was done: #{@host.name} enrolled a moment ago and does not need a token. Re-enroll it only if that was not your VM."
     render_confirm_reenroll(:conflict)
+  rescue Enrollment::IssueToken::HostRetired
+    # Retired between load_host and the row lock (review of #350): nothing was done; a retired host keeps its page.
+    redirect_to host_path(@host), alert: "Nothing was done: #{@host.name} was retired a moment ago."
   end
 
   def request_reports

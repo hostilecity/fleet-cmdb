@@ -51,6 +51,24 @@ RSpec.describe "Onboarding services" do
       expect(collect_onboarding(started.device_code).host).to eq(host)
       expect(host.reload.enrollment_state).to eq("active")
     end
+
+    it "with require: :pending_never_enrolled, refuses a target that has enrolled, re-checked after the lock (#344)" do
+      host, token = Enrollment::RegisterHost.call({ name: "Lab", hostname: "vm-01.example.lan" }, actor: Audit::SYSTEM)
+      allow(host).to receive(:lock!).and_wrap_original do |original, *args|
+        Enrollment::Redeem.call(token:, machine_id: nil, agent_version: "0.1.0", schema_version: 1) # wins the lock first
+        original.call(*args)
+      end
+      expect { described_class.call(request:, operator:, target_host: host, require: :pending_never_enrolled) }
+        .to raise_error(Onboarding::Approve::TargetEnrolled)
+      expect(request.reload.state).to eq("open")
+    end
+
+    it "with require: :pending_never_enrolled, approves a target that never enrolled, and refuses an unknown requirement" do
+      host = Enrollment::RegisterHost.call({ name: "Lab", hostname: "vm-01.example.lan" }, actor: Audit::SYSTEM).first
+      described_class.call(request:, operator:, target_host: host, require: :pending_never_enrolled)
+      expect(request.reload).to have_attributes(state: "approved", host:)
+      expect { described_class.call(request:, operator:, require: :anything) }.to raise_error(ArgumentError)
+    end
   end
 
   describe Onboarding::Collect do

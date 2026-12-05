@@ -132,6 +132,7 @@ RSpec.describe "Host actions", :signed_in, type: :request do
       form = page.at_css("form[action='/hosts/#{host.id}/reenroll']")
       expect(form["data-turbo"]).to eq("false") # the token is in the POST response itself
       expect(form.at_css("input#second_factor_code[required][autocomplete='one-time-code']")).to be_present
+      expect(page.at_css("head meta[name='turbo-cache-control']")["content"]).to eq("no-cache") # no stale code box from a Turbo snapshot
       expect(host.reload.enrollment_state).to eq("active")
 
       post "/hosts/#{host.id}/reenroll", params: { second_factor_code: totp_code(secret) }
@@ -236,11 +237,26 @@ RSpec.describe "Host actions", :signed_in, type: :request do
 
       post "/hosts/#{pending_host.id}/reenroll"
       expect(response).to have_http_status(:conflict)
-      expect(page.at_css(".flash.error").text.squish).to eq("Nothing was done: Lab sandbox enrolled a moment ago, so a new token now needs your second factor.")
+      expect(page.at_css(".flash.error").text.squish).to eq("Nothing was done: Lab sandbox enrolled a moment ago and does not need a token. Re-enroll it only if that was not your VM.")
       expect(page.at_css("input#second_factor_code")).to be_present
       expect(pending_host.reload.enrollment_state).to eq("active")
       expect(pending_host.enrollment_tokens.redeemable).to be_empty
       expect(AuditEntry.for_target(pending_host).where(action: Audit::Actions::HOST_REENROLLMENT_STARTED)).to be_empty
+    end
+
+    it "refuses cleanly when the host is retired between the step-up and the row lock (review of #350)" do
+      allow(Enrollment::IssueToken).to receive(:new).and_wrap_original do |original, **args|
+        Host.find(host.id).retire!(actor: Audit::SYSTEM) # another operator retires it first
+        original.call(**args)
+      end
+
+      post "/hosts/#{host.id}/reenroll", params: { second_factor_code: totp_code(secret) }
+      expect(response).to redirect_to("/hosts/#{host.id}")
+      follow_redirect!
+      expect(page.at_css(".flash.error").text.squish).to eq("Nothing was done: Media server was retired a moment ago.")
+      expect(host.reload.enrollment_state).to eq("retired")
+      expect(host.enrollment_tokens.redeemable).to be_empty
+      expect(reenroll_audits).to be_empty
     end
   end
 
@@ -344,8 +360,13 @@ RSpec.describe "Host actions", :signed_in, type: :request do
     post "/hosts/#{host.id}/revoke"
     post "/hosts/#{host.id}/retire", params: { confirm_hostname: host.hostname }
     post "/hosts/#{host.id}/request_reports", params: { report_types: %w[config] }
+    secret = enrol_second_factor(operator).first
+    post "/hosts/#{host.id}/reenroll", params: { second_factor_code: totp_code(secret) } # a right code does not help (#344)
+    expect(response).to have_http_status(:unprocessable_content)
     expect(host.reload.enrollment_state).to eq("active")
     expect(host.report_requests).to be_empty
+    expect(host.enrollment_tokens.redeemable).to be_empty
+    expect(second_factor_audits).to be_empty # refused before the step-up: the code was not even checked
   ensure
     ActionController::Base.allow_forgery_protection = false
   end

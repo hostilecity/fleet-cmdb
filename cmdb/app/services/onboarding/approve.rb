@@ -9,16 +9,26 @@ module Onboarding
   # enrollment token is issued (FR-1.1): its old credential keeps working until collection, and any unused
   # enrollment token for it, and any earlier approved re-enrollment of it, stops working, so only the newest
   # path can enroll it.
+  #
+  # require: :pending_never_enrolled refuses, with TargetEnrolled, a target that has enrolled (Host#enrolled_before?),
+  # checked after the host row lock, so a caller that skipped the TOTP step-up because the target had never enrolled
+  # cannot hand over a host that enrolled a moment ago (#344, as Enrollment::IssueToken).
   class Approve
     include Decide
 
     class TargetRetired < StandardError; end
+    class TargetEnrolled < StandardError; end
+
+    REQUIREMENTS = %i[pending_never_enrolled].freeze
 
     def self.call(...) = new(...).call
 
     # attributes: name, hostname, tags, description, notes for a new host (hostname defaults to the reported
     # one). Ignored when re-enrolling target_host, which keeps its own fields.
-    def initialize(request:, operator:, attributes: {}, target_host: nil)
+    def initialize(request:, operator:, attributes: {}, target_host: nil, require: nil)
+      raise ArgumentError, "unknown requirement #{require.inspect}" unless require.nil? || REQUIREMENTS.include?(require)
+
+      @require = require
       @request = request
       @operator = operator
       @attributes = attributes.to_h.stringify_keys.slice(*Host::EDITABLE_ATTRIBUTES)
@@ -41,6 +51,7 @@ module Onboarding
 
     def prepare_reenrollment
       raise TargetRetired, "retired hosts cannot be re-enrolled" if @target.retired?
+      raise TargetEnrolled, "the host has enrolled; re-enrolling it needs the step-up" if @require == :pending_never_enrolled && @target.enrolled_before?
 
       @target.supersede_enrollment_paths!(actor: @operator)
     end

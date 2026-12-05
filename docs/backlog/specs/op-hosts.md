@@ -56,7 +56,7 @@ A high-risk write ([ADR 0033, Threats](../../decisions/0033-operator-api.md#thre
 - Its current credential keeps authenticating, but gets `403 reenrollment_required` on every endpoint an active host needs, until the token is redeemed at `POST /api/v1/enroll`. Then the old credential is revoked in the same transaction, and the new credential starts a new machine identity.
 - The token has the usual lifetime (24 hours by default).
 
-Only the credential's own active host: letting a revoked host back in stays a dashboard action, since an operator revoked it on purpose (owner, 2026-12-04). The endpoint takes no other options; nothing about the dashboard's rules can be changed through the API. A TOTP step-up for the dashboard's own "Issue one-time token" is #344.
+Only the credential's own active host: letting a revoked host back in stays a dashboard action, since an operator revoked it on purpose (owner, 2026-12-04). The endpoint takes no other options; nothing about the dashboard's rules can be changed through the API. The dashboard's own "Issue one-time token" needs the TOTP step-up for a host that has enrolled before (#344), so the dashboard is no less strict than this scope.
 
 ## Acceptance criteria
 

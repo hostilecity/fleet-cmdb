@@ -47,6 +47,15 @@ RSpec.describe Enrollment::IssueToken do
     end
   end
 
+  it "re-checks after the lock: an enrollment that lands while the lock is awaited is refused (review of #350)" do
+    host, first_token = Enrollment::RegisterHost.call(attributes_for(:host), actor: Audit::SYSTEM)
+    allow(host).to receive(:lock!).and_wrap_original do |original, *args|
+      Enrollment::Redeem.call(token: first_token, machine_id: nil, agent_version: "0.1.0", schema_version: 1) # wins the lock first
+      original.call(*args)
+    end
+    expect { described_class.call(host:, actor: Audit::SYSTEM, require: :pending_never_enrolled) }.to raise_error(described_class::HostEnrolled)
+  end
+
   it "refuses an unknown requirement" do
     expect { described_class.call(host:, actor: Audit::SYSTEM, require: :anything) }.to raise_error(ArgumentError)
   end
