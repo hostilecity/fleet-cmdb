@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_343003) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -368,6 +368,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_343003) do
     t.string "prepare_step", limit: 80
     t.bigint "prepare_cursor"
     t.string "prepare_plan", limit: 16
+    t.index ["kind"], name: "index_evaluation_runs_failed", where: "((state)::text = 'failed'::text)"
     t.index ["finished_at"], name: "index_evaluation_runs_on_finished_at"
     t.index ["kind", "state"], name: "index_evaluation_runs_unfinished", where: "((state)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying])::text[]))"
     t.check_constraint "kind::text = ANY (ARRAY['cis_rules'::character varying, 'advisories'::character varying, 'triage'::character varying]::text[])", name: "evaluation_runs_kind_valid"

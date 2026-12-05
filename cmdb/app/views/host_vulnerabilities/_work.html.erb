@@ -3,7 +3,8 @@
     correction counts nothing; Low risk and Ignorable findings never count. locals: host, work (HostVulnerabilityWork),
     summary (HostSummary), attention (Needs attention findings), untriaged and open (findings not triaged yet, and all open
     ones): with none triaged yet, no work is counted, so "Nothing to install" never stands for findings with no bucket.
-    advisories_stale: whether the host's advisory data is stale, for the run badge (VT-SCORES #262). %>
+    advisories_stale: whether the host's advisory data is stale, for the run badge (VT-SCORES #262); kev: KEV's freshness
+    (Signals::Freshness::Status, read once for the page), for the "No known exploited exposure" badge (#300). %>
 <% shown = HostVulnerabilitiesHelper::UPGRADES_LISTED %>
 <div class="work" id="work">
   <section class="sheet" aria-labelledby="work_heading">
@@ -53,8 +54,14 @@
       <div class="progress-line"><meter id="progress_meter" min="0" max="<%= total %>" value="<%= work.done %>" aria-describedby="progress_text"><%= work.done %> of <%= total %></meter> <span class="big"><%= work.done %> of <%= total %></span></div>
       <p id="progress_text"><%= work.done %> of <%= pluralize(total, "work item") %> done<%= " (#{work_done_words(work.done_by_kind)})" if work.done.positive? %>.<%= " They cleared #{pluralize(number_with_delimiter(work.cleared), 'finding')}." if work.done.positive? %> <%= work.remaining %> <%= work.remaining == 1 ? "is" : "are" %> left.</p>
     <% end %>
-    <%# The run (VT-SCORES #262, VT-M5 rule 5), or why it is withheld. %>
-    <% if summary.scores&.scored? && (badge = run_badge(summary.scores, badges: summary.badges, advisories_stale:, tracker_stale: summary.tracker_status&.stale, withheld: true, id: "run_badge")) %><p id="run"><%= badge %></p><% end %>
+    <%# The run (VT-SCORES #262, VT-M5 rule 5) and "No known exploited exposure" (#300, owner decision 2026-12-04: here
+        only), or why each is withheld. Both read the summary row: no findings are read for them. %>
+    <% tracker_stale = summary.scores&.scored? && summary.tracker_status&.stale %>
+    <% badges = [ (run_badge(summary.scores, badges: summary.badges, advisories_stale:, tracker_stale:, withheld: true, id: "run_badge") if summary.scores&.scored?),
+                  kev_badge(summary.scores, evaluated: summary.vulnerabilities_evaluated?, kev:, badges: summary.badges, advisories_stale:, tracker_stale:,
+                            report_pending: summary.report_pending?, id: "kev_badge") ].compact %>
+    <%# A list, so a screen reader names each badge apart (review of #352, N3). %>
+    <% if badges.any? %><ul id="badges" class="badges"><% badges.each do |badge| %><li><%= badge %></li><% end %></ul><% end %>
     <p class="state-note">Done means the host's own reports show it: an installed version changed, a new kernel appeared, or the running kernel changed. A finding resolved because the advisory data changed counts nothing. Low risk and Ignorable findings never count.</p>
   </section>
 </div>

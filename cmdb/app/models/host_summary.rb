@@ -53,6 +53,10 @@ class HostSummary
   # A host is evaluated for vulnerabilities only once matching has run and found it evaluable.
   def vulnerabilities_evaluated? = vulnerability_evaluation.present? && !vulnerability_evaluation.not_evaluated?
 
+  # Whether the host's latest package set is not the one its last evaluation matched (review of #352, S1): a new report
+  # waits for its match job, so the summary still counts the old set. From the two rows already loaded: no query.
+  def report_pending? = vulnerabilities_evaluated? && package_set&.package_set_id != vulnerability_evaluation.package_set_id
+
   # Whether any report has arrived.
   def any_received? = received.values.any?
 

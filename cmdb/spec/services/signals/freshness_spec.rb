@@ -44,4 +44,34 @@ RSpec.describe Signals::Freshness do
   ensure
     Signals.config.epss_url = saved
   end
+
+  # Review of #352, B1: in the same statement, whether the findings may not reflect the stored data yet ("pending"), or
+  # a run failed ("failed", which only a retry finishes; re-check N3).
+  it "says on KEV's status, never on EPSS's, whether a re-triage waits, runs, or failed" do
+    retriage = -> { described_class.statuses.map(&:retriage) }
+    expect(retriage.()).to eq([ nil, nil ]) # never imported, nothing pending
+    stored("kev", at: 1.hour.ago)
+    advisory = Advisory.create!(advisory_id: "DSA-0001-1", source: "test", severity: "high", modified_at: Time.current)
+    targets = { "kev" => { cve_ids: [ "CVE-2026-98001" ] }, "tracker" => { cve_ids: [ "CVE-2026-98001" ] }, "kev_all" => {}, "advisory" => { advisory_ids: [ advisory.id ] } }
+    expect(targets.keys).to match_array(described_class::RETRIAGE_KINDS) # the SQL's one test per index covers each kind
+    targets.each do |kind, target|
+      TriageSignalChange.record!(kind, **target)
+      expect(retriage.()).to eq([ "pending", nil ]), kind
+      TriageSignalChange.delete_all
+    end
+    TriageSignalChange.record!(:epss, cve_ids: [ "CVE-2026-98001" ])
+    expect(retriage.()).to eq([ nil, nil ])
+    run = EvaluationRun.create!(kind: "cis_rules", scope: {}, state: "running")
+    expect(retriage.()).to eq([ nil, nil ]) # a CIS run changes no finding
+    %w[triage advisories].product(%w[queued running failed]).each do |kind, state|
+      run.update!(kind:, state:)
+      expect(retriage.()).to eq([ state == "failed" ? "failed" : "pending", nil ]), "#{kind} #{state}"
+    end
+    TriageSignalChange.record!(:kev_all) # a failed run outranks a change waiting: only a retry finishes it
+    expect(retriage.()).to eq([ "failed", nil ])
+    run.update!(state: "superseded")
+    expect(retriage.()).to eq([ "pending", nil ])
+    TriageSignalChange.delete_all
+    expect(retriage.()).to eq([ nil, nil ])
+  end
 end
