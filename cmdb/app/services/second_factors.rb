@@ -14,6 +14,9 @@ module SecondFactors
 
   # Why the code was asked for, as recorded in the audit log ("For creating a task").
   PURPOSES = {
+    # #344 (owner, 2026-12-04): a new one-time token for a host that has enrolled before hands over its identity.
+    "reenroll_host" => "re-enrolling a host",
+
     "create_task" => "creating a task",
     "cancel_task" => "cancelling a task",
     "change_task_settings" => "changing task settings",

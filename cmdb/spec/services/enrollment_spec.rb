@@ -35,6 +35,22 @@ RSpec.describe Enrollment::IssueToken do
     expect { described_class.call(host: create(:host, :retired), actor: Audit::SYSTEM) }.to raise_error(described_class::HostRetired)
   end
 
+  it "with require: :pending_never_enrolled, refuses a host that has enrolled, under the row lock, and changes nothing (#344)" do
+    expect(described_class.call(host:, actor: Audit::SYSTEM, require: :pending_never_enrolled)).to be_present # never enrolled: issued
+
+    enrolled = enrolled_host.first
+    enrolled.begin_reenrollment!(actor: Audit::SYSTEM) # pending again, but it has had a credential
+    [ enrolled, create(:host, :active), create(:host, :revoked) ].each do |other|
+      before = [ other.reload.enrollment_state, other.enrollment_tokens.count, AuditEntry.for_target(other).count ]
+      expect { described_class.call(host: other, actor: Audit::SYSTEM, require: :pending_never_enrolled) }.to raise_error(described_class::HostEnrolled)
+      expect([ other.reload.enrollment_state, other.enrollment_tokens.count, AuditEntry.for_target(other).count ]).to eq(before)
+    end
+  end
+
+  it "refuses an unknown requirement" do
+    expect { described_class.call(host:, actor: Audit::SYSTEM, require: :anything) }.to raise_error(ArgumentError)
+  end
+
   it "uses the configured lifetime" do
     described_class.call(host:, actor: Audit::SYSTEM, ttl: 2.hours)
     expect(host.enrollment_tokens.sole.expires_at).to be_within(1.minute).of(2.hours.from_now)

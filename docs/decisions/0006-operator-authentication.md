@@ -11,7 +11,7 @@ The dashboard needs sign-in. Phase 3 makes a hijacked session equal to remote ex
 ## Decision
 
 - Sign-in is **Google OAuth against an email allowlist**, as in `homealert`. There are no application passwords and no sign-up.
-- Creating or cancelling tasks and changing task allowlists additionally requires an **app-level TOTP code**, enforced on the server. (Amended by the owner, 2026-11-08: TOTP only; passkeys (WebAuthn) are not built.)
+- Creating or cancelling tasks and changing task allowlists additionally requires an **app-level TOTP code**, enforced on the server. (Amended by the owner, 2026-11-08: TOTP only; passkeys (WebAuthn) are not built.) The same step-up guards the dashboard's **Issue one-time token** for a host that has enrolled before, since whoever redeems the token takes over the host's identity (decided by the owner, 2026-12-04, #344).
 - Google was checked: its OIDC supports `prompt` values `none`, `consent`, and `select_account` only, with no forced re-login and no `max_age`, and `auth_time` only when requested and enabled. Forcing a fresh Google login therefore cannot be relied on, which is why the second factor lives in the application.
 
 ## Consequences

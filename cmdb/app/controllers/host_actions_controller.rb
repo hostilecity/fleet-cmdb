@@ -4,6 +4,11 @@
 #
 # Requesting fresh reports (P2-S03, the host page button of P2-D02) changes nothing on the VM but what the agent
 # reports next, so it is a CSRF-protected POST with no confirmation page. ReportRequests audits and rate limits it.
+#
+# A new one-time token for a host that has enrolled before (active, revoked, or pending after a re-enrollment) hands
+# its identity to whoever redeems it, so it needs the TOTP step-up (DEC-06; owner, 2026-12-04, #344), as the operator
+# API's hosts:reenroll needs a credential made behind it. A pre-registered host that never enrolled needs none, as
+# pre-registering needs none.
 class HostActionsController < ApplicationController
   include ShowsEnrollmentToken
 
@@ -36,8 +41,19 @@ class HostActionsController < ApplicationController
   # The unattended way to re-enroll: a new one-time token. The interactive way needs nothing here: the
   # operator runs the installer with --reenroll and approves the request (P1-D07).
   def reenroll
-    token = Enrollment::IssueToken.call(host: @host, actor: current_operator)
+    if @host.enrolled_before?
+      return unless require_second_factor!(purpose: "reenroll_host").passed?
+
+      token = Enrollment::IssueToken.call(host: @host, actor: current_operator)
+    else
+      token = Enrollment::IssueToken.call(host: @host, actor: current_operator, require: :pending_never_enrolled)
+    end
     show_token(token, created: false)
+  rescue Enrollment::IssueToken::HostEnrolled
+    # The host enrolled between this request's check and the row lock: nothing was done, and the confirmation is drawn
+    # again, now with the code box.
+    flash.now[:alert] = "Nothing was done: #{@host.name} enrolled a moment ago, so a new token now needs your second factor."
+    render_confirm_reenroll(:conflict)
   end
 
   def request_reports
@@ -72,6 +88,17 @@ class HostActionsController < ApplicationController
                "Try again after #{result.retry_at.utc.strftime('%H:%M:%S')} UTC."
     end
     { (result.requested.empty? && result.rate_limited.any? ? :alert : :notice) => parts.join(" ") }
+  end
+
+  # A refused code on the re-enroll POST (the only action here that asks for one): nothing was done, and the
+  # confirmation is drawn again with why (the code box says it).
+  def second_factor_refused(result)
+    render_confirm_reenroll(result.status == :locked ? :too_many_requests : :forbidden)
+  end
+
+  def render_confirm_reenroll(status)
+    response.headers["Cache-Control"] = "no-store"
+    render :confirm_reenroll, status:
   end
 
   def load_host

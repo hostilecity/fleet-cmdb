@@ -146,6 +146,12 @@ class Host < ApplicationRecord
 
   def retired? = enrollment_state == "retired"
 
+  # Whether the host has enrolled: it is active or revoked, or has ever had an agent credential (credentials are
+  # revoked, never deleted, so a host pending a re-enrollment counts). A new one-time token for such a host hands over
+  # its identity, so the dashboard asks for the TOTP step-up first (#344); a pre-registered host that never enrolled
+  # gets a new token as freely as it was pre-registered.
+  def enrolled_before? = enrollment_state.in?(%w[active revoked]) || agent_credentials.exists?
+
   # FR-S.1: the credential has been used from a machine other than the one it was enrolled on.
   def machine_id_mismatch? = machine_id_mismatch_at.present?
 

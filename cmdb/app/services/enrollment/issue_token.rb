@@ -4,21 +4,32 @@ module Enrollment
   # For an active or revoked host this starts re-enrollment (FR-1.1: -> pending). An active host's credential
   # keeps working until the new token is redeemed. Any earlier unredeemed token for the host, and any approved
   # but uncollected onboarding re-enrollment of it, is expired, so only the newest path works.
+  #
+  # require: :pending_never_enrolled refuses, with HostEnrolled, a host that has enrolled (Host#enrolled_before?),
+  # checked after the row lock (redemption takes it first too), so a caller that skipped the TOTP step-up because the
+  # host had never enrolled cannot re-enroll one that enrolled a moment ago (#344; OP-HOSTS adds :active).
   class IssueToken
     class HostRetired < StandardError; end
+    class HostEnrolled < StandardError; end
 
     def self.call(...) = new(...).call
 
-    def initialize(host:, actor:, ttl: Rails.configuration.x.enrollment.token_ttl)
+    REQUIREMENTS = %i[pending_never_enrolled].freeze
+
+    def initialize(host:, actor:, ttl: Rails.configuration.x.enrollment.token_ttl, require: nil)
+      raise ArgumentError, "unknown requirement #{require.inspect}" unless require.nil? || REQUIREMENTS.include?(require)
+
       @host = host
       @actor = actor
       @ttl = ttl
+      @require = require
     end
 
     def call
       Host.transaction(requires_new: true) do
         @host.lock!
         raise HostRetired, "retired hosts cannot be enrolled" if @host.retired?
+        raise HostEnrolled, "the host has enrolled; a new token needs the step-up" if @require == :pending_never_enrolled && @host.enrolled_before?
 
         transitioning = @host.supersede_enrollment_paths!(actor: @actor)
         issued = EnrollmentToken.issue!(host: @host, ttl: @ttl)

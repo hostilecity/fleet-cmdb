@@ -109,21 +109,138 @@ RSpec.describe "Host actions", :signed_in, type: :request do
   describe "re-enrolling" do
     let!(:enrolled) { enrolled_host(name: "Media server", hostname: "vm-01.example.lan") }
     let(:host) { enrolled.first }
+    let(:secret) { @secret }
 
-    it "explains both ways, and issues a one-time token only on request" do
+    before { @secret = enrol_second_factor(operator).first }
+
+    def reenroll_audits(target = host) = AuditEntry.for_target(target).where(actor_type: "operator", action: [ Audit::Actions::HOST_REENROLLMENT_STARTED, Audit::Actions::HOST_ENROLLMENT_TOKEN_ISSUED ])
+
+    def expect_nothing_done(status)
+      expect(response).to have_http_status(status)
+      expect(response.headers["Cache-Control"]).to include("no-store")
+      expect(page.at_css("#enrollment_token")).to be_nil
+      expect(page.at_css(".dialog h2").text).to eq("Re-enroll Media server") # the confirmation again, with why
+      expect(host.reload.enrollment_state).to eq("active")
+      expect(host.enrollment_tokens.redeemable).to be_empty
+      expect(reenroll_audits).to be_empty
+      expect(AgentCredential.authenticate("Bearer #{enrolled.last}")).to be_present
+    end
+
+    it "explains both ways, asks for a code for an enrolled host, and issues a one-time token only on request" do
       get "/hosts/#{host.id}/reenroll"
-      expect(page.at_css(".dialog").text).to include("fleet-agent install --reenroll", "Issue a one-time token")
+      expect(page.at_css(".dialog").text).to include("fleet-agent install --reenroll", "Issue a one-time token", "Whoever uses the token becomes Media server")
+      form = page.at_css("form[action='/hosts/#{host.id}/reenroll']")
+      expect(form["data-turbo"]).to eq("false") # the token is in the POST response itself
+      expect(form.at_css("input#second_factor_code[required][autocomplete='one-time-code']")).to be_present
       expect(host.reload.enrollment_state).to eq("active")
 
-      post "/hosts/#{host.id}/reenroll"
+      post "/hosts/#{host.id}/reenroll", params: { second_factor_code: totp_code(secret) }
       expect(response).to have_http_status(:ok)
       expect(response.headers["Cache-Control"]).to include("no-store")
       expect(page.at_css("head meta[name='turbo-cache-control']")["content"]).to eq("no-cache")
       token = page.at_css("#enrollment_token").text
       expect(host.reload.enrollment_state).to eq("pending")
+      # Audited as before (the transition and the token, with the operator), plus the step-up's own entry.
+      expect(reenroll_audits.order(:id).pluck(:action, :actor_type, :actor_id))
+        .to eq([ [ Audit::Actions::HOST_REENROLLMENT_STARTED, "operator", operator.id ], [ Audit::Actions::HOST_ENROLLMENT_TOKEN_ISSUED, "operator", operator.id ] ])
+      expect(second_factor_audits.pluck(:action, :changeset)).to match([ [ Audit::Actions::SECOND_FACTOR_STEP_UP_PASSED,
+                                                                         a_hash_including("purpose" => "reenroll_host") ] ])
       expect(AgentCredential.authenticate("Bearer #{enrolled.last}")).to be_present # works until the token is used
       Enrollment::Redeem.call(token:, machine_id: nil, agent_version: "0.1.0", schema_version: 1)
       expect(AgentCredential.authenticate("Bearer #{enrolled.last}")).to be_nil
+    end
+
+    it "names the purpose in the audit log, in words" do
+      post "/hosts/#{host.id}/reenroll", params: { second_factor_code: totp_code(secret) }
+      get "/audit"
+      expect(page.css("table tbody tr").map { |row| row.text.squish }).to include(a_string_including("Code accepted", "For re-enrolling a host"))
+    end
+
+    it "refuses a POST with no code: nothing is done, 403, and the confirmation says why" do
+      post "/hosts/#{host.id}/reenroll"
+      expect_nothing_done(:forbidden)
+      expect(page.at_css("input#second_factor_code")).to be_present
+      expect(second_factor_audits).to be_empty # no code, no attempt to audit
+    end
+
+    it "refuses once the step-up window has run out, and passes without a code while it is open" do
+      post "/hosts/#{host.id}/reenroll", params: { second_factor_code: totp_code(secret) }
+      expect(response).to have_http_status(:ok)
+      Enrollment::Redeem.call(token: page.at_css("#enrollment_token").text, machine_id: nil, agent_version: "0.1.0", schema_version: 1)
+      enrolled[1] = nil
+
+      travel 4.minutes
+      post "/hosts/#{host.id}/reenroll" # same session, window open: no code needed, as for the other step-up actions
+      expect(response).to have_http_status(:ok)
+      expect(page.at_css("#enrollment_token")).to be_present
+      Enrollment::Redeem.call(token: page.at_css("#enrollment_token").text, machine_id: nil, agent_version: "0.1.0", schema_version: 1)
+
+      travel 61.seconds
+      expect { post "/hosts/#{host.id}/reenroll" }.not_to(change { [ host.reload.enrollment_state, reenroll_audits.count, host.enrollment_tokens.count ] })
+      expect(response).to have_http_status(:forbidden)
+      expect(page.at_css(".stepup .notice.error").text).to include("Nothing was done: your second factor check ran out.")
+    end
+
+    it "refuses a wrong code, saying how many attempts are left, and answers 429 once locked" do
+      post "/hosts/#{host.id}/reenroll", params: { second_factor_code: "000000" }
+      expect_nothing_done(:forbidden)
+      expect(page.at_css(".stepup .error-text").text).to include("That code was not accepted, and nothing was done.", "4 attempts left")
+
+      4.times { post "/hosts/#{host.id}/reenroll", params: { second_factor_code: "000000" } }
+      expect_nothing_done(:too_many_requests)
+      expect(page.at_css(".stepup.locked h3").text).to start_with("Second factor locked until")
+      post "/hosts/#{host.id}/reenroll", params: { second_factor_code: totp_code(secret) }
+      expect_nothing_done(:too_many_requests)
+    end
+
+    it "refuses an operator with no second factor, pointing to setting one up" do
+      SecondFactor.find_by!(operator:).destroy!
+      post "/hosts/#{host.id}/reenroll", params: { second_factor_code: "123456" }
+      expect_nothing_done(:forbidden)
+      expect(page.at_css(".stepup.locked").text).to include("You have no second factor", "Set up an authenticator app")
+    end
+
+    it "needs the code for a revoked host and for a host pending a re-enrollment, so revoking first does not skip it" do
+      host.revoke!(actor: operator)
+      post "/hosts/#{host.id}/reenroll"
+      expect(response).to have_http_status(:forbidden)
+      expect(host.reload.enrollment_state).to eq("revoked")
+
+      post "/hosts/#{host.id}/reenroll", params: { second_factor_code: totp_code(secret) }
+      expect(response).to have_http_status(:ok)
+      expect(host.reload.enrollment_state).to eq("pending")
+
+      travel 6.minutes # pending now, but it has enrolled before: a newer token still needs a code
+      expect { post "/hosts/#{host.id}/reenroll" }.not_to(change { host.enrollment_tokens.redeemable.pick(:id) })
+      expect(response).to have_http_status(:forbidden)
+    end
+
+    it "issues a new token for a pre-registered host that never enrolled without a code, as pre-registering needs none" do
+      pending_host = create(:host, name: "Lab sandbox")
+      get "/hosts/#{pending_host.id}/reenroll"
+      expect(page.at_css("input#second_factor_code")).to be_nil
+
+      post "/hosts/#{pending_host.id}/reenroll"
+      expect(response).to have_http_status(:ok)
+      expect(page.at_css("#enrollment_token")).to be_present
+      expect(pending_host.reload.enrollment_state).to eq("pending")
+      expect(second_factor_audits).to be_empty
+    end
+
+    it "refuses with 409 when a never-enrolled host enrolls between the check and the row lock" do
+      pending_host, first_token = Enrollment::RegisterHost.call(attributes_for(:host, name: "Lab sandbox"), actor: Audit::SYSTEM)
+      allow(Enrollment::IssueToken).to receive(:new).and_wrap_original do |original, **args|
+        Enrollment::Redeem.call(token: first_token, machine_id: nil, agent_version: "0.1.0", schema_version: 1) # the installer wins the race
+        original.call(**args)
+      end
+
+      post "/hosts/#{pending_host.id}/reenroll"
+      expect(response).to have_http_status(:conflict)
+      expect(page.at_css(".flash.error").text.squish).to eq("Nothing was done: Lab sandbox enrolled a moment ago, so a new token now needs your second factor.")
+      expect(page.at_css("input#second_factor_code")).to be_present
+      expect(pending_host.reload.enrollment_state).to eq("active")
+      expect(pending_host.enrollment_tokens.redeemable).to be_empty
+      expect(AuditEntry.for_target(pending_host).where(action: Audit::Actions::HOST_REENROLLMENT_STARTED)).to be_empty
     end
   end
 

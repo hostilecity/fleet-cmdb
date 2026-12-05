@@ -34,7 +34,7 @@ Static mockups in `docs/mockups/phase-1/`, delivered as their own pull request (
 - **Pre-register host** form (name, hostname, description, tags). It shows the one-time enrollment token and the exact `fleet-agent install --token-stdin` command, once, with a clear warning that it cannot be shown again.
 - Edit name, description, notes, and tags, with errors shown in place and before/after values recorded in the audit log.
 - Revoke credential with explicit confirmation; immediate effect, visible state change.
-- Re-enroll: issue a new token for a revoked or active host, with explanation of what happens to the old credential; or re-run the installer with `--reenroll` and approve the request as a re-enrollment ([P1-D07](p1-dash-actions.md)).
+- Re-enroll: issue a new token for a revoked or active host, with explanation of what happens to the old credential (for a host that has enrolled before, after the TOTP step-up, DEC-06; owner, 2026-12-04, #344); or re-run the installer with `--reenroll` and approve the request as a re-enrollment ([P1-D07](p1-dash-actions.md)).
 - Retire host with explicit confirmation that explains it revokes the credential and removes the host from the fleet counts.
 - All actions are audited with the signed-in operator as actor.
 
@@ -45,6 +45,7 @@ Static mockups in `docs/mockups/phase-1/`, delivered as their own pull request (
 - [ ] The token and command are shown once and never retrievable afterwards
 - [ ] Each action creates the expected audit entry with before/after values
 - [ ] AC-1.5: after Revoke in the UI, the agent's next request is rejected
+- [x] Issuing a one-time token for a host that has enrolled before (active, revoked, or pending a re-enrollment) needs a recent TOTP step-up, checked on the server; without one, or with the window run out, nothing is done (owner, 2026-12-04, #344)
 
 ## Likely terminated hosts and bulk retire (#343)
 

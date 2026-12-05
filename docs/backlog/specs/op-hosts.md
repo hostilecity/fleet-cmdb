@@ -31,7 +31,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 Every write checks the host's state after locking the host row, in the transaction that makes the change (after its credential row, [OP-CREDS](op-creds.md#replace-owner-2026-12-04)). A check made before the lock (in the controller) is not enough, since an agent may redeem a token, or an operator may revoke or re-enroll the host, in between.
 
-- `Enrollment::IssueToken` gains a `require:` argument: `:pending_never_enrolled` (pending, and no `agent_credentials` row ever) for `enrollment_token`, `:active` for `reenroll`. It checks it after `@host.lock!`, before `supersede_enrollment_paths!`, and raises; the API maps that, and `HostRetired`, to `409`. The dashboard keeps calling it without `require:`.
+- `Enrollment::IssueToken` gains a `require:` argument: `:pending_never_enrolled` (pending, and no `agent_credentials` row ever) for `enrollment_token`, `:active` for `reenroll`. It checks it after `@host.lock!`, before `supersede_enrollment_paths!`, and raises; the API maps that, and `HostRetired`, to `409`. The dashboard calls it with `:pending_never_enrolled` for a host that never enrolled, and with no `require:` after the TOTP step-up for any other (#344, which added the argument with that one value).
 - `retire` locks the host, then checks it is not retired (`409 host_retired`) and that the body's `hostname`, normalised as the model does (stripped, lowercased, trailing dot removed), equals the host's (`422 hostname_mismatch`). Retiring cannot be undone, and the dashboard asks the operator to type the hostname for the same reason: one stale id in the tool must not retire the wrong host.
 
 ### One host per hostname, for the API (owner, 2026-12-04)
