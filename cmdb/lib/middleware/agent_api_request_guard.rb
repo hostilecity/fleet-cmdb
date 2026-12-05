@@ -53,11 +53,12 @@ class AgentApiRequestGuard
     @uncompressed_limits.fetch(env["PATH_INFO"], @max_body_bytes)
   end
 
-  # Parses the query string as Rails will (the result is kept in env), and says whether it could.
+  # Parses the query string as Rails will (the result is kept in env), and says whether it could. Rails wraps Rack's
+  # parse errors and bad encodings in ActionController::BadRequest.
   def query_parses?(env)
     ActionDispatch::Request.new(env).query_parameters
     true
-  rescue ActionController::BadRequest, Rack::QueryParser::ParameterTypeError, Rack::QueryParser::InvalidParameterError
+  rescue ActionController::BadRequest
     false
   end
 

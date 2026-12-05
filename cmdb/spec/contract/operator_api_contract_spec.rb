@@ -50,7 +50,7 @@ RSpec.describe "Operator API contract (docs/api/operator)" do
     readme = root.join("README.md").read
     codes = [ OperatorApi::ScopeRequired, OperatorApi::InvalidRequest, OperatorApi::NotFound, OperatorApi::TooManyPendingHosts,
               OperatorApi::HostExists, OperatorApi::HostEnrolled, OperatorApi::HostNotActive, OperatorApi::HostRetired, OperatorApi::HostnameMismatch,
-              AgentApi::Unauthorized, AgentApi::RateLimited, AgentApi::ValidationFailed, AgentApi::PayloadTooLarge ].map(&:code)
+              AgentApi::Unauthorized, AgentApi::RateLimited, AgentApi::Overloaded, AgentApi::ValidationFailed, AgentApi::PayloadTooLarge ].map(&:code)
     codes.each { |code| expect(readme).to include("`#{code}`") }
   end
 end

@@ -115,7 +115,7 @@ RSpec.describe "Operator API hosts under concurrency", type: :request do
         expect(results.first.last.dig("host", "id")).to eq(created.id)
         expect(results.last.last["error"]).to include("code" => "host_exists", "host_id" => created.id)
         refusal = AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_PREREGISTRATION_REFUSED).sole # kept, after the rollback
-        expect(refusal.changeset).to eq("hostname" => hostname, "reason" => "host_exists", "host_id" => created.id)
+        expect(refusal.changeset).to include("hostname" => hostname, "code" => "host_exists", "host_id" => created.id, "managed" => !two)
       end
     end
 
@@ -133,7 +133,7 @@ RSpec.describe "Operator API hosts under concurrency", type: :request do
       expect(other.value.first).to eq(409)
       expect(other.value.last.dig("error", "code")).to eq("too_many_pending_hosts")
       expect(AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_PREREGISTRATION_REFUSED).sole.changeset)
-        .to eq("hostname" => hostname("b"), "reason" => "too_many_pending_hosts")
+        .to include("hostname" => hostname("b"), "code" => "too_many_pending_hosts")
       expect(Host.where("hostname LIKE ?", "%#{@tag}%").count).to eq(1)
     end
   end

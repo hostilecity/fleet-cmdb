@@ -162,13 +162,24 @@ RSpec.describe "Operator API hosts", type: :request do
         preregister("vm-02.example.lan")
         expect(response).to have_http_status(:created)
         token = json.dig("enrollment_token", "token")
+        own = json.dig("host", "id")
+        preregister("vm-02.example.lan") # the tool's own retry after a timeout, at the cap
+        expect_operator_error(:conflict, "host_exists")
         preregister("vm-03.example.lan")
         expect_operator_error(:conflict, "too_many_pending_hosts")
         entries = refusals.to_a
         expect(entries.map { |entry| [ entry.actor_type, entry.actor_id, entry.target_type, entry.target_id ] })
-          .to eq([ [ "service_credential", console.record.id, "ServiceCredential", console.record.id ] ] * 2)
-        expect(entries.map(&:changeset)).to eq([ { "hostname" => "vm-01.example.lan", "reason" => "host_exists", "host_id" => taken.id },
-                                                 { "hostname" => "vm-03.example.lan", "reason" => "too_many_pending_hosts" } ])
+          .to eq([ [ "service_credential", console.record.id, "ServiceCredential", console.record.id ] ] * 3)
+        # A probe of a host the credential did not make and a retry of its own read differently; of the other host, only
+        # the id the 409 returned (review of #357, N3).
+        expect(entries.map(&:changeset)).to eq([
+          { "hostname" => "vm-01.example.lan", "code" => "host_exists", "managed" => false, "host_id" => taken.id,
+            "reason" => "A host this credential did not pre-register already has this hostname" },
+          { "hostname" => "vm-02.example.lan", "code" => "host_exists", "managed" => true, "host_id" => own,
+            "reason" => "A host this credential pre-registered already has this hostname (a retry of its own request)" },
+          { "hostname" => "vm-03.example.lan", "code" => "too_many_pending_hosts",
+            "reason" => "The credential already has the most never-enrolled pending hosts it may have" }
+        ])
         expect(entries.to_json).not_to include(token)
         expect(Host.where(hostname: "vm-03.example.lan")).to be_empty # the refusal's entry, not its host, is kept
       end
@@ -177,7 +188,7 @@ RSpec.describe "Operator API hosts", type: :request do
         preregister
         preregister("not a hostname")
         expect_operator_error(:bad_request, "validation_failed")
-        9.times { preregister } # nine host_exists refusals, each audited, up to the write limit (10 a minute)
+        9.times { preregister } # writes 3 to 10 are host_exists refusals, each audited; the 11th is over the limit
         expect(refusals.count).to eq(8)
         preregister
         expect_operator_error(:too_many_requests, "rate_limited")
@@ -198,21 +209,33 @@ RSpec.describe "Operator API hosts", type: :request do
         session&.disconnect!
       end
 
-      it "waits at most the lock timeout for the hostname's lock, then answers 503 with Retry-After, writing nothing" do
-        holding("pg_advisory_xact_lock(#{OperatorApi::V1::HostsController::HOSTNAME_LOCK_NAMESPACE}, hashtext('vm-01.example.lan'))") do
-          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          preregister
-          expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 10
+      # Pre-registers on a thread of its own while the lock is held, so a lost time limit fails the example after 5 s
+      # instead of hanging the run: the holder lets go when the block ends, and the request then finishes. Returns
+      # whether it finished within 5 s, and how long it took.
+      def preregister_while_holding(lock_sql)
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        request = nil
+        finished = holding(lock_sql) do
+          request = Thread.new { preregister }
+          request.join(5)
         end
-        expect_operator_error(:service_unavailable, "overloaded")
-        expect(response.headers["Retry-After"]).to eq("5")
-        expect(Host.count).to eq(0)
-        expect(AuditEntry.where(actor_type: "service_credential")).to be_empty
+        request.join
+        [ finished.present?, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started ]
       end
 
-      it "waits at most the lock timeout for the lineage's lock too" do
-        holding("pg_advisory_xact_lock(#{OperatorApi::V1::HostsController::LINEAGE_LOCK_NAMESPACE}, #{console.record.lineage_id})") { preregister }
-        expect_operator_error(:service_unavailable, "overloaded")
+      {
+        "hostname's" => "pg_advisory_xact_lock(#{OperatorApi::V1::HostsController::HOSTNAME_LOCK_NAMESPACE}, hashtext('vm-01.example.lan'))",
+        "lineage's" => "pg_advisory_xact_lock(#{OperatorApi::V1::HostsController::LINEAGE_LOCK_NAMESPACE}, %<lineage>d)"
+      }.each do |label, lock_sql|
+        it "waits at most the lock timeout (2 s) for the #{label} lock, then answers 503 with Retry-After, writing nothing" do
+          finished, elapsed = preregister_while_holding(format(lock_sql, lineage: console.record.lineage_id))
+          expect(finished).to be(true), "the request was still waiting after 5 s"
+          expect(elapsed).to be_between(1.5, 4) # the 2 s timeout, not a longer one
+          expect_operator_error(:service_unavailable, "overloaded")
+          expect(response.headers["Retry-After"]).to eq("5")
+          expect(Host.count).to eq(0)
+          expect(AuditEntry.where(actor_type: "service_credential")).to be_empty
+        end
       end
 
       # The example's own requests keep their transaction-level locks until it ends (transactional tests), so each holder
@@ -225,12 +248,21 @@ RSpec.describe "Operator API hosts", type: :request do
         end
       end
 
-      it "takes namespaces no other two-number lock in the app uses" do
+      it "takes namespaces no other two-number lock in the app uses, transaction-level or session-level" do
         namespaces = [ OperatorApi::V1::HostsController::LINEAGE_LOCK_NAMESPACE, OperatorApi::V1::HostsController::HOSTNAME_LOCK_NAMESPACE ]
         expect(namespaces.uniq.size).to eq(2)
-        expect(namespaces & [ VulnerabilityMatcher::Chunks::LOCK_NAMESPACE, VulnerabilityMatcher::Chunks::SIGNALS_LOCK.first ]).to be_empty
-        uses = Rails.root.glob("{app,lib}/**/*.rb").flat_map { |path| path.read.scan(/advisory_(?:xact_)?lock(?:_shared)?\((\d+),/).flatten.map(&:to_i) }
-        expect(uses & namespaces).to be_empty # literal namespaces elsewhere; the constants above are the only other ones
+        # The two-number locks named by constants: VulnerabilityMatcher::Chunks' transaction locks, and the SessionLock
+        # keys (ADR 0031).
+        others = [ VulnerabilityMatcher::Chunks::LOCK_NAMESPACE, VulnerabilityMatcher::Chunks::SIGNALS_LOCK.first, Rollouts::PREPARE_LOCK_KEY,
+                   PackageStoreBackfill::LOCK_KEY, ComplianceKernelRecountJob::LOCK_KEY, Retention::RemovedFindings::LOCK_KEY ]
+        expect(others).to eq([ 196, 259, 0x726f6c6c, "196, 3", "263, 1", "320, 1" ])
+        expect(others.map { |key| Integer(key.to_s.split(",").first) } & namespaces).to be_empty
+        # And any literal namespace anywhere else: in an advisory lock call, or a "n, m" key string for SessionLock.
+        sources = Rails.root.glob("{app,lib,db}/**/*.rb").map(&:read)
+        literal = sources.flat_map { |text| text.scan(/advisory_(?:xact_|try_)?(?:un)?lock(?:_shared)?\(\s*(\d+)\s*,/).flatten }
+        keys = sources.flat_map { |text| text.scan(/["'](\d+)\s*,\s*\d+["']/).flatten }
+        expect(keys).to include("196", "263", "320") # the scan sees the session lock keys it guards against
+        expect((literal + keys).map(&:to_i) & namespaces).to be_empty
       end
     end
 

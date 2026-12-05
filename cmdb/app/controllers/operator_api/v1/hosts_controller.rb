@@ -19,10 +19,12 @@ module OperatorApi
       CURSOR = /\A\d{1,18}\z/
       # Transaction-level advisory locks, taken only by pre-registration, in this order, after the credential's share
       # lock: the lineage's (so the pending-host cap is exact under concurrent requests), then the hostname's (so two
-      # requests cannot both find it free). Each in PostgreSQL's two-number form, under a namespace of its own: that
-      # keyspace is apart from the one-number locks (hashtext keys, Onboarding::Start's, Rollouts', Partitions'), and no
-      # other two-number lock uses these namespaces (VulnerabilityMatcher::Chunks takes 196 and 259; ADR 0031 lists
-      # them). So a caller-chosen hostname can only ever wait for another pre-registration (review of #357, S3).
+      # requests cannot both find it free). Each in PostgreSQL's two-number form, under a namespace no other lock uses:
+      # that keyspace is apart from the one-number locks (hashtext keys, Onboarding::Start's, Liveness', Partitions'), and
+      # the other two-number locks take other namespaces: VulnerabilityMatcher::Chunks' transaction locks (196, 259/1)
+      # and the session locks (Rollouts' 0x726f6c6c, PackageStoreBackfill's 196/3, ComplianceKernelRecountJob's 263/1,
+      # Retention::RemovedFindings' 320/1; 196 is shared by two of them, #359). ADR 0031 lists them, and hosts_spec.rb
+      # fails if another lock takes 3471 or 3472. So a caller-chosen hostname can only ever wait for another pre-registration (review of #357, S3).
       LINEAGE_LOCK_NAMESPACE = 3471
       HOSTNAME_LOCK_NAMESPACE = 3472
       # Every wait for those locks is bounded: past it, 503 overloaded with Retry-After, nothing written.
@@ -55,8 +57,8 @@ module OperatorApi
         hostname = Host.normalize_hostname(attributes["hostname"])
         lock_for_preregistration(hostname)
         # The hostname first: a client retrying a request that timed out learns its host's id even at the cap.
-        existing = Host.in_fleet.where(hostname:).order(:id).pick(:id)
-        refuse_preregistration!(OperatorApi::HostExists.new(existing), hostname, "host_id" => existing) if existing
+        existing, lineage = Host.in_fleet.where(hostname:).order(:id).pick(:id, :created_by_lineage_id)
+        refuse_preregistration!(OperatorApi::HostExists.new(existing), hostname, managed: lineage == current_credential.lineage_id, host_id: existing) if existing
         refuse_preregistration!(OperatorApi::TooManyPendingHosts.new, hostname) if current_credential.pending_host_cap_reached?
 
         host = Host.register!(attributes, actor: current_credential, created_by_service_credential: current_credential)
@@ -138,14 +140,25 @@ module OperatorApi
         raise AgentApi::Overloaded
       end
 
+      # Why a pre-registration was refused, in the audit entry's words. For host_exists, whether the host is the caller's
+      # own tells the documented retry (a request that timed out, sent again) from a probe of another host.
+      REFUSAL_REASONS = {
+        "host_exists_managed" => "A host this credential pre-registered already has this hostname (a retry of its own request)",
+        "host_exists" => "A host this credential did not pre-register already has this hostname",
+        "too_many_pending_hosts" => "The credential already has the most never-enrolled pending hosts it may have"
+      }.freeze
+
       # Raises the refusal, and remembers it so render_api_error audits it once the write's transaction has rolled back.
-      def refuse_preregistration!(error, hostname, details = {})
-        @refused_preregistration = { "hostname" => hostname, "reason" => error.code }.merge(details)
+      # managed and host_id only for host_exists: of another lineage's host, the entry keeps only the id the 409 returned.
+      def refuse_preregistration!(error, hostname, managed: nil, host_id: nil)
+        reason = REFUSAL_REASONS.fetch(managed ? "#{error.code}_managed" : error.code)
+        @refused_preregistration = { "hostname" => hostname, "code" => error.code, "reason" => reason, "managed" => managed, "host_id" => host_id }.compact
         raise error
       end
 
       # Refused pre-registrations are audited (owner, 2026-12-05), so probing hostnames leaves a trace: the credential as
-      # actor and target, the hostname, the reason, and the existing host's id for host_exists. Never a token: none was
+      # actor and target, the hostname, the code and the reason in words, and for host_exists whether the existing host is
+      # the caller's own and its id (no more than the 409 body returns). Never a token: none was
       # issued. rescue_from runs after the write's transaction rolled back, so the entry is written in a transaction of
       # its own and kept.
       def render_api_error(error)

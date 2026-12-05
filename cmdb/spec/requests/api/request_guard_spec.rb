@@ -27,6 +27,18 @@ RSpec.describe AgentApiRequestGuard do
     expect(JSON.parse(body.join)).to eq("error" => { "code" => "too_big", "message" => "Too big.", "request_id" => "req-1" })
   end
 
+  it "answers a malformed query string with the JSON 400 on the operator API only, leaving the agent API's to Rails (#347)" do
+    [ "hostname=%ff", "hostname=a&hostname[]=b" ].each do |query|
+      (status, _headers, body), = call("/api/operator/v1/hosts?#{query}", "")
+      expect(status).to eq(400)
+      expect(JSON.parse(body.join)).to eq("error" => { "code" => "validation_failed", "message" => "The query string is malformed.", "request_id" => "req-1" })
+      (status, _headers, body), = call("/api/v1/heartbeat?#{query}", "")
+      expect([ status, body.join ]).to eq([ 200, "" ]) # passed on: the agent API takes no query string, and this guard leaves it be
+    end
+    (status, *), = call("/api/operator/v1/hosts?hostname=vm-01.example.lan", "")
+    expect(status).to eq(200)
+  end
+
   it "rejects an oversize body sent without Content-Length" do
     (status, *), = call("/api/v1/enroll", "x" * 11, content_length: nil)
     expect(status).to eq(413)
