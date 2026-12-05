@@ -203,7 +203,9 @@ RSpec.describe "Security hardening", type: :request do
       Rails.application.routes.routes.filter_map do |route|
         controller = route.defaults[:controller]
         verb = route.verb.presence&.split("|")&.first
-        next if controller.nil? || controller.start_with?("api/", "rails/") || controller == "health"
+        # The agent API and the operator API (OP-HOSTS #347) take a bearer credential, never the cookie session, on the agent
+        # hostname only.
+        next if controller.nil? || controller.start_with?("api/", "operator_api/", "rails/") || controller == "health"
         next if verb.nil? || verb == "GET"
 
         { name: "#{controller}##{route.defaults[:action]}", verb: verb.downcase.to_sym, path: route.path.spec.to_s.sub("(.:format)", "").gsub(/[:*]\w+/, "1") }
