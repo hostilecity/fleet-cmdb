@@ -2,9 +2,9 @@
 <% turbo_exempts_page_from_cache %>
 <div class="page-head"><div><h1>Settings</h1><p>Credentials that provisioning tools use for the operator API.</p></div></div>
 <%= render "settings/tabs" %>
-<%= form_with url: replace_service_credential_path(@credential), method: :post, class: "form wide", "aria-labelledby": "replace_title" do %>
+<%= form_with url: replace_service_credential_path(@credential), method: :post, class: "form wide", "aria-labelledby": "replace_title", data: { turbo: false } do %>
   <h2 id="replace_title">Replace <%= @credential.name %> (<span class="mono"><%= @credential.key_id %></span>)</h2>
-  <p>A new credential with the same name and scopes takes over the hosts this one created, and this one is revoked, in one step.</p>
+  <p>A new credential with the same name and scopes takes over the hosts this one manages, and this one is revoked, in one step. The new credential manages them at once; their records move to it in small batches, in the background if there are many.</p>
   <dl class="facts">
     <dt>Name</dt><dd><%= @credential.name %></dd>
     <dt>Scopes</dt><dd><%= credential_scopes(@credential) %><span class="muted small">Cannot change here: a different set of scopes means a new credential.</span></dd>

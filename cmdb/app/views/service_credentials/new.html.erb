@@ -3,7 +3,7 @@
 <div class="page-head"><div><h1>Settings</h1><p>Credentials that provisioning tools use for the operator API.</p></div></div>
 <%= render "settings/tabs" %>
 <% errors = @errors || {} %>
-<%= form_with url: service_credentials_path, method: :post, class: "form wide", id: "new_service_credential" do %>
+<%= form_with url: service_credentials_path, method: :post, class: "form wide", id: "new_service_credential", data: { turbo: false } do %>
   <h2>New service credential</h2>
   <% if errors.any? %>
     <div class="notice error" role="alert"><strong>Not created: <%= errors.values.first %></strong><p>Nothing was saved.</p></div>
