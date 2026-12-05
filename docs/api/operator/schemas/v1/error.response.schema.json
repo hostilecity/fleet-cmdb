@@ -54,6 +54,11 @@
               }
             }
           }
+        },
+        "host_id": {
+          "description": "Only on 409 host_exists: the id of the host that is not retired and has the hostname.",
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

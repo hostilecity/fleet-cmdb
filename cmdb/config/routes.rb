@@ -52,9 +52,18 @@ Rails.application.routes.draw do
 
     # The operator API (OP-CREDS #346, ADR 0033, FR-S.6, docs/api/operator), for provisioning tools on the LAN: on the
     # private agent hostname only, like /api/v1. Every endpoint needs a service credential with its scope; none reaches
-    # tasks, rules, releases, rollouts, settings, operators, or any agent (DEC-14). OP-HOSTS and OP-COMPLIANCE add the
-    # endpoints. Keep the catch-all last so unknown paths get the JSON error envelope.
+    # tasks, rules, releases, rollouts, settings, operators, or any agent (DEC-14). OP-COMPLIANCE adds the last
+    # endpoint. Keep the catch-all last so unknown paths get the JSON error envelope.
     scope "api/operator/v1", module: "operator_api/v1", as: "operator_api_v1" do
+      # OP-HOSTS (#347): pre-register, read, re-enroll, and retire. Any other :id falls through to not_found.
+      get "hosts", to: "hosts#index", format: false
+      post "hosts", to: "hosts#create", format: false
+      constraints(id: /\d{1,18}/) do
+        get "hosts/:id", to: "hosts#show", format: false
+        post "hosts/:id/enrollment_token", to: "hosts#enrollment_token", format: false
+        post "hosts/:id/reenroll", to: "hosts#reenroll", format: false
+        post "hosts/:id/retire", to: "hosts#retire", format: false
+      end
       match "", to: "base#not_found", via: :all
       match "*path", to: "base#not_found", via: :all, format: false
     end

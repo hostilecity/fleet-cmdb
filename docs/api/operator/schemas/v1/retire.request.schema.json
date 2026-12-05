@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Retire request",
+  "description": "Body of POST /api/operator/v1/hosts/:id/retire (scope hosts:retire). The host's hostname, as the dashboard asks the operator to type it: compared after the model's normalisation (stripped, lowercased, trailing dot removed); another hostname is 422 hostname_mismatch.",
+  "type": "object",
+  "required": [
+    "hostname"
+  ],
+  "properties": {
+    "hostname": {
+      "description": "The VM's hostname. Stripped, lowercased, and a trailing dot removed before it is checked and stored (RFC 1123 labels, at most 253 characters).",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 260
+    }
+  }
+}

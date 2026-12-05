@@ -56,6 +56,26 @@ RSpec.describe Enrollment::IssueToken do
     expect { described_class.call(host:, actor: Audit::SYSTEM, require: :pending_never_enrolled) }.to raise_error(described_class::HostEnrolled)
   end
 
+  it "with require: :active, re-enrolls an active host and refuses any other, under the row lock, changing nothing (OP-HOSTS #347)" do
+    active = create(:host, :active)
+    expect(described_class.call(host: active, actor: Audit::SYSTEM, require: :active)).to be_present
+    expect(active.reload.enrollment_state).to eq("pending")
+    [ host, active, create(:host, :revoked) ].each do |other|
+      before = [ other.reload.enrollment_state, other.enrollment_tokens.count, AuditEntry.for_target(other).count ]
+      expect { described_class.call(host: other, actor: Audit::SYSTEM, require: :active) }.to raise_error(described_class::HostNotActive)
+      expect([ other.reload.enrollment_state, other.enrollment_tokens.count, AuditEntry.for_target(other).count ]).to eq(before)
+    end
+    expect { described_class.call(host: create(:host, :retired), actor: Audit::SYSTEM, require: :active) }.to raise_error(described_class::HostRetired)
+
+    revoking = create(:host, :active)
+    allow(revoking).to receive(:lock!).and_wrap_original do |original, *args|
+      Host.find(revoking.id).revoke!(actor: Audit::SYSTEM) # an operator wins the lock first
+      original.call(*args)
+    end
+    expect { described_class.call(host: revoking, actor: Audit::SYSTEM, require: :active) }.to raise_error(described_class::HostNotActive)
+    expect(revoking.reload.enrollment_tokens).to be_empty
+  end
+
   it "refuses an unknown requirement" do
     expect { described_class.call(host:, actor: Audit::SYSTEM, require: :anything) }.to raise_error(ArgumentError)
   end

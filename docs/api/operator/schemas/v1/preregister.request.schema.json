@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pre-register request",
+  "description": "Body of POST /api/operator/v1/hosts (OP-HOSTS, scope hosts:preregister). The dashboard form's fields and rules; unknown fields are refused (422 invalid_request).",
+  "type": "object",
+  "required": [
+    "name",
+    "hostname"
+  ],
+  "properties": {
+    "name": {
+      "description": "Display name, as on the dashboard's form: 1 to 100 characters, no control characters.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "hostname": {
+      "description": "The VM's hostname. Stripped, lowercased, and a trailing dot removed before it is checked and stored (RFC 1123 labels, at most 253 characters).",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 260
+    },
+    "tags": {
+      "description": "At most 20 tags, each 1 to 32 lowercase letters, digits, - or _ (lowercased, spaces made -).",
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "description": {
+      "description": "At most 1,000 characters.",
+      "type": "string",
+      "maxLength": 1000
+    },
+    "notes": {
+      "description": "At most 10,000 characters.",
+      "type": "string",
+      "maxLength": 10000
+    }
+  }
+}

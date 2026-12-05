@@ -92,7 +92,8 @@ module AuditEntriesHelper
     # Service credentials (OP-CREDS #346).
     Audit::Actions::SERVICE_CREDENTIAL_CREATED => "Service credential created",
     Audit::Actions::SERVICE_CREDENTIAL_REVOKED => "Service credential revoked",
-    Audit::Actions::SERVICE_CREDENTIAL_REPLACED => "Service credential replaced"
+    Audit::Actions::SERVICE_CREDENTIAL_REPLACED => "Service credential replaced",
+    Audit::Actions::SERVICE_CREDENTIAL_PREREGISTRATION_REFUSED => "Pre-registration refused"
   }.freeze
 
   # Groups for the action filter, by the part before the dot. Actions added later group themselves.
