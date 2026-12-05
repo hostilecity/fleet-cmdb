@@ -217,6 +217,14 @@ RSpec.describe "Operator API boundary", type: :request do
       expect(response).to have_http_status(:ok)
     end
 
+    it "counts a client whose address is not an IP address by what the request gives" do
+      allow_any_instance_of(ActionDispatch::Request).to receive(:remote_ip).and_return("unix-socket") # rubocop:disable RSpec/AnyInstance
+      AgentApi.config.failed_auth_rate_limit[:to].times { read(1, as: wrong) }
+      read(1)
+      expect_operator_error(:too_many_requests, "rate_limited")
+      expect(OperatorApi.failed_auth_rate_limiter.count("failed-auth:unix-socket")).to eq(AgentApi.config.failed_auth_rate_limit[:to])
+    end
+
     it "counts an IPv6 client per /64" do
       limit = AgentApi.config.failed_auth_rate_limit[:to]
       host = create(:host)

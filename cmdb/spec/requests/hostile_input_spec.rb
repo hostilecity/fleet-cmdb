@@ -400,6 +400,38 @@ RSpec.describe "Hostile input in every view", :signed_in, type: :request do
         expect(page.text).to include("Restartable services", "Task limits")
       end
 
+      it "escapes Settings: Service credentials, its forms and confirmations, and the credential actor in the audit log (#346)" do
+        credential = ServiceCredentials.create!(name: "x", scopes: %w[hosts:read hosts:reenroll], expiry: "never", actor: hostile_operator).record
+        credential.update_columns(name: fit(100), last_used_from: fit(45), last_used_at: Time.current)
+        host.update_column(:created_by_service_credential_id, credential.id)
+        AuditEntry.create!(actor_type: "service_credential", actor_id: credential.id, action: Audit::Actions::HOST_EDITED, target_type: "Host",
+                           target_id: host.id, changeset: { "name" => [ text, text ] }, occurred_at: Time.current)
+        AuditEntry.create!(actor_type: "operator", actor_id: hostile_operator.id, action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED, target_type: "ServiceCredential",
+                           target_id: credential.id, changeset: { "name" => text, "scopes" => [ text ], "key_id" => [ text, text ], "expires" => [ text, "never" ] }, occurred_at: Time.current)
+
+        get "/settings/service-credentials"
+        expect(response).to have_http_status(:ok)
+        expect_no_injected_markup("/settings/service-credentials")
+        expect_shown_as_text(fit(100), "/settings/service-credentials")
+
+        post "/settings/service-credentials", params: { name: text, scopes: [ text ], expiry: text }
+        expect(response).to have_http_status(:forbidden)
+        expect_no_injected_markup("POST /settings/service-credentials")
+
+        get "/settings/service-credentials/new"
+        expect_no_injected_markup("/settings/service-credentials/new")
+        get "/settings/service-credentials/#{credential.id}/revoke"
+        expect_no_injected_markup("/settings/service-credentials/:id/revoke")
+        get "/settings/service-credentials/#{credential.id}/replace"
+        expect_no_injected_markup("/settings/service-credentials/:id/replace")
+
+        get "/audit"
+        expect_no_injected_markup("/audit (service credentials)")
+        expect(page.text).to include("Service credential replaced")
+        get "/hosts/#{host.id}"
+        expect_no_injected_markup("/hosts/:id (service credential actor)")
+      end
+
       it "escapes the create-task flow, its refusals, the batch page, and refused creations in the audit log (P3-S08)" do
         secret, = enrol_second_factor(operator)
         capable = task_host
@@ -505,10 +537,11 @@ RSpec.describe "Hostile input in every view", :signed_in, type: :request do
                tasks#show tasks#output task_cancellations#confirm_task task_cancellations#confirm_batch host_tasks#show
                rollouts#new rollouts#confirm_advance rollouts#confirm_halt rollouts#confirm_resume rollouts#confirm_cancel
                data_sources#show data_sources#confirm_refresh data_sources#import
-               rules#index rules#show rules#new rules#edit rules#confirm_disable rules#confirm_enable rule_versions#show rule_imports#new rule_imports#show]
+               rules#index rules#show rules#new rules#edit rules#confirm_disable rules#confirm_enable rule_versions#show rule_imports#new rule_imports#show
+               service_credentials#index service_credentials#new service_credentials#confirm_revoke service_credentials#confirm_replace]
     views = Rails.application.routes.routes.filter_map do |route|
       controller, action = route.defaults.values_at(:controller, :action)
-      next unless route.verb == "GET" && controller && !controller.start_with?("api/", "rails/") && controller != "health"
+      next unless route.verb == "GET" && controller && !controller.start_with?("api/", "operator_api/", "rails/") && controller != "health"
 
       "#{controller}##{action}"
     end

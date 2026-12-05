@@ -48,7 +48,7 @@ RSpec.describe "Settings: Service credentials", type: :request do
       expect(row(later)["class"]).to be_nil
       expect(cells(expired)).to include("State" => "Expired", "Expires" => a_string_starting_with("Expired "))
       expect(row(expired).css("a").map(&:text)).to eq([ "Revoke" ]) # an expired one can still be revoked, not replaced
-      expect(cells(revoked)["State"]).to start_with("Revoked Revoked ")
+      expect(cells(revoked)["State"]).to start_with("Revoked on ")
       expect(row(revoked).css("a")).to be_empty
       expect(row(never).css("a").map(&:text)).to eq(%w[Replace Revoke])
     end
