@@ -47,7 +47,7 @@ Every request: the failed-authentication lockout for the client address, then au
 | `POST /hosts/:id/retire` | `hosts:retire` | `200` | [`retire.request`](schemas/v1/retire.request.schema.json): `{"hostname": ...}` | [`host.response`](schemas/v1/host.response.schema.json) |
 | `GET /hosts?hostname=` | `hosts:read` | `200` | `hostname` (required), `include_retired=true\|false`, `after=<id>` | [`hosts.response`](schemas/v1/hosts.response.schema.json) |
 | `GET /hosts/:id` | `hosts:read` | `200` | none | `host.response` |
-| `GET /hosts/:id/compliance` | `compliance:read` | | | OP-COMPLIANCE (not served yet) |
+| `GET /hosts/:id/compliance` | `compliance:read` | `200` | none | [`compliance.response`](schemas/v1/compliance.response.schema.json) |
 
 `:id` is the host's numeric id. Each write is in the audit log with the service credential as actor; reads are not.
 
@@ -82,6 +82,34 @@ The body must carry the host's hostname (compared after the same normalisation),
 - `GET /hosts/:id`: any host, retired included.
 - `GET /hosts?hostname=`: the hosts with exactly that hostname (after normalisation), ordered by id, 50 at most. `hostname` is required (`422 invalid_request`), so this endpoint never lists the fleet. That is not a confidentiality control: `GET /hosts/:id` reads any host, so a `hosts:read` credential can walk ids at the read limit. Retired hosts are left out unless `include_retired=true`. When there are more, `next_after` is an id: pass it as `after=` for the next page; it is `null` on the last. Any other query parameter is refused (`422 invalid_request`). A hostname no host could have (over 253 characters, or not RFC 1123 labels, a NUL included), a bad `after` or `include_retired`, and a query string that cannot be parsed (invalid %-encoding or UTF-8, or one name as both a value and a list) are `400 validation_failed`.
 - A host is `id`, `name`, `hostname`, `enrollment_state` (`pending`, `active`, `revoked`, `retired`), `liveness` (`online`, `stale`, `offline` for an active host; `null` otherwise and before its first heartbeat), `agent_version`, `first_seen_at`, `last_seen_at`, `tags`, and `managed` (whether your lineage pre-registered it, so your write scopes can act on it). Never the machine identifier, an agent credential, or a token.
+
+### Compliance (`GET /hosts/:id/compliance`)
+
+Any host, retired included, like `GET /hosts/:id`: a read is not limited to your own hosts, and it is not audited. An unknown id is `404 not_found`. The answer has two parts, each with its own `evaluated` flag, since a host can have one and not the other.
+
+- **`cis`**, from the same rows as the host's Configuration tab in the dashboard, so the counts match it exactly: `passed`, `failed`, `not_readable`, `not_applicable`, and `not_evaluated` (a disabled rule, or one not evaluated on the host yet). `score` is `passed / (passed + failed + not_readable)`, the dashboard's pass rate: a rule that could not be read counts against the host, and not applicable and not evaluated rules are left out; `null` when that sum is 0. `failing_rules` is the sorted keys of the failing rules, never their text; the rule set is bounded, so there is no paging. `evaluated_at` is the latest evaluation of a rule on the host, and `config_report_received_at` when its latest config report arrived.
+- **`vulnerabilities`**, from the host's summary row, as the dashboard's fleet list and Risk page read it (no findings are read): the open findings per triage bucket, `fix` (Fix available), `attention` (Needs attention), `low_risk` and `ignorable`. `not_triaged` counts open findings that have no bucket yet and so are in none of the four. `evaluated_at` is when matching last evaluated the host, and `package_report_received_at` when its latest package report arrived.
+- **Not evaluated:** a part never evaluated, or a host whose last matching run could not evaluate it, has `"evaluated": false` and `null` for every count, never zeros. A host that is not evaluated now may still have findings kept from an earlier evaluation; they are not counted here (the dashboard shows them).
+- **The counts can lag.** The summary row is recounted when the host's findings change, but some changes reach it later: a new package report waits for its matching job, a KEV, EPSS, Debian tracker or advisory change waits for the re-triage run (EPSS and tracker changes once a day), an advisory's new severity or a decision waits for the recount job, and an upgrade's recount of every summary runs in the background. CIS results likewise wait for a new config report's evaluation, or a rule change's fleet-wide run.
+- **`caveats`** lists, as fixed codes, every reason the server knows of that the part's counts may be behind the evidence, or lower than it would make them. An empty list means none: gate on `evaluated` and an empty `caveats`, or decide which codes your tool accepts (a server with no KEV or EPSS feed configured always reports `kev_data_stale` or `epss_data_stale`). Nothing is withheld: the counts are their source's, with the reasons beside them.
+
+| Part | Caveat | Meaning |
+|---|---|---|
+| both | `not_evaluated` | The part is not evaluated; there are no counts |
+| `cis` | `config_report_overdue` | The latest config report is overdue (the dashboard's "overdue" for that report) |
+| `cis` | `config_report_pending` | A config report that changed the config has not been evaluated yet; the results are the previous report's |
+| `cis` | `rule_evaluation_pending` | A rule change is being evaluated on the fleet (fleet-wide: it may have reached this host already) |
+| `cis` | `rule_evaluation_failed` | A rule change's fleet-wide evaluation failed and waits for a retry in the dashboard |
+| `vulnerabilities` | `not_triaged` | Some open findings have no bucket yet (`not_triaged` above 0) |
+| `vulnerabilities` | `package_report_old` | The latest package report is older than the dashboard's badge setting (3 days by default), so the findings may not match what is installed |
+| `vulnerabilities` | `package_report_pending` | A newer package report waits for its matching job; the counts are the previous report's |
+| `vulnerabilities` | `advisory_data_stale` | The advisory data for the host's release is stale or was never imported |
+| `vulnerabilities` | `tracker_data_stale` | Debian's tracker data for the host's release is stale or was never imported |
+| `vulnerabilities` | `kev_data_stale`, `epss_data_stale` | That exploitation signal is stale or was never imported, so findings it would move into Needs attention may be in a lower bucket |
+| `vulnerabilities` | `retriage_pending` | A KEV, EPSS, Debian tracker or advisory change waits for the re-triage run, or a re-matching or re-triage run is queued or running (fleet-wide) |
+| `vulnerabilities` | `retriage_failed` | A re-matching or re-triage run failed and waits for a retry in the dashboard (fleet-wide) |
+| `vulnerabilities` | `summary_recount_pending` | The host's summary row waits in the recount queue (an advisory's new severity, or a decision) |
+| `vulnerabilities` | `upgrade_recount_pending` | A server upgrade's recount of every summary has not reached this host yet |
 
 ### State checks
 

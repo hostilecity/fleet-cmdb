@@ -173,9 +173,11 @@ On the VM, `journalctl -u fleet-agent` logs every task decision with the task's 
 
 ## Service credentials
 
-A provisioning tool (a VM console) uses a **service credential** to pre-register, read, re-enroll, and retire the hosts it creates through the operator API, on the agent hostname only ([ADR 0033](../decisions/0033-operator-api.md), [docs/api/operator](../api/operator/README.md)). It never reaches tasks, rules, releases, settings, or agents, and its writes act only on hosts it created.
+A provisioning tool (a VM console) uses a **service credential** to pre-register, read, re-enroll, and retire the hosts it creates, and to read any host's CIS-aligned summary and vulnerability bucket counts, through the operator API, on the agent hostname only ([ADR 0033](../decisions/0033-operator-api.md), [docs/api/operator](../api/operator/README.md)). It never reaches tasks, rules, releases, settings, or agents, and its writes act only on hosts it created.
 
 The API refuses to pre-register a hostname that a host in the fleet already has (`409 host_exists`, with that host's id), even though the dashboard allows it. When a VM is rebuilt under the same name, the tool either re-enrolls its own host (`hosts:reenroll`) or retires it first (`hosts:retire`); a host the tool did not create is retired in the dashboard first.
+
+A tool that gates a new VM image on its compliance (`compliance:read`, `GET /hosts/:id/compliance`) gets the counts the host's Configuration tab and the fleet pages show, with a list of `caveats`: every reason the server knows the counts may be behind (an old report, stale advisory or exploitation data, a re-triage or recount that has not reached the host). A part the server has not evaluated has `"evaluated": false` and no counts. Gate on `evaluated` and an empty `caveats` list, or on the caveats the tool chooses to accept: on a server with no KEV or EPSS feed configured, `kev_data_stale` or `epss_data_stale` is always there.
 
 Each refused pre-registration is in the audit log as **Pre-registration refused**, on the credential. One that names the tool's own host is a retry after a timeout, as the API documents. Many that name other hosts, or a stream of them from an address in "last used from" you do not expect, mean the credential is probing hostnames: revoke it.
 

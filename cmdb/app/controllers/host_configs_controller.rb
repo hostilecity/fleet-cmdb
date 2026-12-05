@@ -59,10 +59,8 @@ class HostConfigsController < ApplicationController
   private
 
   def load_checks
-    rules = CisRule.includes(:current_version).order(:key).to_a.select(&:current_version)
-    results = CisResult.where(host_id: @host.id).includes(:cis_rule_version).index_by(&:cis_rule_id)
-    @checks = rules.map do |rule|
-      result = results[rule.id]
+    # The rows the operator API's compliance read counts too (CisCompliance.tab_rows, OP-COMPLIANCE #348).
+    @checks = CisCompliance.tab_rows(@host.id).map do |rule, result|
       Check.new(rule:, version: result&.cis_rule_version || rule.current_version, result: result&.result || "not_evaluated",
                 observed: result&.observed, reason: result ? result.reason : "The rule has not been evaluated on this host yet.")
     end

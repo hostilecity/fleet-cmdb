@@ -1,0 +1,39 @@
+{
+  "host_id": 1201,
+  "cis": {
+    "evaluated": true,
+    "passed": 58,
+    "failed": 3,
+    "not_readable": 1,
+    "not_applicable": 9,
+    "not_evaluated": 0,
+    "score": 0.9354838709677419,
+    "failing_rules": [
+      "auditd-enabled",
+      "ssh-max-auth-tries",
+      "tmp-noexec"
+    ],
+    "evaluated_at": "2026-12-05T08:00:04Z",
+    "config_report_received_at": "2026-12-05T08:00:01Z",
+    "caveats": [
+      "config_report_overdue",
+      "rule_evaluation_pending"
+    ]
+  },
+  "vulnerabilities": {
+    "evaluated": true,
+    "fix": 0,
+    "attention": 0,
+    "low_risk": 0,
+    "ignorable": 0,
+    "not_triaged": 3564,
+    "evaluated_at": "2026-12-05T08:01:10Z",
+    "package_report_received_at": "2026-11-28T08:00:02Z",
+    "caveats": [
+      "not_triaged",
+      "package_report_old",
+      "kev_data_stale",
+      "retriage_pending"
+    ]
+  }
+}

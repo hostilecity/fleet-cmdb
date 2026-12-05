@@ -1,0 +1,31 @@
+{
+  "host_id": 1202,
+  "cis": {
+    "evaluated": false,
+    "passed": null,
+    "failed": null,
+    "not_readable": null,
+    "not_applicable": null,
+    "not_evaluated": null,
+    "score": null,
+    "failing_rules": null,
+    "evaluated_at": null,
+    "config_report_received_at": null,
+    "caveats": [
+      "not_evaluated"
+    ]
+  },
+  "vulnerabilities": {
+    "evaluated": false,
+    "fix": null,
+    "attention": null,
+    "low_risk": null,
+    "ignorable": null,
+    "not_triaged": null,
+    "evaluated_at": null,
+    "package_report_received_at": null,
+    "caveats": [
+      "not_evaluated"
+    ]
+  }
+}
