@@ -15,6 +15,11 @@ module AgentApi
     end
 
     WARNING_FIELDS = %w[field message].freeze
+    # The most package names loaded_by_listeners may list across its entries, counted as the agent counts them
+    # (each entry's packages, so a name in two entries counts twice): the agent's MAX_LISTENER_USES, enforced here too
+    # (review of #356, S2; owner decision 2026-12-05), since the schema alone allows 1,000 entries of 20,000 names. The
+    # host tab's "Listening on the network" filter sends these names with its statements (#280).
+    MAX_LISTENER_USES = 50_000
 
     # A package the agent saw but did not list as installed (an interrupted installation, or an entry it could not
     # carry whole): its name and why. The name covers every architecture.
@@ -25,7 +30,7 @@ module AgentApi
     attr_reader :report_id, :schema_version, :collected_at, :manager, :unsupported_reason, :packages, :skipped, :warnings, :in_use
 
     def initialize(payload)
-      problems = duplicates(payload["packages"]) + bad_sockets(payload["in_use"])
+      problems = duplicates(payload["packages"]) + bad_sockets(payload["in_use"]) + too_many_listener_uses(payload["in_use"])
       raise ValidationFailed.new(details: problems) if problems.any?
 
       @report_id = payload["report_id"]
@@ -112,6 +117,13 @@ module AgentApi
           { "pointer" => "/in_use/loaded_by_listeners/#{i}/sockets/#{j}", "problem" => "is not an address and port" }
         end
       end
+    end
+
+    def too_many_listener_uses(in_use)
+      total = Array(in_use && in_use["loaded_by_listeners"]).sum { |use| use["packages"].size }
+      return [] if total <= MAX_LISTENER_USES
+
+      [ { "pointer" => "/in_use/loaded_by_listeners", "problem" => "lists #{total} package names across its entries, more than #{MAX_LISTENER_USES}" } ]
     end
 
     def duplicates(packages)

@@ -16,6 +16,7 @@ module FleetBenchmark
       probes.each do |name, probe|
         next if @only && !name.include?(@only)
 
+        listening_packages if name.include?("listening") # its setup, not the page's
         statements = capture(&probe)
         total = statements.sum { |s| explain(s).fetch(:ms) }
         puts format("== %-58s %3d statements, %9.1f ms in the database", name, statements.size, total)
@@ -27,6 +28,10 @@ module FleetBenchmark
 
     def sample_host = @sample_host ||= Host.where("name LIKE 'bench-%'").where.not(name: "bench-0000000").order(:id).first
     def package_host = @package_host ||= Host.where(id: VulnerabilityFinding.select(:host_id)).where.not(name: "bench-0000000").order(:id).first
+
+    # A busy host's "Listening on the network" packages (#280): 200 of the package host's packages with findings, read
+    # once before the probes, as the controller reads them from the host's row.
+    def listening_packages = @listening_packages ||= VulnerabilityFinding.where(host_id: package_host.id).distinct.order(:package).limit(200).pluck(:package)
 
     def probes
       {
@@ -121,6 +126,12 @@ module FleetBenchmark
           open = VulnerabilityFinding.where(host_id: package_host.id).joins(:advisory).preload(:advisory).where(state: %w[open reopened])
           HostTriageSections.new(open, host_id: package_host.id, rule: "I2", untriaged: 0)
           HostTriageSections.new(open.where(advisories: { cvss_av: "N", cvss_pr: "N", cvss_ui: "N" }), host_id: package_host.id, untriaged: 0)
+        },
+        "vulnerabilities tab ?signal=listening (#280: the host's listener evidence, then one page)" => lambda {
+          VulnerabilityTriage::HostFacts.listener_evidence(package_host.id) # one read of host_applicability by its key
+          open = VulnerabilityFinding.where(host_id: package_host.id).joins(:advisory).preload(:advisory).where(state: %w[open reopened])
+          listening = open.where("vulnerability_findings.package = ANY (?::varchar[])", PG::TextEncoder::Array.new.encode(listening_packages))
+          HostTriageSections.new(listening, host_id: package_host.id, untriaged: 0)
         },
         "CIS evaluation of one host (after a config snapshot)" => -> { CisEvaluation.evaluate!([ sample_host.id ]) },
         "vulnerability matching of one host (after a package snapshot)" => -> { VulnerabilityMatcher.match!([ package_host.id ]) },
