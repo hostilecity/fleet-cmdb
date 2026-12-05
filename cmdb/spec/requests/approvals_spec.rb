@@ -417,6 +417,40 @@ RSpec.describe "Onboarding approval", :signed_in, type: :request do
       expect(media.reload.enrollment_state).to eq("revoked")
     end
 
+    it "refuses cleanly when the host is retired after the code was accepted (re-check of #350)" do
+      allow(Onboarding::Approve).to receive(:new).and_wrap_original do |original, **args|
+        Host.find(media.id).retire!(actor: Audit::SYSTEM) # another operator retires it first
+        original.call(**args)
+      end
+
+      approve("reenroll-#{media.id}", second_factor_code: totp_code(secret))
+      expect(response).to redirect_to("/onboard/#{code}")
+      follow_redirect!
+      expect(page.at_css(".flash.error").text.squish).to eq("That host can no longer be re-enrolled. Choose again.")
+      expect(request_record.reload.state).to eq("open")
+      expect(media.reload.enrollment_state).to eq("retired")
+      expect(AuditEntry.where(action: [ Audit::Actions::ONBOARDING_APPROVED, Audit::Actions::HOST_REENROLLMENT_STARTED ], actor_type: "operator")).to be_empty
+    end
+
+    it "with a mixed match list, names only the enrolled host and asks a code only for it (re-check of #350)" do
+      lab = Enrollment::RegisterHost.call(attributes_for(:host, name: "Lab sandbox", hostname: "vm-08.example.lan"), actor: Audit::SYSTEM).first
+      get "/onboard/#{code}"
+      expect(page.css("input[name=choice]").map { |box| box["value"] }).to include("reenroll-#{media.id}", "reenroll-#{lab.id}")
+      intro = page.at_css("#approval_form .stepup").text.squish
+      expect(intro).to include("Re-enrolling Media server needs a code")
+      expect(intro).not_to include("Lab sandbox")
+      expect(page.at_css("input[name=step_up_host_ids]")["value"]).to eq(media.id.to_s)
+
+      approve("reenroll-#{media.id}", step_up_host_ids: media.id.to_s)
+      expect(response).to have_http_status(:forbidden)
+      expect(request_record.reload.state).to eq("open")
+
+      approve("reenroll-#{lab.id}", step_up_host_ids: media.id.to_s)
+      expect(response).to redirect_to("/onboard/#{code}")
+      expect(request_record.reload).to have_attributes(state: "approved", reenroll: true, host: lab)
+      expect(second_factor_audits).to be_empty
+    end
+
     it "needs no code to approve a new host, even when an enrolled host matches" do
       approve("new")
       expect(response).to redirect_to("/onboard/#{code}")
@@ -437,6 +471,21 @@ RSpec.describe "Onboarding approval", :signed_in, type: :request do
       expect(response).to redirect_to("/onboard/#{code}")
       expect(request_record.reload).to have_attributes(state: "approved", reenroll: true, host: lab)
       expect(second_factor_audits).to be_empty
+    end
+
+    it "gives the same 409 message when the host enrolled after the page was drawn, with no code typed (re-check of #350)" do
+      enrol_second_factor(operator)
+      get "/onboard/#{code}"
+      shown = page.at_css("input[name=step_up_host_ids]")["value"]
+      expect(shown).to eq("") # no box: the host had not enrolled
+      Enrollment::Redeem.call(token: registered.last, machine_id: nil, agent_version: "0.1.0", schema_version: 1)
+
+      post "/onboard/#{code}/approve", params: { choice: "reenroll-#{lab.id}", step_up_host_ids: shown }
+      expect(response).to have_http_status(:conflict)
+      expect(page.at_css(".flash.error").text.squish).to eq("Nothing was done: Lab sandbox enrolled a moment ago and does not need this VM. Re-enroll it only if that was not your VM.")
+      expect(page.at_css("input[name=step_up_host_ids]")["value"]).to eq(lab.id.to_s) # the box is there now
+      expect(request_record.reload.state).to eq("open")
+      expect(lab.reload.enrollment_state).to eq("active")
     end
 
     it "refuses with 409 when the host enrolls between the check and the row lock" do

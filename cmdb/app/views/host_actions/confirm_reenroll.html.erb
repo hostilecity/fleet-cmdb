@@ -8,6 +8,7 @@
   <p><strong>Issue a one-time token</strong> for an unattended reinstall. The host moves to pending now; its current credential keeps working until the token is used. Any earlier unused token, or earlier approval, stops working.</p>
   <%= form_with url: reenroll_host_path(@host), method: :post, data: { turbo: false } do %>
     <%# #344: whoever redeems the token becomes this host, so a host that has enrolled before needs the step-up. %>
+    <%= hidden_field_tag :step_up_shown, step_up ? "1" : "0", id: nil %>
     <% if step_up %>
       <%= render "second_factors/prompt", result: second_factor_result, label: "Code from your authenticator app",
             intro: "Whoever uses the token becomes #{@host.name}, so issuing one needs a code from your authenticator app." %>

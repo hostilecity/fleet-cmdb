@@ -40,7 +40,7 @@ class ApprovalsController < ApplicationController
   def approve
     return redirect_to onboard_request_path(@request.user_code) unless @request.awaiting?
 
-    target = chosen_target
+    target = @target = chosen_target
     if target&.enrolled_before?
       return unless require_second_factor!(purpose: "reenroll_host").passed?
 
@@ -52,7 +52,7 @@ class ApprovalsController < ApplicationController
     redirect_to onboard_request_path(@request.user_code) # the page shows the outcome and updates live
   rescue Onboarding::Approve::TargetEnrolled
     # The target enrolled between this request's check and the row lock: nothing was done.
-    flash.now[:alert] = "Nothing was done: #{target.name} enrolled a moment ago and does not need this VM. Re-enroll it only if that was not your VM."
+    enrolled_meanwhile(target)
     render_review(:conflict)
   rescue ActiveRecord::RecordInvalid => e
     prepare_review(host: e.record)
@@ -74,8 +74,19 @@ class ApprovalsController < ApplicationController
 
   # A refused code when re-enrolling an enrolled host: nothing was done, and the review is drawn again with why (the
   # code box says it), keeping the operator's choice.
+  #
+  # If the page was drawn without the box for this host (step_up_host_ids, from the form) and no code was typed, the
+  # host enrolled after the page was drawn: that gets the same message and 409 as the race after the lock (re-check of
+  # #350). A POST without the field did not come from the page and gets 403. The field only chooses the message; the step-up
+  # was refused either way.
   def second_factor_refused(result)
-    render_review(result.status == :locked ? :too_many_requests : :forbidden)
+    unseen = params[SecondFactorRequired::PARAM].blank? && params.key?(:step_up_host_ids) && !params[:step_up_host_ids].to_s.split(",").include?(@target.id.to_s)
+    enrolled_meanwhile(@target) if unseen
+    render_review(if result.status == :locked then :too_many_requests elsif unseen then :conflict else :forbidden end)
+  end
+
+  def enrolled_meanwhile(host)
+    flash.now[:alert] = "Nothing was done: #{host.name} enrolled a moment ago and does not need this VM. Re-enroll it only if that was not your VM."
   end
 
   def render_review(status)

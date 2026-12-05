@@ -228,6 +228,24 @@ RSpec.describe "Host actions", :signed_in, type: :request do
       expect(second_factor_audits).to be_empty
     end
 
+    it "gives the same 409 message when the host enrolled after the page was drawn, with no code typed (re-check of #350)" do
+      pending_host, first_token = Enrollment::RegisterHost.call(attributes_for(:host, name: "Lab sandbox"), actor: Audit::SYSTEM)
+      get "/hosts/#{pending_host.id}/reenroll"
+      expect(page.at_css("input[name=step_up_shown]")["value"]).to eq("0")
+      Enrollment::Redeem.call(token: first_token, machine_id: nil, agent_version: "0.1.0", schema_version: 1)
+
+      post "/hosts/#{pending_host.id}/reenroll", params: { step_up_shown: "0" }
+      expect(response).to have_http_status(:conflict)
+      expect(page.at_css(".flash.error").text.squish).to eq("Nothing was done: Lab sandbox enrolled a moment ago and does not need a token. Re-enroll it only if that was not your VM.")
+      expect(page.at_css("input[name=step_up_shown]")["value"]).to eq("1")
+      expect(pending_host.reload.enrollment_state).to eq("active")
+      expect(pending_host.enrollment_tokens.redeemable).to be_empty
+
+      post "/hosts/#{pending_host.id}/reenroll", params: { step_up_shown: "1" } # from the page with the box: the plain refusal
+      expect(response).to have_http_status(:forbidden)
+      expect(page.at_css(".flash.error")).to be_nil
+    end
+
     it "refuses with 409 when a never-enrolled host enrolls between the check and the row lock" do
       pending_host, first_token = Enrollment::RegisterHost.call(attributes_for(:host, name: "Lab sandbox"), actor: Audit::SYSTEM)
       allow(Enrollment::IssueToken).to receive(:new).and_wrap_original do |original, **args|

@@ -52,7 +52,7 @@ class HostActionsController < ApplicationController
   rescue Enrollment::IssueToken::HostEnrolled
     # The host enrolled between this request's check and the row lock: nothing was done. The confirmation is drawn
     # again (now with the code box), but the VM most likely needs no token any more.
-    flash.now[:alert] = "Nothing was done: #{@host.name} enrolled a moment ago and does not need a token. Re-enroll it only if that was not your VM."
+    enrolled_meanwhile
     render_confirm_reenroll(:conflict)
   rescue Enrollment::IssueToken::HostRetired
     # Retired between load_host and the row lock (review of #350): nothing was done; a retired host keeps its page.
@@ -94,9 +94,18 @@ class HostActionsController < ApplicationController
   end
 
   # A refused code on the re-enroll POST (the only action here that asks for one): nothing was done, and the
-  # confirmation is drawn again with why (the code box says it).
+  # confirmation is drawn again with why (the code box says it). If the page was drawn without the box (step_up_shown,
+  # from the form) and no code was typed, the host enrolled after it was drawn: the same message and 409 as the race
+  # after the lock (re-check of #350). A POST without the field did not come from the page and gets 403. The field only
+  # chooses the message; the step-up was refused either way.
   def second_factor_refused(result)
-    render_confirm_reenroll(result.status == :locked ? :too_many_requests : :forbidden)
+    unseen = params[SecondFactorRequired::PARAM].blank? && params[:step_up_shown] == "0"
+    enrolled_meanwhile if unseen
+    render_confirm_reenroll(if result.status == :locked then :too_many_requests elsif unseen then :conflict else :forbidden end)
+  end
+
+  def enrolled_meanwhile
+    flash.now[:alert] = "Nothing was done: #{@host.name} enrolled a moment ago and does not need a token. Re-enroll it only if that was not your VM."
   end
 
   def render_confirm_reenroll(status)
