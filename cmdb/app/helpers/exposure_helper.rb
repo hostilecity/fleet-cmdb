@@ -140,8 +140,8 @@ module ExposureHelper
     tag.span(safe_join([ "Known exploited badge withheld", tag.span(why, class: "scope") ], ": "), class: "honest withheld kev-badge", id:)
   end
 
-  KEV_WITHHELD = RUN_WITHHELD.merge(not_evaluated: "this host is not evaluated now", not_triaged: "its open findings are not all triaged yet",
-                                    kev_never: "the KEV data has never been imported").freeze
+  KEV_WITHHELD = RUN_WITHHELD.merge(not_evaluated: "this host is not evaluated now", not_triaged: "this host's open findings are not all triaged yet",
+                                    kev_never: "the KEV data has never been imported", retriage: "a re-triage after a data change has not finished").freeze
 
   # The host summary tiles (mockup tiles.html): [big, detail] of Vulnerability exposure for a scored host.
   # qualifiers: VulnerabilityExposure.qualifiers for the host.

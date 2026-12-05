@@ -44,4 +44,29 @@ RSpec.describe Signals::Freshness do
   ensure
     Signals.config.epss_url = saved
   end
+
+  # Review of #352, B1: in the same statement, whether the findings may not reflect the stored data yet.
+  it "says on KEV's status, never on EPSS's, whether a re-triage is pending, running, or failed" do
+    retriage = -> { described_class.statuses.map(&:retriage) }
+    expect(retriage.()).to eq([ false, false ]) # never imported, nothing pending
+    stored("kev", at: 1.hour.ago)
+    %w[kev tracker].each do |kind|
+      TriageSignalChange.record!(kind, cve_ids: [ "CVE-2026-98001" ])
+      expect(retriage.()).to eq([ true, false ])
+      TriageSignalChange.delete_all
+    end
+    TriageSignalChange.record!(:kev_all)
+    expect(retriage.()).to eq([ true, false ])
+    TriageSignalChange.delete_all
+    TriageSignalChange.record!(:epss, cve_ids: [ "CVE-2026-98001" ])
+    expect(retriage.()).to eq([ false, false ])
+    run = EvaluationRun.create!(kind: "cis_rules", scope: {}, state: "running")
+    expect(retriage.()).to eq([ false, false ]) # a CIS run changes no finding
+    %w[triage advisories].product(%w[queued running failed]).each do |kind, state|
+      run.update!(kind:, state:)
+      expect(retriage.()).to eq([ true, false ]), "#{kind} #{state}"
+    end
+    run.update!(state: "superseded")
+    expect(retriage.()).to eq([ false, false ])
+  end
 end
