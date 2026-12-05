@@ -17,8 +17,9 @@ RSpec.describe ServiceCredentials::Replace, "against operator API writes" do
 
   before do
     @old = ServiceCredentials.create!(name: "VM console", scopes: %w[hosts:preregister hosts:reenroll hosts:retire], expiry: "90d", actor: Audit::SYSTEM).record
-    @host, = enrolled_host(hostname: "race-#{SecureRandom.hex(4)}.example.lan")
-    @host.update_columns(created_by_service_credential_id: @old.id, created_by_lineage_id: @old.lineage_id)
+    # An active host the old credential pre-registered (its creator is set at insert; the guard refuses it later).
+    @host = Host.register!(attributes_for(:host).merge(hostname: "race-#{SecureRandom.hex(4)}.example.lan"), actor: Audit::SYSTEM, created_by_service_credential: @old)
+    Enrollment::Redeem.call(token: Enrollment::IssueToken.call(host: @host, actor: Audit::SYSTEM), machine_id: nil, agent_version: "0.1.0", schema_version: 1)
     @hostname = "new-#{SecureRandom.hex(4)}.example.lan"
   end
 
@@ -127,5 +128,21 @@ RSpec.describe ServiceCredentials::Replace, "against operator API writes" do
       expect(result.created_by_lineage_id).to eq(@old.lineage_id)
       expect(successor.managed_hosts).to include(@host)
     end
+  end
+
+  it "two replaces of one credential at once: one succeeds, the other is refused, and the lineage has one live credential" do
+    gate = Concurrent::CountDownLatch.new(1)
+    results = Array.new(2) do
+      in_thread do
+        gate.wait(10)
+        described_class.call(@old, expiry: "90d", actor: Audit::SYSTEM).record.id
+      end
+    end
+    gate.count_down
+    outcomes = results.map(&:value)
+    expect(outcomes.grep(Integer).size).to eq(1)
+    expect(outcomes.grep(ServiceCredentials::ReplaceRefused).size).to eq(1)
+    expect(ServiceCredential.where(lineage_id: @old.lineage_id, revoked_at: nil).pluck(:id)).to eq(outcomes.grep(Integer))
+    expect(ServiceCredential.where(replaced_from_id: @old.id).count).to eq(1)
   end
 end

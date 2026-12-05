@@ -10,7 +10,7 @@
 class ServiceCredentialsController < ApplicationController
   # The credential first, so a refused code can show its page again.
   before_action :load_credential, only: %i[confirm_revoke revoke confirm_replace replace]
-  before_action :require_active, only: %i[confirm_replace replace]
+  before_action :require_replaceable, only: %i[confirm_replace replace]
   require_second_factor "create_service_credential", fresh: true, only: :create
   require_second_factor "revoke_service_credential", only: :revoke
   require_second_factor "replace_service_credential", fresh: true, only: :replace
@@ -58,7 +58,7 @@ class ServiceCredentialsController < ApplicationController
     @replaced = @credential
     show_secret(issued, created: false)
   rescue ServiceCredentials::ReplaceRefused
-    redirect_to service_credentials_path, alert: "#{@credential.name} is no longer active, so it cannot be replaced. Nothing was changed."
+    redirect_to service_credentials_path, alert: "#{@credential.name} was revoked meanwhile, so it cannot be replaced. Nothing was changed."
   end
 
   private
@@ -68,10 +68,11 @@ class ServiceCredentialsController < ApplicationController
     redirect_to service_credentials_path, alert: "That service credential does not exist." unless @credential
   end
 
-  def require_active
-    return if @credential.usable?
+  # Any credential not revoked, an expired one included (owner, 2026-12-05).
+  def require_replaceable
+    return if @credential.replaceable?
 
-    redirect_to service_credentials_path, alert: "#{@credential.name} is #{@credential.state}, so it cannot be replaced. Create a new credential instead."
+    redirect_to service_credentials_path, alert: "#{@credential.name} is revoked, so it cannot be replaced. Create a new credential instead."
   end
 
   # Only the known fields, bounded; the service checks the scopes and expiry against the fixed lists.

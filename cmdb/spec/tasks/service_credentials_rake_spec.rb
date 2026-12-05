@@ -82,7 +82,7 @@ RSpec.describe "service_credentials rake tasks" do
     expect([ errors, status ]).to eq([ "EXPIRES_IN must be one of 90d|1y|never.\n", 1 ])
     ServiceCredentials.revoke!(issued.record, actor: Audit::SYSTEM)
     _, errors, = run("service_credentials:replace", "KEY_ID" => issued.record.key_id, "EXPIRES_IN" => nil)
-    expect(errors).to eq("Not replaced: this credential is revoked; only an active credential can be replaced. Nothing was changed.\n")
+    expect(errors).to eq("Not replaced: this credential is revoked; only a credential that is not revoked can be replaced. Nothing was changed.\n")
     expect(ServiceCredential.count).to eq(1)
   end
 end

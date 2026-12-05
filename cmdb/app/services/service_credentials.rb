@@ -12,7 +12,7 @@ module ServiceCredentials
     end
   end
 
-  # Replace refused, with nothing written: the credential is revoked or expired (only an active one can be replaced).
+  # Replace refused, with nothing written: the credential is revoked (an expired one can be replaced, owner 2026-12-05).
   class ReplaceRefused < StandardError; end
 
   module_function
@@ -52,21 +52,24 @@ module ServiceCredentials
     end
   end
 
-  # Replace (owner, 2026-12-04; a lineage id, owner 2026-12-04 on the re-check of #349). In one short transaction: the old
-  # credential's row FOR UPDATE, a refusal if it is revoked or expired, the old credential revoked, a new credential with
-  # the same name, scopes, and lineage and an expiry chosen anew, and one audit entry naming both. No host is touched:
-  # hosts record their lineage (hosts.created_by_lineage_id), so the successor manages every one of them from the commit,
-  # and the old secret none. Constant time, however many hosts the lineage has.
+  # Replace (owner, 2026-12-04; a lineage id, owner 2026-12-04 on the re-check of #349; expired credentials too, owner
+  # 2026-12-05). In one short transaction: the old credential's row FOR UPDATE, a refusal if it is revoked, a new
+  # credential with the same name, scopes, and lineage and an expiry chosen anew, and one audit entry naming both. The
+  # database's guard (service_credentials_guard) revokes the old credential as the successor is inserted, and refuses a
+  # successor for a revoked one, so this is the only way into a lineage. No host is touched: hosts record their lineage
+  # (hosts.created_by_lineage_id), so the successor manages every one of them from the commit, and the old secret none.
+  # Constant time, however many hosts the lineage has. An expired credential can be replaced: it still holds its
+  # lineage's live slot, and without a replace its hosts would be out of the API's reach for good.
   #
   # Lock order, so replace and in-flight operator API writes never interleave: the old credential's row FOR UPDATE first.
   # Every operator API write locks its credential row FOR SHARE (OperatorApi::Write) before any host or the hostname
   # lock, and re-checks it under that lock. So a write by the old credential either holds its share lock first, and the
   # replace waits for it to commit (the host it made or changed is its lineage's, so the successor's), or it arrives
-  # after, waits, and finds the credential revoked (401) with nothing written. The old row is revoked before the
-  # successor is inserted, as the one-live-credential-per-lineage index requires.
+  # after, waits, and finds the credential revoked (401) with nothing written. Two replaces of one credential: the second
+  # waits for the first's row lock, then finds it revoked (ReplaceRefused).
   class Replace
-    # Returns ServiceCredential::Issued for the new credential. Raises ReplaceRefused (nothing written) for a revoked or
-    # expired credential, ArgumentError for an expiry outside ServiceCredential::EXPIRIES.
+    # Returns ServiceCredential::Issued for the new credential. Raises ReplaceRefused (nothing written) for a revoked
+    # credential, ArgumentError for an expiry outside ServiceCredential::EXPIRIES.
     def self.call(credential, expiry:, actor:, now: Time.current) = new(credential, expiry:, actor:, now:).call
 
     def initialize(credential, expiry:, actor:, now: Time.current)
@@ -80,16 +83,17 @@ module ServiceCredentials
       ServiceCredential.expires_at_for(@expiry, @now) # refuses another expiry before anything is locked
       ServiceCredential.transaction do
         old = ServiceCredential.lock("FOR UPDATE").find(@credential.id)
-        raise ReplaceRefused, "this credential is #{old.state(@now)}; only an active credential can be replaced" unless old.usable?(@now)
+        raise ReplaceRefused, "this credential is revoked; only a credential that is not revoked can be replaced" unless old.replaceable?
 
-        old.revoke!(@now)
+        before = ServiceCredentials.expires_text(old)
         issued = ServiceCredential.issue!(name: old.name, scopes: old.scopes, expiry: @expiry, created_by: ServiceCredentials.operator(@actor),
                                           replaced_from: old, now: @now)
         successor = issued.record
+        old.reload # revoked by the guard, as the successor was inserted
         Audit.record(actor: @actor, action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED, target: successor,
                      changes: { "name" => successor.name, "scopes" => successor.scopes, "id" => [ old.id, successor.id ],
                                 "key_id" => [ old.key_id, successor.key_id ], "expiry" => @expiry,
-                                "expires" => [ ServiceCredentials.expires_text(old), ServiceCredentials.expires_text(successor) ] })
+                                "expires" => [ before, ServiceCredentials.expires_text(successor) ] })
         issued
       end
     end

@@ -47,7 +47,9 @@ RSpec.describe "Settings: Service credentials", type: :request do
       expect(cells(later)["Expires"]).to start_with("expires in 365 days").or start_with("expires in 366 days")
       expect(row(later)["class"]).to be_nil
       expect(cells(expired)).to include("State" => "Expired", "Expires" => a_string_starting_with("Expired "))
-      expect(row(expired).css("a").map(&:text)).to eq([ "Revoke" ]) # an expired one can still be revoked, not replaced
+      expect(row(expired).css("a").map(&:text)).to eq(%w[Replace Revoke]) # an expired one can be replaced (owner, 2026-12-05)
+      expect(cells(expired)["Expires"]).to include("The tool has stopped working. Replace it to give the tool its hosts back")
+      expect(row(expired)["class"]).to eq("expiring")
       expect(cells(revoked)["State"]).to start_with("Revoked on ")
       expect(row(revoked).css("a")).to be_empty
       expect(row(never).css("a").map(&:text)).to eq(%w[Replace Revoke])
@@ -57,9 +59,18 @@ RSpec.describe "Settings: Service credentials", type: :request do
       soon = travel_to(80.days.ago) { make("Old console").record }
       get "/"
       banner = page.at_css("#service_credentials_banner")
-      expect(banner.text).to include("A service credential expires within 14 days: Old console (#{soon.expires_at.utc.strftime('%Y-%m-%d')}).")
+      expect(banner.text).to include("A service credential expires within 14 days or has expired: Old console (#{soon.expires_at.utc.strftime('%Y-%m-%d')}).")
       expect(banner.at_css("a")["href"]).to eq("/settings/service-credentials")
       ServiceCredentials.revoke!(soon, actor: operator)
+      get "/"
+      expect(page.at_css("#service_credentials_banner")).to be_nil
+    end
+
+    it "keeps naming an expired credential that is not revoked, until it is replaced or revoked" do
+      expired = travel_to(100.days.ago) { make("Old console").record }
+      get "/"
+      expect(page.at_css("#service_credentials_banner strong").text).to eq("A service credential expires within 14 days or has expired: Old console (expired #{expired.expires_at.utc.strftime('%Y-%m-%d')}).")
+      ServiceCredentials::Replace.call(expired, expiry: "90d", actor: operator)
       get "/"
       expect(page.at_css("#service_credentials_banner")).to be_nil
     end
@@ -68,7 +79,7 @@ RSpec.describe "Settings: Service credentials", type: :request do
       7.times { |i| travel_to(80.days.ago + i.hours) { make("Tool #{i}").record } }
       get "/settings/service-credentials"
       text = page.at_css("#service_credentials_banner strong").text
-      expect(text).to start_with("Service credentials expire within 14 days: Tool 0 (")
+      expect(text).to start_with("Service credentials expire within 14 days or have expired: Tool 0 (")
       expect(text).to include("Tool 4 (").and end_with(", and 2 more.")
       expect(text).not_to include("Tool 5")
     end
@@ -191,7 +202,7 @@ RSpec.describe "Settings: Service credentials", type: :request do
     it "revokes an expired credential too, and says so for one that does not exist" do
       expired = travel_to(91.days.ago) { make("Old").record }
       get "/settings/service-credentials/#{expired.id}/revoke"
-      expect(page.text).to include("whatever its expiry", "make a new credential")
+      expect(page.text).to include("whatever its expiry", "replace it")
       post "/settings/service-credentials/#{expired.id}/revoke", params: code
       expect(expired.reload.revoked?).to be(true)
       get "/settings/service-credentials/999999/revoke"
@@ -214,7 +225,7 @@ RSpec.describe "Settings: Service credentials", type: :request do
       expect(page.css("input[name='scopes[]'], input[name=name]")).to be_empty
     end
 
-    it "needs a code, then makes the successor, moves the hosts, shows the new secret once, and the old one stops" do
+    it "needs a code, then makes the successor, which manages the hosts, shows the new secret once, and the old one stops" do
       hosts = create_list(:host, 2, created_by_service_credential: credential)
       post "/settings/service-credentials/#{credential.id}/replace", params: { expiry: "1y" }
       expect(response).to have_http_status(:forbidden)
@@ -228,13 +239,24 @@ RSpec.describe "Settings: Service credentials", type: :request do
       successor = ServiceCredential.authenticate("Bearer #{plaintext}")
       expect([ successor.name, successor.scopes, successor.replaced_from ]).to eq([ "VM console", %w[hosts:preregister hosts:retire], credential ])
       expect(page.text).to include("The old secret (#{credential.key_id}) stopped working at once.")
-      expect(page.at_css("#hosts_moved").text).to start_with("The new credential manages every host the old one did")
+      expect(page.at_css("#hosts_taken_over").text).to start_with("The new credential manages every host the old one did")
       expect(ServiceCredential.authenticate("Bearer #{issued.plaintext}")).to be_nil
       expect(successor.managed_hosts).to match_array(hosts)
       entry = AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED).sole
       expect(entry.changeset["id"]).to eq([ credential.id, successor.id ])
       get "/settings/service-credentials"
       expect(cells(credential)["State"]).to include("replaced by #{successor.key_id}")
+    end
+
+    it "replaces an expired credential, after a code, and the new secret manages its hosts" do
+      hosts = create_list(:host, 2, created_by_service_credential: credential)
+      credential.update_column(:expires_at, 1.day.ago)
+      get "/settings/service-credentials/#{credential.id}/replace"
+      expect(page.at_css(".notice[role=note] strong").text).to start_with("This credential expired")
+      post "/settings/service-credentials/#{credential.id}/replace", params: { expiry: "90d", **code }
+      expect(response).to have_http_status(:ok)
+      successor = ServiceCredential.authenticate("Bearer #{page.at_css('#service_credential_secret').text}")
+      expect(successor.managed_hosts).to match_array(hosts)
     end
 
     it "refuses another expiry in place, and an inactive credential with nothing changed" do
@@ -258,7 +280,7 @@ RSpec.describe "Settings: Service credentials", type: :request do
         original.call(*args, **options)
       end
       post "/settings/service-credentials/#{credential.id}/replace", params: { expiry: "90d", **code }
-      expect(flash[:alert]).to eq("VM console is no longer active, so it cannot be replaced. Nothing was changed.")
+      expect(flash[:alert]).to eq("VM console was revoked meanwhile, so it cannot be replaced. Nothing was changed.")
       expect(ServiceCredential.count).to eq(1)
     end
   end

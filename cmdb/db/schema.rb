@@ -657,12 +657,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.index ["tags"], name: "index_hosts_on_tags", using: :gin
     t.index ["agent_restart_loop_at"], name: "index_hosts_restart_loops", where: "(agent_restart_loop_at IS NOT NULL)"
     t.index ["id"], name: "index_hosts_without_recovery_mode", where: "(((enrollment_state)::text = 'active'::text) AND (first_seen_at IS NOT NULL) AND ((agent_recovery_coverage)::text IS DISTINCT FROM 'set_up'::text))"
+    t.check_constraint "(created_by_service_credential_id IS NULL) = (created_by_lineage_id IS NULL)", name: "hosts_created_by_lineage_with_credential"
     t.check_constraint "agent_last_stop_exit_code::text = ANY (ARRAY['exited'::character varying, 'killed'::character varying, 'dumped'::character varying]::text[])", name: "hosts_agent_last_stop_exit_code_valid"
     t.check_constraint "agent_last_stop_exit_status >= 0 AND agent_last_stop_exit_status <= 255", name: "hosts_agent_last_stop_exit_status_valid"
     t.check_constraint "agent_recovery_coverage::text = ANY (ARRAY['set_up'::character varying, 'not_set_up'::character varying, 'unchecked'::character varying]::text[])", name: "hosts_agent_recovery_coverage_valid"
     t.check_constraint "agent_restarts >= 0 AND agent_restarts <= '4294967295'::bigint", name: "hosts_agent_restarts_valid"
     t.check_constraint "cardinality(agent_recent_restarts) <= 32", name: "hosts_agent_recent_restarts_capped"
-    t.check_constraint "(created_by_service_credential_id IS NULL) = (created_by_lineage_id IS NULL)", name: "hosts_created_by_lineage_with_credential"
     t.check_constraint "enrollment_state::text = ANY (ARRAY['pending'::character varying::text, 'active'::character varying::text, 'revoked'::character varying::text, 'retired'::character varying::text])", name: "hosts_enrollment_state_valid"
   end
 
@@ -1345,6 +1345,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
               USING ERRCODE = 'check_violation';
           END IF;
           RETURN NEW;
+        END IF;
+
+        -- The credential and lineage that pre-registered a host are set when it is created and never change (OP-CREDS #346,
+        -- owner 2026-12-05): a host never moves between lineages, and no host made elsewhere joins one.
+        IF NEW.created_by_service_credential_id IS DISTINCT FROM OLD.created_by_service_credential_id
+           OR NEW.created_by_lineage_id IS DISTINCT FROM OLD.created_by_lineage_id THEN
+          RAISE EXCEPTION 'the service credential and lineage that created a host never change'
+            USING ERRCODE = 'check_violation';
         END IF;
 
         -- Only the FR-1.1 transitions, whichever code path writes the column; retired is terminal.
@@ -2169,6 +2177,51 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
       $function$
   SQL
 
+  create_function :service_credentials_guard, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.service_credentials_guard()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      DECLARE
+        predecessor service_credentials%ROWTYPE;
+      BEGIN
+        -- Credentials are revoked or replaced, never deleted (OP-CREDS #346).
+        IF TG_OP IN ('DELETE', 'TRUNCATE') THEN
+          RAISE EXCEPTION 'service credentials are revoked, never deleted: % is not allowed', TG_OP
+            USING ERRCODE = 'insufficient_privilege';
+        END IF;
+
+        -- A credential joins a lineage only as the replace of the lineage's live credential (owner, 2026-12-05): the
+        -- predecessor must be unrevoked (expired is allowed), and inserting its successor revokes it, here, in the same
+        -- statement. So no row can adopt a lineage whose live credential was revoked, or fork one (the unique index on
+        -- replaced_from_id refuses a second successor; the constraints and the composite foreign key keep the lineage id).
+        IF TG_OP = 'INSERT' THEN
+          IF NEW.replaced_from_id IS NOT NULL THEN
+            SELECT * INTO predecessor FROM service_credentials WHERE id = NEW.replaced_from_id FOR UPDATE;
+            IF FOUND AND predecessor.revoked_at IS NOT NULL THEN
+              RAISE EXCEPTION 'service credential % is revoked: a credential joins a lineage only by replacing its live credential', NEW.replaced_from_id
+                USING ERRCODE = 'check_violation';
+            END IF;
+            UPDATE service_credentials SET revoked_at = COALESCE(NEW.created_at, now()), updated_at = COALESCE(NEW.created_at, now())
+             WHERE id = NEW.replaced_from_id;
+          END IF;
+          RETURN NEW;
+        END IF;
+
+        -- A credential's place in its lineage never changes, and a revocation is never undone or rewritten.
+        IF NEW.id IS DISTINCT FROM OLD.id OR NEW.lineage_id IS DISTINCT FROM OLD.lineage_id OR NEW.replaced_from_id IS DISTINCT FROM OLD.replaced_from_id THEN
+          RAISE EXCEPTION 'a service credential''s id, lineage, and predecessor never change'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        IF OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at THEN
+          RAISE EXCEPTION 'a revoked service credential stays revoked'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+      END;
+      $function$
+  SQL
+
   create_trigger :audit_entries_no_update_or_delete, sql_definition: <<-SQL
       CREATE TRIGGER audit_entries_no_update_or_delete BEFORE DELETE OR UPDATE ON public.audit_entries FOR EACH ROW EXECUTE FUNCTION audit_entries_append_only()
   SQL
@@ -2179,6 +2232,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
 
   create_trigger :hosts_enrollment_state_guard, sql_definition: <<-SQL
       CREATE TRIGGER hosts_enrollment_state_guard BEFORE INSERT OR UPDATE OF enrollment_state ON public.hosts FOR EACH ROW EXECUTE FUNCTION hosts_guard()
+  SQL
+
+  create_trigger :hosts_created_by_guard, sql_definition: <<-SQL
+      CREATE TRIGGER hosts_created_by_guard BEFORE UPDATE OF created_by_service_credential_id, created_by_lineage_id ON public.hosts FOR EACH ROW EXECUTE FUNCTION hosts_guard()
   SQL
 
   create_trigger :hosts_no_delete, sql_definition: <<-SQL
@@ -2283,6 +2340,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
 
   create_trigger :host_compliance_summaries_findings_insert, sql_definition: <<-SQL
       CREATE TRIGGER host_compliance_summaries_findings_insert AFTER INSERT ON public.vulnerability_findings REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
+  SQL
+
+  create_trigger :service_credentials_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER service_credentials_no_truncate BEFORE TRUNCATE ON public.service_credentials FOR EACH STATEMENT EXECUTE FUNCTION service_credentials_guard()
+  SQL
+
+  create_trigger :service_credentials_guard, sql_definition: <<-SQL
+      CREATE TRIGGER service_credentials_guard BEFORE INSERT OR DELETE OR UPDATE ON public.service_credentials FOR EACH ROW EXECUTE FUNCTION service_credentials_guard()
   SQL
 
   create_trigger :host_liveness_no_truncate, sql_definition: <<-SQL

@@ -7,7 +7,7 @@
 <% else %>
   <%= form_with url: revoke_service_credential_path(@credential), method: :post, class: "dialog", "aria-labelledby": "revoke_title" do %>
     <h2 id="revoke_title">Revoke <%= @credential.name %> (<span class="mono"><%= @credential.key_id %></span>)?</h2>
-    <p>It stops working at once, <%= @credential.never_expires? ? "although it never expires" : "whatever its expiry" %>. The tool that uses it gets 401 on its next request. This cannot be undone: to keep the tool working, <%= link_to "replace it", replace_service_credential_path(@credential) if @credential.usable? %><%= "make a new credential" unless @credential.usable? %> instead.</p>
+    <p>It stops working at once, <%= @credential.never_expires? ? "although it never expires" : "whatever its expiry" %>. The tool that uses it gets 401 on its next request. This cannot be undone: to keep the tool working and its hosts under the API, <%= link_to "replace it", replace_service_credential_path(@credential) %> instead.</p>
     <p class="muted">The hosts it created stay as they are. Without a successor, they are retired in the dashboard.</p>
     <%= render "second_factors/prompt", result: second_factor_result, label: "Code from your authenticator app", intro: "Revoking a service credential needs a code from your authenticator app." %>
     <div class="actions"><button class="btn danger" type="submit">Revoke</button><%= link_to "Keep it", service_credentials_path, class: "btn quiet" %></div>

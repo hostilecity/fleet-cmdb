@@ -28,7 +28,7 @@ namespace :service_credentials do
     end
   end
 
-  desc "Replace a service credential: a new secret, same name and scopes, its hosts move, the old one is revoked: KEY_ID=svc_... EXPIRES_IN=90d|1y|never"
+  desc "Replace a service credential (an expired one too): a new secret, same name and scopes, the new one manages its hosts, the old one is revoked: KEY_ID=svc_... EXPIRES_IN=90d|1y|never"
   task replace: :environment do
     expiries = ServiceCredentialsTask.expiries
     credential = ServiceCredentialsTask.find!

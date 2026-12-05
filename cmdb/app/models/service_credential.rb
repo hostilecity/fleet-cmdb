@@ -37,7 +37,6 @@ class ServiceCredential < ApplicationRecord
   belongs_to :created_by_operator, class_name: "Operator", optional: true
   belongs_to :replaced_from, class_name: "ServiceCredential", optional: true
   has_one :replaced_by, class_name: "ServiceCredential", foreign_key: :replaced_from_id, inverse_of: :replaced_from, dependent: nil
-  has_many :created_hosts, class_name: "Host", foreign_key: :created_by_service_credential_id, inverse_of: :created_by_service_credential, dependent: nil
 
   validates :name, presence: true, length: { maximum: NAME_MAX }
   validate :name_is_printable
@@ -45,8 +44,9 @@ class ServiceCredential < ApplicationRecord
   validates :key_id, format: { with: /\Asvc_[A-Za-z0-9]{20}\z/ }
 
   scope :active, ->(now = Time.current) { where(revoked_at: nil).where("service_credentials.expires_at IS NULL OR service_credentials.expires_at > ?", now) }
-  # Active and expiring within EXPIRY_WARNING: the dashboard's notice.
-  scope :expiring_soon, ->(now = Time.current) { where(revoked_at: nil, expires_at: (now + 1.second)..(now + EXPIRY_WARNING)) }
+  # Unrevoked and expiring within EXPIRY_WARNING, or already expired: the dashboard's notice. An expired credential is
+  # still its lineage's live one, and only replacing it gives the tool its hosts back (owner, 2026-12-05).
+  scope :expiring_soon, ->(now = Time.current) { where(revoked_at: nil, expires_at: ..(now + EXPIRY_WARNING)) }
 
   # A new credential and its plaintext, shown once by the caller. The name is stripped and squished; expiry is a key of
   # EXPIRIES. Raises ActiveRecord::RecordInvalid for a bad name or scopes, ArgumentError for any other expiry.
@@ -57,7 +57,7 @@ class ServiceCredential < ApplicationRecord
     id = connection.select_value("SELECT nextval(pg_get_serial_sequence('service_credentials', 'id'))")
     record = create!(id:, lineage_id: replaced_from ? replaced_from.lineage_id : id, name: name.to_s.squish, scopes: Array(scopes).map(&:to_s).uniq.sort_by { |scope| SCOPES.index(scope) || SCOPES.size },
                      key_id:, secret_digest: AgentApi.digest(secret), expires_at: expires_at_for(expiry, now),
-                     created_by_operator: created_by, replaced_from:)
+                     created_by_operator: created_by, replaced_from:, created_at: now, updated_at: now)
     Issued.new(record:, plaintext: "#{key_id}.#{secret}")
   end
 
@@ -102,6 +102,10 @@ class ServiceCredential < ApplicationRecord
   def never_expires? = expires_at.nil?
 
   def expiring_soon?(now = Time.current) = usable?(now) && expires_at.present? && expires_at <= now + EXPIRY_WARNING
+
+  # Whether it can be replaced: any credential not revoked, an expired one included (owner, 2026-12-05). Replace takes
+  # its lineage, so the tool's hosts come back under the API with the new secret.
+  def replaceable? = !revoked?
 
   # Whole days left, rounded up, so a credential expiring in 2 hours shows "expires in 1 day".
   def days_left(now = Time.current) = expires_at && ((expires_at - now) / 1.day).ceil

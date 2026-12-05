@@ -84,6 +84,8 @@ RSpec.describe ServiceCredential do
       expect(described_class.active.to_a).to eq([ credential ])
       expect(described_class.expiring_soon(credential.expires_at - 1.day).to_a).to eq([ credential ])
       expect(described_class.expiring_soon(now).to_a).to eq([])
+      expect(described_class.expiring_soon(credential.expires_at + 1.day).to_a).to eq([ credential ]) # expired and not revoked: still named
+      expect([ credential.replaceable?, never.replaceable? ]).to eq([ true, false ])
     end
 
     it "revokes once and keeps the first time" do

@@ -19,7 +19,7 @@ module OperatorApi
     # 6. For writes: the action in one transaction that first locks the credential's row FOR SHARE and re-checks it
     #    (OperatorApi::Write) before the action locks any host, so a replace cannot interleave with it (OP-CREDS "Lock
     #    order"). A credential revoked or replaced meanwhile gets 401, nothing written. Hosts are found through
-    #    ServiceCredential#managed_hosts, the credential's lineage, so a successor manages hosts a replace has not moved yet.
+    #    ServiceCredential#managed_hosts, the credential's lineage, so a successor manages its predecessors' hosts.
     # 7. After the request (and after any transaction has committed): the credential's last use, at most every 5 minutes
     #    or at once from a new address, in its own statement.
     #

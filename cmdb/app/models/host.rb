@@ -31,9 +31,9 @@ class Host < ApplicationRecord
   has_many :agent_credentials, dependent: :restrict_with_exception
   # The service credential that pre-registered it through the operator API, or nil (OP-CREDS #346, ADR 0033 "Own hosts
   # only"), kept as a record; created_by_lineage_id, its lineage, decides which credential may act on it.
-  belongs_to :created_by_service_credential, class_name: "ServiceCredential", optional: true, inverse_of: :created_hosts
+  belongs_to :created_by_service_credential, class_name: "ServiceCredential", optional: true
   # The creator's lineage, set with it when the host is created; neither changes after (a composite foreign key keeps them
-  # consistent).
+  # consistent, and hosts_guard refuses any change).
   before_create { self.created_by_lineage_id = created_by_service_credential&.lineage_id }
   has_many :status_events, class_name: "HostStatusEvent", dependent: :restrict_with_exception
   has_one :inventory, class_name: "HostInventory", dependent: :restrict_with_exception

@@ -80,14 +80,26 @@ RSpec.describe ServiceCredentials do
                                     "expires" => [ old.expires_at.utc.iso8601, "never" ])
     end
 
-    it "touches no host, in one short transaction, so its cost does not grow with the lineage's hosts" do
+    it "touches no host, in one short transaction, so its cost does not grow with the lineage's hosts; inserting the successor revokes the old one" do
       preregistered(old, 5)
       statements = []
       callback = ->(*, payload) { statements << payload[:sql] }
-      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { ServiceCredentials::Replace.call(old, expiry: "1y", actor: Audit::SYSTEM) }
+      now = Time.current.change(usec: 0)
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { ServiceCredentials::Replace.call(old, expiry: "1y", actor: Audit::SYSTEM, now:) }
       expect(statements.grep(/\bhosts\b/i)).to be_empty
       expect(statements.grep(/FOR UPDATE/).size).to eq(1)
-      expect(statements.index { |sql| sql.start_with?("UPDATE \"service_credentials\"") }).to be < statements.index { |sql| sql.start_with?("INSERT INTO \"service_credentials\"") }
+      expect(statements.grep(/\AUPDATE "service_credentials"/)).to be_empty # the database's guard revokes it
+      expect(old.reload.revoked_at).to eq(now)
+    end
+
+    it "replaces an expired credential that is not revoked, so the tool gets its hosts back under the API" do
+      hosts = preregistered(old, 2)
+      later = old.expires_at + 30.days
+      issued = ServiceCredentials::Replace.call(old, expiry: "90d", actor: operator, now: later)
+      expect(issued.record.managed_hosts).to match_array(hosts)
+      expect(ServiceCredential.lock_for_write(issued.record.id, now: later)).to eq(issued.record)
+      expect(old.reload.revoked_at).to eq(later)
+      expect(AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED).sole.changeset["expires"]).to eq([ old.expires_at.utc.iso8601, (later + 90.days).utc.iso8601 ])
     end
 
     it "lets a superseding replace take the lineage on: the newest credential manages every host, the earlier ones none" do
@@ -112,19 +124,85 @@ RSpec.describe ServiceCredentials do
       expect(Host.where(id: hosts.map(&:id), created_by_lineage_id: old.lineage_id).count).to eq(2) # theirs still, for the dashboard
     end
 
-    it "keeps the lineage honest in the database" do
-      successor = ServiceCredentials::Replace.call(old, expiry: "90d", actor: operator).record
-      savepoint = ->(&change) { ServiceCredential.transaction(requires_new: true, &change) }
-      fresh = ServiceCredential.issue!(name: "x", scopes: %w[hosts:read], expiry: "90d", created_by: nil).record
-      expect { savepoint.() { fresh.update_column(:lineage_id, old.lineage_id) } }.to raise_error(ActiveRecord::StatementInvalid, /service_credentials_lineage_root/)
-      ServiceCredentials.revoke!(fresh, actor: operator) # so only the lineage rule can refuse the next one
-      expect { savepoint.() { successor.update_column(:lineage_id, fresh.id) } }.to raise_error(ActiveRecord::StatementInvalid, /successor_inherits_lineage/)
-      expect { savepoint.() { old.update_column(:revoked_at, nil) } }.to raise_error(ActiveRecord::StatementInvalid, /one_live_per_lineage/)
-      expect { savepoint.() { old.update_column(:replaced_from_id, successor.id) } }.to raise_error(ActiveRecord::StatementInvalid, /replaced_from_earlier|lineage_root/)
-      successor.reload # the refused update_column left its value in memory
-      host = Host.register!(attributes_for(:host), actor: successor, created_by_service_credential: successor)
-      expect { savepoint.() { host.update_column(:created_by_lineage_id, fresh.id) } }.to raise_error(ActiveRecord::StatementInvalid, /fk_hosts_created_by_service_credential/)
-      expect { savepoint.() { host.update_column(:created_by_lineage_id, nil) } }.to raise_error(ActiveRecord::StatementInvalid, /hosts_created_by_lineage_with_credential/)
+    describe "the database's guard (owner, 2026-12-05): each plain-SQL path is refused" do
+      let(:c) { ServiceCredential.connection }
+      let(:successor) { ServiceCredentials::Replace.call(old, expiry: "90d", actor: operator).record }
+
+      def refused(sql, message) = expect { ServiceCredential.transaction(requires_new: true) { c.execute(sql) } }.to raise_error(ActiveRecord::StatementInvalid, message)
+
+      def insert_credential(id:, lineage:, replaced_from: nil, revoked: false)
+        "INSERT INTO service_credentials (id, lineage_id, replaced_from_id, name, scopes, key_id, secret_digest, revoked_at, created_at, updated_at) " \
+          "VALUES (#{id}, #{lineage}, #{replaced_from || 'NULL'}, 'x', '{hosts:read}', 'svc_#{SecureRandom.alphanumeric(20)}', 'x', #{revoked ? 'now()' : 'NULL'}, now(), now())"
+      end
+
+      # Statements the guard would refuse first, run with every trigger off, so only the constraint or index named is left.
+      def unguarded(sql, message)
+        expect do
+          ServiceCredential.transaction(requires_new: true) do
+            c.execute("SET LOCAL session_replication_role = replica")
+            c.execute(sql)
+          end
+        end.to raise_error(ActiveRecord::StatementInvalid, message)
+      end
+
+      it "never un-revokes or rewrites a revocation" do
+        ServiceCredentials.revoke!(successor, actor: operator)
+        refused("UPDATE service_credentials SET revoked_at = NULL WHERE id = #{old.id}", /a revoked service credential stays revoked/)
+        refused("UPDATE service_credentials SET revoked_at = now() - interval '1 day' WHERE id = #{old.id}", /stays revoked/)
+        expect(old.reload.revoked?).to be(true)
+      end
+
+      it "lets no credential join a lineage except by replacing its live credential: no adopting a revoked tail" do
+        ServiceCredentials.revoke!(successor, actor: operator) # a revoke with no replace: the lineage has no live credential
+        id = c.select_value("SELECT nextval(pg_get_serial_sequence('service_credentials', 'id'))")
+        refused(insert_credential(id:, lineage: old.lineage_id, replaced_from: successor.id), /is revoked: a credential joins a lineage only by replacing its live credential/)
+        refused(insert_credential(id:, lineage: old.lineage_id), /service_credentials_lineage_root/) # nor as a root with a foreign lineage
+      end
+
+      it "revokes the predecessor when a successor is inserted in plain SQL, so a lineage never has two live credentials" do
+        live = successor
+        id = c.select_value("SELECT nextval(pg_get_serial_sequence('service_credentials', 'id'))")
+        c.execute(insert_credential(id:, lineage: live.lineage_id, replaced_from: live.id))
+        expect(live.reload.revoked?).to be(true)
+        expect(ServiceCredential.where(lineage_id: old.lineage_id, revoked_at: nil).pluck(:id)).to eq([ id ])
+      end
+
+      it "never changes a credential's id, lineage, or predecessor, and never deletes or truncates one" do
+        fresh = ServiceCredential.issue!(name: "x", scopes: %w[hosts:read], expiry: "90d", created_by: nil).record
+        refused("UPDATE service_credentials SET lineage_id = #{fresh.id} WHERE id = #{successor.id}", /id, lineage, and predecessor never change/)
+        refused("UPDATE service_credentials SET replaced_from_id = NULL WHERE id = #{successor.id}", /never change/)
+        refused("DELETE FROM service_credentials WHERE id = #{fresh.id}", /revoked, never deleted/)
+        refused("TRUNCATE service_credentials CASCADE", /revoked, never deleted/)
+      end
+
+      it "never moves a host between lineages, nor gives a host made elsewhere a lineage, in plain SQL or through the model" do
+        host = preregistered(successor).first
+        fresh = ServiceCredential.issue!(name: "x", scopes: %w[hosts:read], expiry: "90d", created_by: nil).record
+        refused("UPDATE hosts SET created_by_service_credential_id = #{fresh.id}, created_by_lineage_id = #{fresh.lineage_id} WHERE id = #{host.id}",
+                /the service credential and lineage that created a host never change/)
+        expect { ServiceCredential.transaction(requires_new: true) { host.update!(created_by_service_credential: old) } }.to raise_error(ActiveRecord::StatementInvalid, /never change/)
+        dashboard = create(:host)
+        refused("UPDATE hosts SET created_by_service_credential_id = #{fresh.id}, created_by_lineage_id = #{fresh.lineage_id} WHERE id = #{dashboard.id}", /never change/)
+        refused("UPDATE hosts SET created_by_service_credential_id = NULL, created_by_lineage_id = NULL WHERE id = #{host.id}", /never change/)
+      end
+
+      it "backs the guard with constraints that hold on their own: a root's lineage, the inherited lineage, no cycle, one live, one successor, the host's lineage" do
+        s1 = successor
+        s2 = ServiceCredentials::Replace.call(s1, expiry: "90d", actor: operator).record
+        fresh = ServiceCredential.issue!(name: "x", scopes: %w[hosts:read], expiry: "90d", created_by: nil).record
+        unguarded("UPDATE service_credentials SET replaced_from_id = #{s2.id} WHERE id = #{s1.id}", /service_credentials_replaced_from_earlier/) # only the cycle check
+        unguarded("UPDATE service_credentials SET lineage_id = #{old.lineage_id} WHERE id = #{fresh.id}", /service_credentials_lineage_root/)
+        # Foreign keys are triggers too, so these two run with the guard on, on paths the guard lets through.
+        id = c.select_value("SELECT nextval(pg_get_serial_sequence('service_credentials', 'id'))")
+        ServiceCredentials.revoke!(fresh, actor: operator) # so only the inherited-lineage key can refuse the next one
+        refused(insert_credential(id:, lineage: fresh.id, replaced_from: s2.id), /successor_inherits_lineage/)
+        unguarded("UPDATE service_credentials SET revoked_at = NULL WHERE id = #{s1.id}", /index_service_credentials_one_live_per_lineage/)
+        unguarded(insert_credential(id: id + 1, lineage: old.lineage_id, replaced_from: s1.id, revoked: true), /index_service_credentials_on_replaced_from_id/)
+        host = preregistered(s2).first
+        refused("INSERT INTO hosts (name, hostname, created_by_service_credential_id, created_by_lineage_id, created_at, updated_at) " \
+                "VALUES ('h', 'h.example.lan', #{s2.id}, #{fresh.id}, now(), now())", /fk_hosts_created_by_service_credential/)
+        unguarded("UPDATE hosts SET created_by_lineage_id = NULL WHERE id = #{host.id}", /hosts_created_by_lineage_with_credential/)
+      end
     end
 
     it "is the system's from the command line" do
@@ -133,17 +211,16 @@ RSpec.describe ServiceCredentials do
       expect(AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED).sole.actor_type).to eq("system")
     end
 
-    it "refuses a revoked or expired credential, or another expiry, and writes nothing" do
+    it "refuses a revoked credential, or another expiry, and writes nothing" do
       preregistered(old)
       counts = -> { [ ServiceCredential.count, AuditEntry.count ] }
       before = counts.()
       expect { ServiceCredentials::Replace.call(old, expiry: "30d", actor: operator) }.to raise_error(ArgumentError)
-      expect { ServiceCredentials::Replace.call(old, expiry: "90d", actor: operator, now: old.expires_at) }
-        .to raise_error(ServiceCredentials::ReplaceRefused, "this credential is expired; only an active credential can be replaced")
       expect(counts.()).to eq(before)
       ServiceCredentials.revoke!(old, actor: operator)
       before = counts.()
-      expect { ServiceCredentials::Replace.call(old, expiry: "90d", actor: operator) }.to raise_error(ServiceCredentials::ReplaceRefused, /is revoked/)
+      expect { ServiceCredentials::Replace.call(old, expiry: "90d", actor: operator) }
+        .to raise_error(ServiceCredentials::ReplaceRefused, "this credential is revoked; only a credential that is not revoked can be replaced")
       expect(counts.()).to eq(before)
     end
 
@@ -176,9 +253,12 @@ RSpec.describe ServiceCredentials do
   it "records the credential as actor on the entries a write makes, task cancellations included" do
     credential = ServiceCredentials.create!(name: "VM console", scopes: %w[hosts:reenroll], expiry: "90d", actor: Audit::SYSTEM).record
     host = task_host
+    # As if the API had pre-registered it: the guard refuses this update, so it runs with triggers off, here only.
+    Host.connection.execute("SET LOCAL session_replication_role = replica")
     host.update_columns(created_by_service_credential_id: credential.id, created_by_lineage_id: credential.lineage_id)
+    Host.connection.execute("SET LOCAL session_replication_role = origin")
     task = create_task(host)
-    OperatorApi::Write.run(credential.id) { |locked| Enrollment::IssueToken.call(host: locked.created_hosts.lock.find(host.id), actor: locked) }
+    OperatorApi::Write.run(credential.id) { |locked| Enrollment::IssueToken.call(host: locked.managed_hosts.lock.find(host.id), actor: locked) }
     expect(task.reload.state).to eq("cancelled")
     actors = AuditEntry.where(action: [ Audit::Actions::TASK_CANCELLED, Audit::Actions::HOST_REENROLLMENT_STARTED, Audit::Actions::HOST_ENROLLMENT_TOKEN_ISSUED ])
                        .order(:id).pluck(:action, :actor_type, :actor_id)
