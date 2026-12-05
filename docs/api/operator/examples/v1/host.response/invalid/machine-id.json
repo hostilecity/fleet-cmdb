@@ -1,0 +1,17 @@
+{
+  "host": {
+    "id": 1201,
+    "name": "vm-01",
+    "hostname": "vm-01.example.lan",
+    "enrollment_state": "pending",
+    "liveness": null,
+    "agent_version": null,
+    "first_seen_at": null,
+    "last_seen_at": null,
+    "tags": [
+      "web"
+    ],
+    "managed": true,
+    "machine_id": "0123456789abcdef0123456789abcdef"
+  }
+}

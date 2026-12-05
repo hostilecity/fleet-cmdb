@@ -1,6 +1,6 @@
 # Guards the operator API contract in docs/api/operator (OP-CREDS #346, OP-S02, ADR 0033): every schema is valid, has
-# valid and invalid examples, and the examples hold no real-looking data. OP-HOSTS and OP-COMPLIANCE add their schemas
-# here; the request specs load them through OperatorApi::Schema.
+# valid and invalid examples, and the examples hold no real-looking data. OP-HOSTS's schemas are here, and
+# OP-COMPLIANCE adds its own; the request specs load them through OperatorApi::Schema.
 require "rails_helper"
 
 RSpec.describe "Operator API contract (docs/api/operator)" do
@@ -49,6 +49,7 @@ RSpec.describe "Operator API contract (docs/api/operator)" do
   it "documents every error code the operator API itself defines" do
     readme = root.join("README.md").read
     codes = [ OperatorApi::ScopeRequired, OperatorApi::InvalidRequest, OperatorApi::NotFound, OperatorApi::TooManyPendingHosts,
+              OperatorApi::HostExists, OperatorApi::HostEnrolled, OperatorApi::HostNotActive, OperatorApi::HostRetired, OperatorApi::HostnameMismatch,
               AgentApi::Unauthorized, AgentApi::RateLimited, AgentApi::ValidationFailed, AgentApi::PayloadTooLarge ].map(&:code)
     codes.each { |code| expect(readme).to include("`#{code}`") }
   end

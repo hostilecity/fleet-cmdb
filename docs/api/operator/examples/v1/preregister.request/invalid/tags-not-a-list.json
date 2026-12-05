@@ -1,0 +1,5 @@
+{
+  "name": "vm-01",
+  "hostname": "vm-01.example.lan",
+  "tags": "web"
+}
