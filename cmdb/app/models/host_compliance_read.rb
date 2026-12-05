@@ -40,7 +40,7 @@ class HostComplianceRead
     SELECT EXISTS (SELECT 1 FROM triage_signal_changes t WHERE t.kind = 'epss' AND t.cve_id IS NOT NULL),
            EXISTS (SELECT 1 FROM evaluation_runs r WHERE r.kind = 'cis_rules' AND r.state IN ('queued', 'running')),
            EXISTS (SELECT 1 FROM evaluation_runs r WHERE r.kind = 'cis_rules' AND r.state = 'failed'),
-           ARRAY[#{ComplianceFixRecount::TABLES.map { |table| "to_regclass('#{table}')::text" }.join(', ')}]
+           ARRAY(SELECT to_regclass(t)::text FROM unnest(ARRAY[:tables]::text[]) t)
   SQL
 
   # The host's rows the vulnerability part reads, in one statement of primary-key and unique-index probes: its summary
@@ -73,7 +73,7 @@ class HostComplianceRead
 
   def load_fleet
     @signals = Signals::Freshness.statuses(now: @now).index_by(&:signal)
-    @epss_pending, @rules_pending, @rules_failed, recount_tables = connection.select_all(FLEET_SQL).cast_values.first
+    @epss_pending, @rules_pending, @rules_failed, recount_tables = connection.select_all(ApplicationRecord.sanitize_sql_array([ FLEET_SQL, { tables: ComplianceFixRecount::TABLES } ])).cast_values.first
     @recount_tables = recount_tables.compact
   end
 
