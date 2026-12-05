@@ -6,8 +6,9 @@ module OperatorApi
   module V1
     class ProbesController < BaseController
       requires_scope "hosts:read", :show
-      requires_scope "hosts:preregister", :create, write: true
+      requires_scope "hosts:preregister", :create, :composed, write: true
       validates_operator_body_with "probe.request", only: :create
+      validates_operator_body_with "composed.request", only: :composed
 
       def show
         host = Host.find_by(id: params[:id]) or raise OperatorApi::NotFound
@@ -19,6 +20,8 @@ module OperatorApi
         token = Enrollment::IssueToken.call(host:, actor: current_credential)
         render_with_token({ id: host.id, enrollment_token: token }, status: :created)
       end
+
+      def composed = head(:created)
 
       def unscoped = head(:ok)
     end
@@ -39,6 +42,7 @@ RSpec.describe "Operator API boundary", type: :request do
         scope "api/operator/v1", module: "operator_api/v1" do
           get "probes/:id", to: "probes#show"
           post "probes", to: "probes#create"
+          post "composed", to: "probes#composed"
           get "unscoped", to: "probes#unscoped"
           match "*path", to: "base#not_found", via: :all, format: false
         end
@@ -152,6 +156,22 @@ RSpec.describe "Operator API boundary", type: :request do
       expect(Host.count).to eq(0)
     end
 
+    it "checks the body before the write's transaction: a malformed write takes no lock and opens no transaction" do
+      statements = []
+      callback = ->(*, payload) { statements << payload[:sql] unless payload[:name] == "SCHEMA" }
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { write({ "name" => "vm-01", "hostname" => "vm-01.example.lan", "tag" => "web" }) }
+      expect_operator_error(:unprocessable_content, "invalid_request")
+      expect(statements.grep(/FOR SHARE/)).to be_empty
+      expect(statements.grep(/\A\s*(SAVEPOINT|BEGIN)/)).to be_empty
+    end
+
+    it "fails loudly, not open, on a schema whose fields the unknown-field check cannot follow" do
+      post_api("/api/operator/v1/composed", { "name" => "x", "anything" => 1 }, credential, headers: { "REMOTE_ADDR" => address })
+      expect_operator_error(:internal_server_error, "internal_error")
+      expect(OperatorApi::Schema.unfollowed_keywords({ "properties" => { "allOf" => { "type" => "string" }, "x" => { "$ref" => "#/a" } }, "oneOf" => [] }))
+        .to contain_exactly("$ref", "oneOf") # a property named allOf is a field, not the keyword
+    end
+
     it "refuses with 401 and writes nothing when the credential was revoked or replaced after authentication" do
       allow(ServiceCredential).to receive(:lock_for_write).and_wrap_original do |original, id, **options|
         ServiceCredential.where(id:).update_all(revoked_at: Time.current) # as a replace that committed meanwhile
@@ -223,6 +243,22 @@ RSpec.describe "Operator API boundary", type: :request do
       read(1)
       expect_operator_error(:too_many_requests, "rate_limited")
       expect(OperatorApi.failed_auth_rate_limiter.count("failed-auth:unix-socket")).to eq(AgentApi.config.failed_auth_rate_limit[:to])
+    end
+
+    it "counts a recently used key id's own failures, so past the limit it no longer passes its address's block" do
+      limit = AgentApi.config.failed_auth_rate_limit[:to]
+      host = create(:host)
+      read(host.id) # the key id authenticates: recent from now on
+      limit.times { read(host.id, as: wrong) } # the address is now locked out
+      read(host.id)
+      expect(response).to have_http_status(:ok) # the recent key id still passes
+      key_id = credential.split(".").first
+      limit.times { read(host.id, as: "#{key_id}.#{'y' * 43}") } # its own wrong secrets
+      expect(OperatorApi.failed_auth_rate_limiter.count("failed-auth-key:#{key_id}")).to eq(limit)
+      read(host.id) # the right secret, from the locked address: refused now
+      expect_operator_error(:too_many_requests, "rate_limited")
+      read(host.id, from: "198.51.100.40") # from another address, the key id's own count does not refuse it
+      expect(response).to have_http_status(:ok)
     end
 
     it "counts an IPv6 client per /64" do

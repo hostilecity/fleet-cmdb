@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Composed request (spec only)",
+  "description": "A schema the unknown-field check cannot follow: the operator API must refuse to use it.",
+  "type": "object",
+  "allOf": [ { "properties": { "name": { "type": "string" } } } ]
+}

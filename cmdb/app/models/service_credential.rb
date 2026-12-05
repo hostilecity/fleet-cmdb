@@ -5,6 +5,12 @@
 #
 # Scopes and expiry are fixed at creation; nothing about a credential is edited later. It is revoked, or replaced
 # (ServiceCredentials::Replace), never deleted. created_by_operator is nil for one the rake task made ("command line").
+#
+# Replace links the old credential and its successor both ways (replaced_by, replaced_from) and moves the old one's hosts
+# to the successor in batches afterwards (ServiceCredentials::HostMove). So a host belongs to a lineage: a credential
+# manages the hosts that it or any credential it replaced, directly or not, created (#managed_hosts). The successor
+# therefore manages every host at once, moved or not, and a replaced credential (revoked in the same transaction)
+# manages none.
 class ServiceCredential < ApplicationRecord
   # No scope implies another (ADR 0033). hosts:reenroll is the high-risk one: it can take over the identity of the
   # credential's own active hosts if it leaks.
@@ -30,7 +36,7 @@ class ServiceCredential < ApplicationRecord
 
   belongs_to :created_by_operator, class_name: "Operator", optional: true
   belongs_to :replaced_from, class_name: "ServiceCredential", optional: true
-  has_one :replaced_by, class_name: "ServiceCredential", foreign_key: :replaced_from_id, inverse_of: :replaced_from, dependent: nil
+  belongs_to :replaced_by, class_name: "ServiceCredential", optional: true
   has_many :created_hosts, class_name: "Host", foreign_key: :created_by_service_credential_id, inverse_of: :created_by_service_credential, dependent: nil
 
   validates :name, presence: true, length: { maximum: NAME_MAX }
@@ -105,10 +111,34 @@ class ServiceCredential < ApplicationRecord
   # Who made it, as the dashboard and the audit log show it.
   def created_by_label = created_by_operator ? created_by_operator.email : "command line"
 
-  # The never-enrolled pending hosts it pre-registered: those count against FLEET_OPERATOR_API_MAX_PENDING_HOSTS. A
-  # pending host that has ever had an agent credential is mid re-enrollment, not new, and does not count.
+  # Its id and those of every credential it replaced, directly or not, newest first: one recursive query over a chain
+  # that grows by one per replace.
+  def lineage_ids
+    self.class.connection.select_values(self.class.sanitize_sql_array([ <<~SQL.squish, id ])).map(&:to_i)
+      WITH RECURSIVE lineage(id, replaced_from_id, depth) AS (
+        SELECT id, replaced_from_id, 0 FROM service_credentials WHERE id = ?
+        UNION ALL
+        SELECT s.id, s.replaced_from_id, l.depth + 1 FROM service_credentials s JOIN lineage l ON s.id = l.replaced_from_id
+      ) SELECT id FROM lineage ORDER BY depth
+    SQL
+  end
+
+  # The hosts it may act on (ADR 0033 "Own hosts only"): those its lineage created, moved to it yet or not. None for a
+  # credential that was replaced, whatever its hosts' column still says mid-move. Every operator API write on an existing
+  # host finds the host here, under the credential's share lock (OperatorApi::Write).
+  def managed_hosts
+    return Host.none if replaced_by_id
+
+    Host.where(created_by_service_credential_id: lineage_ids)
+  end
+
+  # Whether hosts from the credentials it replaced are still being moved to it.
+  def moving_hosts? = replaced_from_id.present? && host_move_finished_at.nil? && replaced_by_id.nil?
+
+  # The never-enrolled pending hosts it manages: those count against FLEET_OPERATOR_API_MAX_PENDING_HOSTS. A pending host
+  # that has ever had an agent credential is mid re-enrollment, not new, and does not count.
   def never_enrolled_pending_hosts
-    created_hosts.where(enrollment_state: "pending").where.not(AgentCredential.where("agent_credentials.host_id = hosts.id").arel.exists)
+    managed_hosts.where(enrollment_state: "pending").where.not(AgentCredential.where("agent_credentials.host_id = hosts.id").arel.exists)
   end
 
   # Whether it may pre-register another host (OP-S02): below the cap of never-enrolled pending hosts.

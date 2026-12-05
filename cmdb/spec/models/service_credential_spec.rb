@@ -141,6 +141,33 @@ RSpec.describe ServiceCredential do
     end
   end
 
+  describe "lineage and managed hosts" do
+    it "manages the hosts its lineage created, moved yet or not, and a replaced credential manages none" do
+      first = issue.record
+      mine = create(:host, created_by_service_credential: first)
+      second = ServiceCredentials::Replace.call(first, expiry: "90d", actor: Audit::SYSTEM, budget: 0).record
+      third = ServiceCredentials::Replace.call(second, expiry: "90d", actor: Audit::SYSTEM, budget: 0).record
+      Host.where(id: mine.id).update_all(created_by_service_credential_id: first.id) # as if never moved
+      own = create(:host, created_by_service_credential: third)
+      create(:host) # the dashboard's
+      expect(third.lineage_ids).to eq([ third.id, second.id, first.id ]) # newest first
+      expect(third.managed_hosts).to contain_exactly(mine, own)
+      expect([ first.reload.managed_hosts, second.reload.managed_hosts ]).to all(be_empty)
+      expect(third.never_enrolled_pending_hosts).to contain_exactly(mine, own)
+      expect(issue.record.lineage_ids.size).to eq(1)
+    end
+
+    it "is moving hosts from the replace until the move has finished" do
+      first = issue.record
+      create(:host, created_by_service_credential: first)
+      expect(first.moving_hosts?).to be(false)
+      second = ServiceCredentials::Replace.call(first, expiry: "90d", actor: Audit::SYSTEM, budget: 0).record
+      expect(second.reload.moving_hosts?).to be(true)
+      ServiceCredentialHostMoveJob.perform_now(second.id)
+      expect(second.reload.moving_hosts?).to be(false)
+    end
+  end
+
   describe ".lock_for_write" do
     it "locks a usable credential's row FOR SHARE, and finds no revoked, expired, or missing one" do
       credential = issue.record

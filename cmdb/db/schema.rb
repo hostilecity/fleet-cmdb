@@ -955,16 +955,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
     t.string "secret_digest", limit: 64, null: false
     t.bigint "created_by_operator_id"
     t.bigint "replaced_from_id"
+    t.bigint "replaced_by_id"
+    t.integer "hosts_to_move"
+    t.datetime "host_move_finished_at"
     t.datetime "expires_at"
     t.datetime "revoked_at"
     t.datetime "last_used_at"
     t.string "last_used_from", limit: 45
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.index ["id"], name: "index_service_credentials_moving_hosts", where: "((replaced_from_id IS NOT NULL) AND (host_move_finished_at IS NULL))"
     t.index ["key_id"], name: "index_service_credentials_on_key_id", unique: true
+    t.index ["replaced_by_id"], name: "index_service_credentials_on_replaced_by_id", unique: true
     t.index ["replaced_from_id"], name: "index_service_credentials_on_replaced_from_id", unique: true
     t.check_constraint "cardinality(scopes) > 0 AND scopes <@ ARRAY['hosts:preregister'::character varying, 'hosts:read'::character varying, 'compliance:read'::character varying, 'hosts:reenroll'::character varying, 'hosts:retire'::character varying]", name: "service_credentials_scopes_valid"
     t.check_constraint "key_id::text ~~ 'svc\\_%'::text", name: "service_credentials_key_id_prefix"
+    t.check_constraint "replaced_by_id IS NULL OR revoked_at IS NOT NULL", name: "service_credentials_replaced_is_revoked"
   end
 
   create_table "settings", force: :cascade do |t|
@@ -1316,6 +1322,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_300001) do
   add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
   add_foreign_key "second_factors", "operators"
   add_foreign_key "service_credentials", "operators", column: "created_by_operator_id"
+  add_foreign_key "service_credentials", "service_credentials", column: "replaced_by_id"
   add_foreign_key "service_credentials", "service_credentials", column: "replaced_from_id"
 
   create_function :hosts_guard, sql_definition: <<-'SQL'

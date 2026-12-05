@@ -52,61 +52,171 @@ module ServiceCredentials
     end
   end
 
-  # Replace (owner, 2026-12-04): in one transaction, a new credential with the same name and scopes and an expiry chosen
-  # anew takes over every host the old one created, and the old one is revoked, with one audit entry naming both.
+  # Replace (owner, 2026-12-04; batched, owner 2026-12-04 on review of #349). In one short transaction, a new credential
+  # with the same name and scopes and an expiry chosen anew is created, the old one is revoked and linked to it
+  # (replaced_by_id), and one audit entry names both, with the number of hosts to move. The successor manages those
+  # hosts at once, through its lineage (ServiceCredential#managed_hosts), and the old secret manages none. The hosts'
+  # created_by_service_credential_id then moves to the successor in batches (HostMove), each its own short transaction,
+  # so no replace holds a fleet's host rows for long; a second entry records the move's end.
   #
-  # Lock order, so replace and in-flight operator API writes never interleave: the old credential's row FOR UPDATE first,
-  # before any host. Every operator API write locks its credential row FOR SHARE (ServiceCredential.lock_for_write) before
-  # any host or the hostname lock, and re-checks it under that lock. So a write by the old credential either holds its
-  # share lock first, and this waits for it to commit and then moves the host it created; or it arrives after, waits,
-  # and once this commits finds the credential revoked (401), with nothing written. Neither takes a host before the
-  # credential, so they cannot deadlock. Hosts are moved in id order, as every other multi-host lock in the app.
+  # Lock order, so replace and in-flight operator API writes never interleave: the old credential's row FOR UPDATE first.
+  # Every operator API write locks its credential row FOR SHARE (OperatorApi::Write) before any host or the hostname
+  # lock, and re-checks it under that lock. So a write by the old credential either holds its share lock first, and the
+  # replace waits for it to commit (its host is then moved with the rest), or it arrives after, waits, and finds the
+  # credential revoked (401) with nothing written. No host is locked in the short transaction.
   class Replace
+    # How long the request that replaces moves hosts itself before leaving the rest to ServiceCredentialHostMoveJob.
+    INLINE_BUDGET = 2.seconds
+
     # Returns ServiceCredential::Issued for the new credential. Raises ReplaceRefused (nothing written) for a revoked or
-    # expired credential, ArgumentError for an expiry outside ServiceCredential::EXPIRIES.
-    def self.call(credential, expiry:, actor:, now: Time.current) = new(credential, expiry:, actor:, now:).call
+    # expired credential, ArgumentError for an expiry outside ServiceCredential::EXPIRIES. budget: how long to move hosts
+    # here (nil: until done, as the rake task does); what is left goes to the job.
+    def self.call(credential, expiry:, actor:, now: Time.current, budget: INLINE_BUDGET) = new(credential, expiry:, actor:, now:, budget:).call
 
-    attr_reader :hosts_moved
+    attr_reader :hosts_to_move, :move
 
-    def initialize(credential, expiry:, actor:, now: Time.current)
+    def initialize(credential, expiry:, actor:, now: Time.current, budget: INLINE_BUDGET)
       @credential = credential
       @expiry = expiry.to_s
       @actor = actor
       @now = now
+      @budget = budget
     end
+
+    def hosts_moved = move ? move.moved : 0
+
+    def finished? = hosts_to_move.zero? || move&.finished
 
     def call
       ServiceCredential.expires_at_for(@expiry, @now) # refuses another expiry before anything is locked
-      ServiceCredential.transaction do
-        old = ServiceCredential.lock("FOR UPDATE").find(@credential.id)
-        raise ReplaceRefused, "this credential is #{old.state(@now)}; only an active credential can be replaced" unless old.usable?(@now)
+      issued = ServiceCredential.transaction { replace! }
+      return issued if @hosts_to_move.zero?
 
-        issued = ServiceCredential.issue!(name: old.name, scopes: old.scopes, expiry: @expiry, created_by: ServiceCredentials.operator(@actor),
-                                          replaced_from: old, now: @now)
-        @hosts_moved = move_hosts(old, issued.record)
-        old.revoke!(@now)
-        record_entry(old, issued.record)
-        issued
+      @move = move_inline(issued.record)
+      ServiceCredentialHostMoveJob.perform_later(issued.record.id) unless @move.finished || @move.superseded
+      issued
+    end
+
+    private
+
+    # The replace has committed and the new secret must still reach the caller, so a failure while moving (a lock
+    # timeout, a lost connection) is logged and left to the job, which carries on from where the batches stopped.
+    def move_inline(successor)
+      HostMove.new(successor, actor: @actor).run(budget: @budget)
+    rescue ActiveRecord::ActiveRecordError => e
+      Rails.logger.error("[service_credentials] moving hosts to #{successor.key_id} stopped (#{e.class}); the job carries on")
+      HostMove::Result.new(moved: moved_so_far(successor), finished: false, superseded: false)
+    end
+
+    # What the committed batches moved, read back from the hosts; 0 when even that fails.
+    def moved_so_far(successor)
+      @hosts_to_move - Host.where(created_by_service_credential_id: successor.lineage_ids - [ successor.id ]).count
+    rescue ActiveRecord::ActiveRecordError
+      0
+    end
+
+    def replace!
+      old = ServiceCredential.lock("FOR UPDATE").find(@credential.id)
+      raise ReplaceRefused, "this credential is #{old.state(@now)}; only an active credential can be replaced" unless old.usable?(@now)
+
+      issued = ServiceCredential.issue!(name: old.name, scopes: old.scopes, expiry: @expiry, created_by: ServiceCredentials.operator(@actor),
+                                        replaced_from: old, now: @now)
+      successor = issued.record
+      # The old credential's hosts and those its own predecessors had not moved yet: their count, over the partial index.
+      @hosts_to_move = Host.where(created_by_service_credential_id: old.lineage_ids).count
+      successor.update_columns(hosts_to_move: @hosts_to_move, host_move_finished_at: (@now if @hosts_to_move.zero?))
+      old.update!(revoked_at: @now, replaced_by: successor)
+      Audit.record(actor: @actor, action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED, target: successor,
+                   changes: { "name" => successor.name, "scopes" => successor.scopes, "id" => [ old.id, successor.id ],
+                              "key_id" => [ old.key_id, successor.key_id ], "expiry" => @expiry,
+                              "expires" => [ ServiceCredentials.expires_text(old), ServiceCredentials.expires_text(successor) ],
+                              "hosts_to_move" => @hosts_to_move })
+      issued
+    end
+  end
+
+  # Moves the hosts of a credential's lineage to it, in batches (Replace). Each batch is one short transaction: the target
+  # credential's row FOR SHARE first (the lock order of every operator API write), then at most BATCH_SIZE host rows of one
+  # predecessor, locked FOR UPDATE in id order, as every writer that locks several hosts does, and moved. Locked rows are
+  # waited for, never skipped, so no host is left behind. A batch that finds the target replaced meanwhile stops: the
+  # newer replace's move takes the whole lineage. When no host is left, the target is marked finished and the move's
+  # end is audited, once, under the target's row lock FOR UPDATE. Safe to run twice at once, and to run again after a
+  # crash: it carries on from what the hosts' column says.
+  class HostMove
+    BATCH_SIZE = 1_000
+
+    Result = Data.define(:moved, :finished, :superseded)
+
+    def initialize(target, actor:, batch_size: BATCH_SIZE)
+      @target_id = target.id
+      @actor = actor
+      @batch_size = batch_size
+      @cursors = {}
+    end
+
+    # Moves until done, or until budget seconds have passed (then returns unfinished, for the job to resume).
+    def run(budget: nil)
+      deadline = budget && (clock + budget.to_f)
+      moved = 0
+      loop do
+        step = move_batch
+        return Result.new(moved:, finished: false, superseded: true) if step == :superseded
+
+        moved += step
+        if step.zero?
+          return Result.new(moved:, finished: true, superseded: false) if finish!
+
+          @cursors.clear # rows another mover had locked when this pass went by: go round again
+        end
+        return Result.new(moved:, finished: false, superseded: false) if deadline && clock >= deadline
       end
     end
 
     private
 
-    # One statement: the subquery locks the old credential's hosts in id order, then each moves.
-    def move_hosts(old, successor)
-      Host.connection.exec_update(<<~SQL.squish, "Replace service credential", [ successor.id, old.id ])
-        UPDATE hosts SET created_by_service_credential_id = $1
-        WHERE id IN (SELECT h.id FROM hosts h WHERE h.created_by_service_credential_id = $2 ORDER BY h.id FOR UPDATE)
+    def move_batch
+      ApplicationRecord.transaction do
+        target = ServiceCredential.lock("FOR SHARE").find(@target_id)
+        next :superseded if target.replaced_by_id
+
+        moved = 0
+        (target.lineage_ids - [ target.id ]).each do |from|
+          next if @cursors[from] == :done
+
+          ids = select_batch(from)
+          if ids.empty?
+            @cursors[from] = :done
+            next
+          end
+          moved = Host.where(id: ids, created_by_service_credential_id: from).update_all(created_by_service_credential_id: target.id)
+          @cursors[from] = ids.last
+          break
+        end
+        moved
+      end
+    end
+
+    def select_batch(from)
+      Host.connection.select_values(Host.sanitize_sql_array([ <<~SQL.squish, from, @cursors[from] || 0, @batch_size ]), "Move service credential hosts")
+        SELECT id FROM hosts WHERE created_by_service_credential_id = ? AND id > ? ORDER BY id LIMIT ? FOR UPDATE
       SQL
     end
 
-    def record_entry(old, successor)
-      Audit.record(actor: @actor, action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED, target: successor,
-                   changes: { "name" => successor.name, "scopes" => successor.scopes, "id" => [ old.id, successor.id ],
-                              "key_id" => [ old.key_id, successor.key_id ], "expiry" => @expiry,
-                              "expires" => [ ServiceCredentials.expires_text(old), ServiceCredentials.expires_text(successor) ],
-                              "hosts_moved" => @hosts_moved })
+    # True once the move is over (here or by another mover); false while a predecessor still has hosts.
+    def finish!
+      ServiceCredential.transaction do
+        target = ServiceCredential.lock("FOR UPDATE").find(@target_id)
+        next true if target.host_move_finished_at || target.replaced_by_id
+        next false if Host.where(created_by_service_credential_id: target.lineage_ids - [ target.id ]).exists?
+
+        target.update_columns(host_move_finished_at: Time.current)
+        Audit.record(actor: @actor, action: Audit::Actions::SERVICE_CREDENTIAL_HOSTS_MOVED, target:,
+                     changes: { "name" => target.name, "key_id" => target.key_id, "hosts_moved" => target.hosts_to_move })
+        true
+      end
     end
+
+    def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 
   # When a credential expires, as its audit entries record it: an ISO 8601 time, or "never".

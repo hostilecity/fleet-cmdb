@@ -55,7 +55,10 @@
       <% end %>
       <% if current_operator && (expiring = expiring_service_credentials).any? %>
         <div class="notice" role="status" id="service_credentials_banner">
-          <strong><%= expiring.size == 1 ? "A service credential expires" : "Service credentials expire" %> within <%= ServiceCredential::EXPIRY_WARNING.in_days.to_i %> days: <%= expiring.map { |credential| "#{credential.name} (#{credential.expires_at.utc.strftime('%Y-%m-%d')})" }.to_sentence %>.</strong>
+          <% total = expiring_service_credentials_count %>
+          <% names = expiring.first(ApplicationController::EXPIRING_NAMED).map { |credential| "#{credential.name} (#{credential.expires_at.utc.strftime('%Y-%m-%d')})" } %>
+          <% names << "#{total - names.size} more" if total > names.size %>
+          <strong><%= expiring.size == 1 ? "A service credential expires" : "Service credentials expire" %> within <%= ServiceCredential::EXPIRY_WARNING.in_days.to_i %> days: <%= names.to_sentence %>.</strong>
           <p>The tool using <%= expiring.size == 1 ? "it" : "each" %> stops working then. <%= link_to "Replace it in Settings", service_credentials_path %> and give the tool the new secret.</p></div>
       <% end %>
       <% flash.each do |type, message| %>

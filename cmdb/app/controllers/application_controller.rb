@@ -16,7 +16,7 @@ class ApplicationController < ActionController::Base
   # Current.request_id, which audit entries record (FR-S.3), is set for every request by RequestContext.
   before_action :require_operator!
 
-  helper_method :current_operator, :failed_job_count, :maintenance_attention, :expiring_service_credentials
+  helper_method :current_operator, :failed_job_count, :maintenance_attention, :expiring_service_credentials, :expiring_service_credentials_count
 
   def self.allow_unauthenticated_access(**options)
     skip_before_action :require_operator!, **options
@@ -48,6 +48,8 @@ class ApplicationController < ActionController::Base
 
   # Pages that show the service credential expiry notice (OP-CREDS #346): the fleet list, the dashboard's home, and every
   # Settings page. Not every page, so other pages' fixed query budgets keep their statement count.
+  # The notice names this many, then says how many more (review of #349).
+  EXPIRING_NAMED = 5
   SERVICE_CREDENTIAL_NOTICE_PAGES = %w[hosts#index settings#edit task_settings#show second_factors#show service_credentials#index].freeze
 
   # Active service credentials that expire within 14 days, for that notice: the tool using one stops working when it
@@ -56,10 +58,16 @@ class ApplicationController < ActionController::Base
     return @expiring_service_credentials if defined?(@expiring_service_credentials)
     return @expiring_service_credentials = [] unless SERVICE_CREDENTIAL_NOTICE_PAGES.include?("#{controller_name}##{action_name}")
 
-    @expiring_service_credentials = ServiceCredential.expiring_soon.order(:expires_at, :id).limit(5).to_a
+    @expiring_service_credentials = ServiceCredential.expiring_soon.order(:expires_at, :id).limit(EXPIRING_NAMED + 1).to_a
   rescue ActiveRecord::ActiveRecordError => e
     logger.error("[service_credentials] expiry notice unavailable: #{e.class}")
     @expiring_service_credentials = []
+  end
+
+  # How many expire within 14 days: counted only when there are more than the notice names.
+  def expiring_service_credentials_count
+    named = expiring_service_credentials
+    named.size > EXPIRING_NAMED ? ServiceCredential.expiring_soon.count : named.size
   end
 
   def current_operator = Current.operator

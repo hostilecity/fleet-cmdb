@@ -4,7 +4,9 @@
 # replacing ask for a new code every time, since each mints a secret.
 #
 # The secret is rendered once, in the response to the POST that made it, as ShowsEnrollmentToken renders a token:
-# Cache-Control: no-store, out of Turbo's cache, never in the flash (the cookie session) or a redirect.
+# Cache-Control: no-store, out of Turbo's cache, never in the flash (the cookie session) or a redirect. Both forms post
+# with Turbo off (data-turbo=false), as every other show-once form does: Turbo refuses a form response that is not a
+# redirect (replace answers 200), and would render nothing after the change had committed (review of #349).
 class ServiceCredentialsController < ApplicationController
   # The credential first, so a refused code can show its page again.
   before_action :load_credential, only: %i[confirm_revoke revoke confirm_replace replace]
@@ -42,19 +44,18 @@ class ServiceCredentialsController < ApplicationController
 
   def confirm_replace
     @expiry = ServiceCredential::DEFAULT_EXPIRY
-    @hosts = @credential.created_hosts.count
+    @hosts = @credential.managed_hosts.count
   end
 
   def replace
     @expiry = params[:expiry].to_s
     unless ServiceCredential::EXPIRIES.key?(@expiry)
       @expiry_error = "Choose 90 days, 1 year, or never."
-      @hosts = @credential.created_hosts.count
+      @hosts = @credential.managed_hosts.count
       return render :confirm_replace, status: :unprocessable_content
     end
-    replace = ServiceCredentials::Replace.new(@credential, expiry: @expiry, actor: current_operator)
-    issued = replace.call
-    @hosts_moved = replace.hosts_moved
+    @replace = ServiceCredentials::Replace.new(@credential, expiry: @expiry, actor: current_operator)
+    issued = @replace.call
     @replaced = @credential
     show_secret(issued, created: false)
   rescue ServiceCredentials::ReplaceRefused
@@ -100,7 +101,7 @@ class ServiceCredentialsController < ApplicationController
     when "revoke" then render :confirm_revoke, status:
     else
       @expiry = ServiceCredential::EXPIRIES.key?(params[:expiry].to_s) ? params[:expiry].to_s : ServiceCredential::DEFAULT_EXPIRY
-      @hosts = @credential.created_hosts.count
+      @hosts = @credential.managed_hosts.count
       render :confirm_replace, status:
     end
   end

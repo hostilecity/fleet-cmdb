@@ -20,6 +20,7 @@
             <% if credential.expiring_soon?(now) %><br><span class="small">The tool using it stops working then. Replace it before.</span><% end %></td>
           <td data-label="Last used"><%= credential_last_used(credential) %></td>
           <td data-label="State"><%= credential_state(credential, now) %>
+            <% if credential.moving_hosts? %><br><span class="muted">Moving <%= pluralize(credential.hosts_to_move, "host") %> from the credential it replaced</span><% end %>
             <% if credential.revoked? %><br><span class="muted">on <%= utc(credential.revoked_at) %><%= ", replaced by #{credential.replaced_by.key_id}" if credential.replaced_by %></span><% end %></td>
           <td data-label="Actions">
             <% if credential.usable?(now) %>

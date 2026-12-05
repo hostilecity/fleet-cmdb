@@ -20,6 +20,10 @@ RSpec.describe "Operator API contract (docs/api/operator)" do
       let(:name) { path.basename(".schema.json").to_s }
       let(:mine) { examples.select { |example| example.dirname.dirname.basename.to_s == name && example.dirname.dirname.dirname == root.join("examples", path.dirname.basename) } }
 
+      it "uses only what the unknown-field check can follow, so the 422 for unknown fields always applies" do
+        expect(OperatorApi::Schema.unfollowed_keywords(schema)).to eq([])
+      end
+
       it "is a valid draft 2020-12 schema with valid and invalid examples" do
         expect(schema["$schema"]).to eq("https://json-schema.org/draft/2020-12/schema")
         expect(JSONSchemer.validate_schema(schema).map { |error| error.fetch("error") }).to eq([])

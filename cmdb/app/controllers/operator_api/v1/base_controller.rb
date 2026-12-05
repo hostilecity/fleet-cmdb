@@ -13,11 +13,14 @@ module OperatorApi
     #    FLEET_OPERATOR_API_RATE_LIMIT_PER_MINUTE, 120), in this process's memory; over it, 429 with Retry-After.
     # 4. The scope check (403 scope_required), before any lookup, so a credential without the scope learns nothing about
     #    which ids exist. Every action declares its scope; an action that declares none is refused (fail closed).
-    # 5. For writes: the body, validated against docs/api/operator/schemas with unknown fields refused (422
-    #    invalid_request, naming the field), then the action in one transaction that first locks the credential's row FOR
-    #    SHARE and re-checks it (ServiceCredential.lock_for_write) before the action locks any host, so a replace cannot
-    #    interleave with it (OP-CREDS "Lock order"). A credential revoked or replaced meanwhile gets 401, nothing written.
-    # 6. After the request (and after any transaction has committed): the credential's last use, at most every 5 minutes
+    # 5. The body of an action that declares a schema (validates_operator_body_with), validated against
+    #    docs/api/operator/schemas with unknown fields refused (422 invalid_request, naming the field), before any
+    #    transaction: a malformed write never takes a connection or the credential's lock (review of #349).
+    # 6. For writes: the action in one transaction that first locks the credential's row FOR SHARE and re-checks it
+    #    (OperatorApi::Write) before the action locks any host, so a replace cannot interleave with it (OP-CREDS "Lock
+    #    order"). A credential revoked or replaced meanwhile gets 401, nothing written. Hosts are found through
+    #    ServiceCredential#managed_hosts, the credential's lineage, so a successor manages hosts a replace has not moved yet.
+    # 7. After the request (and after any transaction has committed): the credential's last use, at most every 5 minutes
     #    or at once from a new address, in its own statement.
     #
     # There is no path to tasks, rules, releases, rollouts, settings, operators, or any agent (DEC-14): this API's
@@ -29,9 +32,10 @@ module OperatorApi
       FAILED_AUTH_KEY_ID = "failed-auth-key:%s".freeze
       SCHEMA_VERSION = 1
 
-      # { "action" => "scope" } and the actions that write; declared by each controller.
+      # { "action" => "scope" }, the actions that write, and { "action" => "schema name" }; declared by each controller.
       class_attribute :action_scopes, default: {}.freeze
       class_attribute :write_actions, default: [].freeze
+      class_attribute :body_schemas, default: {}.freeze
 
       # Declares the scope the given actions need. write: true makes them writes (the write limit, unknown fields refused,
       # one transaction under the credential's share lock).
@@ -42,10 +46,10 @@ module OperatorApi
         self.write_actions = (write_actions | actions.map(&:to_s)).freeze if write
       end
 
-      # Validates the body of the given write actions against docs/api/operator/schemas/v1/<name>.schema.json, refusing
-      # unknown fields, and exposes it as #payload.
-      def self.validates_operator_body_with(schema_name, **options)
-        before_action(**options) { @payload = validated_operator_body(schema_name) }
+      # Validates the body of the given actions against docs/api/operator/schemas/v1/<name>.schema.json, refusing unknown
+      # fields, and exposes it as #payload. Checked by the base, after the scope check and before the write's transaction.
+      def self.validates_operator_body_with(schema_name, only:)
+        self.body_schemas = body_schemas.merge(Array(only).to_h { |action| [ action.to_s, schema_name ] }).freeze
       end
 
       before_action :refuse_after_failed_authentications, except: :not_found
@@ -58,6 +62,7 @@ module OperatorApi
       limits_rate "operator_read", OperatorApi.config.rate_limit, by: -> { current_credential.key_id },
                                                                   store: OperatorApi.read_rate_limiter, unless: :write_action?, except: :not_found
       before_action :require_scope!, except: :not_found
+      before_action :validate_operator_body, except: :not_found
       around_action :in_credential_transaction, if: :write_action?, except: :not_found
 
       private
@@ -65,6 +70,11 @@ module OperatorApi
       attr_reader :current_credential
 
       def write_action? = write_actions.include?(action_name)
+
+      def validate_operator_body
+        schema = body_schemas[action_name]
+        @payload = validated_operator_body(schema) if schema
+      end
 
       # A response that carries a one-time enrollment token (OP-HOSTS): in the body only, once, never cached.
       def render_with_token(body, status:)

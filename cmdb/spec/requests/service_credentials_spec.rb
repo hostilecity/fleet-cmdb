@@ -64,6 +64,15 @@ RSpec.describe "Settings: Service credentials", type: :request do
       expect(page.at_css("#service_credentials_banner")).to be_nil
     end
 
+    it "names five and says how many more" do
+      7.times { |i| travel_to(80.days.ago + i.hours) { make("Tool #{i}").record } }
+      get "/settings/service-credentials"
+      text = page.at_css("#service_credentials_banner strong").text
+      expect(text).to start_with("Service credentials expire within 14 days: Tool 0 (")
+      expect(text).to include("Tool 4 (").and end_with(", and 2 more.")
+      expect(text).not_to include("Tool 5")
+    end
+
     it "shows no notice rather than failing the page when it cannot read the credentials" do
       allow(ServiceCredential).to receive(:expiring_soon).and_raise(ActiveRecord::ConnectionNotEstablished)
       get "/settings/service-credentials"
@@ -129,6 +138,34 @@ RSpec.describe "Settings: Service credentials", type: :request do
     end
   end
 
+  describe "the show-once forms" do
+    it "post with Turbo off, so the page that shows the secret never depends on Turbo accepting a non-redirect answer" do
+      credential = make.record
+      get "/settings/service-credentials/new"
+      expect(page.at_css("form#new_service_credential")["data-turbo"]).to eq("false")
+      get "/settings/service-credentials/#{credential.id}/replace"
+      expect(page.at_css("form[action='/settings/service-credentials/#{credential.id}/replace']")["data-turbo"]).to eq("false")
+    end
+  end
+
+  describe "CSRF" do
+    after { ActionController::Base.allow_forgery_protection = false }
+
+    it "refuses a forged create, revoke, or replace without the token, even inside the step-up window, and changes nothing" do
+      credential = make.record
+      SecondFactors.step_up(operator_session: OperatorSession.order(:id).last, code: totp_code(secret), purpose: "revoke_service_credential")
+      ActionController::Base.allow_forgery_protection = true
+      post "/settings/service-credentials", params: { name: "Forged", scopes: %w[hosts:read], expiry: "90d", **code(offset: 1) }
+      expect(response).to have_http_status(:unprocessable_content)
+      post "/settings/service-credentials/#{credential.id}/revoke"
+      expect(response).to have_http_status(:unprocessable_content)
+      post "/settings/service-credentials/#{credential.id}/replace", params: { expiry: "90d", **code(offset: -1) }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(ServiceCredential.count).to eq(1)
+      expect(credential.reload.usable?).to be(true)
+    end
+  end
+
   describe "revoking" do
     it "confirms, needs a code, revokes at once, and audits it" do
       issued = make("Lab tool", expiry: "never")
@@ -190,13 +227,29 @@ RSpec.describe "Settings: Service credentials", type: :request do
       plaintext = page.at_css("#service_credential_secret").text
       successor = ServiceCredential.authenticate("Bearer #{plaintext}")
       expect([ successor.name, successor.scopes, successor.replaced_from ]).to eq([ "VM console", %w[hosts:preregister hosts:retire], credential ])
-      expect(page.text).to include("The old secret (#{credential.key_id}) stopped working at once.", "2 hosts moved to the new credential.")
+      expect(page.text).to include("The old secret (#{credential.key_id}) stopped working at once.")
+      expect(page.at_css("#hosts_moved").text).to eq("2 hosts moved to the new credential.")
       expect(ServiceCredential.authenticate("Bearer #{issued.plaintext}")).to be_nil
       expect(hosts.map { |host| host.reload.created_by_service_credential_id }.uniq).to eq([ successor.id ])
       entry = AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_REPLACED).sole
       expect(entry.changeset["id"]).to eq([ credential.id, successor.id ])
+      expect(AuditEntry.where(action: Audit::Actions::SERVICE_CREDENTIAL_HOSTS_MOVED).sole.changeset["hosts_moved"]).to eq(2)
       get "/settings/service-credentials"
       expect(cells(credential)["State"]).to include("replaced by #{successor.key_id}")
+    end
+
+    it "says when the rest of the hosts move in the background, and the list shows the move until it ends" do
+      stub_const("ServiceCredentials::Replace::INLINE_BUDGET", 0)
+      stub_const("ServiceCredentials::HostMove::BATCH_SIZE", 1)
+      create_list(:host, 3, created_by_service_credential: credential)
+      post "/settings/service-credentials/#{credential.id}/replace", params: { expiry: "90d", **code }
+      expect(page.at_css("#hosts_moved").text).to eq("1 of 3 hosts moved so far; the rest move in the background, in small batches. The new credential manages all of them already.")
+      successor = ServiceCredential.find_by!(replaced_from: credential)
+      get "/settings/service-credentials"
+      expect(cells(successor)["State"]).to include("Moving 3 hosts from the credential it replaced")
+      ServiceCredentialHostMoveJob.perform_now(successor.id)
+      get "/settings/service-credentials"
+      expect(cells(successor)["State"]).not_to include("Moving")
     end
 
     it "refuses another expiry in place, and an inactive credential with nothing changed" do
