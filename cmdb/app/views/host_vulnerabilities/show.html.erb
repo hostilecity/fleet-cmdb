@@ -103,7 +103,7 @@
   <% if @state != "open" %>
     <section aria-labelledby="resolved_heading" id="resolved_findings">
       <h2 id="resolved_heading">Resolved findings<% unless listening_unknown %> <span class="muted"><%= @resolved_groups.finding_count %></span><% end %></h2>
-      <%= render "host_vulnerabilities/page_notice", groups: @resolved_groups, id: "resolved_page_notice", first_page: vulnerabilities_host_path(@host, link_params) %>
+      <%= render "host_vulnerabilities/page_notice", groups: @resolved_groups, id: "resolved_page_notice", first_page: vulnerabilities_host_path(@host, link_params) unless listening_unknown %>
       <% if listening_unknown %>
         <p class="muted" id="resolved_listening_unknown">Not listed: the "Listening on the network" filter cannot be applied to this host (above).</p>
       <% elsif @resolved_groups.package_count.zero? %>

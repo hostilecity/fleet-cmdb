@@ -194,10 +194,11 @@ class HostVulnerabilitiesController < ApplicationController
   end
 
   # The findings whose package a process holding a socket on the network loads, as one array parameter whatever the
-  # number of packages (the row's own list, bounded by the agent's 50,000 names; no read of other findings). When the
-  # host's evidence is not known (no in-use report, the scan off, failed, or more than 24 hours old, a kernel before
-  # 5.14), no finding is listed and the page says why (listening_unknown), never "none match": the filter never makes
-  # a host look as if nothing on it listens.
+  # number of packages (the row's own list: at most 50,000 names, which AgentApi::PackageReport enforces as the agent
+  # does; inlined into the statement's text when prepared statements are off, the pooler's mode). No read of other
+  # findings. When the host's evidence is not known (no in-use report, the scan off, failed, or more than 24 hours
+  # old, a kernel before 5.14), no finding is listed, whatever packages a source names with it, and the page says why
+  # (listening_unknown), never "none match": the filter never makes a host look as if nothing on it listens.
   def listening_filter(scope)
     return scope.none unless @listening.coverage == :known
 

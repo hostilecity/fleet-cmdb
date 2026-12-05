@@ -140,41 +140,41 @@ module HostVulnerabilitiesHelper
   # Why rule N5 cannot escalate this host's findings now (HostFacts.listener_coverage, #268's data), said in the Needs
   # attention section so the absence of evidence is never read as "nothing listens". Each ends with the same reassurance:
   # nothing is made less urgent for lack of it (owner decision 2026-11-21).
-  LISTENER_NOTES = {
-    unread: "Listening services are not read yet, so rule N5 (a package a listening process loads stays here) applies to no finding.",
-    not_reported: "This host's agent doesn't report listening data yet (it predates that report, or its last package report carried none), so rule N5 cannot apply here.",
-    scan_off: "The library scan is off on this host, so which packages listening processes load is not known, and rule N5 cannot apply here. It is enabled on the VM itself (library_scan = true in the agent's config).",
-    scan_failed: "This host's last library scan failed, so which packages listening processes load is not known, and rule N5 cannot apply here until a scan succeeds.",
-    kernel_too_old: "This host's kernel can't tell which processes listen: Linux 5.14 or later is needed. So rule N5 cannot apply here.",
-    expired: "This host's last library scan is more than 24 hours old, so its listener evidence is no longer used; rule N5 applies again after the next scan."
+  # One row per coverage that is not :known (HostApplicability::ListenerSource.coverage, and :unread with no source),
+  # with both of its phrasings, so the two never fall out of step (review of #356, N2): note, the Needs attention
+  # section's note on why N5 cannot apply; filter, the reason the "Listening on the network" filter (#280) cannot be
+  # applied, which ends a sentence.
+  LISTENER_COVERAGE = {
+    unread: { note: "Listening services are not read yet, so rule N5 (a package a listening process loads stays here) applies to no finding.",
+              filter: "this server does not read listening data" },
+    not_reported: { note: "This host's agent doesn't report listening data yet (it predates that report, or its last package report carried none), so rule N5 cannot apply here.",
+                    filter: "this host's agent doesn't report listening data yet (it predates that report, or its last package report carried none)" },
+    scan_off: { note: "The library scan is off on this host, so which packages listening processes load is not known, and rule N5 cannot apply here. It is enabled on the VM itself (library_scan = true in the agent's config).",
+                filter: "the library scan is off on this host (library_scan = true in the agent's config turns it on)" },
+    scan_failed: { note: "This host's last library scan failed, so which packages listening processes load is not known, and rule N5 cannot apply here until a scan succeeds.",
+                   filter: "this host's last library scan failed" },
+    kernel_too_old: { note: "This host's kernel can't tell which processes listen: Linux 5.14 or later is needed. So rule N5 cannot apply here.",
+                      filter: "this host's kernel can't tell which processes listen (Linux 5.14 or later is needed)" },
+    expired: { note: "This host's last library scan is more than 24 hours old, so its listener evidence is no longer used; rule N5 applies again after the next scan.",
+               filter: "this host's last library scan is more than 24 hours old" }
   }.freeze
   LISTENER_NOTE_TAIL = "Nothing is made less urgent for lack of it: medium or worse findings reachable over the network without a login stay here by rule N4.".freeze
 
   # The note for a coverage, or nil when the evidence is current (:known).
-  def listeners_note(coverage) = (text = LISTENER_NOTES[coverage]) && "#{text} #{LISTENER_NOTE_TAIL}"
+  def listeners_note(coverage) = (row = LISTENER_COVERAGE[coverage]) && "#{row[:note]} #{LISTENER_NOTE_TAIL}"
 
-  # Why the "Listening on the network" filter (#280) cannot be applied to this host: the same cases as LISTENER_NOTES,
-  # said of the filter. It lists no finding then, and the page says so, so an empty list is never read as "nothing
-  # listens".
-  LISTENING_UNKNOWN = {
-    unread: "this server does not read listening data",
-    not_reported: "this host's agent doesn't report listening data yet (it predates that report, or its last package report carried none)",
-    scan_off: "the library scan is off on this host (library_scan = true in the agent's config turns it on)",
-    scan_failed: "this host's last library scan failed",
-    kernel_too_old: "this host's kernel can't tell which processes listen (Linux 5.14 or later is needed)",
-    expired: "this host's last library scan is more than 24 hours old"
-  }.freeze
-
+  # Why the "Listening on the network" filter (#280) cannot be applied to this host. It lists no finding then, and the
+  # page says so, so an empty list is never read as "nothing listens".
   def listening_unknown_text(coverage)
-    "Which packages processes listening on the network load is not known: #{LISTENING_UNKNOWN.fetch(coverage)}. " \
-      "No finding is listed, which does not mean none is loaded by a listener."
+    "It is not known which packages the processes listening on the network load: #{LISTENER_COVERAGE.fetch(coverage).fetch(:filter)}. " \
+      "No findings are listed, but that does not mean no listener loads them."
   end
 
   # What the filter lists when the host's evidence is current, and its limit: a scan sees only what runs when it runs.
   def listening_filter_text(evidence)
-    "Listening on the network: findings whose package a process holding a socket on the network loads, by the library scan " \
-      "this server received #{seen_ago(evidence.received_at)} (#{utc(evidence.received_at)}). A finding not listed is not known to be loaded by a listener; " \
-      "it is not shown to be unreachable: the scan sees only the programs running when it runs, and skips those in a container."
+    "Listening on the network: findings in packages that a process listening on the network loads, from the library scan " \
+      "received #{seen_ago(evidence.received_at)} (#{utc(evidence.received_at)}). A finding not listed may still be reachable: " \
+      "the scan sees only the programs running when it runs, and skips those in a container."
   end
 
   # Source packages named in Work remaining; the rest are counted.

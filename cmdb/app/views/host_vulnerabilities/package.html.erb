@@ -73,10 +73,12 @@
   <% elsif filtered %>
     <p class="notice info" role="status" id="package_filters"><%= pluralize(number_with_delimiter(@page.count), "finding") %> of the package's <%= number_with_delimiter(total) %> <%= @page.count == 1 ? "matches" : "match" %>: <%= package_filter_words(@filters) %>. <%= link_to "Show every finding of this package", package_vulnerabilities_host_path(@host, package: @package) %></p>
   <% end %>
-  <% if @from_tab %>
+  <%# With the listening filter unknown (#280), nothing below says how many findings there are or that none are left
+      (review of #356, S1): the notice above says the filter cannot be applied. %>
+  <% if @from_tab && !listening_unknown %>
     <p class="muted" id="package_from_tab">Starting after the first <%= @tab_drawn %> findings, which the Vulnerabilities tab shows under this package's row.</p>
   <% end %>
-  <% if @page.notice %>
+  <% if @page.notice && !listening_unknown %>
     <p class="notice info" role="status" id="package_page_notice"><% if @page.notice == :moved %>The findings changed since this page was opened, and none are left past it, so the first page is shown.<% else %>The page link is not one this page wrote, so the first page is shown.<% end %>
       <%= link_to "Go to the first page", package_vulnerabilities_host_path(@host, @filters.merge(package: @package)) %></p>
   <% end %>
@@ -101,7 +103,8 @@
   </tbody></table></div>
   <% end %>
   <% order = "Worst severity first, then the earliest first seen." %>
-  <% if @page.paged? %>
+  <% if listening_unknown %><%# no count: see the notice above %>
+  <% elsif @page.paged? %>
     <nav class="pager" aria-label="Pages of findings for <%= @package %>" id="package_findings_pager">
       <% if @page.previous %><%= link_to "Previous", package_vulnerabilities_host_path(@host, @filters.merge(package: @package, before: @page.previous)), rel: "prev" %><% else %><span class="off" aria-disabled="true">Previous</span><% end %>
       <span class="muted"><%= pluralize(number_with_delimiter(@findings.size), "finding") %> shown of <%= number_with_delimiter(@page.count) %>. <%= order %></span>
