@@ -68,10 +68,19 @@
     <% if @rule %><%= hidden_field_tag :rule, @rule, id: nil %><% end %>
     <label>Severity<%= select_tag :severity, options_for_select([ [ "All severities", "" ] ] + Advisory::SEVERITIES.map { |s| [ s.capitalize, s ] }, @severity) %></label>
     <% if @state != "resolved" %>
-      <label>Signal<%= select_tag :signal, options_for_select([ [ "Any", "" ], [ "Known exploited (KEV)", "kev" ], [ "EPSS high (10% or more, kept until below 7%)", "epss" ], [ "Network, no login, no user action", "network" ] ], @signal) %></label>
+      <label>Signal<%= select_tag :signal, options_for_select([ [ "Any", "" ], [ "Known exploited (KEV)", "kev" ], [ "EPSS high (10% or more, kept until below 7%)", "epss" ], [ "Network, no login, no user action", "network" ], [ "Listening on the network", "listening" ] ], @signal) %></label>
     <% end %>
     <label>Package or advisory<%= search_field_tag :q, @query, placeholder: "openssl or DSA-1234-1", maxlength: HostVulnerabilitiesController::QUERY_MAX %></label>
     <button class="btn quiet" type="submit">Apply</button>
+  <% end %>
+  <%# The "Listening on the network" filter (#280): what it lists and its limit, or why it cannot be applied to this host,
+      in place of an empty list (HostVulnerabilitiesController#listening_filter). %>
+  <% listening_unknown = @listening && @listening.coverage != :known %>
+  <% if listening_unknown %>
+    <div class="notice" role="status" id="listening_unknown"><strong>The "Listening on the network" filter cannot be applied to this host.</strong>
+      <p><%= listening_unknown_text(@listening.coverage) %> <%= link_to "Show the findings without this filter", vulnerabilities_host_path(@host, link_params.except(:signal)) %></p></div>
+  <% elsif @listening %>
+    <p class="state-note" id="listening_filter"><%= listening_filter_text(@listening) %></p>
   <% end %>
   <% if @bucket %>
     <p class="muted" id="bucket_filter">Showing <%= @bucket == "untriaged" ? "the findings not triaged yet" : bucket_name(@bucket) %> only. <%= link_to "Show every bucket", vulnerabilities_host_path(@host, link_params.except(:bucket, :rule)) %></p>
@@ -80,7 +89,7 @@
     <div class="sheet" id="no_open_findings"><p><span class="none-open"><strong>No open vulnerability findings.</strong></span></p>
       <p class="muted">Evaluated <%= utc(@evaluation.evaluated_at) %>: <%= pluralize(number_with_delimiter(@package_set&.package_count.to_i), "package") %> matched against <%= pluralize(number_with_delimiter(@advisory_count), "#{@evaluation.ecosystem} advisory", plural: "#{@evaluation.ecosystem} advisories") %>. <%= pluralize(@state_counts["resolved"], "resolved finding") %>.</p></div>
   <% end %>
-  <% if @sections && (@state_counts["open"].positive? || filtered) %>
+  <% if @sections && (@state_counts["open"].positive? || filtered) && !listening_unknown %>
     <% if @triage && @triage_release && @sections.findings.any? %>
       <p class="triage-legend" id="triage_legend"><span class="triage"><span class="who">Debian:</span> &hellip;</span> lines are the Debian security team's own note for this host's release (<span class="mono"><%= @triage_release %></span>), from the Debian Security Tracker. They are shown beside the finding and never change its severity, its state, or any count: a finding stays open until the installed version is outside the affected range.</p>
     <% end %>
@@ -93,9 +102,11 @@
   <% end %>
   <% if @state != "open" %>
     <section aria-labelledby="resolved_heading" id="resolved_findings">
-      <h2 id="resolved_heading">Resolved findings <span class="muted"><%= @resolved_groups.finding_count %></span></h2>
+      <h2 id="resolved_heading">Resolved findings<% unless listening_unknown %> <span class="muted"><%= @resolved_groups.finding_count %></span><% end %></h2>
       <%= render "host_vulnerabilities/page_notice", groups: @resolved_groups, id: "resolved_page_notice", first_page: vulnerabilities_host_path(@host, link_params) %>
-      <% if @resolved_groups.package_count.zero? %>
+      <% if listening_unknown %>
+        <p class="muted" id="resolved_listening_unknown">Not listed: the "Listening on the network" filter cannot be applied to this host (above).</p>
+      <% elsif @resolved_groups.package_count.zero? %>
         <p class="muted"><%= filtered ? "No resolved findings match." : "None yet." %></p>
       <% else %>
         <%= render "host_vulnerabilities/groups", host: @host, groups: @resolved_groups, caption: "Resolved vulnerability findings by package", id: "resolved_list",

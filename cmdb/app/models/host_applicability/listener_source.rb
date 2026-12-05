@@ -24,8 +24,21 @@ class HostApplicability
     # :not_reported (no in-use report: an agent that predates #258, an unreadable or unsupported package report),
     # :scan_off (the library scan is off on the VM, its default), :scan_failed, :kernel_too_old (the scan ran on a
     # kernel before Linux 5.14: loaded_by_listeners NULL), :expired (the scan is older than LISTENER_FRESH), or :known.
-    def coverage(host_id, now:)
+    def coverage(host_id, now:) = evidence(host_id, now:).coverage
+
+    # The coverage, and with it, when :known, the packages a process holding a socket on the network loads and when the
+    # server received that scan, from the same row in the same query, for the tab's "Listening on the network" filter
+    # (#280): the filter and the note beside it never read two different states of the row. Packages are [] unless
+    # :known, so evidence the tab cannot use never narrows a list.
+    def evidence(host_id, now:)
       row = HostApplicability.find_by(host_id:)
+      coverage = coverage_of(row, now)
+      return VulnerabilityTriage::HostFacts::Evidence.new(coverage:, network_packages: [], received_at: nil) unless coverage == :known
+
+      VulnerabilityTriage::HostFacts::Evidence.new(coverage:, network_packages: row.network_listener_packages, received_at: row.library_scan_received_at)
+    end
+
+    def coverage_of(row, now)
       return :not_reported unless row&.in_use_reported
       return :scan_off if row.library_scan == "off"
       return :scan_failed if row.library_scan == "failed"
@@ -33,6 +46,7 @@ class HostApplicability
 
       row.library_scan_received_at && row.library_scan_received_at > now - VulnerabilityTriage::LISTENER_FRESH ? :known : :expired
     end
+    private_class_method :coverage_of
 
     def current(now) = with_evidence.where("library_scan_received_at > ?", now - VulnerabilityTriage::LISTENER_FRESH)
 

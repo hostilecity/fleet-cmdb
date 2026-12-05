@@ -66,7 +66,11 @@
 <% if total.positive? %>
   <% filtered = @filters.except(:state).any? || @filters[:state] %>
   <h3 id="package_findings_heading"><%= filtered ? "Findings for" : "All findings for" %> <span class="mono"><%= @package %></span></h3>
-  <% if filtered %>
+  <% listening_unknown = @listening && @listening.coverage != :known %>
+  <% if listening_unknown %>
+    <div class="notice" role="status" id="listening_unknown"><strong>The "Listening on the network" filter cannot be applied to this host.</strong>
+      <p><%= listening_unknown_text(@listening.coverage) %> <%= link_to "Show the findings without this filter", package_vulnerabilities_host_path(@host, @filters.except(:signal).merge(package: @package)) %></p></div>
+  <% elsif filtered %>
     <p class="notice info" role="status" id="package_filters"><%= pluralize(number_with_delimiter(@page.count), "finding") %> of the package's <%= number_with_delimiter(total) %> <%= @page.count == 1 ? "matches" : "match" %>: <%= package_filter_words(@filters) %>. <%= link_to "Show every finding of this package", package_vulnerabilities_host_path(@host, package: @package) %></p>
   <% end %>
   <% if @from_tab %>
@@ -76,7 +80,11 @@
     <p class="notice info" role="status" id="package_page_notice"><% if @page.notice == :moved %>The findings changed since this page was opened, and none are left past it, so the first page is shown.<% else %>The page link is not one this page wrote, so the first page is shown.<% end %>
       <%= link_to "Go to the first page", package_vulnerabilities_host_path(@host, @filters.merge(package: @package)) %></p>
   <% end %>
-  <% if @findings.empty? %>
+  <% if @listening && !listening_unknown %>
+    <p class="state-note" id="listening_filter"><%= listening_filter_text(@listening) %></p>
+  <% end %>
+  <% if listening_unknown %><%# said above, in place of the filters' count %>
+  <% elsif @findings.empty? %>
     <p class="muted" id="package_no_match">No findings of this package match. <%= link_to "Show every finding of this package", package_vulnerabilities_host_path(@host, package: @package) %></p>
   <% else %>
   <div class="table-wrap"><table id="package_findings"><caption class="visually-hidden">Findings for <%= @package %></caption>

@@ -16,7 +16,7 @@
 #   bucket (HostTriageSections): a strip of the four bucket counts, which always add up to the open count (counted in
 #   the state counts' one grouped query, so over the whole open list whatever the filters), work remaining and 30-day
 #   progress in work items (HostVulnerabilityWork), and one section per bucket. A signal filter (?signal= kev, epss,
-#   network) combines with the others; ?bucket= keeps one section and ?rule= opens one Low risk or Ignorable rule's
+#   network, listening: #280) combines with the others; ?bucket= keeps one section and ?rule= opens one Low risk or Ignorable rule's
 #   package rows. Open findings with no bucket yet (a host the upgrade's background re-triage has not reached) are
 #   "not triaged yet", never 0 in every bucket. The bucket strip replaces VT-FIXABLE's fix chips (#256), whose
 #   "Fix available" meant a different thing than the bucket.
@@ -30,8 +30,10 @@ class HostVulnerabilitiesController < ApplicationController
 
   STATES = %w[open resolved all].freeze
   # The signal filter (VT-HOST-TAB #260): known exploited (the finding's stored KEV flag), EPSS in the high band (any
-  # CVE of the advisory), and network with no login and no user action (the advisory's CVSS vector).
-  SIGNALS = %w[kev epss network].freeze
+  # CVE of the advisory), network with no login and no user action (the advisory's CVSS vector), and listening on the
+  # network (#280: the finding's package is one a process holding a socket on the network loads, by the host's current
+  # library scan, the evidence rule N5 and the "Listening: network" signal read; listening_filter).
+  SIGNALS = %w[kev epss network listening].freeze
   # The advisory's CVE ids, as VulnerabilityTriage::Base reads them: its id without "DEBIAN-", and its aliases.
   EPSS_HIGH_SQL = <<~SQL.squish.freeze
     EXISTS (SELECT 1 FROM epss_scores e WHERE e.band = 'high'
@@ -64,6 +66,7 @@ class HostVulnerabilitiesController < ApplicationController
     # VT-FIXABLE's ?fix=available is gone (#301): the bucket strip is the tab's only "Fix available", and an old link's
     # parameter is ignored like any other unknown one.
     load_triage_context
+    load_listening
     scope = filtered(host_findings)
     unless @state == "resolved"
       # The chip counts every open and reopened finding Debian plans no security update for, whatever the severity and
@@ -81,7 +84,7 @@ class HostVulnerabilitiesController < ApplicationController
       @sections = HostTriageSections.new(scope.where(state: %w[open reopened]), host_id: @host.id, bucket: untriaged_only ? "untriaged" : @bucket, rule: @rule, cursors:,
                                                                                 untriaged: @bucket_counts["untriaged"], decisions: @decisions)
       @work = HostVulnerabilityWork.new(@host.id, decisions: @decisions)
-      @listeners = VulnerabilityTriage::HostFacts.listener_coverage(@host.id)
+      @listeners = @listening ? @listening.coverage : VulnerabilityTriage::HostFacts.listener_coverage(@host.id)
       # Why the host has its points (VT-SCORES #262), for a scored host only: a host not evaluated, or not triaged
       # yet, has no points to explain.
       @exposure = HostExposure.new(@host.id) if @summary.scores&.scored?
@@ -115,6 +118,7 @@ class HostVulnerabilitiesController < ApplicationController
 
     load_package_filters
     load_triage_context
+    load_listening
     # The host's decisions (VT-OVERRIDES #261), for the same decision tags as the tab's. One query.
     @page = HostPackageFindings.new(package_scope(host_findings.where(package: @package)), host_id: @host.id, after: HostPackageFindings.cursor(params[:after]), before: HostPackageFindings.cursor(params[:before]),
                                                              count: (@package_counts.values.sum if @filters.empty?), decisions: HostDecisions.new(@host.id))
@@ -177,8 +181,27 @@ class HostVulnerabilitiesController < ApplicationController
     case @signal
     when "kev" then scope.where(kev: true)
     when "epss" then scope.where(EPSS_HIGH_SQL)
+    when "listening" then listening_filter(scope)
     else scope.where(advisories: { cvss_av: "N", cvss_pr: "N", cvss_ui: "N" })
     end
+  end
+
+  # The host's listener evidence, for ?signal=listening only (#280): one statement, which also gives the Needs
+  # attention section's coverage note (load_listening replaces listener_coverage's read), so the filter and the note
+  # read the same row.
+  def load_listening
+    @listening = VulnerabilityTriage::HostFacts.listener_evidence(@host.id) if @signal == "listening"
+  end
+
+  # The findings whose package a process holding a socket on the network loads, as one array parameter whatever the
+  # number of packages (the row's own list, bounded by the agent's 50,000 names; no read of other findings). When the
+  # host's evidence is not known (no in-use report, the scan off, failed, or more than 24 hours old, a kernel before
+  # 5.14), no finding is listed and the page says why (listening_unknown), never "none match": the filter never makes
+  # a host look as if nothing on it listens.
+  def listening_filter(scope)
+    return scope.none unless @listening.coverage == :known
+
+    scope.where("vulnerability_findings.package = ANY (?::varchar[])", PG::TextEncoder::Array.new.encode(@listening.network_packages))
   end
 
   def filtered(findings)

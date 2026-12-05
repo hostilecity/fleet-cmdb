@@ -153,6 +153,30 @@ module HostVulnerabilitiesHelper
   # The note for a coverage, or nil when the evidence is current (:known).
   def listeners_note(coverage) = (text = LISTENER_NOTES[coverage]) && "#{text} #{LISTENER_NOTE_TAIL}"
 
+  # Why the "Listening on the network" filter (#280) cannot be applied to this host: the same cases as LISTENER_NOTES,
+  # said of the filter. It lists no finding then, and the page says so, so an empty list is never read as "nothing
+  # listens".
+  LISTENING_UNKNOWN = {
+    unread: "this server does not read listening data",
+    not_reported: "this host's agent doesn't report listening data yet (it predates that report, or its last package report carried none)",
+    scan_off: "the library scan is off on this host (library_scan = true in the agent's config turns it on)",
+    scan_failed: "this host's last library scan failed",
+    kernel_too_old: "this host's kernel can't tell which processes listen (Linux 5.14 or later is needed)",
+    expired: "this host's last library scan is more than 24 hours old"
+  }.freeze
+
+  def listening_unknown_text(coverage)
+    "Which packages processes listening on the network load is not known: #{LISTENING_UNKNOWN.fetch(coverage)}. " \
+      "No finding is listed, which does not mean none is loaded by a listener."
+  end
+
+  # What the filter lists when the host's evidence is current, and its limit: a scan sees only what runs when it runs.
+  def listening_filter_text(evidence)
+    "Listening on the network: findings whose package a process holding a socket on the network loads, by the library scan " \
+      "this server received #{seen_ago(evidence.received_at)} (#{utc(evidence.received_at)}). A finding not listed is not known to be loaded by a listener; " \
+      "it is not shown to be unreachable: the scan sees only the programs running when it runs, and skips those in a container."
+  end
+
   # Source packages named in Work remaining; the rest are counted.
   UPGRADES_LISTED = 8
   BUCKET_CLASSES = { "fix" => "fix", "attention" => "attn", "low_risk" => "low", "ignorable" => "ign" }.freeze
@@ -396,7 +420,7 @@ module HostVulnerabilitiesHelper
     "kernel" => "Fix available, the kernel's steps (K1, K2)", "fix" => "Fix available, package upgrades (F1, F2)", "untriaged" => "not triaged yet"
   }.freeze
   PACKAGE_STATE_WORDS = { "open" => "open and reopened", "resolved" => "resolved" }.freeze
-  PACKAGE_SIGNAL_WORDS = { "kev" => "known exploited (KEV)", "epss" => "EPSS high", "network" => "network, no login, no user action" }.freeze
+  PACKAGE_SIGNAL_WORDS = { "kev" => "known exploited (KEV)", "epss" => "EPSS high", "network" => "network, no login, no user action", "listening" => "listening on the network" }.freeze
 
   # The tab's "N more" link under a package row: the package page with the tab's filters and the row's section and
   # architecture, starting after the last finding the row drew, so it opens on exactly the findings it counts. section:
