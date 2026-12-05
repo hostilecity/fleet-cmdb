@@ -57,6 +57,8 @@ Every request: the failed-authentication lockout for the client address, then au
 - **One host per hostname, for the API:** if a host that is not retired has the hostname, whoever made it, the answer is `409 host_exists` with that host's id in `error.host_id`, and nothing is created. The dashboard still allows such hosts. The check and the insert run under a lock on the hostname, so two requests at once create one host.
 - **Retry story:** the token is shown once. If a `POST /hosts` timed out, send it again: `409 host_exists` gives the id; if the host is yours (`GET /hosts/:id` says `managed: true`) and still pending, `POST /hosts/:id/enrollment_token` gives a new token.
 - Past the credential's cap of never-enrolled pending hosts (below), `409 too_many_pending_hosts`. The hostname is checked first, so a retry still learns its host's id.
+- Both refusals are in the audit log ("Pre-registration refused", with the hostname and the reason), so probing hostnames leaves a trace.
+- If another pre-registration of the same hostname, or by the same credential, holds its lock for more than 2 seconds, the answer is `503 overloaded` with `Retry-After`, and nothing is created.
 - The response: the host (as reads show it) and `enrollment_token` (`token`, `expires_at`; 24 hours by default), `Cache-Control: no-store`. Give the token to the VM's installer (`fleet-agent install --token`).
 
 ### Own hosts only
@@ -78,7 +80,7 @@ The body must carry the host's hostname (compared after the same normalisation),
 ### Reads
 
 - `GET /hosts/:id`: any host, retired included.
-- `GET /hosts?hostname=`: the hosts with exactly that hostname (after normalisation), ordered by id, 50 at most. `hostname` is required (`422 invalid_request`): this endpoint never lists the fleet. Retired hosts are left out unless `include_retired=true`. When there are more, `next_after` is an id: pass it as `after=` for the next page; it is `null` on the last. Any other query parameter is refused (`422 invalid_request`), a bad `after` or `include_retired` is `400 validation_failed`.
+- `GET /hosts?hostname=`: the hosts with exactly that hostname (after normalisation), ordered by id, 50 at most. `hostname` is required (`422 invalid_request`), so this endpoint never lists the fleet. That is not a confidentiality control: `GET /hosts/:id` reads any host, so a `hosts:read` credential can walk ids at the read limit. Retired hosts are left out unless `include_retired=true`. When there are more, `next_after` is an id: pass it as `after=` for the next page; it is `null` on the last. Any other query parameter is refused (`422 invalid_request`). A hostname no host could have (over 253 characters, or not RFC 1123 labels, a NUL included), a bad `after` or `include_retired`, and a query string that cannot be parsed (invalid %-encoding or UTF-8, or one name as both a value and a list) are `400 validation_failed`.
 - A host is `id`, `name`, `hostname`, `enrollment_state` (`pending`, `active`, `revoked`, `retired`), `liveness` (`online`, `stale`, `offline` for an active host; `null` otherwise and before its first heartbeat), `agent_version`, `first_seen_at`, `last_seen_at`, `tags`, and `managed` (whether your lineage pre-registered it, so your write scopes can act on it). Never the machine identifier, an agent credential, or a token.
 
 ### State checks
@@ -102,7 +104,7 @@ The agent API's shape ([`schemas/v1/error.response.schema.json`](schemas/v1/erro
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `validation_failed` | Not JSON, wrong type, value out of range (`details` lists each) |
+| 400 | `validation_failed` | Not JSON, wrong type, value out of range (`details` lists each); a malformed query string |
 | 401 | `unauthorized` | Missing, malformed, unknown, wrong, expired, or revoked credential; or revoked or replaced while a write waited |
 | 403 | `scope_required` | The credential lacks the endpoint's scope |
 | 404 | `not_found` | No such endpoint, an unknown id, or a host the credential may not act on (one answer for all) |
@@ -115,6 +117,7 @@ The agent API's shape ([`schemas/v1/error.response.schema.json`](schemas/v1/erro
 | 422 | `invalid_request` | An unknown field on a write (`details` names each); a list without `hostname` or with an unknown query parameter |
 | 422 | `hostname_mismatch` | Retire, when the body's hostname is not the host's |
 | 429 | `rate_limited` | Over a limit below; `Retry-After` says when to try again |
+| 503 | `overloaded` | A pre-registration waited too long for its lock; `Retry-After` says when to try again |
 | 500 | `internal_error` | A server fault; nothing internal is shown |
 
 ## Limits
@@ -132,7 +135,7 @@ The failed-authentication lockout uses counters of its own, apart from the agent
 
 ## Audit and last use
 
-Every write and every credential change is in the audit log, with the service credential as actor (shown with the operator who created it, or "command line"). Reads are not audited. Each credential records when and from which address it was last used: at most every 5 minutes, and at once when the address changes, so use from a new address shows on the credential page immediately.
+Every write, every refused pre-registration, and every credential change is in the audit log, with the service credential as actor (shown with the operator who created it, or "command line"). Reads are not audited. Each credential records when and from which address it was last used: at most every 5 minutes, and at once when the address changes, so use from a new address shows on the credential page immediately.
 
 ## Example data
 
