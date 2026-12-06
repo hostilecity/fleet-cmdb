@@ -57,6 +57,10 @@ class HostSummary
   # waits for its match job, so the summary still counts the old set. From the two rows already loaded: no query.
   def report_pending? = vulnerabilities_evaluated? && package_set&.package_set_id != vulnerability_evaluation.package_set_id
 
+  # When a report changed the host's running kernel or listener evidence and queued its re-triage, which has not run
+  # since (#364, the evaluation row's marker; no query), or nil. Kernel and listener re-triages only.
+  def retriage_requested_at = vulnerability_evaluation&.retriage_requested_at
+
   # Whether any report has arrived.
   def any_received? = received.values.any?
 

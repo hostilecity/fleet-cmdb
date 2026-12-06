@@ -1,12 +1,13 @@
 <%# Why the host has its exposure points (VT-SCORES #262, VT-D04's score breakdown; mockup tiles.html#score): its open
     advisories by the worst bucket of their findings, each counted once, with their points from the published table,
     then the total. Points count advisories; the buckets above count findings. locals: summary (HostSummary, scored),
-    exposure (HostExposure), signals (both Signals::Freshness::Status as the page read them: the note, #355). %>
+    exposure (HostExposure), signals (both Signals::Freshness::Status as the page read them: the note, #355; the host's own
+    queued re-triage, #364, from the evaluation row the summary loaded). %>
 <% scores = summary.scores %>
 <% qualifiers = summary.qualifiers %>
 <section class="sheet score" id="score" aria-labelledby="score_heading">
   <h2 id="score_heading">Why <%= pluralize(number_with_delimiter(scores.exposure_points), "point") %>: <%= tier_label(scores.exposure_tier) %></h2>
-  <% if (note = score_note(signals, report_pending: summary.report_pending?)) %>
+  <% if (note = score_note(signals, report_pending: summary.report_pending?, retriage_requested_at: summary.retriage_requested_at, now: summary.now)) %>
     <p class="state-note" id="score_retriage">Tier and points: <%= note %>.</p>
   <% end %>
   <p id="score_tier">The tier is <strong><%= VulnerabilityExposure.tier_name(scores.exposure_tier) %></strong>: <%= VulnerabilityExposure::TIER_RULES.fetch(scores.exposure_tier) %>.<%= " The tier and points are #{qualifiers.to_sentence}: findings those sources would move to Needs attention or Fix available may be counted lower until they are." if qualifiers.any? %> Hosts sort by tier first, then by points.</p>

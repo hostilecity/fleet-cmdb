@@ -17,8 +17,9 @@
 #   host, "fleet" when it is a fleet-wide state that may or may not reach it), each listed state in which the counts may
 #   be behind the evidence or read lower than it would make them. Nothing is withheld: the counts match their source,
 #   with the reasons beside them, as the dashboard's tiles keep the count and qualify it. Some states are not detected
-#   and so never listed (the README's "Not covered"): gaps in backport data, and the re-triages queued as jobs that
-#   nothing records (a kernel or listener evidence change, an operating system change re-evaluating CIS; #355).
+#   and so never listed (the README's "Not covered"): gaps in backport data, and the CIS re-evaluation queued after an
+#   operating system change, which nothing records (#355; the owner decided on 2026-12-06 that it gets no marker). A
+#   host's re-triage after a kernel or listener evidence change is retriage_queued (#364).
 #
 # Every fleet-wide reason (the signals, runs, recount tables, data freshness and settings) is read before the host's rows
 # (as HostVulnerabilitiesController reads the signals before the summary), so a run or import that commits between the
@@ -34,8 +35,8 @@ class HostComplianceRead
                   "rule_evaluation_pending" => "fleet", "rule_evaluation_failed" => "fleet" }.freeze
   VULNERABILITY_CAVEATS = { "not_evaluated" => "host", "not_triaged" => "host", "packages_not_checked" => "host", "control_lapsed" => "host",
                             "listener_evidence_unknown" => "host", "package_report_old" => "host", "package_report_pending" => "host",
-                            "summary_recount_pending" => "host", "upgrade_recount_pending" => "host", "advisory_data_stale" => "fleet",
-                            "tracker_data_stale" => "fleet", "kev_data_stale" => "fleet", "epss_data_stale" => "fleet",
+                            "retriage_queued" => "host", "summary_recount_pending" => "host", "upgrade_recount_pending" => "host",
+                            "advisory_data_stale" => "fleet", "tracker_data_stale" => "fleet", "kev_data_stale" => "fleet", "epss_data_stale" => "fleet",
                             "retriage_pending" => "fleet", "retriage_failed" => "fleet" }.freeze
 
   # The upgrade recounts (ComplianceFixRecount progress tables) whose recount changes a summary column this read returns
@@ -56,12 +57,13 @@ class HostComplianceRead
   SQL
 
   # The host's rows the vulnerability part reads, in one statement of primary-key and unique-index probes: its summary
-  # (the counts), its last matching run (with the package and advisory pairs it could not check), its package report, its
-  # config report, whether it waits in the recount queue, and whether a control on it is past its last day (one probe of
+  # (the counts), its last matching run (with the package and advisory pairs it could not check, and its re-check marker,
+  # #364), its package report, its config report, whether it waits in the recount queue, and whether a control on it is past its last day (one probe of
   # index_finding_decisions_active: its findings stay in Low risk by rule O1 until FindingDecisionExpiryJob ends it).
   HOST_SQL = <<~SQL.squish.freeze
     SELECT s.host_id IS NOT NULL, s.vuln_evaluated, s.vuln_fix, s.vuln_attention, s.vuln_low_risk, s.vuln_ignorable, s.vuln_open,
-           e.evaluated_at, e.ecosystem, e.package_set_id, COALESCE(e.not_evaluated_count, 0), p.package_set_id, p.received_at, c.received_at,
+           e.evaluated_at, e.ecosystem, e.package_set_id, COALESCE(e.not_evaluated_count, 0), e.retriage_requested_at IS NOT NULL, p.package_set_id,
+           p.received_at, c.received_at,
            EXISTS (SELECT 1 FROM host_compliance_recounts q WHERE q.host_id = :id),
            EXISTS (SELECT 1 FROM finding_decisions d WHERE d.host_id = :id AND d.ended_at IS NULL AND d.kind = 'control' AND d.expires_on < :today)
       FROM (SELECT :id::bigint AS id) h
@@ -100,8 +102,8 @@ class HostComplianceRead
 
   def load_host
     sql = ApplicationRecord.sanitize_sql_array([ HOST_SQL, { id: @host.id, today: @now.in_time_zone.to_date } ])
-    @summary, @vuln_evaluated, fix, attention, low_risk, ignorable, @open, @evaluated_at, @ecosystem, @evaluated_set, @not_checked, @package_set,
-      @packages_received_at, @config_received_at, @queued, @control_lapsed = connection.select_all(sql).cast_values.first
+    @summary, @vuln_evaluated, fix, attention, low_risk, ignorable, @open, @evaluated_at, @ecosystem, @evaluated_set, @not_checked, @retriage_queued,
+      @package_set, @packages_received_at, @config_received_at, @queued, @control_lapsed = connection.select_all(sql).cast_values.first
     @buckets = [ fix, attention, low_risk, ignorable ]
     @rows = CisCompliance.tab_rows(@host.id)
     # As the Vulnerabilities tab reads it (HostFacts.listener_coverage): one primary-key read of host_applicability.
@@ -176,6 +178,9 @@ class HostComplianceRead
       "package_report_old" => @packages_received_at.nil? || @packages_received_at < @now - @report_max_age,
       # As HostSummary#report_pending?: the latest package set is not the one the last matching run evaluated.
       "package_report_pending" => @package_set != @evaluated_set,
+      # The host's re-triage after a report changed its running kernel or listener evidence has not run (#364, owner
+      # decision 2026-12-06: the evaluation row's marker, cleared only by the host's transitions).
+      "retriage_queued" => @retriage_queued,
       "summary_recount_pending" => @queued,
       "upgrade_recount_pending" => upgrade_recount_pending?,
       "advisory_data_stale" => @advisories.find { |status| status.ecosystem == @ecosystem }&.stale != false,

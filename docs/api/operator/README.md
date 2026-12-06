@@ -107,6 +107,7 @@ Any host, retired included, like `GET /hosts/:id`: a read is not limited to your
 | `vulnerabilities` | `listener_evidence_unknown` | host | The host's listener evidence is not known now (no in-use report, the library scan off or failed, a kernel before 5.14, or a scan more than 24 hours old), so findings a listening process would move into Needs attention may be in a lower bucket |
 | `vulnerabilities` | `package_report_old` | host | The latest package report is older than the dashboard's badge setting (3 days by default), or there is none, so the findings may not match what is installed |
 | `vulnerabilities` | `package_report_pending` | host | A newer package report waits for its matching job; the counts are the previous report's |
+| `vulnerabilities` | `retriage_queued` | host | A report changed the host's running kernel or its listener evidence, and the host's re-triage, queued as a job, has not run yet: findings the kernel rules or a listening process would move can be in a lower bucket. It stays until the re-triage runs, also when its job failed (the dashboard's Failed jobs page shows it) |
 | `vulnerabilities` | `summary_recount_pending` | host | The host's summary row waits in the recount queue (an advisory's new severity, or an accepted risk) |
 | `vulnerabilities` | `upgrade_recount_pending` | host | A server upgrade's recount of a column this endpoint returns has not reached this host yet (no current upgrade has one) |
 | `vulnerabilities` | `advisory_data_stale` | fleet | The advisory data for the host's release is stale or was never imported |
@@ -115,9 +116,9 @@ Any host, retired included, like `GET /hosts/:id`: a read is not limited to your
 | `vulnerabilities` | `retriage_pending` | fleet | A KEV, EPSS, Debian tracker or advisory change waits for the re-triage run, or a re-matching or re-triage run is queued or running |
 | `vulnerabilities` | `retriage_failed` | fleet | A re-matching or re-triage run failed and waits for a retry in the dashboard |
 
-**Not covered.** These states can leave the counts behind, and no caveat says so, because the server records nothing a read could check cheaply (the owner decided on [#355](https://github.com/hostilecity/fleet-cmdb/issues/355) to leave the re-triages documented; a per-host marker, and a caveat from it, is [#364](https://github.com/hostilecity/fleet-cmdb/issues/364)):
-- a host's re-triage queued as a job after its kernel changed (an inventory report), or after its listener evidence changed (an in-use report), until that job has run;
-- a host's CIS re-evaluation queued after its operating system changed, until that job has run;
+**Not covered.** These states can leave the counts behind, and no caveat says so, because the server records nothing a read could check cheaply:
+- a host's CIS re-evaluation queued after its operating system changed, until that job has run (it moves no vulnerability count; the owner decided on [#364](https://github.com/hostilecity/fleet-cmdb/issues/364), 2026-12-06, that it gets no marker);
+- a host's re-triage queued before the server was upgraded to the version with `retriage_queued`, until that job has run (seconds, normally): the marker is recorded from the upgrade on;
 - gaps in the advisory data for its backports (packages built from the next release, `~bpo`): data not imported, stale, or naming nothing for a backport's source. The host's Vulnerabilities tab shows these.
 
 ### State checks

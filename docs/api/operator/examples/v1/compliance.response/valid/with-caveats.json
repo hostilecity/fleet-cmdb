@@ -45,6 +45,10 @@
         "scope": "host"
       },
       {
+        "code": "retriage_queued",
+        "scope": "host"
+      },
+      {
         "code": "kev_data_stale",
         "scope": "fleet"
       },
