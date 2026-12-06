@@ -1,4 +1,5 @@
 require "rails_helper"
+require "sentry/rails/error_subscriber"
 
 # ADR 0035: Sentry is off without SENTRY_DSN; with it, errors go out without personal data or messages, capped by
 # ErrorReportLimit.
@@ -45,6 +46,31 @@ RSpec.describe "Sentry error reporting" do # rubocop:disable RSpec/DescribeClass
 
       expect(transport.events.first.exception.values.map(&:value)).to eq([ "(message withheld)" ])
       expect(transport.events.first.to_json_compatible.to_s).not_to include("abc123secret")
+    end
+
+    it "keeps request data out: no query string, cookies, body or user details" do
+      collection = Sentry.configuration.data_collection
+
+      expect(collection.url_query_params.mode).to eq(:off)
+      expect(collection.cookies.mode).to eq(:off)
+      expect(collection.http_bodies).to be_blank
+      expect(collection.user_info).to be_falsey
+      expect(collection.frame_context_lines).to be_nil
+    end
+
+    it "sends an error reported with Rails.error, its message withheld and its context filtered like the log" do
+      subscriber = Sentry::Rails::ErrorSubscriber.new
+      Rails.error.subscribe(subscriber)
+      Rails.error.report(RuntimeError.new("token=abc123secret"), handled: true, source: "spec",
+                                                                    context: { password: "hunter2", kind: "x" })
+
+      event = transport.events.last
+      expect(event.exception.values.map(&:value)).to eq([ "(message withheld)" ])
+      expect(event.contexts["rails.error"]).to include(kind: "x", password: "[FILTERED]")
+      expect(event.tags).to include(source: "spec")
+      expect(event.to_json_compatible.to_s).not_to include("abc123secret", "hunter2")
+    ensure
+      Rails.error.unsubscribe(subscriber)
     end
 
     it "sends one kind of error at most ten times an hour" do

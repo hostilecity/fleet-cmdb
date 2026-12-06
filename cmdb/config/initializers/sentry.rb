@@ -8,17 +8,24 @@
 # Exception messages are withheld, as the agent API's production log already leaves them out: a database error can
 # quote a column's value, a token digest among them. Sentry gets the class and the backtrace; the log keeps the rest.
 if ENV["SENTRY_DSN"].present?
+  context_filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
   Sentry.init do |config|
     config.dsn = ENV["SENTRY_DSN"]
     config.environment = ENV["SENTRY_ENVIRONMENT"].presence || Rails.env
     config.release = ENV["APP_REVISION"].presence
     config.send_default_pii = false
     config.include_local_variables = false
+    config.data_collection.frame_context_lines = nil # no source lines either: file, line and method only
     config.traces_sample_rate = nil
     config.rails.register_error_subscriber = true
     config.before_send = lambda do |event, hint|
       event = ErrorReportLimit.filter(event, hint)
       event&.exception&.values&.each { |value| value.value = "(message withheld)" }
+      # Rails.error.report's context goes out as given: filter it like the log, in case a later call adds a secret.
+      context = event&.contexts&.dig("rails.error")
+      if context.is_a?(Hash)
+        event.contexts["rails.error"] = context_filter.filter(context)
+      end
       event
     end
   end
