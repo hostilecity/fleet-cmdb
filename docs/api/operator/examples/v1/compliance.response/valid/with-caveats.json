@@ -16,8 +16,14 @@
     "evaluated_at": "2026-12-05T08:00:04Z",
     "config_report_received_at": "2026-12-05T08:00:01Z",
     "caveats": [
-      "config_report_overdue",
-      "rule_evaluation_pending"
+      {
+        "code": "config_report_overdue",
+        "scope": "host"
+      },
+      {
+        "code": "rule_evaluation_pending",
+        "scope": "fleet"
+      }
     ]
   },
   "vulnerabilities": {
@@ -30,10 +36,22 @@
     "evaluated_at": "2026-12-05T08:01:10Z",
     "package_report_received_at": "2026-11-28T08:00:02Z",
     "caveats": [
-      "not_triaged",
-      "package_report_old",
-      "kev_data_stale",
-      "retriage_pending"
+      {
+        "code": "not_triaged",
+        "scope": "host"
+      },
+      {
+        "code": "package_report_old",
+        "scope": "host"
+      },
+      {
+        "code": "kev_data_stale",
+        "scope": "fleet"
+      },
+      {
+        "code": "retriage_pending",
+        "scope": "fleet"
+      }
     ]
   }
 }

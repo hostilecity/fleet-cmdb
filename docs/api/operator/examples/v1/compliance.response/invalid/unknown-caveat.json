@@ -27,7 +27,10 @@
     "evaluated_at": "2026-12-05T08:01:10Z",
     "package_report_received_at": "2026-12-05T08:00:02Z",
     "caveats": [
-      "looks_fine"
+      {
+        "code": "looks_fine",
+        "scope": "host"
+      }
     ]
   }
 }

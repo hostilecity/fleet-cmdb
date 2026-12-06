@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Host compliance response",
-  "description": "Body of GET /api/operator/v1/hosts/:id/compliance (scope compliance:read, any host, retired included). Each part carries its own evaluated flag: a part never evaluated has evaluated false and null counts, never zeros. caveats lists every reason the server knows the counts may be behind the evidence; an empty list means none. Never the machine identifier, rule text, or anything about a credential.",
+  "description": "Body of GET /api/operator/v1/hosts/:id/compliance (scope compliance:read, any host, retired included). Each part carries its own evaluated flag: a part never evaluated has evaluated false and null counts, never zeros. caveats lists each detected state in which the counts may be behind the evidence (the README lists what is not detected). Never the machine identifier, rule text, or anything about a credential.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -114,14 +114,92 @@
         "caveats": {
           "type": "array",
           "uniqueItems": true,
+          "description": "Each listed state in which the counts may be behind the evidence. scope is host (about this host) or fleet (a fleet-wide state that may or may not reach it). A tool must treat a code it does not recognise as not accepted.",
           "items": {
-            "enum": [
-              "not_evaluated",
-              "config_report_overdue",
-              "config_report_pending",
-              "rule_evaluation_pending",
-              "rule_evaluation_failed"
-            ]
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "scope"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "not_evaluated",
+                  "config_report_overdue",
+                  "config_report_pending",
+                  "rule_evaluation_pending",
+                  "rule_evaluation_failed"
+                ]
+              },
+              "scope": {
+                "enum": [
+                  "host",
+                  "fleet"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "evaluated": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "passed": {
+            "type": "null"
+          },
+          "failed": {
+            "type": "null"
+          },
+          "not_readable": {
+            "type": "null"
+          },
+          "not_applicable": {
+            "type": "null"
+          },
+          "not_evaluated": {
+            "type": "null"
+          },
+          "score": {
+            "type": "null"
+          },
+          "failing_rules": {
+            "type": "null"
+          },
+          "evaluated_at": {
+            "type": "null"
+          }
+        },
+        "description": "Not evaluated: no counts, never zeros."
+      },
+      "else": {
+        "properties": {
+          "passed": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "not_readable": {
+            "type": "integer"
+          },
+          "not_applicable": {
+            "type": "integer"
+          },
+          "not_evaluated": {
+            "type": "integer"
+          },
+          "failing_rules": {
+            "type": "array"
+          },
+          "evaluated_at": {
+            "type": "string"
           }
         }
       }
@@ -204,21 +282,93 @@
         "caveats": {
           "type": "array",
           "uniqueItems": true,
+          "description": "Each listed state in which the counts may be behind the evidence. scope is host (about this host) or fleet (a fleet-wide state that may or may not reach it). A tool must treat a code it does not recognise as not accepted.",
           "items": {
-            "enum": [
-              "not_evaluated",
-              "not_triaged",
-              "package_report_old",
-              "package_report_pending",
-              "advisory_data_stale",
-              "tracker_data_stale",
-              "kev_data_stale",
-              "epss_data_stale",
-              "retriage_pending",
-              "retriage_failed",
-              "summary_recount_pending",
-              "upgrade_recount_pending"
-            ]
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "scope"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "not_evaluated",
+                  "not_triaged",
+                  "packages_not_checked",
+                  "control_lapsed",
+                  "listener_evidence_unknown",
+                  "package_report_old",
+                  "package_report_pending",
+                  "summary_recount_pending",
+                  "upgrade_recount_pending",
+                  "advisory_data_stale",
+                  "tracker_data_stale",
+                  "kev_data_stale",
+                  "epss_data_stale",
+                  "retriage_pending",
+                  "retriage_failed"
+                ]
+              },
+              "scope": {
+                "enum": [
+                  "host",
+                  "fleet"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "evaluated": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "fix": {
+            "type": "null"
+          },
+          "attention": {
+            "type": "null"
+          },
+          "low_risk": {
+            "type": "null"
+          },
+          "ignorable": {
+            "type": "null"
+          },
+          "not_triaged": {
+            "type": "null"
+          },
+          "evaluated_at": {
+            "type": "null"
+          }
+        },
+        "description": "Not evaluated: no counts, never zeros."
+      },
+      "else": {
+        "properties": {
+          "fix": {
+            "type": "integer"
+          },
+          "attention": {
+            "type": "integer"
+          },
+          "low_risk": {
+            "type": "integer"
+          },
+          "ignorable": {
+            "type": "integer"
+          },
+          "not_triaged": {
+            "type": "integer"
+          },
+          "evaluated_at": {
+            "type": "string"
           }
         }
       }

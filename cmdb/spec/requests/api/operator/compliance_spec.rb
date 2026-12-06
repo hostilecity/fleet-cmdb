@@ -42,6 +42,8 @@ RSpec.describe "Operator API compliance", type: :request do
     findings!(host, "low", "low", "medium", rule: "L5")
     findings!(host, "low", rule: "I1")
     findings!(host, "critical", state: "resolved")
+    # Current listener evidence (rule N5 can apply): a library scan received an hour ago.
+    HostApplicability.create!(host:, in_use_reported: true, library_scan: "ran", loaded_by_listeners: [], library_scan_received_at: 1.hour.ago)
     fresh_sources!
     # Defining the rules queued their fleet-wide evaluation run (rule_evaluation_pending): it has run.
     EvaluationRun.where(kind: "cis_rules").update_all(state: "finished", finished_at: Time.current)
@@ -80,9 +82,9 @@ RSpec.describe "Operator API compliance", type: :request do
 
     it "gives each part its own evaluated flag, and a part never evaluated no counts, not zeros" do
       empty = { "evaluated" => false, "passed" => nil, "failed" => nil, "not_readable" => nil, "not_applicable" => nil, "not_evaluated" => nil,
-                "score" => nil, "failing_rules" => nil, "evaluated_at" => nil, "config_report_received_at" => nil, "caveats" => [ "not_evaluated" ] }
+                "score" => nil, "failing_rules" => nil, "evaluated_at" => nil, "config_report_received_at" => nil, "caveats" => [ { "code" => "not_evaluated", "scope" => "host" } ] }
       none = { "evaluated" => false, "fix" => nil, "attention" => nil, "low_risk" => nil, "ignorable" => nil, "not_triaged" => nil, "evaluated_at" => nil,
-               "package_report_received_at" => nil, "caveats" => [ "not_evaluated" ] }
+               "package_report_received_at" => nil, "caveats" => [ { "code" => "not_evaluated", "scope" => "host" } ] }
       rules
       compliance
       expect_contract
@@ -105,13 +107,32 @@ RSpec.describe "Operator API compliance", type: :request do
                                                  "package_report_received_at" => fresh.received_at.utc.iso8601)
     end
 
+    it "gives a host with no config report no CIS counts: CisEvaluation's not evaluated row for every rule is not an evaluation" do
+      rules
+      CisEvaluation.evaluate!([ host.id ])
+      expect(CisResult.where(host_id: host.id).distinct.pluck(:result, :reason)).to eq([ [ "not_evaluated", CisEvaluation::NO_REPORT ] ])
+      expect(CisResult.where(host_id: host.id).count).to eq(rules.size)
+      compliance
+      expect_contract
+      expect(json["cis"]).to include("evaluated" => false, "not_evaluated" => nil, "passed" => nil, "evaluated_at" => nil)
+    end
+
+    it "takes evaluated_at from the evaluated results only: a newer not evaluated row (a rule disabled) does not make it newer" do
+      evaluated_host!
+      CisResult.where(host_id: host.id).update_all(evaluated_at: 2.hours.ago)
+      CisResult.where(host_id: host.id, result: "pass").limit(1).update_all(evaluated_at: 1.hour.ago)
+      CisResult.where(host_id: host.id, result: "not_evaluated").update_all(evaluated_at: 1.minute.ago)
+      compliance
+      expect(json.dig("cis", "evaluated_at")).to eq(1.hour.ago.utc.iso8601)
+    end
+
     it "gives a host that is not evaluated now no counts, even with findings kept from its last evaluation" do
       evaluated_host!
       HostVulnerabilityEvaluation.where(host_id: host.id).update_all(state: "not_evaluated", reason: "unsupported_release")
       expect(HostComplianceSummary.find(host.id).vuln_open).to eq(7) # kept, as the dashboard keeps them
       compliance
       expect_contract
-      expect(json["vulnerabilities"]).to include("evaluated" => false, "fix" => nil, "not_triaged" => nil, "evaluated_at" => nil, "caveats" => [ "not_evaluated" ])
+      expect(json["vulnerabilities"]).to include("evaluated" => false, "fix" => nil, "not_triaged" => nil, "evaluated_at" => nil, "caveats" => [ { "code" => "not_evaluated", "scope" => "host" } ])
       expect(json["vulnerabilities"]["package_report_received_at"]).to be_present
     end
 
@@ -133,12 +154,13 @@ RSpec.describe "Operator API compliance", type: :request do
   describe "caveats: never safer than the evidence" do
     before { evaluated_host! }
 
-    def caveats(part) = (compliance && json.dig(part, "caveats"))
+    def caveats(part) = (compliance && json.dig(part, "caveats").map { |caveat| caveat["code"] })
 
     it "counts open findings with no bucket apart, never as every finding in the four buckets" do
       findings!(host, "critical", "high") # no rule: the re-triage has not reached them
       compliance
-      expect(json["vulnerabilities"]).to include("fix" => 2, "attention" => 1, "low_risk" => 3, "ignorable" => 1, "not_triaged" => 2, "caveats" => [ "not_triaged" ])
+      expect(json["vulnerabilities"]).to include("fix" => 2, "attention" => 1, "low_risk" => 3, "ignorable" => 1, "not_triaged" => 2,
+                                                 "caveats" => [ { "code" => "not_triaged", "scope" => "host" } ])
     end
 
     it "says when the package report is older than the badge setting, and when a newer one waits for matching" do
@@ -155,7 +177,8 @@ RSpec.describe "Operator API compliance", type: :request do
 
     it "says when the advisory, tracker, KEV, or EPSS data is stale or was never imported" do
       travel 8.days
-      expect(caveats("vulnerabilities")).to eq(%w[package_report_old advisory_data_stale tracker_data_stale kev_data_stale epss_data_stale])
+      # The listener evidence turned more than 24 hours old too (LISTENER_FRESH).
+      expect(caveats("vulnerabilities")).to eq(%w[listener_evidence_unknown package_report_old advisory_data_stale tracker_data_stale kev_data_stale epss_data_stale])
       travel_back
       SignalImport.delete_all
       expect(caveats("vulnerabilities")).to eq(%w[kev_data_stale epss_data_stale])
@@ -180,15 +203,80 @@ RSpec.describe "Operator API compliance", type: :request do
       expect(json.dig("cis", "caveats")).to eq([]) # a vulnerability run qualifies only the vulnerability counts
     end
 
-    it "says when the summary row waits in the recount queue, or an upgrade's recount has not reached the host" do
+    it "says when the summary row waits in the recount queue, or an upgrade's recount of a column it reads has not reached the host" do
       ApplicationRecord.connection.execute("INSERT INTO host_compliance_recounts (host_id) VALUES (#{host.id})")
       expect(caveats("vulnerabilities")).to eq([ "summary_recount_pending" ])
       ApplicationRecord.connection.execute("DELETE FROM host_compliance_recounts")
       ApplicationRecord.connection.execute("CREATE TABLE compliance_kernel_recounts (id smallint PRIMARY KEY, last_host_id bigint NOT NULL)")
       ApplicationRecord.connection.execute("INSERT INTO compliance_kernel_recounts VALUES (1, #{host.id - 1})")
+      # The kernel recount changes vuln_kernel_not_running, which this read does not return (review of #360, N5).
+      expect(caveats("vulnerabilities")).to eq([])
+      stub_const("HostComplianceRead::RECOUNTS", %w[compliance_kernel_recounts]) # as an upgrade recounting the buckets would list it
       expect(caveats("vulnerabilities")).to eq([ "upgrade_recount_pending" ])
       ApplicationRecord.connection.execute("UPDATE compliance_kernel_recounts SET last_host_id = #{host.id}")
       expect(caveats("vulnerabilities")).to eq([])
+    end
+
+    it "says when the last matching run could not check some package and advisory pairs (the tab's unchecked packages)" do
+      HostVulnerabilityEvaluation.where(host_id: host.id).update_all(not_evaluated_count: 40)
+      expect(caveats("vulnerabilities")).to eq([ "packages_not_checked" ])
+    end
+
+    it "says when a control is past its last day: its findings stay in Low risk until FindingDecisionExpiryJob ends it" do
+      operator = create(:operator)
+      # A decision on a new critical KEV finding of its own advisory (decisions are never deleted, one active per advisory).
+      decide = lambda do |kind, expires_on|
+        finding = findings!(host, "critical", rule: kind == "control" ? "O1" : "N1", kev: true).first
+        FindingDecision.insert!({ host_id: host.id, advisory_id: finding.advisory_id, kind:, reason: "Blocked at the firewall.", expires_on:,
+                                  created_by_id: operator.id, confirmed: kind == "control", evidence: {} })
+      end
+      decide.("control", Date.current) # in force through today
+      expect(caveats("vulnerabilities")).to eq([])
+      decide.("accepted", Date.yesterday) # an accepted risk keeps its findings in Needs attention
+      expect(caveats("vulnerabilities")).to eq([ "summary_recount_pending" ]) # its decisions due wait for the recount job
+      HostComplianceSummary.drain_recounts!
+      expect(caveats("vulnerabilities")).to eq([])
+      decide.("control", Date.yesterday)
+      compliance
+      expect(json["vulnerabilities"]).to include("low_risk" => 5, "attention" => 2) # the lapsed control's critical KEV finding still in Low risk
+      expect(json.dig("vulnerabilities", "caveats")).to eq([ { "code" => "control_lapsed", "scope" => "host" } ])
+    end
+
+    it "says when the listener evidence is not known (rule N5 cannot apply), as the tab's listeners note does" do
+      HostApplicability.where(host_id: host.id).update_all(library_scan: "off", loaded_by_listeners: nil)
+      expect(caveats("vulnerabilities")).to eq([ "listener_evidence_unknown" ])
+      HostApplicability.where(host_id: host.id).delete_all
+      expect(caveats("vulnerabilities")).to eq([ "listener_evidence_unknown" ])
+    end
+
+    it "says the package report is old when there is none" do
+      HostPackageSet.where(host_id: host.id).delete_all
+      expect(caveats("vulnerabilities")).to eq([ "package_report_old" ])
+      expect(json.dig("vulnerabilities", "package_report_received_at")).to be_nil
+    end
+
+    it "gives every caveat its scope, and lists exactly the codes and scopes the contract allows" do
+      schema = JSON.parse(OperatorApi.config.schemas_dir.join("v1/compliance.response.schema.json").read)
+      { "cis" => HostComplianceRead::CIS_CAVEATS, "vulnerabilities" => HostComplianceRead::VULNERABILITY_CAVEATS }.each do |part, table|
+        items = schema.dig("properties", part, "properties", "caveats", "items", "properties")
+        expect(items.dig("code", "enum")).to eq(table.keys)
+        expect(table.values.uniq - items.dig("scope", "enum")).to eq([])
+      end
+      travel 8.days
+      compliance
+      expect(json.dig("vulnerabilities", "caveats")).to include({ "code" => "package_report_old", "scope" => "host" }, { "code" => "kev_data_stale", "scope" => "fleet" })
+    end
+
+    it "reads every fleet-wide reason before the host's rows, so a commit between them never leaves an older count beside an older reason" do
+      statements = []
+      callback = ->(*, payload) { statements << payload[:sql] unless payload[:name].in?(%w[SCHEMA TRANSACTION]) }
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { compliance }
+      first_host_row = statements.index { |sql| sql.include?("host_compliance_summaries") }
+      fleet = %w[signal_imports evaluation_runs advisory_imports triage_imports settings].map do |table|
+        [ table, statements.rindex { |sql| sql.include?(table) } ]
+      end
+      expect(fleet.to_h.values).to all(be_present)
+      expect(fleet.select { |_, i| i > first_host_row }).to eq([])
     end
 
     it "says when the config report is overdue, when a changed one waits for evaluation, and when a rule change's run waits or failed" do
@@ -201,11 +289,28 @@ RSpec.describe "Operator API compliance", type: :request do
       evaluated_from = snapshot.(2.hours.ago)
       CisResult.where(host_id: host.id).update_all(config_snapshot_id: evaluated_from.id)
       expect(caveats("cis")).to eq([])
-      snapshot.(1.hour.ago)
+      newer = snapshot.(1.hour.ago)
       expect(caveats("cis")).to eq([ "config_report_pending" ])
-      ConfigSnapshot.where(host_id: host.id).where.not(id: evaluated_from.id).delete_all
+      # A rule change's run re-evaluated one rule on the newer snapshot; the others still come from the older one (N2).
+      CisResult.where(host_id: host.id, cis_rule_id: rules[0].id).update_all(config_snapshot_id: newer.id)
+      expect(caveats("cis")).to eq([ "config_report_pending" ])
+      CisResult.where(host_id: host.id).update_all(config_snapshot_id: newer.id) # the host evaluated in full
+      expect(caveats("cis")).to eq([])
+      ConfigSnapshot.where(host_id: host.id).delete_all
+      CisResult.where(host_id: host.id).update_all(config_snapshot_id: evaluated_from.id)
+      # A newer snapshot among the rows set aside for a partition move, which CisEvaluation reads too.
+      moving = Partitions.set_aside_name("config_snapshots")
+      ApplicationRecord.connection.execute("CREATE TABLE #{moving} (LIKE config_snapshots INCLUDING DEFAULTS)")
+      ApplicationRecord.connection.execute(<<~SQL.squish)
+        INSERT INTO #{moving} (id, host_id, facts, content_hash, manifest_version, report_id, collected_at, received_at, stored_at)
+        VALUES (#{newer.id + 1}, #{host.id}, '{}', '#{SecureRandom.hex(32)}', 1, '#{SecureRandom.uuid}', now(), now(), now())
+      SQL
+      expect(caveats("cis")).to eq([ "config_report_pending" ])
+      ApplicationRecord.connection.execute("DROP TABLE #{moving}")
 
       run = EvaluationRun.create!(kind: "cis_rules", scope: { "rule_ids" => [ rules[0].id ] }, state: "queued")
+      expect(caveats("cis")).to eq([ "rule_evaluation_pending" ])
+      run.update!(state: "running")
       expect(caveats("cis")).to eq([ "rule_evaluation_pending" ])
       run.update!(state: "failed")
       expect(caveats("cis")).to eq([ "rule_evaluation_failed" ])

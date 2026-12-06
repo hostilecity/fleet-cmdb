@@ -20,8 +20,11 @@ RSpec.describe "Operator API contract (docs/api/operator)" do
       let(:name) { path.basename(".schema.json").to_s }
       let(:mine) { examples.select { |example| example.dirname.dirname.basename.to_s == name && example.dirname.dirname.dirname == root.join("examples", path.dirname.basename) } }
 
-      it "uses only what the unknown-field check can follow, so the 422 for unknown fields always applies" do
-        expect(OperatorApi::Schema.unfollowed_keywords(schema)).to eq([])
+      # Only request bodies are walked for unknown fields (OperatorApi::Schema.undeclared_pointers), so only request schemas
+      # are held to the keywords the walk follows. A response schema may say more, as compliance.response's if/then does
+      # (null counts when not evaluated; review of #360, N4).
+      it "uses only what the unknown-field check can follow, if it is a request schema, so the 422 for unknown fields always applies" do
+        expect(OperatorApi::Schema.unfollowed_keywords(schema)).to eq([]) if name.end_with?(".request")
       end
 
       it "is a valid draft 2020-12 schema with valid and invalid examples" do
