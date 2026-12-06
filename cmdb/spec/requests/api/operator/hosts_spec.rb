@@ -248,22 +248,8 @@ RSpec.describe "Operator API hosts", type: :request do
         end
       end
 
-      it "takes namespaces no other two-number lock in the app uses, transaction-level or session-level" do
-        namespaces = [ OperatorApi::V1::HostsController::LINEAGE_LOCK_NAMESPACE, OperatorApi::V1::HostsController::HOSTNAME_LOCK_NAMESPACE ]
-        expect(namespaces.uniq.size).to eq(2)
-        # The two-number locks named by constants: VulnerabilityMatcher::Chunks' transaction locks, and the SessionLock
-        # keys (ADR 0031).
-        others = [ VulnerabilityMatcher::Chunks::LOCK_NAMESPACE, VulnerabilityMatcher::Chunks::SIGNALS_LOCK.first, Rollouts::PREPARE_LOCK_KEY,
-                   PackageStoreBackfill::LOCK_KEY, ComplianceKernelRecountJob::LOCK_KEY, Retention::RemovedFindings::LOCK_KEY ]
-        expect(others).to eq([ 196, 259, 0x726f6c6c, "196, 3", "263, 1", "320, 1" ])
-        expect(others.map { |key| Integer(key.to_s.split(",").first) } & namespaces).to be_empty
-        # And any literal namespace anywhere else: in an advisory lock call, or a "n, m" key string for SessionLock.
-        sources = Rails.root.glob("{app,lib,db}/**/*.rb").map(&:read)
-        literal = sources.flat_map { |text| text.scan(/advisory_(?:xact_|try_)?(?:un)?lock(?:_shared)?\(\s*(\d+)\s*,/).flatten }
-        keys = sources.flat_map { |text| text.scan(/["'](\d+)\s*,\s*\d+["']/).flatten }
-        expect(keys).to include("196", "263", "320") # the scan sees the session lock keys it guards against
-        expect((literal + keys).map(&:to_i) & namespaces).to be_empty
-      end
+      # That 3471 and 3472 are taken by no other lock family, transaction-level or session-level, is checked app-wide
+      # with every other two-number namespace in spec/lint/advisory_lock_namespaces_spec.rb (#359).
     end
 
     it "refuses what the dashboard form refuses with 400 naming each field, and an unknown field with 422, creating nothing" do

@@ -38,8 +38,9 @@ class PackageStoreBackfill
   NEW_PACKAGES_TIMEOUT = "30s".freeze
   # The session advisory lock that keeps two backfills from running at once, through SessionLock (#198): on the direct
   # connection behind a transaction-mode pooler, uncached, and checked before each batch. LOCK takes it in a statement
-  # of its own (the specs hold it from another session).
-  LOCK_KEY = "196, 3".freeze
+  # of its own (the specs hold it from another session). Namespace 1961 is its own: no other lock family takes it (#359;
+  # it was (196, 3), which the chunk locks' (196, hashtext) could equal; ADR 0031, advisory_lock_namespaces_spec.rb).
+  LOCK_KEY = "1961, 1".freeze
   LOCK = "SELECT pg_try_advisory_lock(#{LOCK_KEY})".freeze
 
   BATCH = 1_000
