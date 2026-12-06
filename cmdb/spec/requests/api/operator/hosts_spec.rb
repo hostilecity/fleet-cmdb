@@ -249,7 +249,7 @@ RSpec.describe "Operator API hosts", type: :request do
       end
 
       # That 3471 and 3472 are taken by no other lock family, transaction-level or session-level, is checked app-wide
-      # with every other two-number namespace in spec/models/advisory_lock_namespaces_spec.rb (#359).
+      # with every other two-number namespace in spec/lint/advisory_lock_namespaces_spec.rb (#359).
     end
 
     it "refuses what the dashboard form refuses with 400 naming each field, and an unknown field with 422, creating nothing" do

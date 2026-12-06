@@ -3,61 +3,89 @@
 # One-number locks (hashtext of a name, or a bigint constant such as Liveness' or Partitions') are a keyspace of their
 # own, apart from every two-number lock, and are left out.
 #
-# A family is the constant that names the namespace, wherever it is used: VulnerabilityTriage::Base takes chunk locks
-# through VulnerabilityMatcher::Chunks::LOCK_NAMESPACE, so it is that family. A literal namespace is a family of its
-# own, named by its file and line. A lock whose key the scan cannot read is reported, so a new form is noticed rather
-# than skipped.
+# A family is the constant that names the namespace, and the lock's level, wherever it is used: VulnerabilityTriage::Base
+# takes chunk locks through VulnerabilityMatcher::Chunks::LOCK_NAMESPACE at transaction level, so it is that family,
+# while a session lock on the same constant would be another one. A literal namespace is a family of its own, named by
+# its file and line. A lock the scan cannot read is reported, never skipped: a key it cannot work out, a
+# call whose closing parenthesis it cannot find, and any other mention of an advisory lock function or of
+# SessionLock.hold that is not a call it read (review of #361).
 module AdvisoryLockNamespaces
-  SOURCES = "{app,lib,db,config}/**/*.{rb,rake,sql}".freeze
-  SQL_CALL = /pg_(?:try_)?advisory_(?:xact_)?(?:un)?lock(?:_shared)?\(/
-  SESSION_CALL = /SessionLock\.hold\(/
+  # Relative to the repository: the server's code, scripts and SQL, and the ops scripts and SQL (review of #361).
+  SOURCES = [ "cmdb/{app,lib,db,config}/**/*.{rb,rake,sql}", "cmdb/{bin,script}/**/*", "ops/**/*.{sh,sql}" ].freeze
+  # SQL is case-insensitive, and a space may come before the parenthesis.
+  SQL_CALL = /\bpg_(?:try_)?advisory_(?:xact_)?(?:un)?lock(?:_shared)?\s*\(/i
+  SESSION_CALL = /\bSessionLock\s*\.\s*hold\s*\(/
+  # Every mention that must be a call the scan read: any word naming an advisory lock (Active Record's
+  # get_advisory_lock too), and SessionLock.hold however it is called.
+  MENTION = /\b\w*advisory\w*lock\w*|\bSessionLock\s*\.\s*hold\b/i
   CONSTANT = /(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*/
+  DIGITS = /\A-?\d+\z/
   # SessionLock's own statements take the key its callers pass, which the scan reads at SessionLock.hold.
-  PASS_THROUGH = %w[app/models/session_lock.rb].freeze
+  PASS_THROUGH = %w[cmdb/app/models/session_lock.rb].freeze
+  # A full-line comment (Ruby, shell, or a Ruby string's #{ excepted). [ \t], not \s, so the newlines before it stay.
+  COMMENT = /^[ \t]*#(?!\{).*$/
 
   Lock = Data.define(:namespace, :family, :at)
   Unreadable = Data.define(:at, :call)
 
-  # The locks of the app's source files: [locks, unreadable].
-  def self.app
-    sources = Rails.root.glob(SOURCES).sort.to_h { |path| [ path.relative_path_from(Rails.root).to_s, path.read ] }
-    scan(sources)
-  end
+  def self.root = Rails.root.parent
 
-  # sources: { "relative/path.rb" => text }. Returns [locks, unreadable].
+  # The locks of the repository's source files: [locks, unreadable].
+  def self.app = scan(paths.to_h { |path| [ path, root.join(path).binread.force_encoding(Encoding::UTF_8).scrub ] })
+
+  # The files scanned, from the repository.
+  def self.paths = SOURCES.flat_map { |pattern| root.glob(pattern) }.select(&:file?).map { |path| path.relative_path_from(root).to_s }.uniq.sort
+
+  # sources: { "path/from/the/repository" => text }. Returns [locks, unreadable].
   def self.scan(sources)
     locks = []
     unreadable = []
     sources.each do |path, text|
       scope = scope_of(path)
-      code = text.gsub(/^\s*#(?!\{).*$/) { |comment| " " * comment.size } # comments, kept the same length for the lines
+      code = strip_comments(text)
+      line = ->(offset) { "#{path}:#{code[0, offset].count("\n") + 1}" }
+      read = []
       each_call(code, SQL_CALL) do |argument, offset|
-        at = "#{path}:#{code[0, offset].count("\n") + 1}"
-        result = sql_lock(argument, scope, at)
-        next if result == :one_number || (result == :unknown && PASS_THROUGH.include?(path))
+        read << offset
+        level = code[offset, 40].match?(/\Apg_(?:try_)?advisory_xact_/i) ? "transaction" : "session"
+        result = argument ? sql_lock(argument, scope, line.(offset)) : :unknown
+        result = result.with(family: "#{result.family} (#{level})") if result.is_a?(Lock)
+        next if result == :one_number || (result == :unknown && argument && PASS_THROUGH.include?(path))
 
-        result == :unknown ? unreadable << Unreadable.new(at:, call: argument) : locks << result
+        call = argument || "no closing parenthesis: #{code[offset, 60]}"
+        result == :unknown ? unreadable << Unreadable.new(at: line.(offset), call:) : locks << result
       end
       each_call(code, SESSION_CALL) do |argument, offset|
-        at = "#{path}:#{code[0, offset].count("\n") + 1}"
-        result = session_lock(argument.sub(/,\s*&\w*\s*\z/, "").strip, scope, at)
+        read << offset
+        result = argument ? session_lock(argument.sub(/,\s*&\w*\s*\z/, "").strip, scope, line.(offset)) : :unknown
+        result = result.with(family: "#{result.family} (session)") if result.is_a?(Lock)
         next if result == :one_number
 
-        result == :unknown ? unreadable << Unreadable.new(at:, call: "SessionLock.hold(#{argument})") : locks << result
+        call = argument ? "SessionLock.hold(#{argument})" : "no closing parenthesis: #{code[offset, 60]}"
+        result == :unknown ? unreadable << Unreadable.new(at: line.(offset), call:) : locks << result
+      end
+      code.to_enum(:scan, MENTION).map { Regexp.last_match }.reject { |match| read.include?(match.begin(0)) }.each do |match|
+        unreadable << Unreadable.new(at: line.(match.begin(0)), call: "not a call the scan reads: #{match[0]}")
       end
     end
     [ locks, unreadable ]
   end
 
-  # { namespace => [families] } for the namespaces taken by more than one family.
-  def self.shared(locks) = locks.group_by(&:namespace).transform_values { |all| all.map(&:family).uniq.sort }.select { |_, families| families.size > 1 }
+  # The text with its full-line comments blanked, each kept the same length so offsets and line numbers stay.
+  def self.strip_comments(text) = text.gsub(COMMENT) { |comment| " " * comment.size }
 
-  # The argument of every call of pattern in code, to its closing parenthesis, with the call's offset.
+  # { namespace => [families] } for the namespaces taken by more than one family.
+  def self.shared(locks) = families(locks).select { |_, all| all.size > 1 }
+
+  # { namespace => [families] } of every lock.
+  def self.families(locks) = locks.group_by(&:namespace).transform_values { |all| all.map(&:family).uniq.sort }
+
+  # The argument of every call of pattern in code, to its closing parenthesis (nil when it has none), with the call's
+  # offset.
   def self.each_call(code, pattern)
-    code.to_enum(:scan, pattern).each do
-      start = Regexp.last_match.end(0)
-      finish = closing(code, start)
-      yield code[start...finish], Regexp.last_match.begin(0) if finish
+    code.to_enum(:scan, pattern).map { Regexp.last_match }.each do |match|
+      finish = closing(code, match.end(0))
+      yield(finish && code[match.end(0)...finish], match.begin(0))
     end
   end
 
@@ -125,37 +153,39 @@ module AdvisoryLockNamespaces
     parts.map(&:strip)
   end
 
-  # A pg_*advisory*lock call's lock: a Lock, :one_number, or :unknown.
-  def self.sql_lock(argument, scope, at)
+  # The lock of a key written as SQL (a pg_*advisory*lock call's argument, or a SessionLock key string): a Lock,
+  # :one_number, or :unknown. strict: a single part is one-number only when it reads as digits (a SessionLock key);
+  # otherwise any single part that is not one whole interpolation is (hashtext(...) in SQL).
+  def self.sql_lock(argument, scope, at, strict: false)
     parts = split(argument)
     first = parts.first
     expression = first[/\A\#\{(.*)\}\z/m, 1]
     if parts.size == 2
-      return Lock.new(namespace: Integer(first), family: "literal at #{at}", at:) if first.match?(/\A\d+\z/)
+      return Lock.new(namespace: Integer(first), family: "literal at #{at}", at:) if first.match?(DIGITS)
 
       value, name = expression && evaluate(expression, scope)
       return value.is_a?(Integer) ? Lock.new(namespace: value, family: name, at:) : :unknown
     end
     return :unknown if parts.size != 1
-    return :one_number unless expression # hashtext(...), a literal number
+    return first.match?(DIGITS) || !strict ? :one_number : :unknown unless expression
 
     value, name = evaluate(expression, scope)
     return :unknown if name.nil?
 
-    two_number(value, name, at) || (value.to_s.match?(/\A-?\d+\z/) ? :one_number : :unknown)
+    two_number(value, name, at) || (value.to_s.match?(DIGITS) ? :one_number : :unknown)
   end
 
-  # A SessionLock.hold argument's lock: a Lock, :one_number, or :unknown.
+  # A SessionLock.hold argument's lock: a Lock, :one_number, or :unknown. A key is one-number only when it reads as
+  # digits; a string key is read as SQL, interpolations included (review of #361).
   def self.session_lock(argument, scope, at)
-    if (literal = argument[/\A["']([^"']*)["']\z/, 1])
-      return two_number(literal, "literal at #{at}", at) || :one_number
+    if (literal = argument[/\A"(.*)"\z/m, 1] || argument[/\A'([^'#]*)'\z/, 1])
+      return sql_lock(literal, scope, at, strict: true)
     end
     if (format, rest = argument.match(/\A(?:\w+\.)?sanitize_sql_array\(\[\s*["']([^"']*)["']\s*,(.*)\]\)\z/m)&.captures)
-      return :one_number if split(format).size == 1
       return :unknown if split(format).size != 2
 
       first = split(rest).first
-      return Lock.new(namespace: Integer(first), family: "literal at #{at}", at:) if first.match?(/\A\d+\z/)
+      return Lock.new(namespace: Integer(first), family: "literal at #{at}", at:) if first.match?(DIGITS)
 
       value, name = evaluate(first, scope)
       return value.is_a?(Integer) ? Lock.new(namespace: value, family: name, at:) : :unknown
@@ -163,7 +193,7 @@ module AdvisoryLockNamespaces
     value, name = evaluate(argument, scope)
     return :unknown if name.nil?
 
-    two_number(value, name, at) || (value.to_s.match?(/\A-?\d+\z/) ? :one_number : :unknown)
+    two_number(value, name, at) || (value.to_s.match?(DIGITS) ? :one_number : :unknown)
   end
 
   # A Lock when value is a two-number key ("196, 3", or [ 259, 1 ] once joined), else nil.
@@ -205,7 +235,7 @@ module AdvisoryLockNamespaces
 
   # The constant a file defines, as Zeitwerk expects it (nil outside the autoloaded directories).
   def self.scope_of(path)
-    Rails.autoloaders.main.cpath_expected_at(Rails.root.join(path).to_s)
+    Rails.autoloaders.main.cpath_expected_at(root.join(path).to_s)
   rescue Zeitwerk::Error, NameError
     nil
   end

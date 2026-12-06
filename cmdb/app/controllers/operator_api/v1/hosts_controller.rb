@@ -23,7 +23,7 @@ module OperatorApi
       # that keyspace is apart from the one-number locks (hashtext keys, Onboarding::Start's, Liveness', Partitions'), and
       # the other two-number locks take other namespaces: VulnerabilityMatcher::Chunks' transaction locks (196, 259/1)
       # and the session locks (Rollouts' 0x726f6c6c, PackageStoreBackfill's 1961/1, ComplianceKernelRecountJob's 263/1,
-      # Retention::RemovedFindings' 320/1). ADR 0031 lists them, and spec/models/advisory_lock_namespaces_spec.rb fails
+      # Retention::RemovedFindings' 320/1). ADR 0031 lists them, and spec/lint/advisory_lock_namespaces_spec.rb fails
       # if two lock families share a namespace (#359). So a caller-chosen hostname can only ever wait for another pre-registration (review of #357, S3).
       LINEAGE_LOCK_NAMESPACE = 3471
       HOSTNAME_LOCK_NAMESPACE = 3472
