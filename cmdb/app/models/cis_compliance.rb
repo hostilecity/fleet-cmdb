@@ -19,6 +19,16 @@ module CisCompliance
 
   def for_host(host_id) = for_hosts([ host_id ]).fetch(host_id)
 
+  # The rows of a host's Configuration tab (HostConfigsController), which the operator API's compliance read counts too
+  # (OP-COMPLIANCE #348), so the two always count the same rows: every rule that has a current version, by key, each with
+  # the host's stored CisResult for it, or nil when it has none yet (the tab shows that as not evaluated). Four queries
+  # (the rules, their current versions, the host's results, their rule versions), bounded by the number of rules.
+  def tab_rows(host_id)
+    rules = CisRule.includes(:current_version).order(:key).to_a.select(&:current_version)
+    results = CisResult.where(host_id:).includes(:cis_rule_version).index_by(&:cis_rule_id)
+    rules.map { |rule| [ rule, results[rule.id] ] }
+  end
+
   # { host_id => Summary } for each id, in two queries whatever the number of hosts. Results are counted only
   # for the rules read first, so a rule created between the two queries is in neither (review of #110).
   def for_hosts(host_ids)

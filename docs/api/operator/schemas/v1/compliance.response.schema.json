@@ -1,0 +1,377 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Host compliance response",
+  "description": "Body of GET /api/operator/v1/hosts/:id/compliance (scope compliance:read, any host, retired included). Each part carries its own evaluated flag: a part never evaluated has evaluated false and null counts, never zeros. caveats lists each detected state in which the counts may be behind the evidence (the README lists what is not detected). Never the machine identifier, rule text, or anything about a credential.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "host_id",
+    "cis",
+    "vulnerabilities"
+  ],
+  "properties": {
+    "host_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "cis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluated",
+        "passed",
+        "failed",
+        "not_readable",
+        "not_applicable",
+        "not_evaluated",
+        "score",
+        "failing_rules",
+        "evaluated_at",
+        "config_report_received_at",
+        "caveats"
+      ],
+      "properties": {
+        "evaluated": {
+          "type": "boolean",
+          "description": "Whether any rule on the host's Configuration tab has a result other than not evaluated. When false, every count, score, failing_rules and evaluated_at is null."
+        },
+        "passed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Rules that pass, as the Configuration tab counts them."
+        },
+        "failed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Rules that fail."
+        },
+        "not_readable": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Rules whose fact could not be read (counted against the score)."
+        },
+        "not_applicable": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Rules that do not apply to the host (left out of the score)."
+        },
+        "not_evaluated": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Rules not evaluated on the host (disabled, or not evaluated yet; left out of the score)."
+        },
+        "score": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "passed / (passed + failed + not_readable); null when that sum is 0 or the part is not evaluated."
+        },
+        "failing_rules": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "description": "The keys of the rules that fail, sorted. Keys only, never rule text."
+        },
+        "evaluated_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "The latest evaluation of a rule on the host (results other than not evaluated)."
+        },
+        "config_report_received_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "When the host's latest config report arrived, or null."
+        },
+        "caveats": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Each listed state in which the counts may be behind the evidence. scope is host (about this host) or fleet (a fleet-wide state that may or may not reach it). A tool must treat a code it does not recognise as not accepted.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "scope"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "not_evaluated",
+                  "config_report_overdue",
+                  "config_report_pending",
+                  "rule_evaluation_pending",
+                  "rule_evaluation_failed"
+                ]
+              },
+              "scope": {
+                "enum": [
+                  "host",
+                  "fleet"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "evaluated": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "passed": {
+            "type": "null"
+          },
+          "failed": {
+            "type": "null"
+          },
+          "not_readable": {
+            "type": "null"
+          },
+          "not_applicable": {
+            "type": "null"
+          },
+          "not_evaluated": {
+            "type": "null"
+          },
+          "score": {
+            "type": "null"
+          },
+          "failing_rules": {
+            "type": "null"
+          },
+          "evaluated_at": {
+            "type": "null"
+          }
+        },
+        "description": "Not evaluated: no counts, never zeros."
+      },
+      "else": {
+        "properties": {
+          "passed": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "not_readable": {
+            "type": "integer"
+          },
+          "not_applicable": {
+            "type": "integer"
+          },
+          "not_evaluated": {
+            "type": "integer"
+          },
+          "failing_rules": {
+            "type": "array"
+          },
+          "evaluated_at": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "vulnerabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluated",
+        "fix",
+        "attention",
+        "low_risk",
+        "ignorable",
+        "not_triaged",
+        "evaluated_at",
+        "package_report_received_at",
+        "caveats"
+      ],
+      "properties": {
+        "evaluated": {
+          "type": "boolean",
+          "description": "The host's summary row's vuln_evaluated: its last matching run evaluated it. When false, every count and evaluated_at is null."
+        },
+        "fix": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Open findings in Fix available (the summary's vuln_fix)."
+        },
+        "attention": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Open findings in Needs attention (vuln_attention)."
+        },
+        "low_risk": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Open findings in Low risk (vuln_low_risk)."
+        },
+        "ignorable": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Open findings in Ignorable (vuln_ignorable)."
+        },
+        "not_triaged": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Open findings with no bucket yet, in none of the four (the summary's open count less the four)."
+        },
+        "evaluated_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "When the host's last matching run evaluated it."
+        },
+        "package_report_received_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "When the host's latest package report arrived, or null."
+        },
+        "caveats": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Each listed state in which the counts may be behind the evidence. scope is host (about this host) or fleet (a fleet-wide state that may or may not reach it). A tool must treat a code it does not recognise as not accepted.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "scope"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "not_evaluated",
+                  "not_triaged",
+                  "packages_not_checked",
+                  "control_lapsed",
+                  "listener_evidence_unknown",
+                  "package_report_old",
+                  "package_report_pending",
+                  "summary_recount_pending",
+                  "upgrade_recount_pending",
+                  "advisory_data_stale",
+                  "tracker_data_stale",
+                  "kev_data_stale",
+                  "epss_data_stale",
+                  "retriage_pending",
+                  "retriage_failed"
+                ]
+              },
+              "scope": {
+                "enum": [
+                  "host",
+                  "fleet"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "evaluated": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "fix": {
+            "type": "null"
+          },
+          "attention": {
+            "type": "null"
+          },
+          "low_risk": {
+            "type": "null"
+          },
+          "ignorable": {
+            "type": "null"
+          },
+          "not_triaged": {
+            "type": "null"
+          },
+          "evaluated_at": {
+            "type": "null"
+          }
+        },
+        "description": "Not evaluated: no counts, never zeros."
+      },
+      "else": {
+        "properties": {
+          "fix": {
+            "type": "integer"
+          },
+          "attention": {
+            "type": "integer"
+          },
+          "low_risk": {
+            "type": "integer"
+          },
+          "ignorable": {
+            "type": "integer"
+          },
+          "not_triaged": {
+            "type": "integer"
+          },
+          "evaluated_at": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
