@@ -171,7 +171,8 @@ module ExposureHelper
   #   decision 2026-12-06: retriage_requested_at, HostSummary#retriage_requested_at, from the evaluation row the summary
   #   has loaded). Its job retries for about six minutes; a marker older than HostVulnerabilityEvaluation::RETRIAGE_EXPECTED
   #   belongs to a job that failed, was dropped, or waits behind a long queue, so the note says how long it has waited
-  #   instead of "queued", and where a failed job shows. It is never dropped on age: only the host's transitions clear it.
+  #   instead of "queued", and where a failed job is listed. Its time is the first re-check still waiting (the stamp keeps
+  #   it, owner 2026-12-06), and it is never dropped on age: only the host's transitions clear it.
   # A failed run comes first, since only a retry ends it; then the host's own reasons, the report and then its queued
   # re-triage; then a fleet-wide re-check. signals: both Signals::Freshness::Status, as the page read them before the
   # summary.
@@ -190,7 +191,7 @@ module ExposureHelper
     return RETRIAGE_QUEUED_NOTE if requested_at > now - HostVulnerabilityEvaluation::RETRIAGE_EXPECTED
 
     safe_join([ "this host's re-check after its kernel or listeners changed has been queued for #{distance_of_time_in_words(requested_at, now)}, " \
-                "may read lower until it runs (a failed job shows on ", link_to("Failed jobs", failed_jobs_path), ")" ])
+                "may read lower until it runs (if its job failed, it is listed on ", link_to("Failed jobs", failed_jobs_path), ")" ])
   end
 
   # The host summary tiles (mockup tiles.html): [big, detail] of Vulnerability exposure for a scored host.

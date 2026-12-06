@@ -333,7 +333,7 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
       get tab # the sign-in session's last_seen_at moves once after the clock jump, which is no statement of the page's
       expect(statements.()).to eq(quiet)
       expect(note.()).to eq("Tier and points: this host's re-check after its kernel or listeners changed has been queued for 16 minutes, " \
-                            "may read lower until it runs (a failed job shows on Failed jobs ).")
+                            "may read lower until it runs (if its job failed, it is listed on Failed jobs ).")
       expect(page.at_css("#score_retriage a")["href"]).to eq("/jobs/failed")
       expect(kev_badge.()).to start_with("Known exploited badge withheld: this host's findings wait")
     end
