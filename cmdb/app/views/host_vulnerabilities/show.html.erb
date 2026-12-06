@@ -49,7 +49,7 @@
     <% kev = @signals.find { |status| status.signal == Signals::KEV } %>
     <%= render "host_vulnerabilities/work", host: @host, work: @work, summary: @summary, attention: @bucket_counts["attention"], untriaged: @bucket_counts["untriaged"], open: @state_counts["open"],
                                              advisories_stale: @advisories_stale, kev: kev %>
-    <%= render "host_vulnerabilities/score", summary: @summary, exposure: @exposure, kev: kev if @exposure %>
+    <%= render "host_vulnerabilities/score", summary: @summary, exposure: @exposure, signals: @signals if @exposure %>
   <% end %>
   <ul class="chips" aria-label="Filter findings by state" id="state_filters">
     <% { "open" => "Open and reopened", "resolved" => "Resolved", "all" => "All" }.each do |state, label| %>

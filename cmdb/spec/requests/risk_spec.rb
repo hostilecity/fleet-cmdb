@@ -286,10 +286,16 @@ RSpec.describe "Risk page", :signed_in, type: :request do
 
   # #355, owner decision 2026-12-06: while a re-triage waits, runs, or failed, the known exploited count can read lower
   # than the stored data makes it, so the page says so beside it, from KEV's Status#retriage in the statement it already
-  # runs: the same statements with the note and without.
+  # runs: the same statements with the note and without, and the freshness read once, as before #355 (review of #362,
+  # S3: a second read in every state fails here).
   it "notes a re-check beside the known exploited count while a re-triage waits, runs, or failed, in the same statements" do
     note = -> { words(page.at_css("#fleet_buckets a.attn #kev_retriage")) }
-    statements = -> { count_queries { get "/risk" } }
+    reads = 0
+    allow(Signals::Freshness).to receive(:statuses).and_wrap_original { |m, *a, **k| (reads += 1) && m.call(*a, **k) }
+    statements = lambda do
+      reads = 0
+      count_queries { get "/risk" }.tap { expect(reads).to eq(1) }
+    end
     retriaged!
     scored_host("Media server", "high", rule: "N4")
     get "/risk"
@@ -302,10 +308,16 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(note.()).to eq("(re-check in progress, may read lower)")
     expect(words(page.at_css("#fleet_buckets a.attn"))).to start_with("Needs attention 1 on 1 host · 0 hosts with a known exploited advisory (re-check in progress, may read lower)")
     TriageSignalChange.delete_all
-    run = EvaluationRun.create!(kind: "triage", scope: { "reason" => "kev" }, state: "failed", started_at: Time.current, finished_at: Time.current)
+    run = EvaluationRun.create!(kind: "triage", scope: { "reason" => "kev" }, state: "running", started_at: Time.current)
+    expect(statements.()).to eq(quiet)
+    expect(note.()).to eq("(re-check in progress, may read lower)")
+    run.update!(state: "failed", finished_at: Time.current)
     expect(statements.()).to eq(quiet)
     expect(note.()).to eq("(re-check failed, may read lower until it is retried)")
     run.update!(state: "finished")
+    get "/risk"
+    expect(page.at_css("#kev_retriage")).to be_nil
+    TriageSignalChange.record!(:epss, cve_ids: [ "CVE-2026-98002" ]) # no KEV finding's bucket depends on EPSS (review of #362, S2)
     get "/risk"
     expect(page.at_css("#kev_retriage")).to be_nil
   end
