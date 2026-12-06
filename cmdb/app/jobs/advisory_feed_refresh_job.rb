@@ -111,6 +111,7 @@ class AdvisoryFeedRefreshJob < ApplicationJob
     refresh_signals if @signals
   rescue StandardError => e
     logger.error("[advisories] could not start the refreshes that follow the feed refresh: #{e.class.name}: #{e.message}")
+    Rails.error.report(e, handled: true, source: "advisories")
   end
 
   # VT-D03 (#257): KEV and EPSS, each when its URL is set.

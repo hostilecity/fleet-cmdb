@@ -11,6 +11,7 @@ class SignalMatchCountJob < ApplicationJob
   retry_on StandardError, wait: :polynomially_longer, attempts: ATTEMPTS do |job, error|
     import = SignalImport.find_by(id: job.arguments.first)
     Signals.record_count_failure!(import, error) if import
+    Rails.error.report(error, handled: true, source: "signals") # the retries are used up (ADR 0035)
   end
 
   def perform(import_id, added = nil)

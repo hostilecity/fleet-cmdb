@@ -121,6 +121,16 @@ The operator allowlist is not a setting: `bin/rails operators:allow EMAIL=…` (
 
 The second factor's numbers are fixed by the owner's decisions (P3-S09) and are not settings either: a step-up passed with a code lasts 5 minutes for that session; setting up needs a Google sign-in within the last 10 minutes; 5 wrong codes in 15 minutes lock the operator's step-up for 15 minutes. A lost authenticator without recovery codes is reset from the console ([fleet-operations.md](fleet-operations.md#reset-an-operators-second-factor)).
 
+## Error reporting
+
+Sentry (ADR 0035). Off when `SENTRY_DSN` is empty, as in development, test and CI.
+
+| Setting | Default | |
+|---|---|---|
+| `SENTRY_DSN` | none | The Sentry project's DSN, set as a GitHub secret. Unhandled request and job errors and errors the app handles itself go to Sentry, with no personal data (no IP address, cookies, query string, request body or user details; credential headers filtered) and no exception messages, at most 10 of one kind an hour and 30 a day per process. Never logged or shown |
+| `SENTRY_ENVIRONMENT` | the Rails environment | The environment the events are filed under |
+| `APP_REVISION` | set by the deploy | The deployed commit, Sentry's release |
+
 ## Backups and health
 
 The Deploy workflow installs a daily backup on the VM ([backup-and-restore.md](backup-and-restore.md)); until the first one has run, `/health` reports `503` with `"backup":"failing"`.

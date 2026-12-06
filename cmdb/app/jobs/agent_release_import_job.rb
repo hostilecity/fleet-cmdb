@@ -37,6 +37,7 @@ class AgentReleaseImportJob < ApplicationJob
     # Anything else is a fault on this server (a full disk, a lost database connection): logged for the
     # administrator, shown to the operator, and not retried.
     logger.error("[releases] import #{import_id} of #{@import&.version} failed: #{e.class}: #{e.message}")
+    Rails.error.report(e, handled: true, source: "releases")
     give_up("the import failed on the server (#{e.class.name}); see the server log") if @import
   ensure
     @download&.close!

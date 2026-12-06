@@ -44,6 +44,10 @@ gem "solid_cache"
 gem "solid_queue"
 gem "solid_cable"
 
+# Error reporting (ADR 0035): on only when SENTRY_DSN is set
+gem "sentry-ruby", "~> 7.3"
+gem "sentry-rails", "~> 7.3"
+
 # Reduces boot times through caching; required in config/boot.rb
 gem "bootsnap", require: false
 
