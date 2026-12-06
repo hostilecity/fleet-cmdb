@@ -176,6 +176,7 @@ module Api
       def render_unexpected_error(error)
         detail = Rails.env.production? ? "" : ": #{error.message}"
         logger.error("[agent_api] unhandled #{error.class}#{detail}\n#{Rails.backtrace_cleaner.clean(error.backtrace.to_a).first(5).join("\n")}")
+        Rails.error.report(error, handled: true, source: "agent_api") # to Sentry when it is set up (ADR 0035)
         render_api_error(AgentApi::InternalError.new)
       end
 

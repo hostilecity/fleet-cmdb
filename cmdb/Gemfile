@@ -45,6 +45,10 @@ gem "solid_queue"
 gem "solid_cable"
 
 # Reduces boot times through caching; required in config/boot.rb
+# Error reporting (ADR 0035): on only when SENTRY_DSN is set
+gem "sentry-ruby", "~> 7.3"
+gem "sentry-rails", "~> 7.3"
+
 gem "bootsnap", require: false
 
 # Add HTTP asset caching/compression and X-Sendfile acceleration to Puma [https://github.com/basecamp/thruster/]

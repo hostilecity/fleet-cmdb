@@ -386,6 +386,7 @@ Phase 3 starts only after Phase 2 is accepted, and the task catalog starts small
 ### NFR-4 Observability and operability
 
 - Server and agent both emit structured logs with timestamps, host identity where relevant, and request or report identifiers that let one report be traced end to end.
+- The server sends its errors to an error tracker (Sentry, ADR 0035) when `SENTRY_DSN` is set: unhandled request and job errors and errors it handles itself, without personal data, at most 10 of one kind an hour per process. Off without the setting (development, test, CI).
 - A simple health endpoint on the server reports application, database, release-file, backup, background job, and history partition status for monitoring, each check as ok, warning (shown, still healthy), or failing (#195).
 - Installation is documented well enough that the owner can set up the server and enroll a new VM from the documentation alone: server setup, agent install, enrollment, remote and manual upgrade, rollback, and uninstall. A newcomer can install an agent by following the dashboard's install page without other documentation.
 - Continuous integration runs server and agent tests and linting on every pull request, and builds release agent binaries for the fleet's architectures.

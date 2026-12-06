@@ -172,6 +172,13 @@ RSpec.describe "Authenticated agent API", type: :request do
       expect(host_a.reload.notes).to be_nil
     end
 
+    it "reports the hidden cause to the error tracker (Rails.error, ADR 0035)" do
+      allow(Rails.error).to receive(:report).and_call_original
+      post "/api/v1/probe", params: heartbeat.merge(hostname: "fail.example.lan").to_json, headers: api_headers(credential_a)
+      expect_error(:internal_server_error, "internal_error")
+      expect(Rails.error).to have_received(:report).with(kind_of(StandardError), hash_including(handled: true, source: "agent_api"))
+    end
+
     it "throttles a burst from one credential without affecting another (429 with Retry-After)" do
       _host_b, credential_b = enrolled_host
       limit = AgentApi.config.rate_limit[:to]
