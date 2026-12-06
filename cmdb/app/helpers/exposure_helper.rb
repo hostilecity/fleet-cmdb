@@ -146,6 +146,15 @@ module ExposureHelper
                                     retriage_pending: "the findings are waiting for a re-triage after a data change",
                                     retriage_failed: "a re-triage failed and waits for a retry on the Data sources page").freeze
 
+  # The note beside the host tab's tier and points and beside the Risk page's known exploited count while a change the
+  # findings' buckets or KEV flags depend on waits for its run, the run is unfinished, or it failed (#355, owner decision
+  # 2026-12-06): until it reaches every host, those can read lower than the stored data makes them. kev: KEV's
+  # Signals::Freshness::Status as the page read it (Status#retriage, in the statuses statement the page already runs, so
+  # the note adds no statement). nil when nothing waits. Not on the tiles or the fleet list (owner decision: a note on
+  # every row for most of the day). A failed run is not "in progress": it waits for a retry on the Data sources page.
+  RETRIAGE_NOTES = { "pending" => "re-check in progress, may read lower", "failed" => "re-check failed, may read lower until it is retried" }.freeze
+  def retriage_note(kev) = RETRIAGE_NOTES[kev&.retriage]
+
   # The host summary tiles (mockup tiles.html): [big, detail] of Vulnerability exposure for a scored host.
   # qualifiers: VulnerabilityExposure.qualifiers for the host.
   def exposure_tile_parts(scores, qualifiers:, badges:, now: Time.current)

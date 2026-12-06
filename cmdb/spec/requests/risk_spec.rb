@@ -52,7 +52,11 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(page.at_css("#no_active_hosts")).not_to be_nil
   end
 
+  # The re-triage the setup's imports asked for, done: its changes released and its run finished (#355's note tested on its own).
+  def retriaged! = TriageSignalChange.delete_all && EvaluationRun.where(state: %w[queued running failed]).update_all(state: "finished", finished_at: Time.current)
+
   it "shows the bucket totals and the hosts per tier from the summaries, saying which hosts each covers" do
+    retriaged!
     a = scored_host("Media server", "high", "high", rule: "N4", kev: true)
     findings!(a, "medium", rule: "F1", source: "openssl")
     b = scored_host("Build runner", "low", "low", rule: "F1", source: "curl")
@@ -278,6 +282,32 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     scored_host("Web A", "high", rule: "N4")
     get "/risk"
     expect(words(page.at_css("#no_work"))).to eq("None of the 1 scored host has a work item now. 1 finding still needs attention, with no fix yet.")
+  end
+
+  # #355, owner decision 2026-12-06: while a re-triage waits, runs, or failed, the known exploited count can read lower
+  # than the stored data makes it, so the page says so beside it, from KEV's Status#retriage in the statement it already
+  # runs: the same statements with the note and without.
+  it "notes a re-check beside the known exploited count while a re-triage waits, runs, or failed, in the same statements" do
+    note = -> { words(page.at_css("#fleet_buckets a.attn #kev_retriage")) }
+    statements = -> { count_queries { get "/risk" } }
+    retriaged!
+    scored_host("Media server", "high", rule: "N4")
+    get "/risk"
+    expect(page.at_css("#kev_retriage")).to be_nil
+    quiet = statements.()
+
+    allow(EvaluationRun).to receive(:after_commit_start)
+    import_kev(kev_file("CVE-2026-99999", "CVE-2026-98001"))
+    expect(statements.()).to eq(quiet)
+    expect(note.()).to eq("(re-check in progress, may read lower)")
+    expect(words(page.at_css("#fleet_buckets a.attn"))).to start_with("Needs attention 1 on 1 host · 0 hosts with a known exploited advisory (re-check in progress, may read lower)")
+    TriageSignalChange.delete_all
+    run = EvaluationRun.create!(kind: "triage", scope: { "reason" => "kev" }, state: "failed", started_at: Time.current, finished_at: Time.current)
+    expect(statements.()).to eq(quiet)
+    expect(note.()).to eq("(re-check failed, may read lower until it is retried)")
+    run.update!(state: "finished")
+    get "/risk"
+    expect(page.at_css("#kev_retriage")).to be_nil
   end
 
   it "costs a fixed number of statements whatever the fleet size" do
