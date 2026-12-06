@@ -23,6 +23,13 @@ RSpec.describe ErrorReportLimit do
     expect(described_class.allow?("kind", now: 3_600.0)).to be(true)
   end
 
+  it "sends at most thirty of one kind a day, however the hours fall, and again the next day" do
+    sent = (0...24).sum { |hour| Array.new(10) { described_class.allow?("kind", now: hour * 3_600.0) }.count(true) }
+
+    expect(sent).to eq(30)
+    expect(described_class.allow?("kind", now: 86_400.0)).to be(true)
+  end
+
   it "counts each error class and place on its own" do
     keys = [ error_from_app, error_from_app(ArgumentError), error_from_app(line: 11) ].map { described_class.key_for(nil, { exception: _1 }) }
 

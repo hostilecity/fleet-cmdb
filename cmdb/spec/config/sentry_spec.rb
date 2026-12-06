@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# ADR 0035: Sentry is off without SENTRY_DSN; with it, errors go out without personal data and capped by
+# ADR 0035: Sentry is off without SENTRY_DSN; with it, errors go out without personal data or messages, capped by
 # ErrorReportLimit.
 RSpec.describe "Sentry error reporting" do # rubocop:disable RSpec/DescribeClass
   let(:initializer) { Rails.root.join("config/initializers/sentry.rb") }
@@ -38,6 +38,13 @@ RSpec.describe "Sentry error reporting" do # rubocop:disable RSpec/DescribeClass
 
     it "sends errors the app reports itself (Rails.error) as well as unhandled ones" do
       expect(Sentry.configuration.rails.register_error_subscriber).to be(true)
+    end
+
+    it "withholds exception messages: only the class and backtrace go out" do
+      Sentry.capture_exception(RuntimeError.new("duplicate key value: (token_digest)=(abc123secret)"))
+
+      expect(transport.events.first.exception.values.map(&:value)).to eq([ "(message withheld)" ])
+      expect(transport.events.first.to_json_compatible.to_s).not_to include("abc123secret")
     end
 
     it "sends one kind of error at most ten times an hour" do

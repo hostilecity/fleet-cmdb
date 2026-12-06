@@ -127,7 +127,7 @@ Sentry (ADR 0035). Off when `SENTRY_DSN` is empty, as in development, test and C
 
 | Setting | Default | |
 |---|---|---|
-| `SENTRY_DSN` | none | The Sentry project's DSN, set as a GitHub secret. Unhandled request and job errors and errors the app handles itself go to Sentry, with no personal data (no IP address, cookies, request body or user details; parameters filtered like the log), at most 10 of one kind an hour per process. Never logged or shown |
+| `SENTRY_DSN` | none | The Sentry project's DSN, set as a GitHub secret. Unhandled request and job errors and errors the app handles itself go to Sentry, with no personal data (no IP address, cookies, query string, request body or user details; credential headers filtered) and no exception messages, at most 10 of one kind an hour and 30 a day per process. Never logged or shown |
 | `SENTRY_ENVIRONMENT` | the Rails environment | The environment the events are filed under |
 | `APP_REVISION` | set by the deploy | The deployed commit, Sentry's release |
 
