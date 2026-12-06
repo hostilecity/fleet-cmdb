@@ -22,9 +22,9 @@ module OperatorApi
       # requests cannot both find it free). Each in PostgreSQL's two-number form, under a namespace no other lock uses:
       # that keyspace is apart from the one-number locks (hashtext keys, Onboarding::Start's, Liveness', Partitions'), and
       # the other two-number locks take other namespaces: VulnerabilityMatcher::Chunks' transaction locks (196, 259/1)
-      # and the session locks (Rollouts' 0x726f6c6c, PackageStoreBackfill's 196/3, ComplianceKernelRecountJob's 263/1,
-      # Retention::RemovedFindings' 320/1; 196 is shared by two of them, #359). ADR 0031 lists them, and hosts_spec.rb
-      # fails if another lock takes 3471 or 3472. So a caller-chosen hostname can only ever wait for another pre-registration (review of #357, S3).
+      # and the session locks (Rollouts' 0x726f6c6c, PackageStoreBackfill's 1961/1, ComplianceKernelRecountJob's 263/1,
+      # Retention::RemovedFindings' 320/1). ADR 0031 lists them, and spec/models/advisory_lock_namespaces_spec.rb fails
+      # if two lock families share a namespace (#359). So a caller-chosen hostname can only ever wait for another pre-registration (review of #357, S3).
       LINEAGE_LOCK_NAMESPACE = 3471
       HOSTNAME_LOCK_NAMESPACE = 3472
       # Every wait for those locks is bounded: past it, 503 overloaded with Retry-After, nothing written.
