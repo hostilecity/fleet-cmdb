@@ -120,10 +120,11 @@ RSpec.describe "Operator API compliance", type: :request do
     it "takes evaluated_at from the evaluated results only: a newer not evaluated row (a rule disabled) does not make it newer" do
       evaluated_host!
       CisResult.where(host_id: host.id).update_all(evaluated_at: 2.hours.ago)
-      CisResult.where(host_id: host.id, result: "pass").limit(1).update_all(evaluated_at: 1.hour.ago)
+      newest = 1.hour.ago.change(usec: 0) # one fixed time, so a second ticking over between two reads can't fail it (#369)
+      CisResult.where(host_id: host.id, result: "pass").limit(1).update_all(evaluated_at: newest)
       CisResult.where(host_id: host.id, result: "not_evaluated").update_all(evaluated_at: 1.minute.ago)
       compliance
-      expect(json.dig("cis", "evaluated_at")).to eq(1.hour.ago.utc.iso8601)
+      expect(json.dig("cis", "evaluated_at")).to eq(newest.utc.iso8601)
     end
 
     it "gives a host that is not evaluated now no counts, even with findings kept from its last evaluation" do
