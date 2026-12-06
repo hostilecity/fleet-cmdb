@@ -300,6 +300,7 @@
                   "listener_evidence_unknown",
                   "package_report_old",
                   "package_report_pending",
+                  "retriage_queued",
                   "summary_recount_pending",
                   "upgrade_recount_pending",
                   "advisory_data_stale",

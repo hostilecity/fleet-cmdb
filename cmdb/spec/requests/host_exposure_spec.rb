@@ -299,6 +299,68 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     expect(page.at_css("#score_retriage")).to be_nil
   end
 
+  # #364, owner decision 2026-12-06: a report that changes the host's running kernel or listener evidence queues its
+  # re-triage and stamps the evaluation row's marker (HostFacts.changed!). Until the host's transitions clear it, the
+  # tab's score says the host's own re-check waits and the "No known exploited exposure" badge is withheld, from the row
+  # HostSummary already loads: the statements are the same with the marker and without. A marker older than the job's
+  # retries says how long it has waited and where a failed job shows; it never drops on age.
+  it "notes the host's own queued re-triage beside the tier and points and withholds No known exploited exposure, in the same statements" do
+    note = -> { words(page.at_css("#score #score_retriage")) }
+    kev_badge = -> { words(page.at_css("#progress #kev_badge")) }
+    statements = -> { count_queries { get tab } }
+    retriaged!
+    findings!(host, "critical", rule: "I1", kev: true) # Ignorable now; a kernel change can move it out (rule I1)
+    findings!(host, "high", rule: "N4")
+    get tab
+    expect(page.at_css("#score_retriage")).to be_nil
+    expect(kev_badge.()).to eq("No known exploited exposure")
+    quiet = statements.()
+    expect(quiet).to eq(47) # as on main before #364: the marker is read from the evaluation row HostSummary loads
+
+    allow(VulnerabilityMatchJob).to receive(:perform_later)
+    HostVulnerabilityEvaluation.transaction { VulnerabilityTriage::HostFacts.changed!(host.id) }
+    expect(VulnerabilityMatchJob).to have_received(:perform_later).with(host_ids: [ host.id ])
+    expect(statements.()).to eq(quiet)
+    expect(note.()).to eq("Tier and points: this host's re-check after its kernel or listeners changed is queued, may read lower.")
+    expect(kev_badge.()).to eq("Known exploited badge withheld: this host's findings wait for a re-triage after its kernel or listeners changed")
+    expect(page.at_css("#kev_badge.withheld")).not_to be_nil
+    expect(words(page.at_css("#host_summary"))).not_to include("re-check") # not on the tiles
+    get "/"
+    expect(words(page.at_css("tr#row_host_#{host.id}"))).not_to include("re-check") # nor on the fleet list
+
+    # The job failed, was dropped, or waits behind a long queue: the marker stays, and the note says how long.
+    travel HostVulnerabilityEvaluation::RETRIAGE_EXPECTED + 1.minute do
+      get tab # the sign-in session's last_seen_at moves once after the clock jump, which is no statement of the page's
+      expect(statements.()).to eq(quiet)
+      expect(note.()).to eq("Tier and points: this host's re-check after its kernel or listeners changed has been queued for 16 minutes, " \
+                            "may read lower until it runs (a failed job shows on Failed jobs ).")
+      expect(page.at_css("#score_retriage a")["href"]).to eq("/jobs/failed")
+      expect(kev_badge.()).to start_with("Known exploited badge withheld: this host's findings wait")
+    end
+    travel 100.minutes do # never dropped on age, only by the host's transitions (within the sign-in idle limit)
+      get tab
+      expect(note.()).to start_with("Tier and points: this host's re-check after its kernel or listeners changed has been queued for about 2 hours")
+      expect(kev_badge.()).to start_with("Known exploited badge withheld:")
+    end
+
+    # A failed fleet-wide run comes first (only a retry ends it), then the host's new package report.
+    run = EvaluationRun.create!(kind: "triage", scope: { "reason" => "kev" }, state: "failed", started_at: Time.current, finished_at: Time.current)
+    get tab
+    expect(note.()).to eq("Tier and points: re-check failed, may read lower until it is retried.")
+    run.update!(state: "finished")
+    reported = HostPackageSet.find_by!(host_id: host.id).package_set_id
+    set = PackageSet.create!(content_hash: SecureRandom.bytes(32), chunk_ids: Array.new(64, 0), package_count: 0, last_used_at: Time.current)
+    HostPackageSet.where(host_id: host.id).update_all(package_set_id: set.id) # a new report waits for its match job
+    get tab
+    expect(note.()).to eq("Tier and points: the latest package report is not evaluated yet, may read lower.")
+    HostPackageSet.where(host_id: host.id).update_all(package_set_id: reported)
+
+    HostVulnerabilityEvaluation.where(host_id: host.id).update_all(retriage_requested_at: nil) # what the host's transitions write
+    expect(statements.()).to eq(quiet)
+    expect(page.at_css("#score_retriage")).to be_nil
+    expect(kev_badge.()).to eq("No known exploited exposure")
+  end
+
   # Review of #352, S1: a new package report moves the host's set at once and queues its match job; until the job has
   # run, the summary still counts the old set, and the report reads as fresh. The badge is withheld meanwhile.
   it "withholds No known exploited exposure while the latest package report waits for its match job" do

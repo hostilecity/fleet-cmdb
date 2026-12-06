@@ -127,10 +127,14 @@ module ExposureHelper
   # advisory outside Ignorable: there is nothing to withhold, and its tier and tile already say so.
   # evaluated: HostSummary#vulnerabilities_evaluated?; kev: KEV's Signals::Freshness::Status, as the page read it.
   # report_pending: the host's latest package set is not the one it was last evaluated against (HostSummary, no query).
-  def kev_badge(scores, evaluated:, kev:, badges:, advisories_stale:, tracker_stale: false, report_pending: false, id: nil, now: Time.current)
+  # retriage_queued: a report changed the host's kernel or listener evidence and its re-triage has not run (#364,
+  # HostSummary#retriage_requested_at, no query).
+  def kev_badge(scores, evaluated:, kev:, badges:, advisories_stale:, tracker_stale: false, report_pending: false, retriage_queued: false, id: nil,
+                now: Time.current)
     return nil if scores&.scored? && scores.vuln_kev_advisories.positive?
 
-    reason = VulnerabilityExposure.kev_withheld(scores, evaluated:, kev:, advisories_stale:, tracker_stale:, report_pending:, now:, max_age: badges[:report_max_age])
+    reason = VulnerabilityExposure.kev_withheld(scores, evaluated:, kev:, advisories_stale:, tracker_stale:, report_pending:, retriage_queued:,
+                                                now:, max_age: badges[:report_max_age])
     return tag.span("No known exploited exposure", class: "honest kev-badge", id:) unless reason
 
     why = case reason
@@ -142,7 +146,9 @@ module ExposureHelper
   end
 
   KEV_WITHHELD = RUN_WITHHELD.merge(not_evaluated: "this host is not evaluated now", not_triaged: "this host's open findings are not all triaged yet",
-                                    report_pending: "the latest package report is not evaluated yet", kev_never: "the KEV data has never been imported",
+                                    report_pending: "the latest package report is not evaluated yet",
+                                    retriage_queued: "this host's findings wait for a re-triage after its kernel or listeners changed",
+                                    kev_never: "the KEV data has never been imported",
                                     retriage_pending: "the findings are waiting for a re-triage after a data change",
                                     retriage_failed: "a re-triage failed and waits for a retry on the Data sources page").freeze
 
@@ -156,20 +162,35 @@ module ExposureHelper
   def retriage_note(kev) = RETRIAGE_NOTES[kev&.retriage]
 
   # The note beside the host tab's tier and points (#355), or nil. Besides KEV's re-triage, the tier and points wait for
-  # two more things the page already reads, so the note adds no statement (review of #362):
+  # three more things the page already reads, so the note adds no statement (review of #362, and #364):
   # - an EPSS change waiting for the daily run (EPSS's Status#retriage, S2): rules N2 and I5 move findings between
   #   buckets on it, though no KEV finding's, so the Risk page's known exploited count leaves it out;
   # - the host's latest package report not evaluated yet (report_pending: HostSummary#report_pending?, which reads rows
-  #   the summary has loaded; S1): the summary still counts the old set until the match job runs.
-  # A failed run comes first, since only a retry ends it; then the report, which is the host's own; then a re-check.
-  # signals: both Signals::Freshness::Status, as the page read them before the summary.
+  #   the summary has loaded; S1): the summary still counts the old set until the match job runs;
+  # - the host's own re-triage queued after a report changed its running kernel or listener evidence (#364, owner
+  #   decision 2026-12-06: retriage_requested_at, HostSummary#retriage_requested_at, from the evaluation row the summary
+  #   has loaded). Its job retries for about six minutes; a marker older than HostVulnerabilityEvaluation::RETRIAGE_EXPECTED
+  #   belongs to a job that failed, was dropped, or waits behind a long queue, so the note says how long it has waited
+  #   instead of "queued", and where a failed job shows. It is never dropped on age: only the host's transitions clear it.
+  # A failed run comes first, since only a retry ends it; then the host's own reasons, the report and then its queued
+  # re-triage; then a fleet-wide re-check. signals: both Signals::Freshness::Status, as the page read them before the
+  # summary.
   REPORT_PENDING_NOTE = "the latest package report is not evaluated yet, may read lower".freeze
-  def score_note(signals, report_pending:)
+  RETRIAGE_QUEUED_NOTE = "this host's re-check after its kernel or listeners changed is queued, may read lower".freeze
+  def score_note(signals, report_pending:, retriage_requested_at: nil, now: Time.current)
     retriage = signals.map(&:retriage)
     return RETRIAGE_NOTES.fetch("failed") if retriage.include?("failed")
     return REPORT_PENDING_NOTE if report_pending
+    return retriage_queued_note(retriage_requested_at, now:) if retriage_requested_at
 
     RETRIAGE_NOTES["pending"] if retriage.include?("pending")
+  end
+
+  def retriage_queued_note(requested_at, now:)
+    return RETRIAGE_QUEUED_NOTE if requested_at > now - HostVulnerabilityEvaluation::RETRIAGE_EXPECTED
+
+    safe_join([ "this host's re-check after its kernel or listeners changed has been queued for #{distance_of_time_in_words(requested_at, now)}, " \
+                "may read lower until it runs (a failed job shows on ", link_to("Failed jobs", failed_jobs_path), ")" ])
   end
 
   # The host summary tiles (mockup tiles.html): [big, detail] of Vulnerability exposure for a scored host.

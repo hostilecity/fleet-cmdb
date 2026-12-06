@@ -217,6 +217,29 @@ RSpec.describe "Operator API compliance", type: :request do
       expect(caveats("vulnerabilities")).to eq([])
     end
 
+    # #364, owner decision 2026-12-06: a report that changes the host's kernel or listener evidence queues its re-triage
+    # and stamps the marker; the caveat holds until the host's transitions clear it, in the same statements.
+    it "says when the host's re-triage after a kernel or listener evidence change has not run, in the same statements" do
+      statements = lambda do
+        list = []
+        callback = ->(*, payload) { list << payload[:sql] unless payload[:name].in?(%w[SCHEMA TRANSACTION]) }
+        ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { compliance }
+        list.size
+      end
+      quiet = statements.()
+      expect(quiet).to eq(17) # as before #364: the marker is a column of the host statement's evaluation row
+      expect(caveats("vulnerabilities")).to eq([])
+      allow(VulnerabilityMatchJob).to receive(:perform_later)
+      HostVulnerabilityEvaluation.transaction { VulnerabilityTriage::HostFacts.changed!(host.id) }
+      expect(VulnerabilityMatchJob).to have_received(:perform_later).with(host_ids: [ host.id ])
+      expect(statements.()).to eq(quiet)
+      expect(json.dig("vulnerabilities", "caveats")).to eq([ { "code" => "retriage_queued", "scope" => "host" } ])
+      expect(json["vulnerabilities"]).to include("fix" => 2, "attention" => 1) # the counts are their source's, the caveat beside them
+      expect(json.dig("cis", "caveats")).to eq([]) # no CIS marker (owner, 2026-12-06)
+      HostVulnerabilityEvaluation.where(host_id: host.id).update_all(retriage_requested_at: nil) # what the host's transitions write
+      expect(caveats("vulnerabilities")).to eq([])
+    end
+
     it "says when the last matching run could not check some package and advisory pairs (the tab's unchecked packages)" do
       HostVulnerabilityEvaluation.where(host_id: host.id).update_all(not_evaluated_count: 40)
       expect(caveats("vulnerabilities")).to eq([ "packages_not_checked" ])
