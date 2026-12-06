@@ -47,7 +47,8 @@ RSpec.describe Signals::Freshness do
 
   # Review of #352, B1: in the same statement, whether the findings may not reflect the stored data yet ("pending"), or
   # a run failed ("failed", which only a retry finishes; re-check N3).
-  it "says on KEV's status, never on EPSS's, whether a re-triage waits, runs, or failed" do
+  # Review of #362, S2: EPSS's status says whether an EPSS change waits (rules N2 and I5), which KEV's leaves out.
+  it "says on KEV's status whether a re-triage waits, runs, or failed, and on EPSS's whether an EPSS change waits" do
     retriage = -> { described_class.statuses.map(&:retriage) }
     expect(retriage.()).to eq([ nil, nil ]) # never imported, nothing pending
     stored("kev", at: 1.hour.ago)
@@ -60,7 +61,8 @@ RSpec.describe Signals::Freshness do
       TriageSignalChange.delete_all
     end
     TriageSignalChange.record!(:epss, cve_ids: [ "CVE-2026-98001" ])
-    expect(retriage.()).to eq([ nil, nil ])
+    expect(retriage.()).to eq([ nil, "pending" ]) # no KEV finding's bucket depends on it
+    TriageSignalChange.delete_all
     run = EvaluationRun.create!(kind: "cis_rules", scope: {}, state: "running")
     expect(retriage.()).to eq([ nil, nil ]) # a CIS run changes no finding
     %w[triage advisories].product(%w[queued running failed]).each do |kind, state|

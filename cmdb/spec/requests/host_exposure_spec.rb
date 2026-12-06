@@ -243,6 +243,62 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     end
   end
 
+  # #355, owner decision 2026-12-06: while a re-triage waits, runs, or failed, the tier and points can read lower than
+  # the stored data makes them, so the tab's score says so, from Status#retriage in the statement the page already
+  # runs. The tiles and the fleet list stay unchanged. The tab's statements are the same with the note and without, and
+  # the freshness is read twice, as before #355 (the controller, before the summary, and the tiles' qualifiers): a
+  # third read, in every state, fails here (review of #362, S3).
+  it "notes a re-check beside the tab's tier and points while a re-triage waits, runs, or failed, in the same statements" do
+    note = -> { words(page.at_css("#score #score_retriage")) }
+    reads = 0
+    allow(Signals::Freshness).to receive(:statuses).and_wrap_original { |m, *a, **k| (reads += 1) && m.call(*a, **k) }
+    statements = lambda do
+      reads = 0
+      count_queries { get tab }.tap { expect(reads).to eq(2) }
+    end
+    retriaged!
+    fixable = findings!(host, "high", rule: "F1", kev: false).first
+    fixable.advisory.update!(advisory_id: "DEBIAN-CVE-2026-98001")
+    get tab
+    expect(words(page.at_css("#score_heading"))).to eq("Why 10 points: Fixes waiting")
+    expect(page.at_css("#score_retriage")).to be_nil
+    quiet = statements.()
+
+    # KEV lists the Fix available finding's CVE, and the run has not reached the host: it still reads Fixes waiting.
+    allow(EvaluationRun).to receive(:after_commit_start)
+    import_kev(kev_file("CVE-2026-99999", "CVE-2026-98001"))
+    pending = statements.()
+    expect(note.()).to eq("Tier and points: re-check in progress, may read lower.")
+    expect(page.at_css("#score_heading + #score_retriage.state-note")).not_to be_nil # beside the tier and points, under the heading
+    expect(words(page.at_css("#score_heading"))).to eq("Why 10 points: Fixes waiting") # the heading is unchanged
+    expect(words(page.at_css("#host_summary"))).not_to include("re-check") # not on the tiles
+    expect(pending).to eq(quiet)
+
+    TriageSignalChange.delete_all
+    run = EvaluationRun.create!(kind: "triage", scope: { "reason" => "kev" }, state: "running", started_at: Time.current)
+    expect(statements.()).to eq(quiet)
+    expect(note.()).to eq("Tier and points: re-check in progress, may read lower.")
+    run.update!(state: "failed", finished_at: Time.current) # not in progress: it waits for a retry
+    expect(statements.()).to eq(quiet)
+    expect(note.()).to eq("Tier and points: re-check failed, may read lower until it is retried.")
+    get "/"
+    expect(words(page.at_css("tr#row_host_#{host.id}"))).not_to include("re-check") # nor on the fleet list
+
+    run.update!(state: "finished")
+    fixable.update!(kev: true) # what the run's transitions write
+    get tab
+    expect(page.at_css("#score_retriage")).to be_nil
+    expect(words(page.at_css("#score_heading"))).to eq("Why 20 points: Known exploited")
+    # Review of #362, S2: an EPSS change waiting for the daily run can move findings between buckets (rules N2 and I5),
+    # so the tier and points can read lower too; the Risk page's known exploited count leaves it out (risk_spec.rb).
+    TriageSignalChange.record!(:epss, cve_ids: [ "CVE-2026-98002" ])
+    expect(statements.()).to eq(quiet)
+    expect(note.()).to eq("Tier and points: re-check in progress, may read lower.")
+    TriageSignalChange.delete_all
+    get tab
+    expect(page.at_css("#score_retriage")).to be_nil
+  end
+
   # Review of #352, S1: a new package report moves the host's set at once and queues its match job; until the job has
   # run, the summary still counts the old set, and the report reads as fresh. The badge is withheld meanwhile.
   it "withholds No known exploited exposure while the latest package report waits for its match job" do
@@ -260,11 +316,16 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     expect(HostPackageSet.find_by(host: reported).package_set_id).not_to eq(HostVulnerabilityEvaluation.find_by(host: reported).package_set_id)
     get tab
     expect(words(page.at_css("#kev_badge"))).to eq("Known exploited badge withheld: the latest package report is not evaluated yet")
+    # Review of #362, S1: the score says so too, as it still counts the old set (no statement: the summary's rows).
+    expect(words(page.at_css("#score_heading"))).to eq("Why 0 points: Minimal")
+    expect(words(page.at_css("#score_retriage"))).to eq("Tier and points: the latest package report is not evaluated yet, may read lower.")
 
     VulnerabilityMatcher.match!([ reported.id ]) # the job runs: the KEV advisory is counted, and the tier says so
     get tab
     expect(HostComplianceSummary.find_by(host_id: reported.id)).to have_attributes(exposure_tier: 4, vuln_kev_advisories: 1)
     expect(page.at_css("#kev_badge")).to be_nil
+    expect(words(page.at_css("#score_heading"))).to eq("Why 2 points: Known exploited") # an advisory of unknown severity, doubled
+    expect(page.at_css("#score_retriage")).to be_nil
   end
 
   # Re-check of #352, N2: freshness first, so KEV's retriage never reads older than the summary's count.

@@ -115,7 +115,7 @@ Any host, retired included, like `GET /hosts/:id`: a read is not limited to your
 | `vulnerabilities` | `retriage_pending` | fleet | A KEV, EPSS, Debian tracker or advisory change waits for the re-triage run, or a re-matching or re-triage run is queued or running |
 | `vulnerabilities` | `retriage_failed` | fleet | A re-matching or re-triage run failed and waits for a retry in the dashboard |
 
-**Not covered.** These states can leave the counts behind, and no caveat says so, because the server records nothing a read could check cheaply ([#355](https://github.com/hostilecity/fleet-cmdb/issues/355) tracks the re-triages):
+**Not covered.** These states can leave the counts behind, and no caveat says so, because the server records nothing a read could check cheaply (the owner decided on [#355](https://github.com/hostilecity/fleet-cmdb/issues/355) to leave the re-triages documented; a per-host marker, and a caveat from it, is [#364](https://github.com/hostilecity/fleet-cmdb/issues/364)):
 - a host's re-triage queued as a job after its kernel changed (an inventory report), or after its listener evidence changed (an in-use report), until that job has run;
 - a host's CIS re-evaluation queued after its operating system changed, until that job has run;
 - gaps in the advisory data for its backports (packages built from the next release, `~bpo`): data not imported, stale, or naming nothing for a backport's source. The host's Vulnerabilities tab shows these.

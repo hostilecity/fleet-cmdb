@@ -146,6 +146,32 @@ module ExposureHelper
                                     retriage_pending: "the findings are waiting for a re-triage after a data change",
                                     retriage_failed: "a re-triage failed and waits for a retry on the Data sources page").freeze
 
+  # The note beside the Risk page's known exploited count while a change the findings' KEV flags or buckets depend on
+  # waits for its run, the run is unfinished, or it failed (#355, owner decision 2026-12-06): until it reaches every
+  # host, the count can read lower than the stored data makes it. kev: KEV's Signals::Freshness::Status as the page read
+  # it (Status#retriage, in the statuses statement the page already runs, so the note adds no statement). nil when
+  # nothing waits. Not on the tiles or the fleet list (owner decision: a note on every row for most of the day). A failed
+  # run is not "in progress": it waits for a retry on the Data sources page (approved by the owner, 2026-12-06).
+  RETRIAGE_NOTES = { "pending" => "re-check in progress, may read lower", "failed" => "re-check failed, may read lower until it is retried" }.freeze
+  def retriage_note(kev) = RETRIAGE_NOTES[kev&.retriage]
+
+  # The note beside the host tab's tier and points (#355), or nil. Besides KEV's re-triage, the tier and points wait for
+  # two more things the page already reads, so the note adds no statement (review of #362):
+  # - an EPSS change waiting for the daily run (EPSS's Status#retriage, S2): rules N2 and I5 move findings between
+  #   buckets on it, though no KEV finding's, so the Risk page's known exploited count leaves it out;
+  # - the host's latest package report not evaluated yet (report_pending: HostSummary#report_pending?, which reads rows
+  #   the summary has loaded; S1): the summary still counts the old set until the match job runs.
+  # A failed run comes first, since only a retry ends it; then the report, which is the host's own; then a re-check.
+  # signals: both Signals::Freshness::Status, as the page read them before the summary.
+  REPORT_PENDING_NOTE = "the latest package report is not evaluated yet, may read lower".freeze
+  def score_note(signals, report_pending:)
+    retriage = signals.map(&:retriage)
+    return RETRIAGE_NOTES.fetch("failed") if retriage.include?("failed")
+    return REPORT_PENDING_NOTE if report_pending
+
+    RETRIAGE_NOTES["pending"] if retriage.include?("pending")
+  end
+
   # The host summary tiles (mockup tiles.html): [big, detail] of Vulnerability exposure for a scored host.
   # qualifiers: VulnerabilityExposure.qualifiers for the host.
   def exposure_tile_parts(scores, qualifiers:, badges:, now: Time.current)
