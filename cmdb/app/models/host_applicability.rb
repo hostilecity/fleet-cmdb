@@ -80,9 +80,11 @@ class HostApplicability < ApplicationRecord
   # clears it: an unreadable or unsupported one too, so old use data never looks current (review of #268, S1).
   # Returns whether anything changed.
   # When the host's listener evidence changes, appears, or goes (a new list, a failed or turned-off scan, a scan
-  # received again after it had expired), its findings are re-triaged (VulnerabilityTriage::HostFacts.changed!), unless
-  # retriage is false because the caller has already queued it (PackageRecorder after a new snapshot: one re-triage per
-  # report, final review of #268, S3).
+  # received again after it had expired), its findings are re-triaged (VulnerabilityTriage::HostFacts.changed!): the
+  # host's re-check marker is stamped (#364), and its job queued unless retriage is false because the caller has already
+  # queued it (PackageRecorder after a new snapshot: one re-triage per report, final review of #268, S3). The marker is
+  # stamped either way (review of #368, S1, owner 2026-12-06): the snapshot's job clears it, and "the latest package
+  # report is not evaluated yet" cannot stand in for it, since a new snapshot can bring back the set last evaluated.
   def self.record_in_use!(host_id:, report:, now:, retriage: true)
     write!(host_id, report.in_use || IN_USE_DEFAULTS, :in_use_changed_at, now, retriage:)
   end
@@ -110,7 +112,7 @@ class HostApplicability < ApplicationRecord
   SCAN_TIMES = %w[library_scanned_at library_scan_received_at].freeze
 
   # retriage: nil for the inventory (it carries no evidence), else whether to queue the host's re-triage when its
-  # evidence changes.
+  # evidence changes (its re-check marker is stamped either way).
   def self.write!(host_id, attributes, stamp, now, retriage: nil)
     row = find_by(host_id:)
     attributes = received(row, attributes, now)
@@ -119,7 +121,7 @@ class HostApplicability < ApplicationRecord
       return false if attributes.all? { |name, value| column_defaults[name] == value }
 
       row = create!(host_id:, **attributes, stamp => now)
-      VulnerabilityTriage::HostFacts.changed!(host_id) if retriage && row.evidence_at(now).present?
+      VulnerabilityTriage::HostFacts.changed!(host_id, queue: retriage) if !retriage.nil? && row.evidence_at(now).present?
       return true
     end
     row.assign_attributes(attributes)
@@ -130,7 +132,7 @@ class HostApplicability < ApplicationRecord
     changed = (row.changed - SCAN_TIMES).any?
     row[stamp] = now if changed
     row.save!
-    VulnerabilityTriage::HostFacts.changed!(host_id) if retriage && [ row.evidence_at(now), row.evidence_held ] != before
+    VulnerabilityTriage::HostFacts.changed!(host_id, queue: retriage) if !retriage.nil? && [ row.evidence_at(now), row.evidence_held ] != before
     changed
   end
   private_class_method :write!
