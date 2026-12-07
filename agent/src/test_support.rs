@@ -161,6 +161,10 @@ impl TestPki {
     }
 
     fn server_config(&self) -> Arc<rustls::ServerConfig> {
+        // rustls 0.23.48 deprecates the ring provider's constructor (no post-quantum key
+        // exchange). This is the local test server only, and it must match the ring provider
+        // the agent's client uses through ureq.
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
