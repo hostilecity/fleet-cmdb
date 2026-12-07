@@ -1,0 +1,43 @@
+# UB-DEVIATIONS: Show baseline deviations on the host page and in the operator API
+
+Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
+
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. If the owner's answer to one of ADR 0036's blocking decisions differs from its recommendation, change this spec in the same PR as the code.
+
+## UB-S16: The baseline file
+
+`cmdb/config/baselines/ubuntu-26.04.yml` holds ADR 0036's baseline B2 to B7 as data:
+
+- the allowed apt hosts (the Ubuntu archive and the mirror the owner names), suites and components;
+- the expected kernel metapackage;
+- Pro and Livepatch expected off (or on, if decision 1 is B);
+- automatic updates on;
+- no snaps.
+
+It is checked when the server starts: a malformed file stops it. Hostnames in the file are `example.lan` placeholders in the repository; the deployment sets the real mirror through a setting, `FLEET_UBUNTU_APT_HOSTS`.
+
+## UB-S17: Evaluation and display
+
+- `BaselineEvaluation` runs on each new config snapshot of a Ubuntu host. It is fixed code, not CIS-aligned rules, so it changes no pass rate. It writes a short list of deviation codes and the facts behind each to a column of the host's summary row, so pages read them in the host statement. The codes:
+  - `kernel_track_hwe`;
+  - `apt_sources_outside_baseline` (naming the entries);
+  - `pro_attached`;
+  - `livepatch_active`;
+  - `auto_updates_off`;
+  - `snaps_installed` (with the count);
+  - `baseline_unknown` (a fact unreadable or missing, for example from an older agent).
+- `kernel_not_matched` comes from UB-KERNEL's evaluation column.
+- **The host page** shows a "Baseline" panel: "Matches the op-works baseline (as of <snapshot time>)" only when every fact was read and none deviates; otherwise each deviation in words, with what it means for the counts. Snaps and outside sources say "packages from these sources are not checked" (ADR 0036, honesty rules 5 and 6).
+- **The fleet list** gains a "Deviates from the baseline" filter on an indexed summary column, in keyset pages.
+- **The operator API's compliance read** (`docs/api/operator/`, OP-COMPLIANCE) returns each code as a host-scoped caveat in the same number of statements. The contract and examples are updated, and "Not covered" names what is still not detected.
+- **Freshness caveats** (`advisory_data_stale`, `tracker_data_stale`) are computed from the sources of the host's own ecosystem (ADR 0036, honesty rule 8); this holds for the host tab's qualifiers too.
+
+## Test notes
+
+- Specs:
+  - each code for its fixture;
+  - a baseline host with every fact read gets none;
+  - an unreadable fact gives `baseline_unknown` and no "matches" text;
+  - a stale Debian tracker does not mark a Ubuntu host, and the reverse;
+  - the compliance read's statement count is unchanged (query-count spec).
+- axe-core reports no violations on the host page.

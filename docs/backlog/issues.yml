@@ -693,3 +693,177 @@
     - "The CIS fields match the host's Configuration tab, and the bucket counts match the host's summary row, for the same fixtures (spec over fixtures)."
     - "CIS and vulnerabilities each carry their own evaluated flag, and a part never evaluated returns no counts, not zeros."
   blocked_by: [OP-HOSTS]
+
+# Ubuntu 26.04 LTS (ADR 0036, DEC-36, FR-S.7), decided by the owner 2026-12-07. No gate. UB-SPIKE first; the
+# server and agent tracks then run side by side and meet at UB-ACCEPT. UB-PRO is built only if blocking decision 1
+# allows Pro hosts, and does not block acceptance.
+- key: UB-SPIKE
+  title: "DEC-36: measure Ubuntu's data feeds and record 26.04 packaging fixtures"
+  milestone: 6
+  labels: ["area:server", "area:agent"]
+  covers: [FR-S.7, FR-2.4]
+  goal: "The facts ADR 0036 could not check from the build environment are measured on real data and committed as small fixtures, so every later issue builds on evidence."
+  done:
+    - "The spec's measurement table is filled in (OSV Ubuntu archive size, records, largest record, Pro 26.04 presence; VEX size, shape, licence) with the date and how each was measured."
+    - "Trimmed fixtures are committed: OSV records, VEX documents, a 26.04 kernel package listing, os-release and the evidence sources, with no real hostnames or addresses."
+    - "Any ADR 0036 assumption the data contradicts is listed in the PR for the owner, with the spec change it implies; option B of decision 2 is named if VEX cannot be reduced."
+  blocked_by: []
+
+- key: UB-PROFILE
+  title: "FR-S.7: Ubuntu 26.04 LTS in the fleet profile tables and host context"
+  milestone: 6
+  labels: ["area:server"]
+  covers: [FR-S.7, FR-1.5, FR-2.4]
+  goal: "The server maps ubuntu 26.04 to the ecosystem Ubuntu:26.04:LTS and the tracker release resolute, and shows any other Ubuntu release as not in the fleet profile."
+  done:
+    - "A host reporting ubuntu 26.04 gets the ecosystem Ubuntu:26.04:LTS and the dpkg comparator; ubuntu 26.10 and 24.04 get unmapped_distribution, never zero findings (specs)."
+    - "The tracker table is keyed by tracker (debian, ubuntu), Debian's rows and behaviour are unchanged, and the server refuses to boot on a malformed table."
+  blocked_by: [UB-SPIKE]
+
+- key: UB-AGENT-INSTALL
+  title: "FR-S.5: the agent installs, reports and self-updates on Ubuntu 26.04 LTS"
+  milestone: 6
+  labels: ["area:agent", "area:ops", "security"]
+  covers: [FR-S.7, FR-S.5, FR-1.6, AC-4.1]
+  goal: "The installer accepts exactly Debian 13 and Ubuntu 26.04 LTS on x86_64, and the VM test proves install, enrollment, reports, signed update and rollback on a Ubuntu 26.04 VM."
+  done:
+    - "Preflight passes on ubuntu 26.04 x86_64 and refuses ubuntu 26.10, ubuntu 24.04 and any other system with the reason, changing nothing (unit tests with os-release fixtures)."
+    - "agent-vm.yml's Ubuntu 26.04 leg enrolls, reports inventory and packages that match dpkg-query, updates to a signed release and rolls back a failing one."
+    - "The unit's systemd-analyze security exposure stays at most 1.9 on Ubuntu, and the agent starts under Ubuntu's AppArmor defaults."
+  blocked_by: [UB-SPIKE]
+
+- key: UB-OSV
+  title: "FR-2.4: import Ubuntu's OSV archive as a second advisory feed"
+  milestone: 6
+  labels: ["area:server", "security"]
+  covers: [FR-S.7, FR-2.4, FR-2.5, NFR-1]
+  goal: "The server refreshes Ubuntu's OSV archive as its own feed, keeping only Ubuntu:26.04:LTS and Ubuntu:Pro:26.04:LTS, with every safeguard Debian's feed has."
+  done:
+    - "Imports are recorded per feed, with their own conditional request, freshness and cooldown; a Ubuntu import never withdraws or changes a Debian advisory (specs)."
+    - "LSN records are skipped and counted; UBUNTU- prefixes are removed from ids and aliases for CVE joins; an oversized or malformed kernel record is an error on Data sources."
+    - "The real archive from UB-SPIKE imports within the limits; time and peak memory are in the PR."
+  blocked_by: [UB-PROFILE]
+
+- key: UB-MATCH
+  title: "FR-2.4: match Ubuntu hosts, with signed kernel sources and Pro fixes shown"
+  milestone: 6
+  labels: ["area:server"]
+  covers: [FR-S.7, FR-2.4, NFR-3, AC-4.2]
+  goal: "Ubuntu hosts are matched per chunk on the standard profile, linux-signed images are matched as linux, and a fix only for Ubuntu Pro is stored and shown but never the host's fix."
+  done:
+    - "An advisory for an installed version opens a finding on a Ubuntu host and an upgrade resolves it; a Pro-only fix sets pro_fixed_version and is never fixable or F1 (specs over UB-SPIKE fixtures)."
+    - "A Ubuntu import's run re-matches only Ubuntu hosts whose chunk verdicts changed (ADR 0034); no Debian host is in it (spec)."
+    - "bin/benchmark at 100,000 hosts, half Ubuntu, with about 4,000 findings per host: full match, one kernel advisory's run, and fleet page statements and times, in the PR."
+  blocked_by: [UB-OSV]
+
+- key: UB-KERNEL
+  title: "FR-2.6: triage Ubuntu kernels, their module packages and headers"
+  milestone: 6
+  labels: ["area:server"]
+  covers: [FR-S.7, FR-2.6, AC-4.3]
+  goal: "The applicability table gains a Ubuntu family with companions, so a Ubuntu kernel's fix is K1 or K2 with one work item per kernel and an unknown kernel gets kernel_not_matched."
+  done:
+    - "Images, companions (module packages), headers and metapackages from the real 26.04 listing are classified, and the classification is listed in the PR for the owner's OK."
+    - "A companion of a non-running release is I1, and of the running release K1 or K2 with the image's work item; tools packages are triaged as ordinary packages (specs)."
+    - "A running kernel the table does not know gets no kernel rule and the host caveat kernel_not_matched; Debian's results are unchanged (specs)."
+  blocked_by: [UB-MATCH]
+
+- key: UB-TRIAGE-SOURCE
+  title: "DEC-22: import Ubuntu's triage from its VEX data beside each finding"
+  milestone: 6
+  labels: ["area:server", "security"]
+  covers: [FR-S.7, FR-2.4, FR-2.5, NFR-1]
+  goal: "The server imports Ubuntu's VEX archive as a tracker-keyed triage source and shows Ubuntu's status beside each Ubuntu finding, never changing a state, severity or count."
+  done:
+    - "Per release, source and CVE it stores status, whether the fix needs Pro, and priority; Debian's tracker import and data are unchanged (specs over UB-SPIKE fixtures)."
+    - "Decompression is capped (compressed, decompressed, entries, bytes per entry), no entry is written to a path from the archive, and no redirect to another host is followed (specs)."
+    - "With the URL empty, never imported or stale, Ubuntu findings say Ubuntu's triage is not available or out of date (specs)."
+  blocked_by: [UB-OSV]
+
+- key: UB-TRIAGE-RULES
+  title: "FR-2.6: Ubuntu's statuses in the triage rules"
+  milestone: 6
+  labels: ["area:server"]
+  covers: [FR-S.7, FR-2.6, AC-4.3]
+  goal: "Ubuntu findings get buckets by ADR 0036's rule table: F2, I3, I4, N3 and L4 read Ubuntu's statuses, negligible is never Ignorable, and a Pro-only fix falls through the no-fix rules."
+  done:
+    - "Every row of ADR 0036's table lands in its bucket with its reason, Pro-only fixes are counted apart and never Fix available, and Debian's buckets are unchanged (spec over fixtures)."
+    - "A Ubuntu triage change feeds the daily coalesced re-triage with the tracker's name; the tracker change counts per import are recorded."
+  blocked_by: [UB-TRIAGE-SOURCE, UB-KERNEL]
+
+- key: UB-AGENT-EVIDENCE
+  title: "FR-2.1: report the Ubuntu baseline evidence as config facts"
+  milestone: 6
+  labels: ["area:agent", "area:server", "area:api"]
+  covers: [FR-S.7, FR-2.1]
+  goal: "The agent reports Pro, Livepatch, snaps, apt sources, needrestart mode and kernel metapackage facts read-only, so the server can compare a host with the baseline."
+  done:
+    - "Each fact is in the manifest with a schema; the agent reads it with no new privilege and no network call, and reports unreadable with a reason, never a guess (tests over UB-SPIKE fixtures)."
+    - "No Pro token, account or contract detail is read or reported; deb822 and one-line apt sources are both parsed."
+  blocked_by: [UB-AGENT-INSTALL]
+
+- key: UB-DEVIATIONS
+  title: "FR-S.7: show baseline deviations on the host page and in the operator API"
+  milestone: 6
+  labels: ["area:server", "area:dashboard", "area:api"]
+  covers: [FR-S.7, FR-S.6, AC-4.6]
+  goal: "The server compares each Ubuntu host's evidence with config/baselines/ubuntu-26.04.yml and shows every deviation, and unknown evidence, on the host page and as operator API caveats."
+  done:
+    - "Each deviation code in ADR 0036 appears for its fixture and none for a baseline host; unreadable evidence gives baseline_unknown, never a clean result (specs)."
+    - "The compliance read lists the new host caveats in the same number of statements, and freshness caveats use the host's own ecosystem's sources (specs)."
+  blocked_by: [UB-AGENT-EVIDENCE, UB-KERNEL]
+
+- key: UB-PRO
+  title: "FR-2.4: match hosts with Ubuntu Pro evidence on the Pro profile"
+  milestone: 6
+  labels: ["area:server"]
+  covers: [FR-S.7, FR-2.4, FR-2.6]
+  goal: "Built only if blocking decision 1 allows Pro hosts: a host whose evidence shows Pro and its ESM service is matched on Ubuntu:Pro:26.04:LTS, where the Pro fix is its fix."
+  done:
+    - "A host that gains or loses Pro evidence changes profile, its chunks are matched for the new profile, and its findings move; nothing changes for hosts without evidence (specs)."
+    - "Pro-layered verdicts take the Pro entry where one names the source for the advisory, and the standard one otherwise (spec over fixtures)."
+  blocked_by: [UB-MATCH, UB-AGENT-EVIDENCE]
+
+- key: UB-CIS
+  title: "FR-2.2: CIS-aligned starter rules for Ubuntu 26.04 LTS"
+  milestone: 6
+  labels: ["area:server"]
+  covers: [FR-S.7, FR-2.2, AC-4.4]
+  goal: "config/rules/ubuntu-26.04.yml holds Ubuntu rules in our own words with CIS Ubuntu Linux 26.04 LTS v1.0.0 references, and DISABLE_MISSING is scoped to a file's platforms."
+  done:
+    - "Every rule has passing and failing fixtures, follows DEC-10's wording checks, and is not applicable on Debian hosts, and the reverse (rule specs)."
+    - "Importing the Ubuntu file with DISABLE_MISSING=1 disables no Debian rule, and the reverse (spec)."
+  blocked_by: [UB-AGENT-INSTALL, UB-PROFILE]
+
+- key: UB-TASKS
+  title: "FR-3.1, DEC-16: the update and restart tasks on Ubuntu 26.04 LTS"
+  milestone: 6
+  labels: ["area:agent", "risk:high"]
+  covers: [FR-S.7, FR-3.1, FR-3.3, AC-4.5]
+  goal: "apply_package_updates and restart_service behave on Ubuntu 26.04 exactly as DEC-16 and DEC-15 require, with phased updates reported as held back."
+  done:
+    - "On the Ubuntu VM test, apply_package_updates upgrades packages, no service's main process changes, nothing reboots, and held-back and phased packages are reported."
+    - "restart_service refuses SSH however 26.04 starts it (service and socket units), and Ubuntu's apt origins and outputs parse (unit tests with captured output)."
+  blocked_by: [UB-AGENT-INSTALL]
+
+- key: UB-DASH
+  title: "FR-1.5, FR-2.5: distributions in the fleet list, Data sources and the Risk page"
+  milestone: 6
+  labels: ["area:server", "area:dashboard"]
+  covers: [FR-S.7, FR-1.5, FR-2.5, NFR-3]
+  goal: "Operators see each host's distribution, filter by it at a constant cost per page, and see each distribution's data sources and freshness, after an approved mockup."
+  done:
+    - "The mockup (UB-D01) is approved by the owner before any view is built, and axe-core reports no violations on the changed pages."
+    - "The distribution filter reads the summary copy through an index in a fixed number of statements at 100,000 hosts (bin/benchmark explain, in the PR)."
+  blocked_by: [UB-PROFILE, UB-TRIAGE-SOURCE]
+
+- key: UB-ACCEPT
+  title: "AC-4.1 to AC-4.6: Ubuntu 26.04 LTS acceptance on an op-works image"
+  milestone: 6
+  labels: ["area:ops"]
+  covers: [FR-S.7, AC-4.1, AC-4.2, AC-4.3, AC-4.4, AC-4.5, AC-4.6]
+  goal: "The owner accepts Ubuntu 26.04 LTS support from a consolidated delivery note that maps each of AC-4.1 to AC-4.6 to the test or manual check that proved it."
+  done:
+    - "Each AC-4.x passes on a VM built from the op-works Ubuntu 26.04 image, with the evidence named in the delivery note."
+    - "A deliberately deviating VM shows each of its deviations, and no Debian host's results changed through the milestone."
+  blocked_by: [UB-TRIAGE-RULES, UB-DEVIATIONS, UB-CIS, UB-TASKS, UB-DASH]

@@ -1,6 +1,6 @@
 # ADR 0001: Fleet profile
 
-- Status: Accepted (owner, first requirements review)
+- Status: Accepted (owner, first requirements review); amended by [ADR 0036](0036-ubuntu-2604-lts.md) (proposed; owner decision of 2026-12-07): Ubuntu 26.04 LTS on x86_64 joins the fleet profile
 - Decision issue: DEC-01
 - Requirements: `docs/requirements.md`
 
