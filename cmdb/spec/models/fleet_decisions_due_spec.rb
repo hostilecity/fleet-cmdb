@@ -199,6 +199,10 @@ RSpec.describe FleetDecisionsDue do
   def rows_by_alias(sql)
     ApplicationRecord.connection.execute("SET LOCAL enable_seqscan = off")
     ApplicationRecord.connection.execute("SET LOCAL enable_bitmapscan = off")
+    # On a tiny test table the planner may still prefer another index plus a sort over every host, depending on the
+    # statistics earlier examples left (#376). Ruling the sort out tests what matters: the query can be served a page
+    # at a time from its ordered index.
+    ApplicationRecord.connection.execute("SET LOCAL enable_sort = off")
     plan = JSON.parse(ApplicationRecord.connection.select_value("EXPLAIN (ANALYZE, FORMAT JSON) #{sql}")).first.fetch("Plan")
     nodes = ->(node) { [ node, *Array(node["Plans"]).flat_map { |child| nodes.(child) } ] }
     nodes.(plan).select { |n| n["Alias"] && n["Node Type"].end_with?("Index Scan", "Index Only Scan") }.group_by { |n| n["Alias"] }.transform_values do |list|
