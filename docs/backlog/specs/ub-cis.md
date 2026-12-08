@@ -32,3 +32,9 @@ Implementation details for the GitHub issue with this key. The issue states only
 - Rule specs for the Ubuntu file.
 - Specs that importing either file with `DISABLE_MISSING=1` disables none of the other's rules; that a file without `platforms` is refused for `DISABLE_MISSING` once both exist; and that a rule with an every-release entry is never disabled.
 - A Debian host gets `not_applicable` for every Ubuntu rule, and the reverse, and its pass rate is unchanged.
+
+## Open questions
+
+None. The owner item of ADR 0036's decided here 6 (a copy of the benchmark for the section references) is met: the owner supplied CIS Ubuntu Linux 26.04 LTS v1.0.0 to the builder on 2026-12-07, outside the repository, under its terms.
+
+Pending ADR 0036 defaults this issue builds on (not blocking): decided here 6 (the CIS-aligned rules do not wait).

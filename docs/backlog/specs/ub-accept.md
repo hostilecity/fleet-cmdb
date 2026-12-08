@@ -19,9 +19,21 @@ On a VM from the op-works Ubuntu 26.04 image, enrolled on the test server:
 | AC-4.5 | With needrestart in Ubuntu's default mode: the update task reboots nothing; a service whose package was not upgraded but which uses an upgraded library keeps its PID and is listed; held-back and phased packages are reported; a signed update and a forced rollback | Task output, VM test log |
 | AC-4.6 | A second VM changed to deviate (snap installed, `-proposed` enabled, unattended-upgrades off, needrestart's list mode removed) shows each deviation and the API caveats; a Docker or PGDG package shows "vendor, not tracked" without a deviation | Host page, compliance read output |
 
-Also check that a Debian host's results, counts and Data sources rows did not change across the milestone.
+Also check (plan once-over, 2026-12-07):
+
+- a Debian host's results, counts and Data sources rows did not change across the milestone;
+- **one fleet view** (owner decision 3): with both distributions enrolled, the fleet list, the Compliance page and the Risk page list and count both, show each host's distribution, filter by it, and give each distribution's data date; no Ubuntu host's pages show Debian wording (UB-NEUTRAL's guard is green);
+- the CIS-aligned rules evaluate on the op-works VM with the facts UB-AGENT-EVIDENCE proved (no unexpected `not readable`);
+- the op-works image follows `docs/operations/ubuntu-image.md` (UB-HANDOFF): its first host shows no deviation and no `baseline_unknown`.
 
 ## Notes
 
 - The delivery note names each owner decision taken for ADR 0036 and every recommended default used instead of a decision.
 - UB-PRO is not part of acceptance; if it was built, its specs are named.
+- No 72-hour soak on Ubuntu is part of acceptance: the agent is the same binary, and the owner runs soaks in later stages without blocking acceptance, as for the phases. If the owner wants one, it is a new issue.
+
+## Open questions
+
+- **When is the op-works Ubuntu 26.04 image available, and on which test server does the owner run acceptance?** Both are needed to finish ([ADR 0036 section 9](../../decisions/0036-ubuntu-2604-lts.md#9-the-op-works-baseline), decided here 11). UB-HANDOFF says what the image must do.
+
+Pending ADR 0036 defaults: the delivery note names each of the 11 that the owner has not yet confirmed and was used, with the issues that used it (ADR 0036, "Decided here", lists them by issue). Decided here 10 (no gate) applies to the whole milestone.

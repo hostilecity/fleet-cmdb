@@ -15,15 +15,23 @@ Implementation details for the GitHub issue with this key. The issue states only
 ## UB-S09: Scale
 
 - ADR 0034's runs need no change: the bound comes from one sequence for every import, and item 3 selects hosts on sets holding any chunk numbered above it, whatever its profile. So a Debian host is in a Ubuntu import's run only when its own chunks were re-matched after the bound (its own report in that window). The spec asserts that **no Debian chunk is re-matched because of the Ubuntu import**, and that a Debian host whose own report re-matched a chunk in the window is in the run, which is harmless.
-- **Benchmark:** seed 100,000 hosts, half Debian 13 and half Ubuntu 26.04, with about 4,000 findings per host (VT-M6). Record:
+- **Benchmark:** seed 100,000 hosts with UB-SEED's `--ubuntu-share 50`, half Debian 13 and half Ubuntu 26.04, with about 4,000 findings per host (VT-M6). Record:
   - a full Ubuntu match (distinct chunks, verdicts, time);
   - the run of one changed kernel advisory (hosts touched, time);
   - the statements and database time of the fleet list, the Risk page and a host's Vulnerabilities tab against a Debian-only seed of the same size.
   - Drop the benchmark databases afterwards.
 - The number of statements per page is unchanged.
+- **Quick wins** (plan once-over, 2026-12-07): `VulnerabilityQuickWins` groups by the finding's ecosystem, which for a Ubuntu host is its profile key, and reads the fixed version from `chunk_matches` of that profile, so a Ubuntu upgrade and a Debian upgrade of the same source are separate quick wins with their own versions (spec). UB-DASH shows the distribution's name on each.
+- **Rake** (plan once-over, 2026-12-07): `bin/rails vulnerabilities:rematch SOURCES=…` takes an optional `PROFILE=` and otherwise re-matches the named sources in every profile; its usage text no longer says "the source names Debian's advisories use".
 
 ## Test notes
 
 - Specs over UB-SPIKE fixtures: open and resolve on a Ubuntu host; a Pro-only fix stored in `pro_fixed_version` and not fixable; the signed image matched as `linux`.
 - A mixed fleet's Debian findings are identical to a Debian-only fleet's.
 - The benchmark numbers are in the PR.
+
+## Open questions
+
+None.
+
+Pending ADR 0036 defaults this issue builds on (not blocking): decided here 9 (USN and `UBUNTU-CVE` records each open findings, as DSA and `DEBIAN-CVE` records do).

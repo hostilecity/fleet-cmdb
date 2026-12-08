@@ -38,6 +38,10 @@
 #     goal: "One sentence."
 #     done: ["2 or 3 acceptance criteria"]
 #     blocked_by: [P1-HOSTS]    # other issue keys
+#     decisions: [docs/decisions/0036-ubuntu-2604-lts.md]  # optional; required with stub_extras
+#     questions: ["..."]        # optional open questions; required (may be []) with stub_extras
+#   A milestone with `stub_extras: true` in config.yml requires `decisions` and `questions` on its issues,
+#   and their stubs list the decisions and an "Open questions" section ("none." when the list is empty).
 
 require 'yaml'
 require 'json'
@@ -58,7 +62,7 @@ REQ_ID_RE = /\b(?:FR-S\.\d+|FR-\d\.\d+|NFR-\d+|AC-\d\.\d+)\b/.freeze
 DEC_ID_RE = /\bDEC-\d{2}\b/.freeze
 GH = ENV.fetch('GH_BIN', 'gh')
 
-Issue = Struct.new(:key, :title, :milestone, :labels, :covers, :goal, :done, :blocked_by, :order)
+Issue = Struct.new(:key, :title, :milestone, :labels, :covers, :goal, :done, :blocked_by, :order, :decisions, :questions)
 
 class Backlog
   attr_reader :config, :issues, :errors, :requirement_ids, :by_key
@@ -104,7 +108,9 @@ class Backlog
       @issues << Issue.new(
         h['key'].to_s, h['title'].to_s, h['milestone'],
         Array(h['labels']).map(&:to_s), Array(h['covers']).map(&:to_s),
-        h['goal'].to_s, Array(h['done']).map(&:to_s), Array(h['blocked_by']).map(&:to_s), idx + 1
+        h['goal'].to_s, Array(h['done']).map(&:to_s), Array(h['blocked_by']).map(&:to_s), idx + 1,
+        h.key?('decisions') ? Array(h['decisions']).map(&:to_s) : nil,
+        h.key?('questions') ? Array(h['questions']).map(&:to_s) : nil
       )
     end
   rescue StandardError => e
@@ -152,6 +158,7 @@ class Backlog
       i.done.each do |d|
         @errors << "#{where}: an acceptance criterion is empty or longer than 260 characters" if d.strip.empty? || d.length > 260
       end
+      check_extras(i, where)
       i.blocked_by.each do |k|
         if k == i.key
           @errors << "#{where}: blocked by itself"
@@ -183,6 +190,23 @@ class Backlog
       @errors << "decision #{d} has no ADR in docs/decisions (expected a line 'Decision issue: #{d}')" unless adr
     end
     self
+  end
+
+  # Decisions and open questions: required on the issues of a milestone with stub_extras, checked wherever given.
+  def check_extras(issue, where)
+    extras = issue.milestone.is_a?(Integer) && milestones[issue.milestone].is_a?(Hash) && milestones[issue.milestone]['stub_extras']
+    if extras
+      @errors << "#{where}: decisions is missing or empty (stub_extras)" if issue.decisions.nil? || issue.decisions.empty?
+      @errors << "#{where}: questions is missing (stub_extras; use [] for none)" if issue.questions.nil?
+    end
+    Array(issue.decisions).each do |d|
+      unless d.start_with?('docs/decisions/') && File.exist?(File.join(REPO_ROOT, d))
+        @errors << "#{where}: decision #{d} is not a file under docs/decisions/"
+      end
+    end
+    Array(issue.questions).each do |q|
+      @errors << "#{where}: an open question is empty or longer than 400 characters" if q.strip.empty? || q.length > 400
+    end
   end
 
   # Orphan specs, unresolved placeholders, and broken relative links.
@@ -288,9 +312,21 @@ class Backlog
     out << "**Done when**\n"
     issue.done.each { |d| out << "- [ ] #{d.strip}\n" }
     out << "\n**Details:** #{link} (source of truth for implementation; read it before starting)\n"
+    unless issue.decisions.nil? || issue.decisions.empty?
+      refs = issue.decisions.map { |d| repo ? "[#{File.basename(d, '.md')}](https://github.com/#{repo}/blob/HEAD/#{d})" : "`#{d}`" }
+      out << "**Decisions:** #{refs.join(', ')}\n"
+    end
     unless direct_blockers(issue).empty?
       refs = direct_blockers(issue).map { |k| numbers[k] ? "##{numbers[k]}" : "`#{k}`" }
       out << "**Blocked by:** #{refs.join(', ')}\n"
+    end
+    unless issue.questions.nil?
+      if issue.questions.empty?
+        out << "**Open questions:** none.\n"
+      else
+        out << "\n**Open questions**\n"
+        issue.questions.each { |q| out << "- #{q.strip}\n" }
+      end
     end
     out
   end

@@ -9,17 +9,19 @@ Implementation details for the GitHub issue with this key. The issue states only
 - `agent/src/install/preflight.rs` `check_os` takes a table of supported systems: `("debian", "13")` and `("ubuntu", "26.04")`, x86_64 only. `VERSION_ID` is compared exactly.
 - The failure says "fleet-agent supports Debian 13 and Ubuntu 26.04 LTS on x86_64 (DEC-01, DEC-36)", names what it found (`PRETTY_NAME`), and changes nothing.
 - The summary line prints the system found.
-- The install module's doc comment and the dashboard's install page name both systems.
+- The install module's doc comment and the dashboard's install page name both systems ("Needs Debian 13 or Ubuntu 26.04 LTS on x86_64 …", `agent_installs/show.html.erb`), following mockup UB-D01's wording.
+- **The install commands' packages** (`AgentReleasesHelper`: `curl` and `minisign`) are checked on Ubuntu 26.04. If UB-SPIKE finds `minisign` only in universe, the page and `install-agent.md` say it comes from universe, which the baseline enables (B3), and UB-HANDOFF tells op-works (plan once-over, 2026-12-07).
+- **Docs** (plan once-over, 2026-12-07): `docs/operations/install-agent.md` ("VM requirements", the preflight step) and `agent/README.md` (the install steps, the trust store, the VM test) name both systems.
 
 ## UB-A02: Everything else stays the same, and is proven on Ubuntu
 
 - The CA bundle path, the units, the state and version directories, `systemd-run` for the supervisor and the scan, and dpkg-query are expected to work unchanged.
-- The collectors' Debian-only comments ("Debian's flag", "DEC-01: Debian 13") are reworded to name both systems where they apply to both.
+- The collectors' Debian-only comments ("Debian's flag", "DEC-01: Debian 13", the TLS client's "Debian's system trust store") are reworded to name both systems where they apply to both.
 - `reboot_required` keeps `true` or `null`, never `false` (ADR 0036, decided here 7).
 
 ## UB-A03: VM test
 
-`agent-vm.yml` and `agent/scripts/vm-test.sh` gain a Ubuntu 26.04 leg on a **GitHub-hosted `ubuntu-24.04` runner**, as Debian's leg runs. The repository is public, so standard hosted runners are free and do not count against the account's minutes. The workflow runs on `pull_request`, and a self-hosted runner on the LAN must never run a public repository's pull request code. The leg boots a stock Ubuntu 26.04 cloud image in the runner, as Debian's boots its image.
+`agent-vm.yml`, `agent/scripts/vm-test.sh`, `vm-test-packages.sh` and `update-test-lib.sh` gain a Ubuntu 26.04 leg on a **GitHub-hosted `ubuntu-24.04` runner**, as Debian's leg runs. The repository is public, so standard hosted runners are free and do not count against the account's minutes. The workflow runs on `pull_request`, and a self-hosted runner on the LAN must never run a public repository's pull request code. The leg boots a stock Ubuntu 26.04 cloud image in the runner, as Debian's boots its image.
 
 The leg checks:
 
@@ -38,3 +40,9 @@ The leg checks:
 - Unit tests with os-release fixtures from UB-SPIKE: ubuntu 26.04 passes; ubuntu 26.10, ubuntu 24.04, debian 12 and a missing `VERSION_ID` fail.
 - `cargo fmt --check`, `clippy -D warnings` and `cargo test` pass.
 - The VM leg's log is linked in the PR.
+
+## Open questions
+
+None.
+
+Pending ADR 0036 defaults this issue builds on (not blocking): decided here 5 (an HWE kernel is not refused: preflight checks the system, never the kernel) and 7 (`reboot_required` stays `true` or `null`).

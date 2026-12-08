@@ -37,3 +37,9 @@ Implementation details for the GitHub issue with this key. The issue states only
   - tools (ordinary);
   - an unknown flavour (no kernel rule, `kernel_not_matched`).
 - Debian's kernel specs pass unchanged.
+
+## Open questions
+
+- **The owner's OK on the classification table** in the PR: every 26.04 binary built by `linux` and `linux-signed`, as image, companion, no runtime code, or ordinary package, each with its reason, as #270's Debian list had ([ADR 0036 section 6](../../decisions/0036-ubuntu-2604-lts.md#6-kernel)). The issue is not done without it.
+
+Pending ADR 0036 defaults this issue builds on (not blocking): decided here 3 (Livepatch is not credited: K1 and K2 still ask for the reboot) and 5 (an HWE kernel the tables do not know gets `kernel_not_matched`).

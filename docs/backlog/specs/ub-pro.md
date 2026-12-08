@@ -16,6 +16,7 @@ Owner decision 1 (2026-12-07): no Pro on the images, and a host that reports Pro
 - **Pro-layered verdicts:** for each advisory and source, the `Ubuntu:Pro:26.04:LTS` entry decides where one exists and its pocket is in the profile, and the standard entry otherwise. A change in either ecosystem touches every Pro profile's evaluations (`touches`, UB-PROFILE). Chunks are matched per profile and locked per profile (ADR 0028 decision 7 is unchanged).
 - **A change of evidence** changes the profile. The host's set is matched for the new profile where its chunks have no current evaluation for it, and its transitions run (one host). A finding that resolves because the Pro fix is installed resolves as `fixed`. One that opens because Pro was detached opens as usual.
 - On the Pro profile, F1 uses the Pro fix, and `pro_fix_count` is 0.
+- **One fleet view** (plan once-over, 2026-12-07): every page that shows or filters by a distribution (the fleet list and Compliance filters, Data sources' host counts, quick wins, the Risk page's totals) counts a Pro host under "Ubuntu 26.04 LTS" (`Ecosystems.display_name`, UB-PROFILE); the host page and quick wins add "(Pro)" where the fix differs. No page shows a `+pro` key as a distribution of its own.
 
 ## Test notes
 
@@ -26,4 +27,10 @@ Owner decision 1 (2026-12-07): no Pro on the images, and a host that reports Pro
   - a new standard advisory re-matches a Pro host's chunks (no stale verdicts);
   - a host with only `esm-infra` and an `esm-apps` fix (not F1; N3 with the note);
   - hosts without evidence unchanged.
-- The benchmark from UB-MATCH is re-run with 10% Pro hosts: verdict rows and full match time, in the PR.
+- UB-SEED's seed gains `--pro-share PERCENT` (Ubuntu hosts whose config reports Pro attached), and the benchmark from UB-MATCH is re-run with 10% Pro hosts: verdict rows and full match time, in the PR.
+
+## Open questions
+
+None.
+
+Pending ADR 0036 defaults this issue builds on (not blocking): decided here 3 (Livepatch is not credited on a Pro host either).

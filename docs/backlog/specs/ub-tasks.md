@@ -17,6 +17,12 @@ DEC-16 and DEC-15 apply unchanged (ADR 0036, decided here 8), with owner decisio
 
 - Nothing changes. Socket units are **already refused by the name check**: only names ending in `.service` are accepted (`agent/src/tasks/restart_service.rs`), and `ssh.socket` is refused as `invalid_params`. A test pins that reason, so nobody adds `.socket` handling. The always-refused `.service` names are checked against 26.04's.
 
+## UB-A07: Words and docs (plan once-over, 2026-12-07)
+
+- `docs/api/tasks/task-catalog.json`'s description of `apply_package_updates` and the dashboard's guide (`task_creations/guides/_apply_package_updates.html.erb`: "the VM's configured Debian sources", "change the Debian release", the fixed environment) name both systems, the added `NEEDRESTART_SUSPEND=1`, and phased packages reported as held back.
+- `docs/operations/agent-task-privileges.md` adds `NEEDRESTART_SUSPEND=1` to the fixed environment and the Ubuntu VM test; `troubleshooting.md`'s "findings with a fixed version after updates" adds the Ubuntu check (`resolute-security` in `apt-cache policy`, and a `ubuntu.sources` example with `mirror.example.lan`).
+- The threat model's D7 and U8 "Proven by" columns name this issue's VM test.
+
 ## Test notes
 
 - Unit tests with the captured outputs.
@@ -28,3 +34,9 @@ DEC-16 and DEC-15 apply unchanged (ADR 0036, decided here 8), with owner decisio
   - the following package report shows the new versions.
 - The Debian leg runs the same library check.
 - `restart_service` on `ssh.service` is refused by the always-refused list, and on `ssh.socket` by the name check, on the VM.
+
+## Open questions
+
+None. needrestart is settled by [owner decision 5](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07).
+
+Pending ADR 0036 defaults this issue builds on (not blocking): decided here 7 (`reboot_required` stays `true` or `null`) and 8 (DEC-16 unchanged: no security-only scope, phased updates not forced).

@@ -36,7 +36,10 @@ It is checked when the server starts: a malformed file stops it. Hostnames in th
 - **The Packages tab** marks each package in `apt.vendor_packages` "vendor, not tracked".
 - **The views** (the Baseline panel, the filter, the Packages tab's mark) follow UB-DASH's mockup UB-D01, which covers them; they are built only after the owner approves it.
 - **The operator API's compliance read** (`docs/api/operator/`, OP-COMPLIANCE) returns each code as a host-scoped caveat in the same number of statements. The contract and examples are updated, and "Not covered" names what is still not detected.
-- **Freshness caveats** (`advisory_data_stale`, `tracker_data_stale`) are computed from the sources of the host's own ecosystem (ADR 0036, honesty rule 8); this holds for the host tab's qualifiers too.
+- **A host outside the fleet profile** (plan once-over, 2026-12-07) (an interim or other-LTS Ubuntu, or another Debian release) gets a host caveat, `distribution_not_in_profile`, on both parts of the compliance read. Without it, its CIS part reads as evaluated with every rule `not_applicable`, so `failed` is 0 and a tool gating on that count would pass it (honesty rule 1). A default of this once-over, listed in its PR for the owner's OK; ADR 0033 already makes a tool treat an unknown code as not accepted.
+- **The contract's words** (plan once-over, 2026-12-07) (`docs/api/operator/README.md`): `tracker_data_stale` means "the triage data of the host's distribution (Debian's tracker, Ubuntu's VEX data) is stale or was never imported", and `retriage_pending` names "a distribution's triage change"; "Not covered" adds what Ubuntu leaves undetected (universe packages with no Pro fix published, vendor packages' flaws, snaps); `docs/operations/fleet-operations.md`'s gating section lists the new codes.
+- **Settings:** `docs/operations/configuration.md` documents `FLEET_UBUNTU_APT_HOSTS`.
+- **Freshness caveats** (`advisory_data_stale`, `tracker_data_stale`) are computed from the sources of the host's own ecosystem (ADR 0036, honesty rule 8); this holds for the host tab's qualifiers too. UB-PROFILE (advisory data per profile) and UB-TRIAGE-SOURCE (UB-S14a, triage data per tracker) build it; this issue's specs check it once more in the compliance read beside the new codes.
 
 ## Test notes
 
@@ -47,3 +50,9 @@ It is checked when the server starts: a malformed file stops it. Hostnames in th
   - a stale Debian tracker does not mark a Ubuntu host, and the reverse;
   - the compliance read's statement count is unchanged (query-count spec).
 - axe-core reports no violations on the host page.
+
+## Open questions
+
+- **Which vendor repositories are on the allow-list?** [Owner decision 7](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07) names Docker's and PGDG "for example"; `config/baselines/ubuntu-26.04.yml` needs the exact list, each with its host and suite. It is the same answer as UB-AGENT-EVIDENCE's question.
+
+Pending ADR 0036 defaults this issue builds on (not blocking): decided here 3 (`livepatch_active` is shown, never credited), 5 (`kernel_track_hwe` is a deviation, not a refusal) and 11 (the baseline is a file in fleet-cmdb).
