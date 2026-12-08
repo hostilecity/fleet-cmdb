@@ -38,7 +38,7 @@ bin/rails rules:list
 - writes, during the import's re-evaluation, one `cis_result_changes` row per host and rule (no result to `not_applicable`), all in that day's partition, kept until retention drops it;
 - about doubles a full evaluation's time, because the work per host grows with every rule and each chunk takes fewer hosts (`CisEvaluation` sizes chunks by 1,000 evaluations: 14 hosts with 71 rules, 6 with 144).
 
-The figures for 5,000 hosts are in #390's PR (UB-CIS). A follow-up issue in the Ubuntu 26.04 LTS milestone, which blocks UB-ACCEPT, is to skip rules that cannot apply to a host's platform.
+The figures for 5,000 hosts are in #390's PR (UB-CIS). The follow-up, #406 ([UB-CIS-SKIP](../backlog/specs/ub-cis-skip.md), Ubuntu 26.04 LTS milestone, blocking UB-ACCEPT), skips rules that cannot apply to a host's platform.
 
 Or, in the dashboard, open **Rules**, then **Import rules file**: the file is checked as a whole and previewed (what it would add, change, enable or disable, leave unchanged, and the rules it does not list) before anything is written. The server keeps the uploaded file for 15 minutes so **Apply import** applies exactly what was previewed; if any rule changed in the meantime, nothing is applied and the file is previewed again.
 
