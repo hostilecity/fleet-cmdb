@@ -2,8 +2,8 @@ require "rails_helper"
 require Rails.root.join("db/migrate/20261208406001_delete_cis_results_that_cannot_apply")
 
 # UB-CIS-SKIP (#406): the migration deletes the rows the evaluator used to store for rules that cannot apply to the
-# host's os, with CisEvaluation::StaleRows, in batches that lock their hosts (skipping a busy one), within a time
-# limit; rules:prune_stale_results finishes what it left.
+# host's os, in batches that lock their hosts (skipping a busy one), for a few seconds at container start, and leaves
+# the rest to CisStaleResultsPruneJob (CisEvaluation::StaleRows, which rules:prune_stale_results runs too).
 RSpec.describe DeleteCisResultsThatCannotApply do
   ubuntu_os = { "id" => "ubuntu", "version_id" => "26.04", "pretty_name" => "Ubuntu 26.04 LTS" }
 
@@ -27,6 +27,13 @@ RSpec.describe DeleteCisResultsThatCannotApply do
 
   def migrate = ActiveRecord::Migration.suppress_messages { described_class.new.migrate(:up) }
 
+  # The rows a migration or prune run would delete: StaleRows and the migration share the rule, each with its own SQL.
+  def stale_count
+    ApplicationRecord.connection.select_value("SELECT count(*) FROM cis_results r JOIN host_inventories i ON i.host_id = r.host_id " \
+                                              "JOIN cis_rules c ON c.id = r.cis_rule_id JOIN cis_rule_versions v ON v.id = c.current_version_id " \
+                                              "WHERE #{described_class::STALE}").to_i
+  end
+
   it "deletes the not_applicable and not_evaluated rows of rules that cannot apply, and nothing else" do
     debian = host
     ubuntu = host(os: ubuntu_os)
@@ -37,19 +44,29 @@ RSpec.describe DeleteCisResultsThatCannotApply do
       store(debian, any_ubuntu_rule, "fail"), # cannot apply, but a real result: the evaluator removes it with its history row
       store(bare, ubuntu_rule, "not_readable"), store(bare, debian_rule, "not_evaluated") # os unknown
     ]
-    expect(CisEvaluation::StaleRows.count).to eq(2)
+    expect(stale_count).to eq(2)
+    expect(described_class::STALE).to eq(CisEvaluation::StaleRows::STALE) # the copy says what the class says, today
     expect { migrate }.not_to change(CisResultChange, :count)
     expect(CisResult.where(id: stale.map(&:id))).to be_empty
     expect(CisResult.where(id: kept.map(&:id)).count).to eq(kept.size)
   end
 
-  it "keeps the rows of a host whose inventory names no os id, as the evaluator does (os unknown)" do
-    unknown = host
-    unknown.inventory.update_columns(stable: unknown.inventory.stable.merge("os" => { "pretty_name" => "Something" }))
-    kept = store(unknown, ubuntu_rule, "not_evaluated")
-    CisEvaluation::StaleRows.run!(pause: 0)
-    expect(CisResult.where(id: kept.id)).to exist
-    expect(CisEvaluation.stored?(ubuntu_rule.current_version.applies_to, unknown.inventory.reload.stable["os"])).to be(true)
+  it "keeps the rows of a host whose os id is missing or only white space, as the evaluator does (os unknown)" do
+    [ { "pretty_name" => "Something" }, { "id" => " \t", "version_id" => "26.04" } ].each do |os|
+      unknown = host
+      unknown.inventory.update_columns(stable: unknown.inventory.stable.merge("os" => os))
+      kept = store(unknown, ubuntu_rule, "not_evaluated")
+      CisEvaluation::StaleRows.run!(pause: 0)
+      migrate
+      expect(CisResult.where(id: kept.id)).to exist
+      expect(CisEvaluation.stored?(ubuntu_rule.current_version.applies_to, unknown.inventory.reload.stable["os"])).to be(true)
+      expect(CisPlatformCounts.by_rule([ ubuntu_rule ]).fetch(ubuntu_rule.id)).not_to include("not_applicable") # counted as it is stored
+      kept.delete # with no row, the rules list still counts it as unknown os: waiting, never not applicable
+      counts = CisPlatformCounts.by_rule([ ubuntu_rule ]).fetch(ubuntu_rule.id)
+      expect(counts).to include("awaiting" => 1)
+      expect(counts).not_to include("not_applicable")
+      store(unknown, ubuntu_rule, "not_evaluated")
+    end
   end
 
   it "matches the evaluator's applies_to: a host with no version_id matches only an every-release entry" do
@@ -68,7 +85,7 @@ RSpec.describe DeleteCisResultsThatCannotApply do
     hosts.each { |h| store(h, ubuntu_rule, "not_applicable") }
     statements = []
     subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| statements << payload[:sql] }
-    ticks = [ 0, 0, 10 ].each
+    ticks = [ 0, 10 ].each
     result = CisEvaluation::StaleRows.run!(deadline: 5, clock: -> { ticks.next }, pause: 0)
     ActiveSupport::Notifications.unsubscribe(subscriber)
     expect(result).to have_attributes(deleted: 4, batches: 2, skipped: 0, last_host_id: hosts[3].id, done: false)
@@ -77,21 +94,49 @@ RSpec.describe DeleteCisResultsThatCannotApply do
     expect(CisEvaluation::StaleRows.run!(after: result.last_host_id, pause: 0)).to have_attributes(deleted: 1, done: true)
   end
 
-  it "says when it did not finish, leaving the rest for rules:prune_stale_results" do
-    store(host, ubuntu_rule, "not_applicable")
-    allow(CisEvaluation::StaleRows).to receive(:run!).and_return(CisEvaluation::StaleRows::Result.new(deleted: 0, batches: 1, skipped: 1, last_host_id: 9, done: false))
+  it "stops after its few seconds and leaves the rest to CisStaleResultsPruneJob, which carries on until every host is done" do
+    stub_const("#{described_class}::BATCH_HOSTS", 1)
+    stub_const("#{described_class}::INLINE_SECONDS", -1) # one batch, then the deadline has passed
+    hosts = Array.new(3) { host }
+    hosts.each { |h| store(h, ubuntu_rule, "not_applicable") }
+    expect { migrate }.to have_enqueued_job(CisStaleResultsPruneJob).with(after: hosts.first.id)
+    expect(stale_count).to eq(2)
+    stub_const("CisEvaluation::StaleRows::PAUSE", 0)
+    stub_const("CisStaleResultsPruneJob::TIME_LIMIT", -1.second) # one batch a run
+    stub_const("CisEvaluation::StaleRows::BATCH_HOSTS", 1)
+    expect { CisStaleResultsPruneJob.perform_now(after: hosts.first.id) }.to have_enqueued_job(CisStaleResultsPruneJob).with(after: hosts.second.id)
+    expect(stale_count).to eq(1)
+    stub_const("CisStaleResultsPruneJob::TIME_LIMIT", 10.minutes)
+    expect { CisStaleResultsPruneJob.perform_now(after: hosts.second.id) }.not_to have_enqueued_job(CisStaleResultsPruneJob)
+    expect(stale_count).to eq(0)
+  end
+
+  it "says so when it cannot enqueue the job, naming the rake task" do
+    stub_const("#{described_class}::BATCH_HOSTS", 1)
+    stub_const("#{described_class}::INLINE_SECONDS", -1)
+    2.times { store(host, ubuntu_rule, "not_applicable") }
+    allow(CisStaleResultsPruneJob).to receive(:perform_later).and_raise(ActiveRecord::ConnectionNotEstablished)
     verbose = ActiveRecord::Migration.verbose
     ActiveRecord::Migration.verbose = true
-    expect { described_class.new.migrate(:up) }.to output(/not finished \(1 busy hosts skipped, stopped after host 9\).*rules:prune_stale_results/m).to_stdout
+    expect { described_class.new.migrate(:up) }.to output(/could not enqueue CisStaleResultsPruneJob.*rules:prune_stale_results/m).to_stdout
   ensure
     ActiveRecord::Migration.verbose = verbose
+  end
+
+  it "leaves a batch to the job when it waits too long for a lock" do
+    store(host, ubuntu_rule, "not_applicable")
+    migration = described_class.new
+    allow(migration).to receive(:select_values).and_call_original
+    allow(migration).to receive(:select_values).with(/FOR UPDATE SKIP LOCKED/).and_raise(ActiveRecord::LockWaitTimeout)
+    ActiveRecord::Migration.suppress_messages { migration.migrate(:up) }
+    expect(stale_count).to eq(1)
   end
 
   it "leaves the rest, and says so, when a batch waits too long for a lock" do
     store(host, ubuntu_rule, "not_applicable")
     allow(ScopedLockTimeout).to receive(:within).and_raise(ActiveRecord::LockWaitTimeout)
     expect(CisEvaluation::StaleRows.run!(pause: 0)).to have_attributes(deleted: 0, skipped: 1, done: true)
-    expect(CisEvaluation::StaleRows.count).to eq(1)
+    expect(stale_count).to eq(1)
   end
 
   it "pauses between batches" do

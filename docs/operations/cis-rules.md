@@ -37,9 +37,11 @@ bin/rails rules:list
 - no `cis_results` or `cis_result_changes` rows, and no evaluation work beyond reading the host's os;
 - a chunk is sized by the rules one platform can have (73 with both starter files, so 13 hosts a chunk), not by every rule.
 
-On a Debian host's Configuration tab, the rules for other systems are not listed unless asked for ("73 rules for other systems are not listed … Show them"); they still count in the result chips.
+On a Debian host's Configuration tab, the rules for other systems are neither counted in the result chips nor listed unless asked for: the note beside the chips says how many there are, with a link to show them ("Show the 73 rules for other systems"), and a filter that only they match offers them.
 
-When a host's os changes (or a rule's `applies_to` is edited), the rows that no longer apply are deleted, and the history keeps a change to not applicable only where the host had a real result (pass, fail, or not readable). The figures at 100,000 hosts, extrapolated to a million, are in #406's PR and in ADR 0036.
+On the rules list, a rule's hosts are counted from their platform: Not applicable only where the host's os cannot match the rule. A host the rule can apply to that has not been evaluated for it yet (a new rule, a widened `applies_to`, a run not finished or failed) is "Not evaluated yet", and while any are left the list never says the rule passes on all hosts.
+
+When a host's os changes (or a rule's `applies_to` is edited), the rows that no longer apply are deleted, and the history keeps a change to not applicable only where the host had a real result (pass, fail, or not readable). The figures, measured at 100,000 hosts, are in #412 and ADR 0036 (`script/benchmark/ub_cis_skip.rb` reproduces them).
 
 Or, in the dashboard, open **Rules**, then **Import rules file**: the file is checked as a whole and previewed (what it would add, change, enable or disable, leave unchanged, and the rules it does not list) before anything is written. The server keeps the uploaded file for 15 minutes so **Apply import** applies exactly what was previewed; if any rule changed in the meantime, nothing is applied and the file is previewed again.
 

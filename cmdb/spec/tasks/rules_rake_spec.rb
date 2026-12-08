@@ -67,7 +67,7 @@ RSpec.describe "rules rake tasks (P2-S04)" do
     record_inventory(host) # Debian 13
     CisResult.create!(host:, cis_rule: rule, cis_rule_version: rule.current_version, result: "not_applicable", evaluated_at: Time.current, changed_at: Time.current)
     stub_const("CisEvaluation::StaleRows::PAUSE", 0)
-    expect(run("rules:prune_stale_results", "AFTER" => "0")).to eq("Deleted 1 of 1 stale results in 1 batches.\n")
+    expect(run("rules:prune_stale_results", "AFTER" => "0")).to eq("Deleted 1 stale results in 1 batches.\n")
     expect(CisResult.count).to eq(0)
   end
 

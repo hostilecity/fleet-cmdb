@@ -5,8 +5,8 @@ module CisEvaluation
   # saves the space. A real result (pass, fail, not_readable) is never deleted here; the evaluator removes it, with its
   # change to not_applicable in the history, when it next evaluates the host.
   #
-  # Run once by 20261208406001 after the upgrade, within its time limit, and by bin/rails rules:prune_stale_results for
-  # what that left. Batches of BATCH_HOSTS hosts in id order, after `after`, each one short transaction:
+  # Run by CisStaleResultsPruneJob, which 20261208406001 enqueues for what its few seconds left, and by bin/rails
+  # rules:prune_stale_results. Batches of BATCH_HOSTS hosts in id order, after `after`, each one short transaction:
   # - its hosts' rows taken FOR UPDATE SKIP LOCKED, in id order, as CisEvaluation locks them: an evaluation of one of
   #   them in progress is never waited for, and that host is skipped (its rows are rewritten by the evaluation anyway);
   # - one DELETE of the rows of the hosts it got, with lock_timeout LOCK_TIMEOUT (ScopedLockTimeout). It fires
@@ -23,12 +23,12 @@ module CisEvaluation
     # every host was reached.
     Result = Data.define(:deleted, :batches, :skipped, :last_host_id, :done)
 
-    # The row's rule, as its current version says, cannot apply to the host's os: the os is known (an id that is a
-    # non-empty string, as CisRules::Evaluator.os_known? says) and no applies_to entry names its id with its version_id
+    # The row's rule, as its current version says, cannot apply to the host's os: the os is known (an id that is a string
+    # with something other than white space in it, as CisRules::Evaluator.os_known? says with present?) and no applies_to entry names its id with its version_id
     # (or with no versions), as CisRules::Evaluator.applies? matches.
     STALE = <<~SQL.squish.freeze
       r.result IN ('not_applicable', 'not_evaluated')
-      AND jsonb_typeof(i.stable -> 'os' -> 'id') = 'string' AND i.stable -> 'os' ->> 'id' <> ''
+      AND jsonb_typeof(i.stable -> 'os' -> 'id') = 'string' AND (i.stable -> 'os' ->> 'id') ~ '[^[:space:]]'
       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v.applies_to) p
                        WHERE p ->> 'distribution' = i.stable -> 'os' ->> 'id'
                          AND (p -> 'versions' IS NULL OR p -> 'versions' @> jsonb_build_array(i.stable -> 'os' -> 'version_id')))
@@ -37,13 +37,11 @@ module CisEvaluation
     module_function
 
     # Deletes the stale rows of hosts after `after`, until every host is reached or `deadline` (a monotonic clock
-    # reading) passes. Returns a Result.
+    # reading) has passed after a batch. Returns a Result.
     def run!(after: 0, deadline: nil, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }, pause: PAUSE)
       deleted = batches = skipped = 0
       last = after
       loop do
-        return Result.new(deleted:, batches:, skipped:, last_host_id: last, done: false) if deadline && clock.call > deadline
-
         ids = Host.where("id > ?", last).order(:id).limit(BATCH_HOSTS).pluck(:id)
         return Result.new(deleted:, batches:, skipped:, last_host_id: last, done: true) if ids.empty?
 
@@ -52,14 +50,12 @@ module CisEvaluation
         skipped += busy
         batches += 1
         last = ids.last
+        # Checked after each batch, so every run gets one batch further.
+        return Result.new(deleted:, batches:, skipped:, last_host_id: last, done: false) if deadline && clock.call > deadline
+
         sleep(pause) if pause.positive?
       end
     end
-
-    # Counts the stale rows, deleting nothing.
-    def count = connection.select_value("SELECT count(*) FROM cis_results r #{JOINS} WHERE #{STALE}").to_i
-
-    JOINS = "JOIN host_inventories i ON i.host_id = r.host_id JOIN cis_rules c ON c.id = r.cis_rule_id JOIN cis_rule_versions v ON v.id = c.current_version_id".freeze
 
     # [rows deleted, hosts skipped] for one batch.
     def delete_batch(ids)

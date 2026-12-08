@@ -2,8 +2,10 @@ require "rails_helper"
 
 # UB-CIS-SKIP (#406, ADR 0036 section 7): the evaluator stores no result or history row for a rule whose applies_to
 # cannot match the host's os, and every reader derives what it would have stored. The readers are checked against the
-# old state itself: the rows the evaluator used to store are written back (old_rows!), every page and read is taken
-# with them and without them, and the two must be the same.
+# old state itself: the old evaluator's storage is reproduced (old_rows!: the evaluator run with every rule stored, as
+# before this change), every page and read is taken with those rows and without them, and the two must be the same.
+# Hosts the rule can apply to that have not been evaluated yet are checked on their own (review of #412): never not
+# applicable, never "passes on all".
 RSpec.describe "CIS results only for rules that can apply (UB-CIS-SKIP)", :signed_in, type: :request do
   debian_text = Rails.root.join("config/rules/debian-13.yml").read
   ubuntu_text = Rails.root.join("config/rules/ubuntu-26.04.yml").read
@@ -51,23 +53,15 @@ RSpec.describe "CIS results only for rules that can apply (UB-CIS-SKIP)", :signe
     hosts
   end
 
-  # The rows the evaluator stored before UB-CIS-SKIP: for every host in the fleet and rule that cannot apply to it,
-  # what CisEvaluation.outcome gave, naming the current version and latest snapshot when it was evaluated.
-  def old_rows!(now: Time.current)
-    hosts = Host.in_fleet.includes(:inventory).to_a
-    snapshots = ConfigSnapshot.where(host_id: hosts.map(&:id)).order(:host_id, received_at: :desc).group_by(&:host_id).transform_values { |s| s.first.id }
-    rows = CisRule.includes(:current_version).flat_map do |rule|
-      hosts.filter_map do |host|
-        derived = CisEvaluation.derived(rule.current_version, enabled: rule.enabled, reported: snapshots.key?(host.id), os: host.inventory&.stable&.dig("os"))
-        next unless derived
-
-        evaluated = derived.result != "not_evaluated"
-        { host_id: host.id, cis_rule_id: rule.id, cis_rule_version_id: (rule.current_version_id if evaluated), config_snapshot_id: (snapshots[host.id] if evaluated),
-          result: derived.result, observed: nil, reason: derived.reason, evaluated_at: now, changed_at: now }
-      end
-    end
-    CisResult.insert_all!(rows, record_timestamps: false)
-    rows.size
+  # The rows the evaluator stored before UB-CIS-SKIP, made by the old evaluator's own rule rather than by the readers'
+  # derivation: every rule is stored on every host (stored? true), so the evaluator writes what it wrote then, dated as
+  # the run it repeats. Returns how many rows it added.
+  def old_rows!(now: CisResult.maximum(:evaluated_at) || Time.current)
+    before = CisResult.count
+    allow(CisEvaluation).to receive(:stored?).and_return(true)
+    CisEvaluation.evaluate!(Host.in_fleet.ids, now:)
+    allow(CisEvaluation).to receive(:stored?).and_call_original
+    CisResult.count - before
   end
 
   describe "the evaluator" do
@@ -149,7 +143,7 @@ RSpec.describe "CIS results only for rules that can apply (UB-CIS-SKIP)", :signe
         out["summary #{name}"] = CisCompliance.for_host(host.id).to_h
         out["tab_rows #{name}"] = CisCompliance.tab_rows(host.id).map { |rule, result| [ rule.key, result&.result, result&.reason, result&.cis_rule_version_id ] }
         read = HostComplianceRead.new(host).as_json["cis"]
-        out["operator api #{name}"] = name == :interim ? read.except("evaluated_at") : read # see "evaluated_at" below
+        out["operator api #{name}"] = name == :interim ? read.except("evaluated_at") : read # asserted on its own below
         out["config tab #{name}"] = section.("/hosts/#{host.id}/config?result=all&other=1", "#results_section .chips, #results_section tr.check, #results_section p")
         out["host page #{name}"] = section.("/hosts/#{host.id}", ".tiles, .glance")
       end
@@ -188,19 +182,104 @@ RSpec.describe "CIS results only for rules that can apply (UB-CIS-SKIP)", :signe
       # Ubuntu rules on the two Debian hosts, Debian rules on the Ubuntu host, and both on the 26.10 host.
       expect(added).to eq(ubuntu_count * 2 + debian_count + debian_count + ubuntu_count)
       derived.each_key { |key| expect(stored[key]).to eq(derived[key]), key }
+      expect(CisResultChange.where(to_result: "not_applicable").count).to eq(CisResult.where(result: "not_applicable").count) # and its history
       expect(derived["summary debian"]).to include(not_applicable: ubuntu_count - 1, not_evaluated: 1) # the disabled Ubuntu rule
       expect(derived["summary interim"]).to include(not_applicable: debian_count + ubuntu_count - 1, not_evaluated: 1, passed: 0)
       expect(derived["summary silent"]).to include(not_evaluated: debian_count + ubuntu_count, not_applicable: 0)
     end
 
+    # The two things a stored row said that a derived one cannot, asserted on their own rather than left out above.
+    it "shows no stored time for a derived result, and gives an all-derived host its config report's time as evaluated_at" do
+      rule = CisRule.find_by!(key: "ubuntu-2604-ssh-root-login-off")
+      get "/rules/#{rule.id}"
+      row = Nokogiri::HTML(response.body).css("table tbody tr").find { |tr| tr.text.include?("deb-01") }
+      expect(row.css("td").map { |td| td.text.squish }.values_at(1, 4)).to eq([ "Not applicable", "—" ])
+      read = HostComplianceRead.new(fleet[:interim]).as_json["cis"]
+      expect(read).to include("evaluated" => true, "evaluated_at" => HostConfig.find_by!(host: fleet[:interim]).received_at.utc.iso8601,
+                              "not_applicable" => debian_count + ubuntu_count - 1, "not_evaluated" => 1)
+      old_rows!
+      get "/rules/#{rule.id}"
+      row = Nokogiri::HTML(response.body).css("table tbody tr").find { |tr| tr.text.include?("deb-01") }
+      expect(row.css("td")[4].text.squish).not_to eq("—") # a stored row has the time it changed
+    end
+
     it "is cleaned up by CisEvaluation::StaleRows, which deletes exactly those rows and no real result" do
       before = CisResult.pluck(:id).to_set
       added = old_rows!
-      expect(CisEvaluation::StaleRows.count).to eq(added)
       result = CisEvaluation::StaleRows.run!(pause: 0)
       expect(result).to have_attributes(deleted: added, skipped: 0, done: true)
       expect(CisResult.pluck(:id).to_set).to eq(before)
-      expect(CisEvaluation::StaleRows.count).to eq(0)
+    end
+  end
+
+  describe "hosts a rule can apply to that are not evaluated for it yet (review of #412)" do
+    # The rule's "Fleet result" lamps on the rules list (its status lamp, Enabled, left out).
+    def lamp(rule)
+      get "/rules", params: { q: rule.key }
+      row = Nokogiri::HTML(response.body).css("tbody tr").find { |tr| tr.text.include?(rule.key) }
+      row.css(".lamp").map { |l| l.text.squish } - [ "Enabled" ]
+    end
+
+    def fleet_counts(rule) = RuleList.new.all_rows.find { |row| row.rule.id == rule.id }.fleet
+
+    def version_uses(rule) = (get("/rules/#{rule.id}/versions/#{rule.current_version.version}") && Nokogiri::HTML(response.body).at_css(".tail").text.squish)
+
+    let(:new_rule) do
+      # Passes wherever it is evaluated, so a half-finished run would read "passes on all" if hosts left were not counted.
+      define_cis_rules(cis_rule_hash(key: "debian-new-rule", title: "A new Debian rule", fact: "sshd.permitrootlogin", condition: { "ne" => "never-this-value" })).first
+    end
+
+    it "a new rule before its run: the Debian hosts wait, only the Ubuntu hosts are not applicable" do
+      new_rule
+      counts = fleet_counts(new_rule)
+      expect(counts.counts).to include("not_applicable" => 2, "awaiting" => 2) # ubu-01 and ubu-02; deb-01 and bare-01
+      expect(lamp(new_rule)).to eq([ "Not evaluated yet on 2 hosts" ])
+      expect(version_uses(new_rule)).to start_with("2 hosts' current results use it.") # the two derived not applicable
+    end
+
+    it "a half-finished run: one Debian host evaluated, so it does not pass on all hosts it applies to" do
+      CisEvaluation.evaluate!([ fleet[:debian].id ], rule_ids: [ new_rule.id ])
+      counts = fleet_counts(new_rule)
+      expect(counts.counts).to include("not_applicable" => 2, "awaiting" => 1)
+      expect(counts["pass"]).to eq(1)
+      expect(lamp(new_rule).join(" ")).not_to match(/on all|Passes on all|Not applicable on all/)
+      expect(lamp(new_rule)).to include("Not evaluated yet on 1 host")
+      expect(RuleList.new(result: "pass").matching.map(&:rule)).not_to include(new_rule)
+    end
+
+    it "a version page counts derived results only under the current version" do
+      new_rule
+      definition = new_rule.current_version.definition.to_h.merge(title: "A new Debian rule, renamed")
+      CisRule.transaction { CisRule.define!(CisRules::Definition.new(**definition), actor: Audit::SYSTEM) }
+      get "/rules/#{new_rule.id}/versions/1"
+      expect(Nokogiri::HTML(response.body).at_css(".tail").text.squish).to start_with("No host's current result uses it now.")
+      expect(version_uses(new_rule.reload)).to start_with("2 hosts' current results use it.")
+    end
+
+    it "a failed run: the hosts it did not reach still wait, with no end" do
+      run = EvaluationRun.start!("cis_rules", "rule_ids" => [ new_rule.id ])
+      run.update!(state: "failed", finished_at: Time.current)
+      CisEvaluation.evaluate!([ fleet[:bare].id ], rule_ids: [ new_rule.id ]) # one batch got through
+      expect(fleet_counts(new_rule).counts).to include("not_readable" => 1, "not_applicable" => 2, "awaiting" => 1)
+      expect(lamp(new_rule)).to eq([ "Not readable on 1 of 3 hosts", "Not evaluated yet on 1 host" ])
+    end
+
+    it "a widened applies_to before its run: the Ubuntu hosts wait instead of reading not applicable" do
+      rule = CisRule.find_by!(key: "ssh-root-login-off")
+      definition = rule.current_version.definition.to_h.merge(applies_to: [ { "distribution" => "debian", "versions" => [ "13" ] }, { "distribution" => "ubuntu", "versions" => [ "26.04" ] } ])
+      CisRule.transaction { CisRule.define!(CisRules::Definition.new(**definition), actor: Audit::SYSTEM) }
+      counts = fleet_counts(rule.reload)
+      expect(counts.counts).to include("not_applicable" => 1, "awaiting" => 1) # ubu-02 (26.10) still cannot; ubu-01 waits
+      expect(lamp(rule)).to include("Not evaluated yet on 1 host")
+      expect(CisCompliance.tab_rows(fleet[:ubuntu].id).find { |r, _| r.id == rule.id }.last).to be_nil # shown as not evaluated yet
+    end
+
+    it "the operator API: a host that reported but was never evaluated is not evaluated, with nulls, as before" do
+      pending = host("deb-03", facts: {})
+      read = HostComplianceRead.new(pending).as_json["cis"]
+      expect(read).to include("evaluated" => false, "passed" => nil, "failed" => nil, "not_applicable" => nil, "failing_rules" => nil, "evaluated_at" => nil, "score" => nil)
+      evaluate([ pending ])
+      expect(HostComplianceRead.new(pending).as_json["cis"]).to include("evaluated" => true, "not_applicable" => ubuntu_count - 1)
     end
   end
 
@@ -221,15 +300,22 @@ RSpec.describe "CIS results only for rules that can apply (UB-CIS-SKIP)", :signe
           for_host: statements { CisCompliance.for_host(fleet[:debian].id) },
           rule_list: statements { RuleList.new.all_rows },
           rule_results: statements { RuleResults.new(ubuntu_rule).rows },
-          dry_run: statements { CisDryRun.call(definition) }
+          version_derived: statements { CisPlatformCounts.derived_not_applicable(ubuntu_rule) },
+          dry_run: statements { CisDryRun.call(definition) },
+          operator_api: statements { HostComplianceRead.new(fleet[:debian]).as_json }
         }
       end
       counts.() # the first read of a partition check is not cached yet
       few = counts.()
-      # Before UB-CIS-SKIP: tab_rows 4, for_host 2, rule_list 3, rule_results 5, dry_run 7 (the host os is read once more
-      # by tab_rows and for_host; RuleResults reads it with the hosts, the rules list folds the reporting hosts into its count).
-      expect(few).to eq(tab_rows: 5, for_host: 3, rule_list: 3, rule_results: 5, dry_run: 7)
+      # Before UB-CIS-SKIP: tab_rows 4, for_host 2, rule_list 3, rule_results 5, dry_run 7, operator_api 14 (the host os is
+      # read once more by tab_rows and for_host; RuleResults reads it with the hosts, the operator API in its host
+      # statement; the rules list counts the platforms in its one counting statement; a version page adds one). The operator
+      # API's 17 in its own spec count the request's statements too; this counts the read alone.
+      expect(few).to eq(tab_rows: 5, for_host: 3, rule_list: 3, rule_results: 5, version_derived: 1, dry_run: 7, operator_api: 14)
       3.times { |i| host("more-#{i}", os: ubuntu_os, facts: {}) }
+      host("more-debian", facts: {})
+      define_cis_rules(*Array.new(3) { |i| cis_rule_hash(key: "debian-more-#{i}") },
+                       *Array.new(3) { |i| cis_rule_hash(key: "ubuntu-more-#{i}", applies_to: [ { "distribution" => "ubuntu", "versions" => [ "26.04" ] } ]) })
       evaluate
       expect(counts.()).to eq(few)
     end

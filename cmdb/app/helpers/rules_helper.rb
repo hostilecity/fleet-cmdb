@@ -45,18 +45,27 @@ module RulesHelper
   def fleet_result(row)
     fleet = row.fleet
     return tag.span("Not evaluated: rule disabled", class: "lamp awaiting") unless row.rule.enabled
-    return tag.span("Not evaluated: no config report yet", class: "lamp awaiting") if fleet.evaluated.zero?
+    waiting = fleet.awaiting
+    awaiting = tag.span("Not evaluated yet on #{pluralize(waiting, 'host')}", class: "lamp awaiting")
+    if fleet.evaluated.zero?
+      return waiting.positive? ? awaiting : tag.span("Not evaluated: no config report yet", class: "lamp awaiting")
+    end
 
     of = "of #{pluralize(fleet.evaluated, 'host')}"
     parts = []
     parts << tag.span("Fails on #{fleet['fail']} #{of}", class: "lamp fail") if fleet["fail"].positive?
     parts << tag.span("Not readable on #{fleet['not_readable']} #{of}", class: "lamp stale") if fleet["not_readable"].positive?
-    if parts.empty?
+    # While hosts the rule can apply to wait for their evaluation (review of #412), nothing says it passes, or does not
+    # apply, on all of them.
+    if parts.empty? && waiting.positive?
+      parts << tag.span("Passes on #{fleet['pass']} #{of}", class: "lamp online") if fleet["pass"].positive?
+    elsif parts.empty?
       parts << if fleet["pass"].zero? then tag.span("Not applicable on all #{pluralize(fleet.evaluated, 'host')}", class: "lamp na")
       elsif fleet["not_applicable"].zero? then tag.span("Passes on all #{pluralize(fleet['pass'], 'host')}", class: "lamp online")
       else tag.span("Passes on all #{pluralize(fleet['pass'], 'host')} it applies to", class: "lamp online")
       end
     end
+    parts << awaiting if waiting.positive?
     safe_join(parts, tag.br)
   end
 
