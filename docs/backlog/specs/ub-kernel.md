@@ -1,0 +1,39 @@
+# UB-KERNEL: Triage Ubuntu kernels, their module packages and headers
+
+Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
+
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+
+## UB-S10: The `Ubuntu` applicability family
+
+`config/triage_applicability.yml` gains `Ubuntu:` (the loader is keyed by family already, VT-S05):
+
+- `kernel.source: linux`.
+- `kernel.image`: `linux-image-<release>` and `linux-image-unsigned-<release>`. The release is what `uname -r` prints (`7.0.0-22-generic`), and the flavour is its last part (`generic`). The exact pattern is written from UB-SPIKE's listing.
+- `kernel.compare: dpkg`.
+- **`kernel.companions` (new, optional per family):** patterns with a `release` group for packages that carry the code of one kernel release besides its image (`linux-modules-<release>`, `linux-modules-extra-<release>`, as UB-SPIKE confirms). Debian's family has none. The loader checks the column like the others.
+- `no_runtime_code.linux`:
+  - `linux-libc-dev`;
+  - `linux-headers-*`;
+  - the flavour metapackages, which have no version in their names;
+  - debug symbols;
+  - nothing else without a reason in the file's comment. `linux-tools-*` and `linux-cloud-tools-*` hold userspace programs and are **not** listed, so their findings are triaged as ordinary packages.
+- **The classification of every binary** in UB-SPIKE's `linux` and `linux-signed` listing goes in the PR as a table: image, companion, no runtime code, or ordinary package, each with its reason. The owner gives an OK, as for #270's Debian list.
+
+## UB-S11: Rules
+
+- **I1** covers a companion whose release is installed but not running, as it covers an image.
+- **K1 and K2** for a companion of the running release take the image's fix and **the image's work item**. VT-M4 counts "install the new kernel" and "reboot" once per kernel, so module packages add no work. Their findings show the same reason as the image's.
+- **An unknown running kernel:** a `kernel_version` that matches no installed image of a known source (an HWE series not yet in the tables, a cloud flavour, a source `signed_sources.yml` does not map) gives no kernel rule. Those packages are triaged as ordinary, never Ignorable, and the host gets `kernel_not_matched`. It is a column of the host's evaluation, shown on the Vulnerabilities tab ("This host runs a kernel this server does not recognise; its kernel findings may be incomplete") and returned as a host caveat by the compliance read (UB-DEVIATIONS adds it to the contract).
+- Livepatch is not credited (ADR 0036, decided here 3).
+
+## Test notes
+
+- Specs over UB-SPIKE's listing:
+  - a host running 7.0.0-22 with 7.0.0-28 installed (K1 on the image and its modules; one reboot work item);
+  - no newer image installed (K2);
+  - a companion of 7.0.0-28 while 7.0.0-22 runs (I1);
+  - headers (I2);
+  - tools (ordinary);
+  - an unknown flavour (no kernel rule, `kernel_not_matched`).
+- Debian's kernel specs pass unchanged.

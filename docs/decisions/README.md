@@ -4,7 +4,7 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 
 | ADR | Decision | Issue |
 |---|---|---|
-| [0001](0001-fleet-profile.md) | Fleet profile: Debian 13, x86_64 | DEC-01 |
+| [0001](0001-fleet-profile.md) | Fleet profile: Debian 13, x86_64 (amended by 0036: Ubuntu 26.04 LTS too) | DEC-01 |
 | [0002](0002-server-stack.md) | Server stack baseline | DEC-02 |
 | [0003](0003-agent-privilege.md) | Agent runs as root under a hardened unit | DEC-03 |
 | [0004](0004-enrollment.md) | Single-use enrollment token (amended by 0017: now pre-registration) | DEC-04 |
@@ -39,5 +39,6 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0033](0033-operator-api.md) | A scoped operator API on the private hostname, with service credentials, for provisioning tools to pre-register, read, re-enroll and retire hosts (accepted by the owner 2026-12-04; extends 0004, 0005, 0006, 0008 and 0017) | DEC-33 |
 | [0034](0034-rematch-only-changed-verdicts.md) | An import's run re-matches only the hosts whose chunk verdicts changed, found by a version each chunk takes from a sequence (accepted by the owner 2026-12-02; supersedes 0028's build note 4 for import runs) | #273 |
 | [0035](0035-sentry-error-reporting.md) | Errors go to Sentry when `SENTRY_DSN` is set, without personal data or exception messages, capped per kind (decided by the owner 2026-12-06) | #366 |
+| [0036](0036-ubuntu-2604-lts.md) | Ubuntu 26.04 LTS on x86_64 joins the fleet profile with full parity, on a stated op-works baseline; OSV and Ubuntu's VEX data, per-ecosystem keys, deviations shown (proposed; owner decision of 2026-12-07; amends 0001, extends 0011, 0016, 0018, 0022, 0028, 0032, 0034) | DEC-36 |
 
 Not an ADR: [`phase-3-threat-model.md`](phase-3-threat-model.md) is the Phase 3 threat model ([P3-X01](../backlog/specs/p3-security.md)). It decides nothing by itself; its proposals become binding only through a spec or an ADR.
