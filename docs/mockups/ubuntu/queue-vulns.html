@@ -27,7 +27,7 @@
 <nav class="tabs" aria-label="Host sections"><a href="baseline-panels.html#u-incomplete">Overview</a><a href="app-config.html">Configuration</a><a href="../phase-2/host-packages.html">Packages <span class="count">962</span></a><a href="queue-vulns.html" aria-current="page">Vulnerabilities <span class="count">9 to act on</span></a><a href="../phase-3/host-tasks.html">Tasks</a></nav>
 <p class="freshness" id="advisory_freshness"><span>Advisory data: Ubuntu 26.04 LTS 3 hours ago.</span> <span>Ubuntu's triage for resolute: 3 hours ago.</span> <span>Known exploited (CISA KEV): 5 hours ago.</span> <span>Exploit prediction (FIRST EPSS): scores of 2026-12-08.</span> <a href="data-sources.html#ubuntu_triage">Data sources</a></p>
 <div class="notice" role="status" id="baseline_pointer"><strong>Ubuntu Pro is attached without esm-apps.</strong>
-  <p>Fixes from esm-apps cannot be installed on this host, so their findings stay in Needs attention. Enable esm-apps, or detach Pro. <a href="baseline-panels.html#u-incomplete">See the baseline</a>.</p></div>
+  <p>Fixes from esm-apps cannot be installed on this host, so their findings stay in Needs attention. Enable esm-apps to install these fixes. <a href="baseline-panels.html#u-incomplete">See the baseline</a>.</p></div>
 <h2 class="mt0" id="buckets_heading">3,520 open findings, by what you can do about them</h2>
 <div class="bucket-strip" role="group" aria-labelledby="buckets_heading">
   <a class="fix" href="#fix"><span class="bk fix">Fix available</span><span class="count">2</span><span class="what">2 package upgrades</span><span class="act">Upgrade</span></a>
@@ -49,7 +49,7 @@
     <p class="src">From <span class="mono">config/triage_controls.yml</span>, the variant for a missing ESM service.</p></div>
   </div>
 </details>
-<p class="note">The notice above the buckets appears only for a deviation that changes this tab's counts (<code>pro_services_incomplete</code>, <code>kernel_not_matched</code>, <code>apt_sources_outside_baseline</code>, <code>snaps_installed</code>), and links to the Baseline panel, which has every deviation. On <span class="mono">+pro-apps</span> (esm-apps only) the words name esm-infra instead; with no ESM service enabled the host stays on the standard profile and reads as <a href="app-vulns.html">app-vulns.html</a> does ("without Ubuntu Pro"), with the panel naming both services (A4).</p>
+<p class="note">The notice above the buckets appears only for a deviation that changes or qualifies this tab's counts, and links to the Baseline panel, which has every deviation. It changes them: <code>pro_services_incomplete</code>, and <code>baseline_unknown</code> with Pro attached and <code>pro.services</code> unreadable (A5: no Pro fix is credited). It qualifies them ("findings may be missing"): <code>kernel_not_matched</code>, <code>apt_sources_outside_baseline</code>, <code>snaps_installed</code>. On <span class="mono">+pro-apps</span> (esm-apps only) the words name esm-infra instead; with no ESM service enabled the host stays on the standard profile and reads as <a href="app-vulns.html">app-vulns.html</a> does ("without Ubuntu Pro"), with the panel naming both services (A4).</p>
 </main>
 </body>
 </html>

@@ -16,7 +16,8 @@
 .pro-line strong { white-space: nowrap; }
 
 /* Baseline and Package sources panels */
-.baseline h2 { margin: 0 0 0.25rem; font-size: 1rem; }
+.baseline h2, .baseline h3 { margin: 0 0 0.25rem; font-size: 1rem; }
+.baseline + .baseline { margin-top: 0.75rem; }
 .baseline .pro-state { margin: 0.25rem 0 0.5rem; font-size: 0.9375rem; }
 .baseline .matches { display: inline-flex; gap: 0.4375rem; align-items: baseline; margin: 0.25rem 0 0; }
 .baseline .matches::before { content: "\2713"; content: "\2713" / ""; color: var(--lamp-online); font-weight: 700; }

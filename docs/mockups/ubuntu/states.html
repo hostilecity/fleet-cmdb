@@ -30,14 +30,22 @@
 <section class="state-block" aria-labelledby="fleet-empty">
   <h2 id="fleet-empty">Fleet list and Compliance: a distribution or baseline filter with no hosts</h2>
   <div class="sheet empty"><p><strong>No hosts match distribution "Not in the fleet profile".</strong></p><p><a href="fleet.html">Clear the search and filters</a></p></div>
-  <div class="sheet empty" id="no_deviations"><p><strong>No host deviates from the baseline.</strong> Every active host with a config report matches its distribution's baseline. Hosts whose baseline is not known are listed under this filter, so none is left out.</p><p><a href="fleet.html">Show the whole fleet</a></p></div>
+  <div class="sheet empty" id="no_deviations"><p><strong>No host deviates from its baseline or has a baseline not known.</strong> Every active host with a config report matches its distribution's baseline.</p><p><a href="fleet.html">Show the whole fleet</a></p></div>
   <p class="state-note">Today's empty-filter sentence, with the new filters named. The second follows the pattern of today's "only this filter" messages: the outcome said as such.</p>
 </section>
 
 <section class="state-block" aria-labelledby="off-profile">
   <h2 id="off-profile">Host outside the fleet profile (Sandbox, Ubuntu 26.10, upgraded in place)</h2>
   <h3>Vulnerabilities tab</h3>
-  <div class="sheet" id="not_evaluated"><p><span class="not-eval"><strong>Not evaluated.</strong></span> Ubuntu 26.10 is not in the fleet profile (Debian 13 and Ubuntu 26.04 LTS on x86_64), so no advisory data is matched for it. This is not "no findings". Inventory, package and config reports go on as before. (A host evaluated as Ubuntu 26.04 LTS before its upgrade keeps those findings, listed with this caveat; this one has none.)</p></div>
+  <div class="sheet" id="not_evaluated"><p><span class="not-eval"><strong>Not evaluated.</strong></span> Ubuntu 26.10 is not in the fleet profile (Debian 13 and Ubuntu 26.04 LTS on x86_64), so no advisory data is matched for it. This is not "no findings". Inventory, package and config reports go on as before.</p>
+    <p>The 3,402 findings below are kept from its last evaluation as Ubuntu 26.04 LTS (2026-11-30 06:10 UTC) and are <strong>not re-checked</strong>: a package upgraded since then does not resolve its findings, and new advisories are not matched. They keep the buckets they had then.</p></div>
+  <div class="bucket-strip" role="group" aria-label="Findings kept from the last evaluation">
+    <a class="fix" href="#off-profile"><span class="bk fix">Fix available</span><span class="count">12</span><span class="what">as of 2026-11-30, not re-checked</span><span class="act">Check by hand</span></a>
+    <a class="attn" href="#off-profile"><span class="bk attn">Needs attention</span><span class="count">0</span><span class="what">as of 2026-11-30, not re-checked</span><span class="act">None then</span></a>
+    <a class="low" href="#off-profile"><span class="bk low">Low risk</span><span class="count">1,190</span><span class="what">as of 2026-11-30, not re-checked</span><span class="act">Watch</span></a>
+    <a class="ign" href="#off-profile"><span class="bk ign">Ignorable</span><span class="count">2,200</span><span class="what">as of 2026-11-30, not re-checked</span><span class="act">Nothing to do</span></a>
+  </div>
+  <p class="state-note">The kept findings are listed by bucket as on any host, under this caveat, with no tier, no work items and no progress (the host is not evaluated now). The fleet list shows "3,402 findings kept from 2026-11-30, not re-checked" in its Exposure cell, and the Risk page and the fleet's compliance panel count them as they count any not evaluated host's kept findings (owner decision 16; ADR 0036 section 1: the host "keeps its findings with that caveat").</p>
   <h3>A task on it</h3>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Task result"><table><caption class="visually-hidden">Task result</caption><thead><tr><th scope="col">Host</th><th scope="col">Task</th><th scope="col">Result</th></tr></thead>
     <tbody><tr><td>Sandbox<span class="host-line">vm-30.example.lan</span></td><td>Apply package updates</td><td><span class="lamp offline">Refused by the agent</span><span class="reason-line">This host runs Ubuntu 26.10, outside the fleet profile; the agent refuses this task.</span><span class="state-note"><code>not_in_fleet_profile</code>. Nothing was run.</span></td></tr></tbody></table></div>
@@ -68,7 +76,7 @@
 <section class="state-block" aria-labelledby="triage-stale">
   <h2 id="triage-stale">Vulnerabilities tab: Ubuntu's triage out of date</h2>
   <div class="notice info" role="status"><strong>Ubuntu's triage is out of date, so it is not shown.</strong>
-    <p>Triage data for <span class="mono">resolute</span> was last imported 2 days ago (2026-12-05 21:27 UTC). Findings, severity, and counts come from the advisory data and are not affected; the triage rules still use the old data, and the tier says so. <a href="data-sources-states.html#s-tstale">See the data sources</a>.</p></div>
+    <p>Triage data for <span class="mono">resolute</span> was last imported 2 days ago (2026-12-05 21:27 UTC). Findings, severity, and counts come from the advisory data and are not affected; the triage rules still use the last imported data, flagged stale, and the tier says so. <a href="data-sources-states.html#s-tstale">See the data sources</a>.</p></div>
   <p class="state-note">Today's Debian notice, per tracker. The tier qualifier reads "Ubuntu's triage data is out of date".</p>
 </section>
 
@@ -81,14 +89,14 @@
 
 <section class="state-block" aria-labelledby="risk-stale">
   <h2 id="risk-stale">Risk page: one distribution's data stale</h2>
-  <p id="fleet_tiers_stale"><strong>Hosts per tier:</strong> Known exploited 1 · Exposed, no fix 3 · Fixes waiting 3 · Low 5 · None 0 <span class="muted">(12 of 13 active hosts scored)</span>
-    <span class="state-note">Tiers and points: Ubuntu's triage data is out of date (resolute), so Ubuntu 26.04 LTS hosts are scored without it. A tier is never shown lower for that.</span></p>
+  <p id="fleet_tiers_stale"><strong>Hosts per tier:</strong> Known exploited 1 · Exposed, no fix 6 · Fixes waiting 2 · Low 3 · None 0 <span class="muted">(12 of 13 active hosts scored)</span>
+    <span class="state-note">Tiers and points: Ubuntu's triage data is out of date (resolute); Ubuntu 26.04 LTS hosts are scored with the last imported data. A tier is never shown lower for that.</span></p>
   <p class="state-note">The "By distribution" table's Data cell for Ubuntu reads "Triage: Ubuntu's VEX data for resolute, out of date since 2026-12-05 21:27 UTC". Hosts withheld from Good habits for stale data are counted per their own distribution's data.</p>
 </section>
 
 <section class="state-block" aria-labelledby="old-agent">
   <h2 id="old-agent">An agent too old to report the baseline facts (Old agent)</h2>
-  <p>The fleet list shows "Baseline not known" under its distribution, and the Baseline panel says which facts are missing (<a href="baseline-panels.html#u-unknown">baseline-panels.html</a>). It is listed under "Deviates from the baseline", since not known is not a match. Its findings and tier are evaluated as usual: the baseline does not gate matching.</p>
+  <p>The fleet list shows "Baseline not known" under its distribution, and the Baseline panel says which facts are missing (<a href="baseline-panels.html#u-unknown">baseline-panels.html</a>). It is listed under "Deviates or not known", since not known is not a match. Its findings and tier are evaluated as usual: the baseline does not gate matching.</p>
 </section>
 </main>
 </body>

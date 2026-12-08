@@ -59,7 +59,7 @@
 <section class="state-block" aria-labelledby="s-tstale">
   <h2 id="s-tstale">Ubuntu's triage stale</h2>
   <div class="sheet"><h3 id="ut2" class="mt0">Ubuntu Security (VEX) <span class="badge">Triage only</span></h3>
-    <div class="notice info" role="status"><strong>Out of date since 2026-12-05 21:27 UTC, so not shown beside findings.</strong><p>resolute last imported 2 days ago. The last 10 refreshes failed (see the failed jobs page). The triage rules still use it (ADR 0032 point 4), and Ubuntu hosts' tier says "Ubuntu's triage data is out of date".</p></div></div>
+    <div class="notice info" role="status"><strong>Out of date since 2026-12-05 21:27 UTC, so not shown beside findings.</strong><p>resolute last imported 2 days ago. The last 10 refreshes failed (see the failed jobs page). The triage rules still use the last imported data, flagged stale (ADR 0032 point 4), and Ubuntu hosts' tier says "Ubuntu's triage data is out of date".</p></div></div>
 </section>
 
 <section class="state-block" aria-labelledby="s-toff">
@@ -69,10 +69,10 @@
 </section>
 
 <section class="state-block" aria-labelledby="s-tna">
-  <h2 id="s-tna">Ubuntu's triage not available (option B; does not apply)</h2>
+  <h2 id="s-tna">Ubuntu's triage not available (option B; also shown until UB-TRIAGE-SOURCE is built)</h2>
   <div class="sheet"><h3 id="ut4" class="mt0">Ubuntu's triage</h3>
     <div class="notice info" role="status"><strong>Ubuntu's triage: not available.</strong><p>This server has no triage source for Ubuntu. Ubuntu hosts are triaged from the advisory data alone, with "no tracker entry" everywhere: the rules that need a distribution's triage do not apply, which is more cautious.</p></div></div>
-  <p class="state-note">UB-TRACKERS draws this state for option B of owner decision 2. UB-SPIKE (#407) found that Ubuntu's VEX data is usable, so UB-TRIAGE-SOURCE is built and this state is not expected; it is kept here so its words are approved too.</p>
+  <p class="state-note">UB-TRACKERS draws this state for option B of owner decision 2, and shows it from the moment UB-TRACKERS is built until UB-TRIAGE-SOURCE imports Ubuntu's triage (UB-S41). UB-SPIKE (#407) found that Ubuntu's VEX data is usable, so under option A this is that interim state, not a lasting one.</p>
 </section>
 </main>
 </body>

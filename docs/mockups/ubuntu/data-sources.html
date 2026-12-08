@@ -45,7 +45,7 @@
       <dt>Last full import</dt><dd>2026-12-08 09:03 UTC: 41,212 advisories, 0 malformed, 0 oversized</dd>
     </dl>
     <p class="flush"><a class="btn quiet" href="../phase-2/data-sources.html#refresh">Refresh now</a></p>
-    <p class="hint muted small">Refreshes Debian's advisories, then Debian's tracker, KEV and EPSS. Data from OSV.dev, CC BY 4.0.</p>
+    <p class="hint muted small">Refreshes Debian's advisories, then Debian's tracker, KEV and EPSS.</p>
   </section>
   <section class="sheet" aria-labelledby="feed_ubuntu" id="feed_ubuntu_sheet">
     <h3 id="feed_ubuntu" class="mt0">Ubuntu advisories (Canonical OSV)</h3>
@@ -79,7 +79,7 @@
   <div class="table-wrap" tabindex="0" role="region" aria-label="Recent advisory imports"><table id="imports"><caption class="visually-hidden">Recent advisory imports</caption>
     <thead><tr><th scope="col">When (UTC)</th><th scope="col">Feed</th><th scope="col">How</th><th scope="col">Result</th><th scope="col">What happened</th><th scope="col">By</th></tr></thead>
     <tbody>
-      <tr><td>2026-12-08 09:12</td><td>Ubuntu</td><td>Scheduled refresh</td><td><span class="lamp online">Succeeded</span></td><td>Full import: 24,251 unchanged, 3 updated, 0 withdrawn. 3 LSN skipped.</td><td>Server</td></tr>
+      <tr><td>2026-12-08 09:12</td><td>Ubuntu</td><td>Scheduled refresh</td><td><span class="lamp online">Succeeded</span></td><td>Full import: 24,248 unchanged, 3 updated, 0 withdrawn. 3 LSN skipped.</td><td>Server</td></tr>
       <tr><td>2026-12-08 09:03</td><td>Debian</td><td>Scheduled refresh</td><td><span class="lamp online">Succeeded</span></td><td>Full import: 41,201 unchanged, 11 updated, 0 withdrawn.</td><td>Server</td></tr>
       <tr><td>2026-12-08 03:12</td><td>Ubuntu</td><td>Scheduled refresh</td><td><span class="lamp">Not modified</span></td><td>The file had not changed since the last import.</td><td>Server</td></tr>
     </tbody>
@@ -109,7 +109,7 @@
     <p class="muted small">From <span class="mono">security-metadata.canonical.com/vex/vex-all.tar.xz</span>, every 6 hours, 15 minutes after Ubuntu's advisories; Ubuntu's "Refresh now" refreshes it too. Ubuntu Security Notices data © Canonical Ltd., CC BY-SA 4.0.</p>
   </section>
 </div>
-<p class="note">One triage panel per tracker (UB-TRACKERS), side by side. Ubuntu's counts (UB-TRIAGE-SOURCE): entries per release, the statuses in Ubuntu's own words, malformed, held back, and the binary-only statements the importer skips (13,999 for 26.04 in UB-SPIKE's data; skipping them is the cautious choice, since they cannot be keyed by source). The file dates are shown because I3 and I4 compare the two Ubuntu files: when they are more than 24 hours apart a warning appears (<a href="data-sources-states.html#apart">data-sources-states.html</a>). Attribution is the line UB-SPIKE recorded for both Ubuntu feeds. Public feed hosts are shown as today's Debian panels show theirs: they are the defaults in ADR 0036, not homelab hosts.</p>
+<p class="note">One triage panel per tracker (UB-TRACKERS), side by side. Ubuntu's counts (UB-TRIAGE-SOURCE): entries per release, the statuses in Ubuntu's own words, malformed, held back, and the binary-only statements the importer skips (13,999 for 26.04 in UB-SPIKE's data; skipping them is the cautious choice, since they cannot be keyed by source). The file dates are shown because I3 and I4 compare the two Ubuntu files: when they are more than 24 hours apart a warning appears (<a href="data-sources-states.html#apart">data-sources-states.html</a>). Attribution is the line UB-SPIKE recorded for both Ubuntu feeds. Debian's panels keep today's words, with no licence line: nothing in the repository sources one for Debian's data (review of #418). Public feed hosts are shown as today's Debian panels show theirs: they are the defaults in ADR 0036, not homelab hosts.</p>
 </main>
 </body>
 </html>

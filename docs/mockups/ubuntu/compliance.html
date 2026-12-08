@@ -24,11 +24,11 @@
     <span class="muted" id="cis_counted">12 of 13 hosts evaluated: 5 Debian 13, 7 Ubuntu 26.04 LTS. Not evaluated hosts are not counted (1 not in the fleet profile).</span></div>
   <div class="sevstrip four" role="group" aria-label="Open CIS-aligned check failures by severity">
     <a href="compliance.html?cis=critical"><span class="count">2</span><span class="sev critical">Critical</span></a>
-    <a href="compliance.html?cis=high"><span class="count">9</span><span class="sev high">High</span></a>
-    <a href="compliance.html?cis=medium"><span class="count">21</span><span class="sev medium">Medium</span></a>
-    <a href="compliance.html?cis=low"><span class="count">6</span><span class="sev low">Low</span></a>
+    <a href="compliance.html?cis=high"><span class="count">10</span><span class="sev high">High</span></a>
+    <a href="compliance.html?cis=medium"><span class="count">26</span><span class="sev medium">Medium</span></a>
+    <a href="compliance.html?cis=low"><span class="count">10</span><span class="sev low">Low</span></a>
   </div>
-  <p class="muted" id="fleet_pass_rate">Fleet pass rate: <strong>92.5%</strong>, 776 of 839 checks pass on the 12 hosts evaluated. Each host is counted against the rules for its own distribution.</p>
+  <p class="muted" id="fleet_pass_rate">Fleet pass rate: <strong>92.6%</strong>, 628 of 678 checks pass on the 12 hosts evaluated. Each host is counted against the rules for its own distribution.</p>
 </section>
 <form class="filters" role="search" action="compliance.html" method="get">
   <label>Search name or hostname<input type="search" name="q" placeholder="vm-01 or Media server" maxlength="100"></label>
@@ -53,7 +53,7 @@
   <tr class="not-evaluated"><th scope="row"><a href="states.html#off-profile">Sandbox</a><span class="dist off">Ubuntu 26.10: not in the fleet profile</span><span class="state-note"><span class="lamp offline">Offline</span></span></th><td colspan="5"><span class="not-eval">Not evaluated</span><span class="reason-line">No rule applies to Ubuntu 26.10: it is not in the fleet profile. This is not zero failures.</span></td><td class="muted">2 hours ago</td></tr>
   </tbody>
 </table></div>
-<p class="pager" id="compliance_pager"><span>6 of 13 active hosts (example rows).</span></p>
+<p class="pager" id="compliance_pager"><span>6 of 13 active hosts (example rows). The other 7 hold the remaining 19 failures: Lab kernel 3, Old agent 5, Queue 3, Reports 2, Git mirror 3, DNS resolver 1, Web A 2 (3 high, 10 medium, 6 low).</span></p>
 <p class="note">The distribution line under the name is the same display name as the fleet list's column. The totals line counts the evaluated hosts per distribution in the same single sum over the summaries (UB-DASH), and says how many are not evaluated and why when one is outside the fleet profile. The pass rate stays one figure: the owner chose one fleet view, and each host's rate is already over its own distribution's rules, so a fleet with more Ubuntu rules than Debian rules weighs Ubuntu checks more. Data sources' "Hosts using it" links now set the visible filter, and the "Showing hosts running …" line under the filters (today's) names the display name.</p>
 <p class="note">An off-profile host is "Not evaluated" here with its reason (honesty rule 1), as on the fleet list; in the operator API's compliance read it carries <code>distribution_not_in_profile</code> on both parts (UB-DEVIATIONS), so no gate passes it on empty counts.</p>
 </main>

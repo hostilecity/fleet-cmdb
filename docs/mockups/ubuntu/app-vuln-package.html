@@ -24,13 +24,12 @@
   </div>
   <div class="actions"><a class="btn" href="../phase-3/create-type.html">Run a task on this host</a><a class="btn quiet" href="../phase-1/host-edit.html">Edit</a></div>
 </div>
-<nav class="tabs" aria-label="Host sections"><a href="baseline-panels.html#u-match">Overview</a><a href="app-config.html">Configuration</a><a href="../phase-2/host-packages.html">Packages <span class="count">1,088</span></a><a href="app-vulns.html" aria-current="page">Vulnerabilities <span class="count">70 to act on</span></a><a href="../phase-3/host-tasks.html">Tasks</a></nav>
+<nav class="tabs" aria-label="Host sections"><a href="baseline-panels.html#u-match">Overview</a><a href="app-config.html">Configuration</a><a href="../phase-2/host-packages.html">Packages <span class="count">1,088</span></a><a href="app-vulns.html" aria-current="page">Vulnerabilities <span class="count">108 to act on</span></a><a href="../phase-3/host-tasks.html">Tasks</a></nav>
 <p><a href="app-vulns.html">All vulnerabilities on this host</a></p>
 <h2 class="mt0">node-postcss:all</h2>
 <dl class="facts">
   <dt>Installed</dt><dd class="mono">8.5.8+~cs9.3.30-1</dd>
   <dt>Source package</dt><dd class="mono">node-postcss</dd>
-  <dt>Component</dt><dd>universe <span class="muted">(security fixes only through Ubuntu Pro's esm-apps)</span></dd>
   <dt>Ubuntu triage for</dt><dd><span class="mono">resolute</span> <span class="muted">(Ubuntu 26.04)</span></dd>
 </dl>
 <div class="table-wrap"><table><caption class="visually-hidden">Findings for node-postcss</caption>
@@ -41,7 +40,7 @@
   <tr><td><span class="sev unknown">Unknown</span></td><td><a href="https://security.example.lan/cve/UBUNTU-CVE-2026-45623" rel="noopener noreferrer">UBUNTU-CVE-2026-45623</a></td><td><span class="muted">No fix for Ubuntu 26.04 LTS</span></td><td>Open</td><td><span class="triage na">Ubuntu's triage has no entry for CVE-2026-45623 in resolute.</span></td><td><span class="reason low">Low or unknown severity, with no exploitation signal.<span class="rule-id">L5</span></span></td></tr>
   </tbody>
 </table></div>
-<p class="note">"Fixed in" names the Pro fix on its own line, so a reader sees that a fix exists and where, without it counting as this host's fix (honesty rule 2). With Ubuntu's triage out of date the column reads "Ubuntu's triage is out of date (last imported …)", and with none: "Ubuntu's triage is not available" (UB-TRACKERS).</p>
+<p class="note">No "Component" line: dpkg does not record which archive component a package came from, so the server cannot say "universe" as a fact about the package (ADR 0036 section 5). Where it matters, the finding says where Ubuntu's fix is ("Ubuntu Pro (esm-apps)"). "Fixed in" names the Pro fix on its own line, so a reader sees that a fix exists and where, without it counting as this host's fix (honesty rule 2). With Ubuntu's triage out of date the column reads "Ubuntu's triage is out of date (last imported …)", and with none: "Ubuntu's triage is not available" (UB-TRACKERS).</p>
 </main>
 </body>
 </html>
