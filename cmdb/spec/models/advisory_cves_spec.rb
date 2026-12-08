@@ -9,30 +9,32 @@ RSpec.describe AdvisoryCves do
                                                               "#{connection.quote(PG::TextEncoder::Array.new.encode(aliases))}::varchar[])"))
   end
 
-  # [advisory id, aliases, CVE ids]
-  CASES = [
-    [ "DEBIAN-CVE-2026-1234", [ "CVE-2026-1234" ], [ "CVE-2026-1234" ] ],                         # a Debian CVE record
-    [ "DEBIAN-CVE-2026-1234", [], [ "CVE-2026-1234" ] ],                                          # ... without upstream
-    [ "UBUNTU-CVE-2026-5704", [ "CVE-2026-5704" ], [ "CVE-2026-5704" ] ],                         # an Ubuntu CVE record
-    [ "USN-8477-1", %w[UBUNTU-CVE-2026-5704 UBUNTU-CVE-2026-0002 UBUNTU-CVE-2026-5704], %w[CVE-2026-0002 CVE-2026-5704] ], # a USN
-    [ "DSA-6001-1", %w[CVE-2026-0003 CVE-2026-0001 CVE-2026-0003], %w[CVE-2026-0001 CVE-2026-0003] ], # a DSA, plain aliases
-    [ "DLA-4001-1", %w[DEBIAN-CVE-2026-0001 CVE-2026-0001], [ "CVE-2026-0001" ] ],                # prefixed and plain: once
-    [ "LSN-0110-1", %w[UBUNTU-CVE-2026-0004], [ "CVE-2026-0004" ] ],                              # a Livepatch notice
-    [ "LSN-0111-1", [], [] ],
-    [ "CVE-2026-0005", [], [ "CVE-2026-0005" ] ],                                                 # a plain CVE id
-    [ "USN-1-1", [ "TEMP-0000000-ABCDEF", "LP-2101234", "ALPINE-CVE-2026-0006", "debian-CVE-2026-0007", "UBUNTU-DEBIAN-CVE-2026-0008",
-                   "DEBIAN-UBUNTU-CVE-2026-0009", "CVE-2026-123", "CVE-26-1234", "CVE-2026-12345678901234567890", "CVE-2026-1234\n",
-                   " CVE-2026-1234", "CVE-2026-1234 ", "CVE-2026-١٢٣٤", "UBUNTU-", "DEBIAN-", "", "CVE-2026-1234X" ], [] ], # junk
-    [ "GHSA-xxxx-yyyy-zzzz", [ "CVE-2026-1234567890123456789" ], [ "CVE-2026-1234567890123456789" ] ] # 19 digits, the longest
-  ].freeze
+  # [advisory id, aliases, CVE ids]. A let, not a constant: a constant here would be top-level and clash with other specs'.
+  let(:cases) do
+    [
+      [ "DEBIAN-CVE-2026-1234", [ "CVE-2026-1234" ], [ "CVE-2026-1234" ] ],                         # a Debian CVE record
+      [ "DEBIAN-CVE-2026-1234", [], [ "CVE-2026-1234" ] ],                                          # ... without upstream
+      [ "UBUNTU-CVE-2026-5704", [ "CVE-2026-5704" ], [ "CVE-2026-5704" ] ],                         # an Ubuntu CVE record
+      [ "USN-8477-1", %w[UBUNTU-CVE-2026-5704 UBUNTU-CVE-2026-0002 UBUNTU-CVE-2026-5704], %w[CVE-2026-0002 CVE-2026-5704] ], # a USN
+      [ "DSA-6001-1", %w[CVE-2026-0003 CVE-2026-0001 CVE-2026-0003], %w[CVE-2026-0001 CVE-2026-0003] ], # a DSA, plain aliases
+      [ "DLA-4001-1", %w[DEBIAN-CVE-2026-0001 CVE-2026-0001], [ "CVE-2026-0001" ] ],                # prefixed and plain: once
+      [ "LSN-0110-1", %w[UBUNTU-CVE-2026-0004], [ "CVE-2026-0004" ] ],                              # a Livepatch notice
+      [ "LSN-0111-1", [], [] ],
+      [ "CVE-2026-0005", [], [ "CVE-2026-0005" ] ],                                                 # a plain CVE id
+      [ "USN-1-1", [ "TEMP-0000000-ABCDEF", "LP-2101234", "ALPINE-CVE-2026-0006", "debian-CVE-2026-0007", "UBUNTU-DEBIAN-CVE-2026-0008",
+                     "DEBIAN-UBUNTU-CVE-2026-0009", "CVE-2026-123", "CVE-26-1234", "CVE-2026-12345678901234567890", "CVE-2026-1234\n",
+                     " CVE-2026-1234", "CVE-2026-1234 ", "CVE-2026-١٢٣٤", "UBUNTU-", "DEBIAN-", "", "CVE-2026-1234X" ], [] ], # junk
+      [ "GHSA-xxxx-yyyy-zzzz", [ "CVE-2026-1234567890123456789" ], [ "CVE-2026-1234567890123456789" ] ] # 19 digits, the longest
+    ]
+  end
 
   it "returns the sorted, distinct CVE ids of an advisory id and its aliases, each with a distribution prefix removed" do
-    CASES.each { |id, aliases, cves| expect(described_class.of(id, aliases)).to eq(cves), "#{id} #{aliases}" }
+    cases.each { |id, aliases, cves| expect(described_class.of(id, aliases)).to eq(cves), "#{id} #{aliases}" }
     expect(described_class.of("USN-8477-1", nil)).to eq([])
   end
 
   it "agrees with the SQL function advisory_cve_ids, case by case" do
-    CASES.each { |id, aliases, cves| expect(sql_of(id, aliases)).to eq(cves), "#{id} #{aliases}" }
+    cases.each { |id, aliases, cves| expect(sql_of(id, aliases)).to eq(cves), "#{id} #{aliases}" }
     expect(sql_of("DEBIAN-CVE-2026-1234", [])).to eq([ "CVE-2026-1234" ])
   end
 
