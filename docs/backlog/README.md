@@ -40,7 +40,7 @@ Nothing else is copied into GitHub, so there is nothing to keep in sync: change 
 | Phase 3 — Remote tasks | 12 |
 | Operator API | 3: service credentials, hosts, compliance, built in that order (ADR 0033); accepted by the owner 2026-12-04; not gated (built right after #343), not gating Phase 3 |
 | Vulnerability triage | 9: an epic and 8 slices (VT-EPIC), approved by the owner 2026-11-19; gated by `P2-ACCEPT`, not gating Phase 3 |
-| Ubuntu 26.04 LTS | 15: `UB-SPIKE` to `UB-ACCEPT` (ADR 0036, DEC-36, FR-S.7), decided by the owner 2026-12-07, design proposed; not gated, not gating Phase 3. `UB-PRO` is built only if ADR 0036's decision 1 allows Pro hosts |
+| Ubuntu 26.04 LTS | 15: `UB-SPIKE` to `UB-ACCEPT` (ADR 0036, DEC-36, FR-S.7), decided by the owner 2026-12-07, design proposed; not gated, not gating Phase 3. `UB-PRO` builds the Pro profile for hosts that report Pro (owner decision 1) and does not block acceptance |
 
 The Phase 2 and Phase 3 counts were corrected to what `import.rb check` prints (13 and 12) in the vulnerability triage PR (#265).
 

@@ -2,28 +2,29 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. If the owner's answer to one of ADR 0036's blocking decisions differs from its recommendation, change this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
 
-DEC-16 and DEC-15 apply unchanged (ADR 0036, decided here 8). This issue proves that on Ubuntu and fixes what differs.
+DEC-16 and DEC-15 apply unchanged (ADR 0036, decided here 8), with owner decision 5 (2026-12-07) for needrestart. This issue proves that on Ubuntu and fixes what differs.
 
 ## UB-A05: `apply_package_updates`
 
-- The same apt vectors. The fixed environment already sets `NEEDRESTART_MODE=l` (`agent/src/tasks/executor/unit.rs`). Ubuntu's needrestart restarts services by default since 24.04, so the Ubuntu VM test checks that **no service's main PID changes** during the task, with needrestart installed and in its default mode. If the variable is not enough, the agent adds what is needed to the fixed environment or the step's vector, never a change to the VM's configuration, and the PR says which (threat model U8).
-- **Phased updates:** the read-only simulation step names packages that apt keeps back. Where apt's output says a package is deferred by phasing, it is reported in `packages_held_back` with the reason `phased`. The task never sets `Always-Include-Phased-Updates`.
+- The same apt vectors. **`NEEDRESTART_SUSPEND=1` on the upgrade step's unit** (step 2), on Debian and Ubuntu alike, so needrestart's apt hook does not run (needrestart(1): "the apt-get(8) hook will not run needrestart"). On Ubuntu the hook would otherwise run Ubuntu mode (`-m u`), which `NEEDRESTART_MODE=l` is not shown to stop (LP #2068543). `NEEDRESTART_MODE=l` stays in the fixed environment. The agent's own `needrestart -b -r l` (step 4) is a direct call, not the hook, so it still runs. The image's `$nrconf{restart}='l'` (B6) is the second control; the agent does not change the VM's configuration (threat model U8, D7).
+- **Phased updates.** A phased package never appears as an `Inst` line, so the held-back reader (`agent/src/tasks/apply_updates/apt.rs`, which reads only `Inst` lines from the simulation) misses it today. The agent parses apt's "deferred due to phasing" block from the upgrade step's output, from UB-SPIKE's captured 26.04 fixture, and reports each package in `packages_held_back` with the reason `phased`. The task never sets `Always-Include-Phased-Updates`.
 - **Origins and output:** tests with captured Ubuntu 26.04 output for `update`, `upgrade`, the simulation (`Inst … (… Ubuntu:26.04/resolute-security [amd64])`), a lock held by `unattended-upgrades`, and needrestart's batch output with a 7.0 kernel.
 - `reboot_required` is read as today. A kernel upgrade still names the kernel; no reboot.
 
 ## UB-A06: `restart_service`
 
-- The always-refused set covers SSH however 26.04 starts it: the service unit and, where the image uses one, the socket unit (from UB-SPIKE). The test lists both names. The other refused units are checked against 26.04's names.
+- Nothing changes. Socket units are **already refused by the name check**: only names ending in `.service` are accepted (`agent/src/tasks/restart_service.rs`), and `ssh.socket` is refused as `invalid_params`. A test pins that reason, so nobody adds `.socket` handling. The always-refused `.service` names are checked against 26.04's.
 
 ## Test notes
 
 - Unit tests with the captured outputs.
-- The Ubuntu VM leg (UB-AGENT-INSTALL) runs the task:
-  - a package upgraded from `-security`;
-  - a held-back and, where available, a phased package reported;
-  - no service PID changed;
+- The Ubuntu VM leg (UB-AGENT-INSTALL) runs the task with needrestart installed in **Ubuntu's default mode** (no `$nrconf{restart}`, `-m u` in the hook), so the agent's own control is what is tested:
+  - a test unit whose own package is **not** upgraded, but which maps a library that is (upgraded from a local repository the leg serves), keeps its main PID, and needrestart's list in the result names it;
+  - packages whose maintainer scripts restart their own daemons may do so (threat model Q6); the test does not assert on them;
+  - a held-back package and a phased package (from the local repository, with a phasing percentage of 0) are reported, the phased one with the reason `phased`;
   - no reboot;
   - the following package report shows the new versions.
-- `restart_service` on `ssh.service` and on the socket unit is refused on the VM.
+- The Debian leg runs the same library check.
+- `restart_service` on `ssh.service` is refused by the always-refused list, and on `ssh.socket` by the name check, on the VM.
