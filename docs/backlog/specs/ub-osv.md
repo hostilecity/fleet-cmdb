@@ -9,7 +9,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 - `advisory_imports` gains `feed` (`debian`, `ubuntu`; existing rows are `debian`). The last validators (`etag`, `last_modified`), freshness, failure counts and the manual refresh's cooldown are read per feed.
 - Settings:
   - `FLEET_UBUNTU_ADVISORY_FEED_URL`, default `https://security-metadata.canonical.com/osv/osv-all.tar.xz` (owner decision 8; HTTPS only, no redirect to another host, empty to turn off). The default URL ships set; until the owner's OPNsense alias allows the host, the refresh fails visibly on the failed-jobs page and Data sources, never silently;
-  - `FLEET_UBUNTU_ADVISORY_MAX_DOWNLOAD_MB`, sized from UB-SPIKE with at least 3x headroom.
+  - `FLEET_UBUNTU_ADVISORY_MAX_DOWNLOAD_MB`, sized from UB-SPIKE with at least 3x headroom: 256 (the archive was 66.8 MiB on 2026-12-08).
   - `FLEET_ADVISORY_FEED_URL` stays Debian's.
 - `AdvisoryFeedRefreshJob` runs per feed, Ubuntu 10 minutes after Debian, under the existing import lock, so imports never overlap. `bin/rails advisories:import FEED=ubuntu FILE=...` imports offline.
 - `docs/operations/configuration.md` gains the settings and the measured sizes. The outbound access paragraph names `security-metadata.canonical.com` for both Ubuntu feeds.
@@ -27,7 +27,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 ## UB-S06a: The bounded `tar.xz` reader
 
 - Shared by both Ubuntu feeds (UB-TRIAGE-SOURCE reuses it): a liblzma binding chosen here, named in the PR with its maintenance state, and covered by `bundler-audit`.
-- Caps on compressed bytes (the download limit), decompressed bytes, entries and bytes per entry, sized from UB-SPIKE with at least 3x headroom. Archives over a limit store nothing and fail with the limit's name.
+- Caps on compressed bytes (the download limit), decompressed bytes, entries and bytes per entry, sized from UB-SPIKE with at least 3x headroom. Archives over a limit store nothing and fail with the limit's name. Measured on 2026-12-08 ([results](../../operations/ub-spike-results.md)): OSV 13.5 GiB decompressed, 78,914 members, largest record 13.1 MiB; VEX 31.0 GiB, 87,702 members, largest document 16.6 MiB. So the OSV feed's caps are **48 GiB decompressed, 300,000 entries and 48 MiB an entry**, and they replace P2-S10's 2 MiB a record and 8 GiB of JSON for this feed only (Debian's stay): under those, `main`'s importer refused the archive at 8 GiB, and at 2 MiB a record it lost 12 records for 26.04, kernel USNs among them, and skipped the absent sweep.
 - Entries are streamed into the parser and never written to a path taken from the archive; links, devices and absolute or `..` paths are skipped and counted.
 - **Building it** (plan once-over, 2026-12-07). If the binding has a native extension, `cmdb/Dockerfile`'s build stage installs the library's headers (`liblzma-dev`) and the final stage keeps only the runtime library; `server-ci.yml` and `deploy-ci.yml` build and test with it, so the deployed image is proven to load it. The PR names the binding, its maintenance state and its licence.
 
@@ -48,7 +48,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 - A decompression bomb fixture (small compressed, over the decompressed cap) and a `../` entry are refused, with nothing stored.
 - A Ubuntu archive with few records for `Ubuntu:26.04:LTS` is refused by the guard.
 - A Debian import after a Ubuntu one leaves Ubuntu's advisories and stamps alone.
-- Import the real archive (from UB-SPIKE) once, and put its time and peak memory in the PR.
+- Import the real archive (from UB-SPIKE) once, and put its time and peak memory in the PR. UB-SPIKE's baseline on `main`'s importer: 126.5 s and 513 MiB for a first import into an empty, analysed database, 101.6 s for an unchanged re-import. Time a first import into a database that already holds Debian's data, before and after `ANALYZE`: without statistics, UB-SPIKE's first runs took 326 s, and a re-import's first count ran for minutes.
 
 ## Open questions
 

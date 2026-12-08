@@ -11,14 +11,14 @@ Implementation details for the GitHub issue with this key. The issue states only
 - `kernel.source: linux`.
 - `kernel.image`: `linux-image-<release>` and `linux-image-unsigned-<release>`. The release is what `uname -r` prints (`7.0.0-22-generic`), and the flavour is its last part (`generic`). The exact pattern is written from UB-SPIKE's listing.
 - `kernel.compare: dpkg`.
-- **`kernel.companions` (new, optional per family):** patterns with a `release` group for packages that carry the code of one kernel release besides its image (`linux-modules-<release>`, `linux-modules-extra-<release>`, as UB-SPIKE confirms). Debian's family has none. The loader checks the column like the others.
+- **`kernel.companions` (new, optional per family):** patterns with a `release` group for packages that carry the code of one kernel release besides its image: `linux-modules-<release>`. UB-SPIKE found no `linux-modules-extra-*` for 26.04 amd64 (2026-12-08, `cmdb/spec/fixtures/ubuntu/kernel/archive-binaries.tsv`); the companions of a running kernel as installed are confirmed on a VM (UB-SPIKE's VM half). Debian's family has none. The loader checks the column like the others.
 - `no_runtime_code.linux`:
   - `linux-libc-dev`;
   - `linux-headers-*`;
   - the flavour metapackages, which have no version in their names;
   - debug symbols;
   - nothing else without a reason in the file's comment. `linux-tools-*` and `linux-cloud-tools-*` hold userspace programs and are **not** listed, so their findings are triaged as ordinary packages.
-- **The classification of every binary** in UB-SPIKE's `linux` and `linux-signed` listing goes in the PR as a table: image, companion, no runtime code, or ordinary package, each with its reason. The owner gives an OK, as for #270's Debian list.
+- **The classification of every binary** in UB-SPIKE's `linux` and `linux-signed` listing (`cmdb/spec/fixtures/ubuntu/kernel/archive-binaries.tsv`; it includes a second signed image, `linux-image-uc-<release>`, `linux-lib-rust-<release>`, and `bpftool`, whose version `7.7.0+7.0.0-48.48` is not its source's) goes in the PR as a table: image, companion, no runtime code, or ordinary package, each with its reason. The owner gives an OK, as for #270's Debian list.
 
 ## UB-S11: Rules
 

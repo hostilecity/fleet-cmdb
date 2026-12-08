@@ -8,7 +8,7 @@ Split out of UB-AGENT-EVIDENCE by the review of #394 (2026-12-07). The CIS-align
 
 ## UB-A08: The readers on 26.04
 
-- Tests over UB-SPIKE's 26.04 fixtures, committed under `agent/tests/fixtures/facts/ubuntu2604/`, for:
+- Tests over UB-SPIKE's 26.04 fixtures, committed under `agent/tests/fixtures/ubuntu/facts/` (UB-SPIKE's path), for:
   - `sshd` (`sshd -T`, stock, and with SSH started by `ssh.socket`);
   - login and password policy (`login.defs`, `common-password`, `pwquality.conf`);
   - users and groups (`passwd`, `group`);
