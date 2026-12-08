@@ -2,15 +2,9 @@
 # does across the fleet, built from query parameters so every view is linkable: q (title, key, or reference),
 # severity, status, applies (a distribution, or distribution:release), result, sort (name, severity, status), dir,
 # and page. Three queries whatever the number of rules: the rules, their current versions, and one statement counting
-# the results of hosts in the fleet by rule, result, and whether the host has sent a config report, with the number of
-# hosts in the fleet and of those that have.
-#
-# The evaluator keeps no row for a rule on a host it cannot apply to (UB-CIS-SKIP). So an enabled rule's not applicable
-# count adds the hosts that have sent a config report and have no row for it: the fleet's reporting hosts minus those
-# with a row, never a per-view count over the hosts' operating systems. A host that has just sent its first report and
-# not been evaluated yet is among them for that moment (seconds: CisEvaluationJob runs once the report commits). The
-# other hosts with no row are not evaluated, as the evaluator stored them: those with no report, or every one for a
-# disabled rule.
+# the fleet's hosts by result for every rule (CisPlatformCounts: a rule that cannot apply to a host's platform has no
+# stored row there, UB-CIS-SKIP, and is counted from the platform; a host the rule can apply to with no row is not
+# evaluated, never not applicable).
 class RuleList
   PER_PAGE = 50
   QUERY_MAX = 100
@@ -20,12 +14,15 @@ class RuleList
   SORTS = %w[name severity status].freeze
   EVALUATED = %w[pass fail not_readable not_applicable].freeze
 
-  # What one rule does across the fleet: hosts by result (only hosts in the fleet), and evaluated, the hosts with a
-  # real result (every host that has sent a config report, once the rule has been evaluated).
+  # What one rule does across the fleet: hosts by result (only hosts in the fleet), evaluated, the hosts with a real
+  # result (every host that has sent a config report, once the rule has been evaluated), and awaiting, the hosts that
+  # have reported, can have the rule apply, and have not been evaluated for it yet (CisPlatformCounts).
   Fleet = Data.define(:counts) do
     def [](result) = counts.fetch(result, 0)
 
     def evaluated = EVALUATED.sum { |result| self[result] }
+
+    def awaiting = self["awaiting"]
   end
 
   Row = Data.define(:rule, :version, :fleet)
@@ -46,24 +43,8 @@ class RuleList
   def all_rows
     @all_rows ||= begin
       rules = CisRule.includes(:current_version).to_a.select(&:current_version)
-      by_rule = Hash.new { |hash, key| hash[key] = Hash.new(0) }
-      with_row = Hash.new(0)
-      totals = {}
-      fleet_counts(rules.map(&:id)).each do |rule_id, result, reported, count|
-        next totals[reported] = count if rule_id.nil?
-
-        by_rule[rule_id][result] += count
-        with_row[rule_id] += count if reported
-      end
-      reporting = totals.fetch(true, 0)
-      hosts = totals.fetch(false, 0)
-      rules.map do |rule|
-        counts = by_rule[rule.id]
-        stored = counts.values.sum
-        counts["not_applicable"] += [ reporting - with_row[rule.id], 0 ].max if rule.enabled
-        counts["not_evaluated"] += [ hosts - stored - (rule.enabled ? [ reporting - with_row[rule.id], 0 ].max : 0), 0 ].max
-        Row.new(rule:, version: rule.current_version, fleet: Fleet.new(counts: counts.reject { |_, count| count.zero? }))
-      end
+      counts = CisPlatformCounts.by_rule(rules)
+      rules.map { |rule| Row.new(rule:, version: rule.current_version, fleet: Fleet.new(counts: counts.fetch(rule.id))) }
     end
   end
 
@@ -114,17 +95,6 @@ class RuleList
 
   private
 
-  # [rule_id, result, reported, count] for the results of hosts in the fleet, then [nil, nil, true, count] for the hosts
-  # in the fleet that have sent a config report and [nil, nil, false, count] for every host in the fleet. One statement.
-  def fleet_counts(rule_ids)
-    results = CisResult.joins(:host).merge(Host.in_fleet).joins("LEFT JOIN host_configs ON host_configs.host_id = cis_results.host_id")
-                       .where(cis_rule_id: rule_ids).group(:cis_rule_id, :result, Arel.sql("host_configs.id IS NOT NULL"))
-                       .select("cis_results.cis_rule_id", "cis_results.result", "host_configs.id IS NOT NULL", "count(*)")
-    reporting = Host.in_fleet.joins(:host_config).select("NULL::bigint", "NULL::varchar", "true", "count(*)")
-    hosts = Host.in_fleet.select("NULL::bigint", "NULL::varchar", "false", "count(*)")
-    CisResult.connection.select_rows("(#{results.to_sql}) UNION ALL (#{reporting.to_sql}) UNION ALL (#{hosts.to_sql})")
-  end
-
   def match?(row)
     version = row.version
     return false if severity && version.severity != severity
@@ -145,7 +115,7 @@ class RuleList
 
     case result
     when "fail", "not_readable" then row.fleet[result].positive?
-    else row.fleet["pass"].positive? && row.fleet["fail"].zero? && row.fleet["not_readable"].zero?
+    else row.fleet["pass"].positive? && row.fleet["fail"].zero? && row.fleet["not_readable"].zero? && row.fleet.awaiting.zero?
     end
   end
 

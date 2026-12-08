@@ -33,7 +33,7 @@
       "properties": {
         "evaluated": {
           "type": "boolean",
-          "description": "Whether any rule on the host's Configuration tab has a result other than not evaluated. When false, every count, score, failing_rules and evaluated_at is null."
+          "description": "Whether the host has been evaluated: a stored result other than not evaluated, or (UB-CIS-SKIP) every rule that can apply to its os has a result and some rule cannot apply. A rule that cannot apply to the host's os (not applicable) does not make a host that was never evaluated read as evaluated. When false, every count, score, failing_rules and evaluated_at is null."
         },
         "passed": {
           "type": [
@@ -101,7 +101,7 @@
             "null"
           ],
           "format": "date-time",
-          "description": "The latest evaluation of a rule on the host (results other than not evaluated)."
+          "description": "The latest evaluation of a rule on the host (results other than not evaluated). For an evaluated host with no such stored result (no rule can apply to its os, UB-CIS-SKIP), the time its latest config report arrived."
         },
         "config_report_received_at": {
           "type": [

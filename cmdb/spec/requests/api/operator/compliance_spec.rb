@@ -50,6 +50,47 @@ RSpec.describe "Operator API compliance", type: :request do
     host
   end
 
+  # UB-CIS-SKIP (#406, review of #412): rules that cannot apply to the host's os have no stored result and count as
+  # not applicable from its os, but never make a host that was never evaluated read as evaluated.
+  describe "rules for other systems" do
+    let(:ubuntu_rules) { define_cis_rules(cis_rule_hash(key: "ubuntu-a", applies_to: [ { "distribution" => "ubuntu", "versions" => [ "26.04" ] } ])) }
+
+    before do
+      allow(CisEvaluationJob).to receive(:perform_later)
+      record_inventory(host) # Debian 13
+    end
+
+    it "keeps a host that reported but was never evaluated not evaluated, with null counts, as before" do
+      rules
+      ubuntu_rules
+      host_config!(host)
+      compliance
+      expect_contract
+      expect(json["cis"]).to include("evaluated" => false, "passed" => nil, "failed" => nil, "not_applicable" => nil, "not_evaluated" => nil,
+                                     "score" => nil, "failing_rules" => nil, "evaluated_at" => nil)
+    end
+
+    it "counts them as not applicable once the host is evaluated, with the latest stored evaluation as evaluated_at" do
+      rules
+      ubuntu_rules
+      cis_results!(host, rules.to_h { |rule| [ rule, "pass" ] })
+      host_config!(host)
+      compliance
+      expect_contract
+      expect(json["cis"]).to include("evaluated" => true, "passed" => rules.size, "not_applicable" => 1, "not_evaluated" => 0, "failing_rules" => [],
+                                     "evaluated_at" => CisResult.where(host:).maximum(:evaluated_at).utc.iso8601)
+    end
+
+    it "reads a host none of whose rules can apply as evaluated once it has reported, with its config report's time" do
+      ubuntu_rules
+      host_config!(host, at: 2.hours.ago)
+      compliance
+      expect_contract
+      expect(json["cis"]).to include("evaluated" => true, "passed" => 0, "not_applicable" => 1, "score" => nil, "failing_rules" => [],
+                                     "evaluated_at" => HostConfig.find_by!(host:).received_at.utc.iso8601)
+    end
+  end
+
   describe "the acceptance criteria" do
     it "matches the host's Configuration tab and its summary row, for the same fixtures" do
       evaluated_host!

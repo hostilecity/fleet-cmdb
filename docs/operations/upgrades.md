@@ -6,13 +6,15 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 
 ## CIS results only for rules that can apply (#406)
 
-No step is needed. The evaluator no longer stores a result for a rule that cannot apply to a host's operating system ([ADR 0036](../decisions/0036-ubuntu-2604-lts.md) section 7), and the migration `DeleteCisResultsThatCannotApply` deletes the ones it stored before, in batches of 50 hosts (each holding its hosts well under a second, skipping a host an evaluation holds), for at most 120 s at container start. A row it leaves behind reads exactly as before, so the dashboard and the agent API serve meanwhile. If its log line says it did not finish, delete the rest when convenient:
+No step is needed, and the upgrade adds at most a few seconds of downtime. The evaluator no longer stores a result for a rule that cannot apply to a host's operating system ([ADR 0036](../decisions/0036-ubuntu-2604-lts.md) section 7). The migration `DeleteCisResultsThatCannotApply` deletes the ones it stored before. It runs in `db:prepare`, before the server starts and after the deploy has stopped the old container, so it is downtime: it deletes for at most 5 seconds (batches of 50 hosts, each holding its hosts' rows well under a second and skipping a host an evaluation holds), then enqueues `CisStaleResultsPruneJob`, which deletes the rest in the background, 10 minutes a run, on the `evaluation` queue, once the server is up. A row not deleted yet reads exactly as the result the server now derives, so nothing waits for the job. If the migration's log says it could not enqueue the job, delete the rest when convenient:
 
 ```sh
 docker exec fleet-cmdb bin/rails rules:prune_stale_results
 ```
 
-It prints how many it deleted, and can be run again (`AFTER=<host id>` starts after a host). On the benchmark seed (100,000 hosts, half Ubuntu, both starter files) there were 7.2 million such rows: about 4 to 5 minutes with 50-host batches (317 s with 500-host batches), so the migration finishes on a fleet of up to about 40,000 hosts; at a million hosts the task takes about 45 minutes. Only servers that imported a second distribution's rules have any.
+It prints how many it deleted, and can be run again (`AFTER=<host id>` starts after a host). Only servers that imported a second distribution's rules have any such rows. On the benchmark seed (100,000 hosts, half Ubuntu, both starter files) there were 7.2 million: the measured time is in #412. A million-host fleet has about ten times as many; that figure is extrapolated, not measured.
+
+**Rolling back** to an image from before #406 is safe, and its `down` does nothing: the old evaluator stores those rows again as it evaluates each host. Until then, on the Configuration tabs and the rules list, the rules that cannot apply to a host show as **Not evaluated** rather than Not applicable. That is honest (nothing is stored for them), and each host shows Not applicable again after its next evaluation, or every host after any rule change's fleet-wide run.
 
 ## The service_credential audit actor (#346)
 

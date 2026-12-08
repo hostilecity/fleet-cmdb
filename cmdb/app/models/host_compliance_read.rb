@@ -121,11 +121,16 @@ class HostComplianceRead
     results = @rows.map { |_, result| result }
     counts = RESULT_FIELDS.values.index_with(0)
     results.each { |result| counts[RESULT_FIELDS.fetch(result&.result || "not_evaluated")] += 1 }
-    evaluated = results.compact.reject { |result| result.result == "not_evaluated" }
-    # The stored ones: a derived result (a rule that cannot apply to the host) names no evaluation time or snapshot.
-    stored = evaluated.select { |result| result.is_a?(CisResult) }
+    # Evaluated only from the stored rows (review of #412): a derived result (a rule that cannot apply to the host's
+    # os, UB-CIS-SKIP) says nothing about whether the evaluator has run. So a host that reported but was never evaluated
+    # stays evaluated: false with null counts, as before. Where every rule that can apply has a stored row (only a
+    # disabled rule's not_evaluated, or none at all, as on an Ubuntu 26.10 host) and some rule is derived not applicable,
+    # the host has been evaluated as far as it can be: it reads as evaluated, as the stored not_applicable rows made it
+    # before, with its config report's time as evaluated_at when no stored row names one.
+    stored = results.grep(CisResult).reject { |result| result.result == "not_evaluated" }
+    nothing_applies = results.none?(&:nil?) && results.any? { |result| result.is_a?(CisCompliance::Derived) && result.result == "not_applicable" }
     base = { "config_report_received_at" => iso(@config_received_at) }
-    if evaluated.empty?
+    if stored.empty? && !nothing_applies
       return { "evaluated" => false, **counts.transform_values { nil }, "score" => nil, "failing_rules" => nil, "evaluated_at" => nil, **base,
                "caveats" => listed(CIS_CAVEATS, "not_evaluated" => true) }
     end

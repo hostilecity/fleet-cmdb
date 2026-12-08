@@ -69,16 +69,20 @@ class HostConfigsController < ApplicationController
                 observed: result&.observed, reason: result ? result.reason : "The rule has not been evaluated on this host yet.",
                 other: !CisEvaluation.stored?(rule.current_version.applies_to, os) && !CisEvaluation::REAL_RESULTS.include?(shown))
     end
-    @result_counts = @checks.map(&:result).tally
     @show_other = params[:other] == "1"
     @other_count = @checks.count(&:other)
+    # The chips count what the list can show (review of #412): without ?other=1, the other systems' rules are neither
+    # counted nor listed, and the note beside the chips says how many there are.
     @listable = @show_other ? @checks : @checks.reject(&:other)
+    @result_counts = @listable.map(&:result).tally
     @result_filter = RESULT_FILTERS.include?(params[:result]) ? params[:result] : "attention"
     @severity = SEVERITY_ORDER.include?(params[:severity]) ? params[:severity] : nil
     @query = params[:q].to_s.strip.first(QUERY_MAX)
     @shown_checks = @listable.select { |check| show_check?(check) }.sort_by do |check|
       [ RESULT_ORDER.index(check.result), SEVERITY_ORDER.index(check.version.severity) || 9, check.rule.key ]
     end
+    # Hidden rules for other systems that this filter would show, so an empty list can offer them.
+    @other_matching = @show_other ? 0 : @checks.count { |check| check.other && show_check?(check) }
   end
 
   def show_check?(check)
