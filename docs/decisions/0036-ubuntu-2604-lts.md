@@ -1,6 +1,6 @@
 # ADR 0036: Ubuntu 26.04 LTS on x86_64 joins the fleet profile, with full feature parity on an op-works baseline
 
-- Status: Proposed. The owner decided on 2026-12-07 to support Ubuntu 26.04 LTS, and the same day took decisions 1 to 16 below ("Decided by the owner") and approved the 11 defaults under "Decided here" and the plan once-over's. Nothing awaits the owner's OK but accepting this ADR, which stays "Proposed" until the owner does.
+- Status: Accepted by the owner on 2026-12-07. The owner decided that day to support Ubuntu 26.04 LTS, took decisions 1 to 16 below ("Decided by the owner"), approved the 11 defaults under "Decided here" and the plan once-over's, and accepted this ADR.
 - Decision issue: DEC-36
 - Requirements: `FR-S.7` (new), `FR-S.5`, `FR-S.6` (the host and compliance reads gain `distribution`, decision 9), `FR-1.3`, `FR-1.5`, `FR-2.1` to `FR-2.6`, `FR-3.1`, `FR-3.3`, `NFR-1`, `NFR-3`, `AC-4.1` to `AC-4.6` (new)
 - Amends: [ADR 0001](0001-fleet-profile.md) (DEC-01). The fleet profile becomes two distributions on x86_64. Nothing else in ADR 0001 changes: x86_64 only, systemd, dpkg and apt, one static musl binary.
