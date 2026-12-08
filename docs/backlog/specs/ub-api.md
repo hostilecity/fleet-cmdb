@@ -13,6 +13,7 @@ Implementation details for the GitHub issue with this key. The issue states only
   - `in_fleet_profile` is `true` only when the pair is exactly a row of `Ecosystems::TABLE` (`debian` `13`, `ubuntu` `26.04`; UB-PROFILE), compared as HostContext compares it. `false` for `ubuntu` `26.10` or `24.04`, another distribution, or a missing `version_id`.
   - `null` before the host's first inventory (a pending host, or one that never reported).
   - Never `pretty_name`, the kernel or anything else from the inventory: the read stays as narrow as ADR 0033 made it.
+  - **Ubuntu Pro is no part of it** (ADR 0036 [Amendment 1](../../decisions/0036-ubuntu-2604-lts.md#amendment-1-ubuntu-pro-allowed-esm-only-owner-2026-12-08), owner 2026-12-08): a Pro host reads `ubuntu` `26.04`, `in_fleet_profile: true`, like any 26.04 host, and the read never shows a `+pro` profile key. A Pro host missing an ESM service is the compliance read's `pro_services_incomplete` caveat (UB-DEVIATIONS), not a field here.
 - **Where:** every answer that carries a host (`GET /hosts/:id`, `GET /hosts?hostname=`, the pre-register, new token, re-enroll and retire answers) and `GET /hosts/:id/compliance` (top level, beside `host_id`).
 - **Cost:** the host reads add the inventory's two fields to the statement that loads the host (or the page of hosts), so each read keeps its number of statements at any fleet size (query-count specs). The compliance read already loads the host's context.
 - **Schemas:** once served, `distribution` moves into each schema's `required` list; the invalid example `distribution-without-profile-flag.json` stays. A v1 client that validated against the earlier schema still validates (the property was already declared).
@@ -25,7 +26,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## Test notes
 
-- Request specs for each endpoint: a Debian 13 host, a Ubuntu 26.04 host, a Ubuntu 26.10 host (`in_fleet_profile: false`), a pending host (`null`), a host whose inventory has no `version_id`; each answer validates against its schema.
+- Request specs for each endpoint: a Debian 13 host, a Ubuntu 26.04 host, a Ubuntu 26.04 host with Pro attached (the same `distribution`), a Ubuntu 26.10 host (`in_fleet_profile: false`), a pending host (`null`), a host whose inventory has no `version_id`; each answer validates against its schema.
 - Query-count specs for `GET /hosts` with 1 and 50 hosts, and for the compliance read, unchanged in count.
 - The contract spec passes with `distribution` required.
 

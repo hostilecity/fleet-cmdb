@@ -723,7 +723,9 @@
 
 # Ubuntu 26.04 LTS (ADR 0036, DEC-36, FR-S.7), decided by the owner 2026-12-07. No gate. UB-SPIKE first; the
 # server and agent tracks then run side by side and meet at UB-ACCEPT. The owner took ADR 0036's decisions 1 to 8 on
-# 2026-12-07 (and 9 to 12 on #394). UB-PRO builds the Pro profile for hosts that report Pro (a deviation) and does not block acceptance.
+# 2026-12-07 (and 9 to 12 on #394). UB-PRO builds the Pro profiles for hosts that report Pro and does not block acceptance.
+# On 2026-12-08 the owner amended decision 1 and B4 (ADR 0036 Amendment 1): Ubuntu Pro is allowed, ESM only (esm-infra and
+# esm-apps both enabled, no Livepatch); a Pro host with one service is the deviation pro_services_incomplete.
 # The plan once-over (2026-12-07, refs #378) added UB-CVE-IDS, UB-SEED, UB-NEUTRAL and UB-HANDOFF, widened others for
 # owner decision 3 (one fleet view), and gave every issue its decisions and open questions (stub_extras). The owner's
 # decisions 9 to 12 on #394 (2026-12-07) added UB-API, put vendor-repository caveats on Debian too, and approved every default.
@@ -917,7 +919,7 @@
   goal: "The agent reports Pro, Livepatch, snaps, needrestart and kernel facts on Ubuntu, and apt sources and vendor packages on Debian and Ubuntu (decision 10), read-only, with no new privilege."
   done:
     - "Each fact is in the manifest with a schema; the agent reads it with no new privilege and no network call, and reports unreadable with a reason, never a guess (tests over UB-SPIKE fixtures)."
-    - "The Pro reader never opens private/ and reports no token field; needrestart reads Ubuntu mode; deb822 and one-line sources parse; both VM legs report a package from a local allow-listed vendor repository (tests)."
+    - "The Pro reader never opens private/, reports no token field, and reads both, one or no ESM services; needrestart reads Ubuntu mode; deb822 and one-line sources parse; both VM legs report a package from a local allow-listed vendor repository (tests)."
     - "On the Ubuntu VM leg every manifest fact is read or not_applicable, or listed in the PR with its reason; the vendor index reader reads only Docker's and PGDG's index files, with caps (tests)."
   blocked_by: [UB-AGENT-INSTALL, UB-MOCKUP, UB-FACTS]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md]
@@ -930,7 +932,7 @@
   covers: [FR-S.7, FR-S.6, AC-4.6]
   goal: "The server compares each host's evidence with its distribution's baseline file (all of B2 to B7 for Ubuntu, package sources only for Debian) and shows every deviation and unknown evidence on the host page and as API caveats."
   done:
-    - "Each deviation code in ADR 0036 appears for its fixture and none for a baseline host; unreadable evidence gives baseline_unknown, never a clean result (specs)."
+    - "Each deviation code in ADR 0036 appears for its fixture and none for a baseline host, Pro with both ESM services included; one or no service gives pro_services_incomplete; unreadable evidence gives baseline_unknown, never a clean result (specs)."
     - "The compliance read lists the new host caveats in the same number of statements, its contract names each tracker neutrally, and a host outside the fleet profile carries a caveat, never a clean CIS part (specs)."
     - "A Debian host with a package from Debian's allow-listed vendor repository shows it vendor, not tracked, with vendor_packages_untracked; any other repository gives apt_sources_outside_baseline; no Ubuntu-only code (specs)."
   blocked_by: [UB-AGENT-EVIDENCE, UB-KERNEL, UB-MOCKUP]
@@ -942,10 +944,10 @@
   milestone: 6
   labels: ["area:server"]
   covers: [FR-S.7, FR-2.4, FR-2.6]
-  goal: "A host whose evidence shows Ubuntu Pro (a deviation, owner decision 1) is matched on a Pro profile, where a Pro fix is its fix only when that fix's pocket's service is enabled."
+  goal: "A host whose evidence shows Ubuntu Pro (allowed, ESM only, ADR 0036 Amendment 1) is matched on a Pro profile per enabled ESM service, where a Pro fix is its fix only when that fix's pocket's service is enabled."
   done:
     - "A host that gains or loses Pro evidence changes profile, its chunks are matched for the new profile, and its findings move; nothing changes for hosts without evidence (specs)."
-    - "Pro-layered verdicts take the Pro entry where one names the source for the advisory, and the standard one otherwise; every page groups a Pro profile under its distribution's name (specs over fixtures)."
+    - "Pro-layered verdicts take the Pro entry where its ESM pocket is enabled, and the standard one otherwise; a missing service's fixes and non-ESM pockets stay N3, named; pages group a Pro profile under its distribution (specs over fixtures)."
   blocked_by: [UB-MATCH, UB-AGENT-EVIDENCE, UB-MOCKUP]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0028-content-addressed-package-sets.md]
   questions: []
@@ -1012,7 +1014,7 @@
   covers: [FR-S.7]
   goal: "One operations document tells op-works exactly what its Ubuntu 26.04 image must do for fleet-cmdb (baseline B1 to B10, the agent's opt-in, egress) and what fleet-cmdb checks on its first host."
   done:
-    - "docs/operations/ubuntu-image.md lists each baseline item with the setting op-works applies, the evidence fleet-cmdb reads and the deviation it shows, from UB-SPIKE's confirmed names."
+    - "docs/operations/ubuntu-image.md lists each baseline item with the setting op-works applies, the evidence fleet-cmdb reads and the deviation it shows, from UB-SPIKE's names; Pro is optional, ESM only, attached at provision time (B4)."
     - "It says whoever changes the op-works image opens the matching fleet-cmdb baseline PR, linked from the op-works PR (owner, 2026-12-07), and how to check a new image, with no real fleet hostnames."
   blocked_by: [UB-SPIKE, UB-AGENT-EVIDENCE, UB-DEVIATIONS]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0033-operator-api.md]

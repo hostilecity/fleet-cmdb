@@ -19,6 +19,7 @@ These are added to `cmdb/config/fact_manifest.yml` with schemas. The agent reads
 | `apt.vendor_packages` | list of strings (`<name> <arch> <version> <repository>`), at most 512, with a count | Installed packages whose exact version is offered by a repository the host's distribution's baseline file allow-lists: Docker (`download.docker.com`) and PostgreSQL's PGDG (`apt.postgresql.org`), and nothing else (owner, 2026-12-07) (Debian's in `debian-13.yml`, Ubuntu's in `ubuntu-26.04.yml`, UB-DEVIATIONS; Docker and PGDG publish separate repositories per distribution). The lists come from the manifest's parameters, keyed by distribution, never a free path from the server, read from that repository's own index files under `/var/lib/apt/lists/`, streamed. Only allow-listed repositories' files are read |
 | `kernel.metapackage` | list of strings | The installed flavour metapackages (`linux-generic`, `linux-generic-hwe-26.04`), from the package listing the agent already has |
 
+- **Pro is allowed on op-works' images since 2026-12-08, ESM only** (ADR 0036 [Amendment 1](../../decisions/0036-ubuntu-2604-lts.md#amendment-1-ubuntu-pro-allowed-esm-only-owner-2026-12-08)): op-works attaches it at provision time, and the token never enters the image or fleet-cmdb (U4). The facts and the reader do not change: `pro.services` is what UB-DEVIATIONS reads for `pro_services_incomplete` (both `esm-infra` and `esm-apps` expected), and `livepatch.state` stays the evidence for `livepatch_active`, still a deviation.
 - **No token, account, contract or machine id** is read or reported from the Pro client. If its status file carries them, the reader extracts only the fields above and drops the rest before anything leaves the parser (threat model U4).
 - Hosts and suites in `apt.sources` are the VM's own configuration. They are stored and shown like other config facts, escaped (NFR-1).
 
@@ -41,7 +42,7 @@ Proving the existing fact readers over 26.04 fixtures is [UB-FACTS](ub-facts.md)
 
 ## Test notes
 
-- Agent tests over UB-SPIKE's fixtures for each fact, attached and detached, present and absent, unreadable, and a deb822 file with a disabled entry.
+- Agent tests over UB-SPIKE's fixtures for each fact, attached and detached, present and absent, unreadable, and a deb822 file with a disabled entry. For `pro.services`: both ESM services, one of them, and none (Amendment 1).
 - A test that the Pro reader's output holds no field other than the two above, for a fixture that has a token-like field, **and** a test that it never opens anything under `private/` (a fixture tree where opening it fails the test).
 - One needrestart fixture per effective mode (UB-SPIKE).
 - Manifest specs on the server.

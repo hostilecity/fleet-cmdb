@@ -10,19 +10,21 @@ Added by the plan once-over (2026-12-07, refs #378). Blocked by UB-AGENT-EVIDENC
 
 One page, linked from `docs/operations/README.md` and ADR 0036 section 9. For each baseline item B1 to B10 (ADR 0036 section 9), a row with:
 
-- what op-works sets in the image (from UB-SPIKE's confirmed names: the kernel metapackage, the needrestart drop-in's path and content, the apt sources files, purging snapd, unattended-upgrades left on);
+- what op-works sets in the image (from UB-SPIKE's confirmed names: the kernel metapackage, the needrestart drop-in's path and content, the apt sources files, purging snapd, unattended-upgrades left on), or at provision time for B4;
 - the evidence fleet-cmdb reads (config fact or inventory field);
 - the deviation code a host built otherwise shows.
 
 It also says:
 
+- **Ubuntu Pro is optional, ESM only** (B4 as amended by the owner on 2026-12-08, ADR 0036 [Amendment 1](../../decisions/0036-ubuntu-2604-lts.md#amendment-1-ubuntu-pro-allowed-esm-only-owner-2026-12-08)): "Ubuntu Pro allowed, ESM only: esm-infra and esm-apps both enabled; no Livepatch." op-works may attach Pro when it configures a VM, at provision time and never in the image, and then enables both `esm-infra` and `esm-apps`. It does not enable Livepatch: Livepatch ships only as a snap, and B7 purges snapd. A Pro VM with one ESM service shows `pro_services_incomplete`, naming the missing one, and its fixes from that pocket stay Needs attention; a VM with Livepatch shows `livepatch_active` (and `snaps_installed`). A VM without Pro matches the baseline too. How many VMs op-works attaches, and the free tier's machine limit, are op-works' concern.
+
 - **Agent prerequisites.** The installer needs `curl` and `minisign` (install page). If UB-SPIKE finds `minisign` only in universe on 26.04, the page says so: universe packages get security fixes only through Ubuntu Pro (ADR 0036 section 5), so op-works either keeps it, and its flaws show as Pro-only fixes, or removes it after the install, which the agent does not need again (self-updates verify signatures themselves, ADR 0018).
 - **The agent's opt-in** through the operator API (pre-registration and the token, ADR 0033), as today for Debian.
 - **Egress:** the VM reaches the agent hostname and the Ubuntu archive or mirror only; the fleet-cmdb server, not the VM, reaches `security-metadata.canonical.com` (owner decision 4).
-- **No secrets in the image:** no Pro token (U4), no agent credential.
+- **No secrets in the image:** no Pro token (U4), no agent credential. op-works attaches Pro at provision time from its own secret store; the token never appears in the image, a fleet-cmdb file, a log or an issue, and fleet-cmdb only reads the Pro client's public status file.
 - **Debian images too** (owner decision 10): a Debian VM's package sources are checked against `cmdb/config/baselines/debian-13.yml` (Debian's archive and the vendor repositories allow-listed for Debian), so op-works' Debian image and service roles keep to that list, or their hosts show `apt_sources_outside_baseline`.
 - **The baseline files** `cmdb/config/baselines/ubuntu-26.04.yml` and `debian-13.yml` are fleet-cmdb's (ADR 0036, decided here 11). A change op-works makes to the image's baseline changes that file in the same release, or every new host shows a deviation. **Whoever changes the op-works image opens the matching fleet-cmdb baseline PR, linked from the op-works PR** (owner, 2026-12-07, second round on #394). The vendor allow-list is Docker (`download.docker.com`) and PGDG (`apt.postgresql.org`) only, on both distributions (owner, the same day).
-- **Checking a new image:** build one VM, enroll it, and read its Baseline panel and its compliance read (`GET /hosts/:id/compliance`): no deviation code, no `baseline_unknown`.
+- **Checking a new image:** build one VM, enroll it, and read its Baseline panel and its compliance read (`GET /hosts/:id/compliance`): no deviation code, no `baseline_unknown`. If op-works attaches Pro, check one Pro VM too: the panel reads "Ubuntu Pro: attached, esm-infra and esm-apps", with no `pro_services_incomplete` and no `livepatch_active`.
 
 No real hostnames or addresses: `vm-01.example.lan`, `mirror.example.lan`, 192.0.2.0/24.
 
