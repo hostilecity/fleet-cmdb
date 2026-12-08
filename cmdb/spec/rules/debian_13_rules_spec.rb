@@ -65,6 +65,81 @@ RSpec.describe "Starter rules: config/rules/debian-13.yml" do
       texts = definitions.flat_map { |rule| [ rule.title, rule.remediation ] }
       expect(texts.grep(/complian/i)).to eq([])
     end
+
+    it "says DisableForwarding yes alone does not pass the forwarding rules, which read what sshd -T reports (DEB-CIS-WORDING)" do
+      { "ssh-x11-forwarding-off" => "X11Forwarding", "ssh-tcp-forwarding-off" => "AllowTcpForwarding" }.each do |key, setting|
+        remediation = definitions.find { |rule| rule.key == key }.remediation
+        expect(remediation).not_to match(/\(or DisableForwarding yes\)/), key
+        expect(remediation).to include("Set #{setting} no", "sshd -T still reports #{setting}, which is what this rule reads, so set both")
+      end
+    end
+
+    it "names in the DHCP, telnet and rsh titles the one unit each rule reads, and says what it does not see (DEB-CIS-WORDING)" do
+      { "dhcp-server-not-in-use" => [ "isc-dhcp-server.service", "another DHCP server" ],
+        "telnet-not-in-use" => [ "telnet.socket", "started by inetd is not seen" ],
+        "rsh-not-in-use" => [ "rsh.socket", "started by inetd is not seen" ] }.each do |key, (unit, unseen)|
+        rule = definitions.find { |definition| definition.key == key }
+        expect(rule.fact).to eq("service:#{unit}"), key
+        expect(rule.title).to include(unit)
+        expect(rule.remediation).to include("reads #{unit} only", unseen)
+      end
+    end
+  end
+
+  # DEB-CIS-WORDING (#397) made five rules' titles or remediations precise and changed nothing else about them.
+  describe "DEB-CIS-WORDING: five rules reworded, in title or remediation only" do
+    before_text = {
+      "ssh-x11-forwarding-off" => { "remediation" => "Set X11Forwarding no (or DisableForwarding yes) for sshd, then reload ssh." },
+      "ssh-tcp-forwarding-off" => { "remediation" => "Set AllowTcpForwarding no (or DisableForwarding yes) for sshd, then reload ssh, unless the host is meant to be a jump host." },
+      "dhcp-server-not-in-use" => { "title" => "No DHCP server is running",
+                                    "remediation" => "Run apt purge isc-dhcp-server unless this host serves DHCP; then disable this rule for it." },
+      "telnet-not-in-use" => { "title" => "No telnet server is running",
+                               "remediation" => "Remove the telnet server package (for example apt purge inetutils-telnetd telnetd) and use SSH." },
+      "rsh-not-in-use" => { "title" => "No rsh server is running",
+                            "remediation" => "Remove the rsh server package (for example apt purge rsh-server) and use SSH." }
+    }
+    current = file.rules.map(&:definition).index_by(&:key)
+
+    # The file with the five rules' old text put back. Built in a let, so a reformatted line fails only the example
+    # that needs it.
+    let(:previous) do
+      before_text.reduce(path.read) do |text, (key, fields)|
+        fields.reduce(text) do |result, (field, old)|
+          line = %(#{field}: #{current.fetch(key).public_send(field).to_json})
+          expect(result.scan(line).size).to eq(1), "#{key}: #{field} is no longer on one line of its own in config/rules/debian-13.yml"
+          result.sub(line) { %(#{field}: #{old.to_json}) }
+        end
+      end
+    end
+
+    it "keeps the five reworded rules' fact, condition and severity" do
+      service = { "any" => [ { "absent" => true }, { "all" => [ { "field" => "active", "ne" => "active" }, { "field" => "enabled", "not_in" => %w[enabled enabled-runtime] } ] } ] }
+      {
+        "ssh-x11-forwarding-off" => [ "sshd.x11forwarding", { "eq" => false }, "low" ],
+        "ssh-tcp-forwarding-off" => [ "sshd.allowtcpforwarding", { "eq" => "no" }, "low" ],
+        "dhcp-server-not-in-use" => [ "service:isc-dhcp-server.service", service, "medium" ],
+        "telnet-not-in-use" => [ "service:telnet.socket", service, "critical" ],
+        "rsh-not-in-use" => [ "service:rsh.socket", service, "critical" ]
+      }.each do |key, expected|
+        rule = current.fetch(key)
+        expect([ rule.fact, rule.condition, rule.severity ]).to eq(expected), "#{key}: fact, condition or severity changed"
+      end
+    end
+
+    it "gives exactly those five rules a new version on import, audits only their title and remediation, and re-evaluates only them" do
+      expect(CisRules::Import.call(previous, actor: Audit::SYSTEM)).to have_attributes(ok?: true)
+      EvaluationRun.delete_all
+      result = CisRules::Import.call(path.read, actor: Audit::SYSTEM)
+      expect(result).to have_attributes(ok?: true, created: [], enabled: [], disabled: [])
+      expect(result.versioned).to match_array(before_text.keys)
+
+      edits = AuditEntry.where(action: Audit::Actions::RULE_EDITED).to_h { |entry| [ CisRule.find(entry.target_id).key, entry.changeset ] }
+      expect(edits.transform_values { |changes| changes.keys.sort }).to eq(before_text.transform_values { |fields| [ *fields.keys, "version" ].sort })
+      before_text.each do |key, fields|
+        expect(edits[key]).to eq(fields.to_h { |field, old| [ field, [ old, current[key].public_send(field) ] ] }.merge("version" => [ 1, 2 ]))
+      end
+      expect(EvaluationRun.sole.scope["rule_ids"]).to match_array(CisRule.where(key: before_text.keys).ids)
+    end
   end
 end
 
