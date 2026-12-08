@@ -113,7 +113,7 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
     Dir.mktmpdir do |dir|
       root = FileUtils.mkdir_p(File.join(dir, "root")).first
       *shell, script = cloud_init_argv
-      tools = "#{ApplicationController.helpers.install_tools_command(sudo: false)}\n"
+      tools = "#{ApplicationController.helpers.install_tools_script}\n"
       expect(script).to start_with(tools)
       env = fake_curl(dir, web).merge("MARKER" => File.join(dir, "ran"))
       _output, status = Open3.capture2e(env, *shell, script.delete_prefix(tools).sub("cd /root\n", "cd #{root}\n"))
@@ -260,6 +260,42 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
     end
   end
 
+  describe "the scripted install's tools line (install_tools_script, review of #419)" do
+    # Runs the line with sh -ec, as cloud-init does, with a stand-in apt-get whose update fails FAILS times (as while
+    # another apt run holds the lists lock), and no wait between tries. Returns [succeeded, output, calls].
+    def run_tools(fails)
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "apt-get"), <<~SH)
+          #!/bin/sh
+          echo "$*" >> "#{dir}/calls"
+          case "$*" in
+            *" update") n=$(grep -c ' update$' "#{dir}/calls"); [ "$n" -gt #{fails} ] || { echo "E: Could not get lock /var/lib/apt/lists/lock" >&2; exit 100; } ;;
+          esac
+        SH
+        File.chmod(0o755, File.join(dir, "apt-get"))
+        line = ApplicationController.helpers.install_tools_script
+        expect(line).to include("sleep 30;")
+        output, status = Open3.capture2e({ "PATH" => "#{dir}:#{ENV.fetch('PATH')}" }, "sh", "-ec", "#{line.sub('sleep 30;', 'sleep 0;')}\necho after")
+        [ status.success?, output, File.readlines(File.join(dir, "calls"), chomp: true) ]
+      end
+    end
+
+    it "tries apt-get update again while it fails, then installs the tools, with apt waiting for dpkg's lock" do
+      ok, output, calls = run_tools(2)
+      expect(ok).to be(true)
+      expect(calls).to eq([ *[ "-o DPkg::Lock::Timeout=600 update" ] * 3, "-o DPkg::Lock::Timeout=600 install -y curl minisign" ])
+      expect(output).to include("trying again in 30 s (1 of 10)", "trying again in 30 s (2 of 10)", "after")
+    end
+
+    it "gives up after 10 tries with the reason, installing nothing and stopping the script" do
+      ok, output, calls = run_tools(99)
+      expect(ok).to be(false)
+      expect(calls).to eq([ "-o DPkg::Lock::Timeout=600 update" ] * 10)
+      expect(output).to include("apt-get update failed 10 times; another apt run may hold /var/lib/apt/lists/lock")
+      expect(output).not_to include("after")
+    end
+  end
+
   it "warns when this server's keys differ from the repository's, naming each" do
     trust_release_keys(current: release_key, next_key: next_release_key)
     publish_repository_keys(current: release_key, next_key: TestReleaseKey.new)
@@ -302,7 +338,8 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
     expect(agent_install_source).to include('std::env::var("FLEET_ENROLLMENT_TOKEN")')
     expect(cloud_init.keys).to eq(%w[runcmd])
     # The page's tools command, waiting for dpkg's lock as on one VM (review of #419), then the rest in /root.
-    expect(script.first(2)).to eq([ "apt-get -o DPkg::Lock::Timeout=600 update && apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign", "cd /root" ])
+    expect(script.first(2)).to eq([ ApplicationController.helpers.install_tools_script, "cd /root" ])
+    expect(script.first).to end_with("done && apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign")
     expect(script.last(2)).to eq([ "chmod +x fleet-agent", "FLEET_ENROLLMENT_TOKEN='<one-time token>' ./fleet-agent install --server #{server} --quiet" ])
     expect(script[2..-3]).to eq(vm_commands.join("\n").lines.drop(1).map(&:chomp)) # the same download and check as one VM, in /root
     expect(command("cloud_init")).to start_with("#cloud-config\n")
@@ -345,7 +382,7 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
       vm_test = Rails.root.join("../agent/scripts/vm-test.sh").read
       tools = vm_test[/^INSTALL_TOOLS='(.*)'$/, 1]
       block = vm_test[/^install_commands\(\) \{\n.*?cat << EOF\n(.*?)^EOF\n/m, 1]
-      expect(tools).to eq(ApplicationController.helpers.install_tools_command(sudo: false))
+      expect(tools).to eq(ApplicationController.helpers.install_tools_script)
       # An unquoted heredoc expands only $s (the server), $n (the stub's release, in place of the version in URLs),
       # and $e (the version, escaped for sed) here; its backslashes stay as written. The VM test writes the CA file
       # (a throwaway CA, not on GitHub) into a root-only directory of its own instead of the first two lines.

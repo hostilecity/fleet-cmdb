@@ -24,7 +24,8 @@
 # and starts from the same fresh install, so CI runs them side by side, one VM each (agent-vm.yml).
 #
 #   all        every scenario below, in one VM, in the order below (the default)
-#   install    290, 300, 309 to 312: the install refusals, the package report, what is in use, the inventory
+#   install    290, 291, 300, 309 to 312: the install refusals, the tools line waiting out apt's lists
+#              lock, the package report, what is in use, the inventory
 #              against the VM's own tools, the units' sandbox exposure, and (Ubuntu) AppArmor (fleet-agent-1.0.0)
 #   updates-a  301 to 304: the supervisor killed, a hard reset, a reboot after confirming (1.0.0, 1.0.1)
 #   updates-b  305, 306, 308: a reboot before the switch, a crash loop, the units refresh (1.0.0, 1.0.1)
@@ -479,8 +480,11 @@ expect_one_version() {
 
 # Exactly the text of the dashboard's commands (cmdb/app/helpers/agent_releases_helper.rb), for a server whose
 # certificate authority curl must be given, as with Cloudflare's Origin CA; cmdb/spec/requests/agent_installs_spec.rb
-# fails if they drift apart. INSTALL_TOOLS runs as root, so without sudo.
-INSTALL_TOOLS='apt-get -o DPkg::Lock::Timeout=600 update && apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign'
+# fails if they drift apart. INSTALL_TOOLS is the scripted install's tools line (install_tools_script, as in the
+# cloud-init snippet): as root, without sudo, waiting for dpkg's lock and trying apt-get update again, at most 10
+# times 30 s apart, while another apt run holds the lists lock (scenario 291).
+# shellcheck disable=SC2016 # expanded in the guest
+INSTALL_TOOLS='i=0; until apt-get -o DPkg::Lock::Timeout=600 update; do i=$((i + 1)); [ "$i" -lt 10 ] || { echo "apt-get update failed 10 times; another apt run may hold /var/lib/apt/lists/lock, or the VM cannot reach its package mirror" >&2; exit 1; }; echo "apt-get update failed (apt may be busy); trying again in 30 s ($i of 10)" >&2; sleep 30; done && apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign'
 # install_commands NAME: the download and check commands for the stub's release NAME (in place of the version in the
 # URLs), checking for release $OLD. The page's first two lines (a new private directory, and the CA certificate from
 # GitHub) are replaced by run_install_commands: the test's CA is a throwaway one, not on GitHub.
@@ -539,6 +543,29 @@ install_refusals() {
     printf '%s' "a tampered binary, another key's manifest, and an older release refused, nothing run" > "$tmp/last-result"
 }
 
+# 291: the scripted install's tools line (the cloud-init snippet's) waits out another apt run that holds the lists
+# lock, as the system's own apt-daily may on a first boot: apt-get update fails at once on that lock, and the line
+# tries it again 30 s later (review of #419). The tools are installed already, so the install is a no-op.
+tools_wait_for_lists_lock() {
+    local output started took
+    vm "systemd-run --quiet --unit=fvt-listslock python3 -c 'import fcntl, os, time
+fd = os.open(\"/var/lib/apt/lists/lock\", os.O_RDWR | os.O_CREAT, 0o640)
+fcntl.lockf(fd, fcntl.LOCK_EX)
+time.sleep(45)'"
+    wait_until "the test to hold the apt lists lock" 30 vm_ok "systemctl is-active --quiet fvt-listslock && ! python3 -c 'import fcntl, os; fcntl.lockf(os.open(\"/var/lib/apt/lists/lock\", os.O_RDWR), fcntl.LOCK_EX | fcntl.LOCK_NB)' 2> /dev/null"
+    started=$SECONDS
+    output=$(vm "export DEBIAN_FRONTEND=noninteractive; $INSTALL_TOOLS > /dev/null" 2>&1) || {
+        vm 'systemctl stop fvt-listslock 2> /dev/null' || true
+        fail "the tools line failed while the lists lock was held: $output"
+    }
+    took=$((SECONDS - started))
+    vm 'systemctl stop fvt-listslock 2> /dev/null; systemctl reset-failed fvt-listslock 2> /dev/null' || true
+    printf '%s\n' "$output" | tail -n 5
+    [[ $output == *"trying again in 30 s (1 of 10)"* ]] || fail "the tools line did not try apt-get update again: $output"
+    ((took >= 30)) || fail "the tools line finished after ${took}s, before the held lock was let go"
+    printf '%s' "apt-get update tried again while the lists lock was held, then succeeded after ${took}s" > "$tmp/last-result"
+}
+
 # --- Setup --------------------------------------------------------------------------------------------
 
 make_certs "$tmp" "$SERVER_NAME"
@@ -582,7 +609,7 @@ vm 'mkdir -p /var/log/journal && systemd-tmpfiles --create --prefix /var/log/jou
 put "$tmp/ca.pem" /tmp/ca.pem
 put "$dir/test.pub" /tmp/release-key.pub
 echo "vm-test: installing $OLD as the install page says"
-vm "DEBIAN_FRONTEND=noninteractive $INSTALL_TOOLS > /dev/null"
+vm "export DEBIAN_FRONTEND=noninteractive; $INSTALL_TOOLS > /dev/null"
 check_output=$(run_install_commands "$OLD") || fail "the install commands refused release $OLD: $check_output"
 expected_output="Signature and comment signature verified
 Trusted comment: fleet-agent $OLD $UPDATE_TEST_TARGET release manifest
@@ -1568,6 +1595,7 @@ in_group() { [ "$group" = all ] || [[ " $* " == *" $group "* ]]; }
 
 if in_group install; then
     scenario 290 "First install refuses a tampered binary, another key, and an older release (#181)" install_refusals
+    scenario 291 "The scripted install's apt-get update waits out a held apt lists lock (UB-AGENT-INSTALL)" tools_wait_for_lists_lock
     scenario 300 "Package report matches dpkg-query (AC-2.3)" package_report_matches_dpkg
     scenario 309 "What is in use: listening services, the reboot flag, the library scan (VT-APPLICABILITY)" in_use_reported
     scenario 310 "Inventory matches hostnamectl, os-release, uname, meminfo and findmnt (UB-AGENT-INSTALL)" inventory_matches_host

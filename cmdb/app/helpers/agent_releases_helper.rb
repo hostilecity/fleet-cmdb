@@ -77,6 +77,24 @@ module AgentReleasesHelper
     "Signature and comment signature verified\nTrusted comment: #{release.trusted_comment}\n#{INSTALL_FILE}: OK"
   end
 
+  # How many times, and how many seconds apart, the scripted install (cloud-init, the VM test) runs apt-get update.
+  INSTALL_UPDATE_TRIES = 10
+  INSTALL_UPDATE_WAIT = 30
+
+  # The tools command for a script, as root (cloud-init's runcmd, a template, the VM test): the same packages and the
+  # same lock wait, but apt-get update is run again, at most INSTALL_UPDATE_TRIES times INSTALL_UPDATE_WAIT seconds
+  # apart, until it succeeds. DPkg::Lock::Timeout makes apt-get install wait for dpkg's lock, but in apt 2.8
+  # (measured) not apt-get update for the lists lock, which the system's own apt-daily run may hold on a fresh VM
+  # (review of #419). Any failure is tried again, a busy apt being the likely one; after the last try the script
+  # stops with the reason, before anything is downloaded. One line, so cloud-init's `sh -ec` stops on its exit 1.
+  def install_tools_script
+    tries = INSTALL_UPDATE_TRIES
+    "i=0; until #{INSTALL_APT} update; do i=$((i + 1)); " \
+      "[ \"$i\" -lt #{tries} ] || { echo \"apt-get update failed #{tries} times; another apt run may hold /var/lib/apt/lists/lock, or the VM cannot reach its package mirror\" >&2; exit 1; }; " \
+      "echo \"apt-get update failed (apt may be busy); trying again in #{INSTALL_UPDATE_WAIT} s ($i of #{tries})\" >&2; sleep #{INSTALL_UPDATE_WAIT}; " \
+      "done && #{INSTALL_APT} install -y #{INSTALL_PACKAGES.join(' ')}"
+  end
+
   def install_run_command(sudo: true)
     "chmod +x #{INSTALL_FILE} && #{'sudo ' if sudo}./#{INSTALL_FILE} install --server #{Releases.agent_server_url}"
   end
@@ -86,8 +104,8 @@ module AgentReleasesHelper
   end
 
   # cloud-init runs commands as root, from /, so the script works in /root and there is no sudo. curl and
-  # minisign are installed by the script's first line, the page's own tools command, so apt waits for dpkg's lock
-  # as it does on the page (cloud-init's packages module does not say it waits; review of #419).
+  # minisign are installed by the script's first line, install_tools_script, which waits for apt's locks (cloud-init's
+  # packages module does not say it waits; review of #419).
   #
   # The steps are one `sh -ec` script, not one runcmd entry each: cloud-init joins runcmd entries into a plain
   # #!/bin/sh script without `set -e`, so a failed check would not stop it, and the unverified download
@@ -98,7 +116,7 @@ module AgentReleasesHelper
   end
 
   def install_cloud_init_script(release, token: TOKEN_PLACEHOLDER)
-    [ install_tools_command(sudo: false),
+    [ install_tools_script,
       "cd /root",
       install_download_command(release, directory: false),
       install_key_command(release),
