@@ -20,6 +20,10 @@
 #   --skip-links        do not create "blocked by" relationships
 #   --refresh           also rewrite title and body of existing backlog issues from the source
 #                       (default: existing issues are left alone, so edits made on GitHub survive)
+#   --milestone M       create, refresh and link only the issues of milestone M (its index in config.yml or
+#                       its exact title); blockers in other milestones are still named by number when they
+#                       exist. check and plan accept it too: check validates it, plan lists only those issues.
+#                       Without it, every issue is in scope, as before.
 #
 # Safety properties:
 #   * Never closes or deletes anything, and never edits an issue that lacks this tool's marker comment.
@@ -109,12 +113,32 @@ class Backlog
         h['key'].to_s, h['title'].to_s, h['milestone'],
         Array(h['labels']).map(&:to_s), Array(h['covers']).map(&:to_s),
         h['goal'].to_s, Array(h['done']).map(&:to_s), Array(h['blocked_by']).map(&:to_s), idx + 1,
-        h.key?('decisions') ? Array(h['decisions']).map(&:to_s) : nil,
-        h.key?('questions') ? Array(h['questions']).map(&:to_s) : nil
+        extra_list(h, 'decisions', idx), extra_list(h, 'questions', idx)
       )
     end
   rescue StandardError => e
     @errors << "issues.yml does not parse: #{e.message.lines.first.to_s.strip}"
+  end
+
+  # nil when the key is absent; a list of strings when it is a list. Anything else (a key with no value, a
+  # string) is an error, so a forgotten list never renders as "none." (review of #394, nit 10).
+  def extra_list(hash, name, idx)
+    return nil unless hash.key?(name)
+    return hash[name].map(&:to_s) if hash[name].is_a?(Array)
+
+    @errors << "issues.yml: #{hash['key'] || "entry #{idx + 1}"}: #{name} must be a list (use [] for none)"
+    nil
+  end
+
+  # The milestone index for --milestone: an index into config.yml's milestones or an exact title.
+  # Raises (before any network call) when it names none.
+  def milestone_index(value)
+    return nil if value.nil?
+
+    index = value.to_s.match?(/\A\d+\z/) ? value.to_i : milestones.index { |m| m['title'] == value.to_s }
+    raise "--milestone #{value.inspect} is not a milestone index or title in config.yml" unless index && index < milestones.size
+
+    index
   end
 
   # Every root issue (no blocker in its own milestone) of a gated milestone is blocked by the gate issue,
@@ -390,8 +414,9 @@ def print_summary(backlog)
   puts "Blocked-by links: #{links}   FR/NFR/AC IDs covered: #{covered}/#{backlog.requirement_ids.size}"
 end
 
-def cmd_check(backlog)
+def cmd_check(backlog, opts = {})
   backlog.validate
+  backlog.milestone_index(opts[:milestone])
   if backlog.errors.empty?
     print_summary(backlog)
     puts 'OK: issues.yml valid, specs and links resolve, graph acyclic, every FR/NFR/AC covered, every DEC has an ADR.'
@@ -403,12 +428,13 @@ def cmd_check(backlog)
   end
 end
 
-def cmd_plan(backlog)
-  return 1 unless cmd_check(backlog).zero?
+def cmd_plan(backlog, opts = {})
+  return 1 unless cmd_check(backlog, opts).zero?
 
+  only = backlog.milestone_index(opts[:milestone])
   puts
-  puts 'Issues, in creation order:'
-  backlog.creation_order.each_with_index do |i, n|
+  puts(only ? "Issues of milestone #{only} (#{backlog.milestones[only]['title']}), in creation order:" : 'Issues, in creation order:')
+  backlog.creation_order.select { |i| only.nil? || i.milestone == only }.each_with_index do |i, n|
     direct = backlog.direct_blockers(i)
     blockers = direct.empty? ? '' : "  <- #{direct.join(', ')}"
     puts format('  %2d  %-18s M%d  %s%s', n + 1, i.key, i.milestone, i.title, blockers)
@@ -420,13 +446,16 @@ def cmd_plan(backlog)
 end
 
 def cmd_apply(backlog, opts)
-  return 1 unless cmd_check(backlog).zero?
+  return 1 unless cmd_check(backlog, opts).zero?
+
+  only = backlog.milestone_index(opts[:milestone])
 
   gh = GitHub.new(GitHub.default_repo)
   repo = gh.repo
   puts
   puts "Target repository: #{repo}"
   puts "Up to #{backlog.issues.size} issues, #{backlog.milestones.size} milestones, #{backlog.config['labels'].size} labels."
+  puts "Only milestone #{only} (#{backlog.milestones[only]['title']}): other issues are not created, refreshed or linked." if only
   puts 'Note: spec links point at the default branch and resolve once docs/backlog/specs/ is pushed.'
 
   puts 'Ensuring labels...'
@@ -464,7 +493,7 @@ def cmd_apply(backlog, opts)
   end
   puts "  found #{numbers.size} existing"
 
-  order = backlog.creation_order
+  order = backlog.creation_order.select { |i| only.nil? || i.milestone == only }
   created = Set.new
   order.each do |i|
     if numbers.key?(i.key)
@@ -526,13 +555,14 @@ if $PROGRAM_NAME == __FILE__
   OptionParser.new do |o|
     o.on('--skip-links') { opts[:skip_links] = true }
     o.on('--refresh') { opts[:refresh] = true }
+    o.on('--milestone M') { |v| opts[:milestone] = v }
   end.parse!(ARGV)
 
   begin
     backlog = Backlog.new
     code = case command
-           when 'check' then cmd_check(backlog)
-           when 'plan' then cmd_plan(backlog)
+           when 'check' then cmd_check(backlog, opts)
+           when 'plan' then cmd_plan(backlog, opts)
            when 'apply' then cmd_apply(backlog, opts)
            else
              warn File.read(__FILE__).lines.take_while { |l| l.start_with?('#') }.join

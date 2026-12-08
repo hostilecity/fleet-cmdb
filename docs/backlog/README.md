@@ -42,7 +42,7 @@ Nothing else is copied into GitHub, so there is nothing to keep in sync: change 
 | Phase 3 — Remote tasks | 12 |
 | Operator API | 3: service credentials, hosts, compliance, built in that order (ADR 0033); accepted by the owner 2026-12-04; not gated (built right after #343), not gating Phase 3 |
 | Vulnerability triage | 9: an epic and 8 slices (VT-EPIC), approved by the owner 2026-11-19; gated by `P2-ACCEPT`, not gating Phase 3 |
-| Ubuntu 26.04 LTS | 20: `UB-SPIKE` to `UB-ACCEPT` (ADR 0036, DEC-36, FR-S.7), decided by the owner 2026-12-07, design proposed; not gated, not gating Phase 3. `UB-PRO` builds the Pro profile for hosts that report Pro (owner decision 1) and does not block acceptance. The plan once-over (2026-12-07) added `UB-CVE-IDS`, `UB-SEED`, `UB-NEUTRAL` and `UB-HANDOFF`, and the owner's decision 9 on it added `UB-API`; these issues also list their decisions and open questions (`stub_extras`) |
+| Ubuntu 26.04 LTS | 23: `UB-SPIKE` to `UB-ACCEPT` (ADR 0036, DEC-36, FR-S.7), decided by the owner 2026-12-07, design proposed; not gated, not gating Phase 3. `UB-PRO` builds the Pro profile for hosts that report Pro (owner decision 1) and does not block acceptance. The plan once-over (2026-12-07) added `UB-CVE-IDS`, `UB-SEED`, `UB-NEUTRAL` and `UB-HANDOFF`, the owner's decision 9 on it added `UB-API`, and its review split out `UB-MOCKUP`, `UB-FACTS` and `UB-TRACKERS`; these issues also list their decisions and open questions (`stub_extras`) |
 
 The Phase 2 and Phase 3 counts were corrected to what `import.rb check` prints (13 and 12) in the vulnerability triage PR (#265).
 
@@ -62,7 +62,7 @@ ruby docs/backlog/import.rb plan     # list the issues and a sample body; offlin
 ruby docs/backlog/import.rb apply    # create on GitHub in the current repo; no prompt
 ```
 
-`apply` always targets the current project's repository (as resolved by `gh`). Options: `--skip-links` (no blocked-by relationships), `--refresh` (rewrite title and body of existing issues from the sources).
+`apply` always targets the current project's repository (as resolved by `gh`). Options: `--skip-links` (no blocked-by relationships), `--refresh` (rewrite title and body of existing issues from the sources), `--milestone M` (create, refresh and link only the issues of milestone M, by its index in `config.yml` or its exact title; `check` validates it and `plan` lists only those issues). Use `apply --refresh --milestone "Ubuntu 26.04 LTS"` to rewrite only that milestone's stubs: closed issues of earlier milestones whose specs moved on are left as they were. `--refresh` does not change labels.
 
 What `check` validates: `issues.yml` parses; keys are unique; milestones and labels exist; every `covers` ID exists in the requirements; each issue has a one-sentence goal ending in a period and 2 or 3 acceptance criteria; every spec file exists, starts with its key, and has no unresolved placeholders; every relative link in a spec resolves; no orphan specs; no dependency cycles or blockers in a later milestone; every FR/NFR/AC covered; every DEC has an ADR.
 

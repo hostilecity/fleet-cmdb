@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
 Owner decision 1 (2026-12-07): no Pro on the images, and a host that reports Pro is a deviation matched on a Pro profile. This issue builds that profile.
 
@@ -16,7 +16,7 @@ Owner decision 1 (2026-12-07): no Pro on the images, and a host that reports Pro
 - **Pro-layered verdicts:** for each advisory and source, the `Ubuntu:Pro:26.04:LTS` entry decides where one exists and its pocket is in the profile, and the standard entry otherwise. A change in either ecosystem touches every Pro profile's evaluations (`touches`, UB-PROFILE). Chunks are matched per profile and locked per profile (ADR 0028 decision 7 is unchanged).
 - **A change of evidence** changes the profile. The host's set is matched for the new profile where its chunks have no current evaluation for it, and its transitions run (one host). A finding that resolves because the Pro fix is installed resolves as `fixed`. One that opens because Pro was detached opens as usual.
 - On the Pro profile, F1 uses the Pro fix, and `pro_fix_count` is 0.
-- **One fleet view** (plan once-over, 2026-12-07): every page that shows or filters by a distribution (the fleet list and Compliance filters, Data sources' host counts, quick wins, the Risk page's totals) counts a Pro host under "Ubuntu 26.04 LTS" (`Ecosystems.display_name`, UB-PROFILE); the host page and quick wins add "(Pro)" where the fix differs. No page shows a `+pro` key as a distribution of its own.
+- **One fleet view** (plan once-over, 2026-12-07): every page that shows or filters by a distribution (the fleet list and Compliance filters, Data sources' host counts, quick wins, the Risk page's totals) counts a Pro host under "Ubuntu 26.04 LTS" (`Ecosystems.display_name`, UB-PROFILE); the host page and quick wins add "(Pro)" where the fix differs. No page shows a `+pro` key as a distribution of its own. The views follow the approved mockups (UB-MOCKUP, which blocks this issue).
 
 ## Test notes
 

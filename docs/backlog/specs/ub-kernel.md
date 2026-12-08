@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
 ## UB-S10: The `Ubuntu` applicability family
 
@@ -26,6 +26,8 @@ Implementation details for the GitHub issue with this key. The issue states only
 - **K1 and K2** for a companion of the running release take the image's fix and **the image's work item**. VT-M4 counts "install the new kernel" and "reboot" once per kernel, so module packages add no work. Their findings show the same reason as the image's.
 - **An unknown running kernel:** a `kernel_version` that matches no installed image of a known source (an HWE series not yet in the tables, a cloud flavour, a source `signed_sources.yml` does not map) gives no kernel rule. Those packages are triaged as ordinary, never Ignorable, and the host gets `kernel_not_matched`. It is a column of the host's evaluation, shown on the Vulnerabilities tab ("This host runs a kernel this server does not recognise; its kernel findings may be incomplete") and returned as a host caveat by the compliance read (UB-DEVIATIONS adds it to the contract).
 - Livepatch is not credited (ADR 0036, decided here 3).
+- **The kernel fix note** (review of #394). `HostVulnerabilitiesHelper#kernel_fix_note` decides which package rows get "a kernel fix comes in a new package … then remove this old image" from a hard-coded `KERNEL_IMAGE = /\Alinux-image-\d/`, on the host tab and the package page. It reads the applicability table instead: the host's family's `kernel.image` and `kernel.companions` patterns, so a Ubuntu `linux-modules-<release>` companion, which keeps its findings until removed as an old image does, gets the note (worded for a module package), and a metapackage never does. Debian's rows are unchanged (spec).
+- **The views** (`kernel_not_matched` on the Vulnerabilities tab, the note's words) follow the approved mockups (UB-MOCKUP, which blocks this issue).
 
 ## Test notes
 

@@ -1,11 +1,11 @@
 # ADR 0036: Ubuntu 26.04 LTS on x86_64 joins the fleet profile, with full feature parity on an op-works baseline
 
-- Status: Proposed. The owner decided on 2026-12-07 to support Ubuntu 26.04 LTS, and the same day took decisions 1 to 12 below ("Decided by the owner") and approved the 11 defaults under "Decided here" and the four the plan once-over added. Nothing awaits the owner's OK.
+- Status: Proposed. The owner decided on 2026-12-07 to support Ubuntu 26.04 LTS, and the same day took decisions 1 to 16 below ("Decided by the owner") and approved the 11 defaults under "Decided here" and the plan once-over's. Nothing awaits the owner's OK but accepting this ADR, which stays "Proposed" until the owner does.
 - Decision issue: DEC-36
 - Requirements: `FR-S.7` (new), `FR-S.5`, `FR-S.6` (the host and compliance reads gain `distribution`, decision 9), `FR-1.3`, `FR-1.5`, `FR-2.1` to `FR-2.6`, `FR-3.1`, `FR-3.3`, `NFR-1`, `NFR-3`, `AC-4.1` to `AC-4.6` (new)
 - Amends: [ADR 0001](0001-fleet-profile.md) (DEC-01). The fleet profile becomes two distributions on x86_64. Nothing else in ADR 0001 changes: x86_64 only, systemd, dpkg and apt, one static musl binary.
 - Extends, without reversing anything: [0011](0011-vulnerability-data.md) (OSV per ecosystem, dpkg order), [0016](0016-package-update-policy.md) (the update task), [0018](0018-signed-agent-updates.md) (signed updates), [0022](0022-distribution-triage.md) (the distribution's own triage beside each finding), [0028](0028-content-addressed-package-sets.md) and [0034](0034-rematch-only-changed-verdicts.md) (chunk verdicts and import runs), [0032](0032-vulnerability-triage-buckets.md) (triage buckets) and [0010](0010-cis-rules.md) (CIS-aligned wording).
-- Backlog: milestone "Ubuntu 26.04 LTS", 20 issues `UB-SPIKE` to `UB-ACCEPT` ([specs](../backlog/specs/ub-spike.md)). The plan once-over (2026-12-07) added `UB-CVE-IDS`, `UB-SEED`, `UB-NEUTRAL` and `UB-HANDOFF`, and the owner's decision 9 added `UB-API`; every issue lists its decisions and open questions.
+- Backlog: milestone "Ubuntu 26.04 LTS", 23 issues `UB-SPIKE` to `UB-ACCEPT` ([specs](../backlog/specs/ub-spike.md)). The plan once-over (2026-12-07) added `UB-CVE-IDS`, `UB-SEED`, `UB-NEUTRAL` and `UB-HANDOFF`; the owner's decision 9 added `UB-API`; the review of #394 split out `UB-MOCKUP`, `UB-FACTS` and `UB-TRACKERS`. Every issue lists its decisions and open questions.
 
 ## Context
 
@@ -78,7 +78,7 @@ Its acceptance criteria say what changes if a guess here is wrong.
 The fleet is **Debian 13 or Ubuntu 26.04 LTS, on x86_64, with systemd and dpkg/apt**. The agent still builds for `x86_64-unknown-linux-musl` only.
 
 - Ubuntu means **26.04 LTS only**. No interim release (26.10 and later) and no other LTS (24.04, or 28.04 when it comes) is in the profile until the owner adds one.
-- A host on a release outside the profile is enrolled and inventoried as today, but the installer refuses to install there (section 8), and the server shows it as "not in the fleet profile", never as having no findings (HostContext's `unmapped_distribution`, unchanged).
+- A host on a release outside the profile is enrolled and inventoried as today, but the installer refuses to install there (section 8), and the server shows it as "not in the fleet profile", never as having no findings (HostContext's `unmapped_distribution`, unchanged). **A host upgraded in place to such a release** keeps reporting inventory, packages and config, and keeps its findings with that caveat, but **its agent refuses the update and restart tasks** (`not_in_fleet_profile`, decision 16; UB-TASKS).
 - Adding a release is a data change to the tables in section 3 plus a new decision, as DEC-01 already required.
 
 ### 2. How a host's distribution is identified and stored
@@ -150,7 +150,7 @@ A profile is a pure function of advisory data and the package (and, for `+pro`, 
 - `FLEET_UBUNTU_TRIAGE_URL`, default `https://security-metadata.canonical.com/vex/vex-all.tar.xz`. Like the Ubuntu OSV feed, it follows no redirect to another host, as KEV does.
 - It is one document per refresh, every 6 hours, with a conditional request, the per-release truncation guard, freshness, an offline import task and audit, as P2-S16.
 - **Decompression** uses UB-OSV's bounded `tar.xz` reader, with caps of its own sized from UB-SPIKE.
-- **If UB-SPIKE finds that VEX cannot be reduced to (release, source package, CVE) with its status**, the Ubuntu triage importer is not built (UB-TRIAGE-SOURCE still delivers the per-tracker freshness and the "not available" state). Ubuntu hosts then run with "no tracker entry" everywhere, which already disables every rule that needs one (VT-M1, "Missing and stale data"), and Data sources says "Ubuntu's triage: not available". That is option B of decision 2, the more cautious outcome, and the owner is told.
+- **If UB-SPIKE finds that VEX cannot be reduced to (release, source package, CVE) with its status**, the Ubuntu triage importer is not built: UB-TRIAGE-SOURCE is closed as not planned, and UB-TRACKERS, which every page needs anyway, shows the "not available" state. Ubuntu hosts then run with "no tracker entry" everywhere, which already disables every rule that needs one (VT-M1, "Missing and stale data"), and Data sources says "Ubuntu's triage: not available". That is option B of decision 2, the more cautious outcome, and the owner is told.
 
 **Exploitation signals** (KEV, EPSS) are per CVE and need no change. Ubuntu records reach them through their CVE ids, as above.
 
@@ -294,7 +294,7 @@ No blocking decision remains. Decisions 1 to 4 were the recommended options; 5 t
 4. **Egress:** fetch directly; the owner adds `security-metadata.canonical.com` to OPNsense. Its OSV half is superseded by decision 8.
 5. **needrestart:** both controls. The image sets `$nrconf{restart}='l'` (B6); the agent sets `NEEDRESTART_SUSPEND=1` on the upgrade step, and its own `needrestart -b -r l` still runs. A host whose effective mode is not list-only is a deviation (`needrestart_not_list`).
 6. **Pro-only fixes:** on a host without Pro, Needs attention (N3), named as a Pro-only fix.
-7. **Repositories (B3):** named vendor repositories (for example Docker and PostgreSQL PGDG) are allow-listed, and their packages are shown as "vendor, not tracked". Any other repository is a deviation.
+7. **Repositories (B3):** named vendor repositories (Docker and PostgreSQL PGDG, decision 13) are allow-listed, and their packages are shown as "vendor, not tracked". Any other repository is a deviation.
 8. **OSV source:** both OSV and VEX come from `security-metadata.canonical.com`, so both come from one publisher's snapshot.
 
 Decisions 9 to 12 were taken on PR #394 (the plan once-over), the same day:
@@ -303,6 +303,13 @@ Decisions 9 to 12 were taken on PR #394 (the plan once-over), the same day:
 10. **Vendor-repository caveats on both distributions:** a vendor repository's packages are "vendor, not tracked" and counted in `vendor_packages_untracked` on Debian hosts as on Ubuntu hosts, "for example when Docker is present or installed from a vendor repository", with a per-distribution allow-list. Snap caveats stay Ubuntu-only.
 11. **Defaults:** the 11 defaults under "Decided here" and the four under "Added by the plan once-over" are approved as written.
 12. **UB-SPIKE** runs from the fleet-cmdb server or a homelab VM once OPNsense allows `security-metadata.canonical.com`.
+
+Decisions 13 to 16 were taken on PR #394 the same day (second round):
+
+13. **Vendor allow-list:** Docker (`download.docker.com`) and PostgreSQL PGDG (`apt.postgresql.org`) only. On both Debian and Ubuntu, any other repository is flagged (`apt_sources_outside_baseline`).
+14. **Baseline-file PRs:** whoever changes the op-works image opens the matching fleet-cmdb baseline PR, linked from the op-works PR (UB-HANDOFF).
+15. **UB-CIS (#395) may go ahead of** its blockers #380 (UB-PROFILE) and #381 (UB-AGENT-INSTALL).
+16. **Off-profile hosts:** for a host upgraded in place to an unsupported release, the agent refuses the update and restart tasks. Inventory and findings keep working, with the "not in the fleet profile" caveat (UB-TASKS).
 
 ## Decided here (conservative; approved by the owner 2026-12-07, decision 11)
 
@@ -335,14 +342,18 @@ All are decided (decision 11), so none is an open question. Each spec's "Open qu
 | 9. USN records imported | UB-OSV, UB-MATCH, UB-CVE-IDS |
 | 10. No gate | the whole milestone (UB-SPIKE starts at once; UB-ACCEPT's delivery note) |
 | 11. The baseline is a file in fleet-cmdb (one per distribution since decision 10) | UB-DEVIATIONS, UB-AGENT-EVIDENCE, UB-HANDOFF |
+| Once-over 1. `distribution_not_in_profile` | UB-DEVIATIONS, UB-TASKS (the refusal's caveat) |
+| Once-over 2. The chip per tracker | UB-TRACKERS (Debian's only on Debian hosts), UB-TRIAGE-SOURCE (Ubuntu's), UB-MOCKUP |
+| Once-over 3. (withdrawn by the split into UB-TRACKERS and UB-TRIAGE-SOURCE) | none |
+| Once-over 4. No preselected distribution on the rule form | UB-NEUTRAL, UB-MOCKUP |
 
 ## Added by the plan once-over (2026-12-07; approved by the owner the same day, decision 11)
 
 The once-over checked every page, API, job, tool and document for what Ubuntu needs (owner decision 3, and the owner's "I want a unified view regardless of the distro", 2026-12-07). These defaults follow from it:
 
 1. **A host outside the fleet profile carries `distribution_not_in_profile`** on both parts of the operator API's compliance read (UB-DEVIATIONS). Without it, such a host's CIS part reads as evaluated with every rule `not_applicable` and `failed` 0, which a gate would pass (honesty rule 1). Adding a code is safe under ADR 0033.
-2. **The Vulnerabilities tab's triage chip follows the host's tracker** (UB-TRIAGE-SOURCE): Debian hosts keep "Debian: no security update planned"; Ubuntu hosts get "Ubuntu: fix deferred or not planned" (`deferred`, `ignored`). Approved with mockup UB-D01.
-3. **Under option B of decision 2, UB-TRIAGE-SOURCE is not closed**: it delivers the per-tracker freshness and the "Ubuntu's triage: not available" state without an importer, since no other issue would show that state.
+2. **The Vulnerabilities tab's triage chip follows the host's tracker** (UB-TRACKERS, UB-TRIAGE-SOURCE): Debian hosts keep "Debian: no security update planned"; Ubuntu hosts get "Ubuntu: fix deferred or not planned" (`deferred`, `ignored`). Its words are approved with UB-MOCKUP.
+3. *Withdrawn by the review of #394.* It kept UB-TRIAGE-SOURCE open under option B of decision 2 because that issue also held the per-tracker freshness. That part is now UB-TRACKERS, so under option B UB-TRIAGE-SOURCE is simply closed as not planned.
 4. **The new rule form preselects no distribution** (UB-NEUTRAL); today it preselects Debian 13. The operator picks one, and the preview refuses a rule without one.
 
 ## Alternatives considered
@@ -373,7 +384,7 @@ The once-over checked every page, API, job, tool and document for what Ubuntu ne
   - The rules importer's `DISABLE_MISSING` is scoped to the file's platforms.
   - The config fact manifest gains the evidence facts.
 - **New outbound destination:** `security-metadata.canonical.com`, for both Ubuntu feeds (decisions 4 and 8). Debian's feeds are unchanged.
-- **One fleet view (decision 3)** is built across the milestone: the distribution filter and per-distribution totals on the fleet list, Compliance and Risk pages (UB-DASH), Data sources per feed and tracker (UB-OSV, UB-TRIAGE-SOURCE), freshness per tracker everywhere (UB-TRIAGE-SOURCE), reasons and notes that name the host's distribution (UB-TRIAGE-RULES), and no Debian-only words or defaults elsewhere, with a guard in `bin/ci` (UB-NEUTRAL). The operator API names each host's distribution (UB-API, decision 9), and vendor-repository caveats apply to both distributions (UB-AGENT-EVIDENCE, UB-DEVIATIONS, decision 10).
+- **One fleet view (decision 3)** is built across the milestone: the distribution filter and per-distribution totals on the fleet list, Compliance and Risk pages (UB-DASH), the mockups for every view (UB-MOCKUP), Data sources per feed and tracker (UB-OSV, UB-TRACKERS, UB-TRIAGE-SOURCE), freshness per tracker everywhere (UB-TRACKERS), reasons and notes that name the host's distribution (UB-TRIAGE-RULES), and no Debian-only words or defaults elsewhere, with a guard in `bin/ci` (UB-NEUTRAL). The operator API names each host's distribution (UB-API, decision 9), and vendor-repository caveats apply to both distributions (UB-AGENT-EVIDENCE, UB-DEVIATIONS, decision 10).
 - **Attribution:** osv.dev lists Ubuntu's OSV data as CC-BY-SA 4.0, and Canonical publishes a `LICENSE` beside each tarball. Data sources names Canonical as the source, with the licence UB-SPIKE records, as it does for EPSS.
 - **op-works** keeps the baseline in section 9. Anything it changes there must change `config/baselines/ubuntu-26.04.yml` in the same release, or every new host shows a deviation. The same holds for the package sources of its Debian image and `config/baselines/debian-13.yml` (decision 10).
 - **Support ends:** standard maintenance in May 2031. A 26.04 host after that has no fixes for main without Pro, which a later decision covers.

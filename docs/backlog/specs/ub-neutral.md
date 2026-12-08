@@ -2,13 +2,13 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
 Added by the plan once-over (2026-12-07, refs #378) for owner decision 3 (2026-12-07): "one fleet and one triage view for Debian and Ubuntu", and the owner's instruction the same day, "I want a unified view regardless of the distro". The once-over searched every view, helper, model and operations document for "Debian", "trixie" and `Debian:13`. Each hit that is about Ubuntu's own data, kernels, triage or tasks is in the acceptance criteria of the issue that changes that behaviour (the table below says which). What is left, text and defaults that say "Debian" where they mean any supported system, is this issue.
 
 ## UB-S34: The places this issue changes
 
-The words follow mockup UB-D01 (UB-DASH), which lists each changed text; nothing here changes a layout.
+The words follow the approved mockups (UB-MOCKUP), which list each changed text; nothing here changes a layout.
 
 | Place | Today | After |
 |---|---|---|
@@ -26,7 +26,7 @@ The words follow mockup UB-D01 (UB-DASH), which lists each changed text; nothing
 |---|---|
 | Install page ("Needs Debian 13"), the install commands' packages, `install-agent.md`, `agent/README.md`, `vm-test*.sh` | UB-AGENT-INSTALL |
 | Data sources heading, upload hint, refresh confirmation, advisory audit labels, `configuration.md` feeds | UB-OSV |
-| Tracker panel, triage lines, legend, chip, package page "Debian triage for", tier qualifier, `VulnerabilityExposure::SOURCE_NAMES`, triage audit labels, evaluation-run label, `health-and-jobs.md` | UB-TRIAGE-SOURCE |
+| Tracker panel, triage lines, legend, chip, package page "Debian triage for", tier qualifier, `VulnerabilityExposure::SOURCE_NAMES`, triage audit labels, evaluation-run label, `health-and-jobs.md` | UB-TRACKERS (Ubuntu's lines and chip: UB-TRIAGE-SOURCE) |
 | Reasons (F1, F2 and the shared ones), section and score notes, `triage_controls.yml`, the Risk page's "daily EPSS and Debian tracker re-triage" | UB-TRIAGE-RULES |
 | Task guide and catalog, `agent-task-privileges.md`, `troubleshooting.md` | UB-TASKS |
 | Operator API README's tracker wording | UB-DEVIATIONS |

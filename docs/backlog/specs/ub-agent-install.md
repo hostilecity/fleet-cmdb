@@ -2,16 +2,16 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
 ## UB-A01: Preflight
 
 - `agent/src/install/preflight.rs` `check_os` takes a table of supported systems: `("debian", "13")` and `("ubuntu", "26.04")`, x86_64 only. `VERSION_ID` is compared exactly.
 - The failure says "fleet-agent supports Debian 13 and Ubuntu 26.04 LTS on x86_64 (DEC-01, DEC-36)", names what it found (`PRETTY_NAME`), and changes nothing.
 - The summary line prints the system found.
-- The install module's doc comment and the dashboard's install page name both systems ("Needs Debian 13 or Ubuntu 26.04 LTS on x86_64 …", `agent_installs/show.html.erb`), following mockup UB-D01's wording.
+- The install module's doc comment and the dashboard's install page name both systems ("Needs Debian 13 or Ubuntu 26.04 LTS on x86_64 …", `agent_installs/show.html.erb`) (a text change only; it needs no mockup).
 - **The install commands' packages** (`AgentReleasesHelper`: `curl` and `minisign`) are checked on Ubuntu 26.04. If UB-SPIKE finds `minisign` only in universe, the page and `install-agent.md` say it comes from universe, which the baseline enables (B3), and UB-HANDOFF tells op-works (plan once-over, 2026-12-07).
-- **Docs** (plan once-over, 2026-12-07): `docs/operations/install-agent.md` ("VM requirements", the preflight step) and `agent/README.md` (the install steps, the trust store, the VM test) name both systems.
+- **Docs** (plan once-over, 2026-12-07): `docs/operations/install-agent.md` ("VM requirements", the preflight step) and `agent/README.md` (the install steps, the trust store, the VM test) name both systems; `docs/operations/running-locally.md` (the agent in a container and the VM scripts, "Debian 13 VMs") and `agent-packages.md` (the package fixtures) name both systems and the Ubuntu fixtures (review of #394).
 
 ## UB-A02: Everything else stays the same, and is proven on Ubuntu
 

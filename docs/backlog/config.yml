@@ -24,7 +24,7 @@ milestones:
   - title: "Operator API"
     description: "Accepted by the owner 2026-12-04: service credentials and /api/operator/v1 for provisioning tools to pre-register, read, re-enroll and retire hosts, with replace for rotation (ADR 0033, FR-S.6). Three issues built one after another: OP-CREDS, OP-HOSTS, OP-COMPLIANCE. No gate (owner, 2026-12-04): built right after #343; does not gate Phase 3."
   - title: "Ubuntu 26.04 LTS"
-    description: "Decided by the owner 2026-12-07: full feature parity for Ubuntu 26.04 LTS on x86_64 beside Debian 13, on a stated op-works baseline (ADR 0036, DEC-36, FR-S.7). Twenty issues from UB-SPIKE to UB-ACCEPT, one fleet view for both distributions (owner decision 3). No gate; does not gate Phase 3. Exit criteria: AC-4.1 to AC-4.6."
+    description: "Decided by the owner 2026-12-07: full feature parity for Ubuntu 26.04 LTS on x86_64 beside Debian 13, on a stated op-works baseline (ADR 0036, DEC-36, FR-S.7). Twenty-three issues from UB-SPIKE to UB-ACCEPT, one fleet view for both distributions (owner decision 3). No gate; does not gate Phase 3. Exit criteria: AC-4.1 to AC-4.6."
     stub_extras: true
 
 labels:

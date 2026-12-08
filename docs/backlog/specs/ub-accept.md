@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
 The owner runs this, as for the phases. The builder prepares the checklist and the consolidated delivery note.
 
@@ -16,13 +16,13 @@ On a VM from the op-works Ubuntu 26.04 image, enrolled on the test server:
 | AC-4.2 | The package report matches `dpkg-query`; an imported advisory opens a finding; an upgrade resolves it; a Pro-only fix is Needs attention, named, never Fix available | Host tab before and after; spec names from UB-MATCH |
 | AC-4.3 | Bucket table specs; the running kernel's fix is K1 or K2 with one work item | UB-TRIAGE-RULES and UB-KERNEL specs; host tab |
 | AC-4.4 | The Ubuntu rule file imports and evaluates; Debian hosts show not applicable; `DISABLE_MISSING` scoped | Rules page, Configuration tab |
-| AC-4.5 | With needrestart in Ubuntu's default mode: the update task reboots nothing; a service whose package was not upgraded but which uses an upgraded library keeps its PID and is listed; held-back and phased packages are reported; a signed update and a forced rollback | Task output, VM test log |
+| AC-4.5 | On a VM upgraded in place to 26.10, both tasks are refused with `not_in_fleet_profile` while reports go on (owner, 2026-12-07). With needrestart in Ubuntu's default mode: the update task reboots nothing; a service whose package was not upgraded but which uses an upgraded library keeps its PID and is listed; held-back and phased packages are reported; a signed update and a forced rollback | Task output, VM test log |
 | AC-4.6 | A second VM changed to deviate (snap installed, `-proposed` enabled, unattended-upgrades off, needrestart's list mode removed) shows each deviation and the API caveats; a Docker or PGDG package shows "vendor, not tracked" without a deviation; on a Debian host, a package from Debian's allow-listed vendor repository shows "vendor, not tracked" with `vendor_packages_untracked`, and another repository gives `apt_sources_outside_baseline` (owner decision 10) | Host page, compliance read output |
 
 Also check (plan once-over, 2026-12-07):
 
 - a Debian host's results, counts and Data sources rows did not change across the milestone;
-- **one fleet view** (owner decision 3): with both distributions enrolled, the fleet list, the Compliance page and the Risk page list and count both, show each host's distribution, filter by it, and give each distribution's data date; no Ubuntu host's pages show Debian wording (UB-NEUTRAL's guard is green);
+- **one fleet view** (owner decision 3): with both distributions enrolled, the fleet list, the Compliance page, the Risk page and Data sources list and count both and show each host's distribution or each distribution's data date; the fleet list and the Compliance page filter by it (the Risk page has totals per distribution, no filter); no Ubuntu host's pages show Debian wording (UB-NEUTRAL's guard is green);
 - the CIS-aligned rules evaluate on the op-works VM with the facts UB-AGENT-EVIDENCE proved (no unexpected `not readable`);
 - the op-works image follows `docs/operations/ubuntu-image.md` (UB-HANDOFF): its first host shows no deviation and no `baseline_unknown`;
 - the operator API's host and compliance reads give each host's `distribution` (UB-API, owner decision 9), with `in_fleet_profile` false on a 26.10 VM.

@@ -2,14 +2,14 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
 ## UB-S16: The baseline files
 
 `cmdb/config/baselines/ubuntu-26.04.yml` holds ADR 0036's baseline B2 to B7 as data:
 
 - the allowed apt hosts (the Ubuntu archive and the mirror the owner names), suites and components;
-- the allow-listed vendor repositories for op-works' service roles (owner decision 7), each with its host and suite, for example Docker's and PostgreSQL's PGDG;
+- the allow-listed vendor repositories (owner decision 7): Docker (`download.docker.com`) and PostgreSQL's PGDG (`apt.postgresql.org`), and nothing else (owner, 2026-12-07, second round on #394), each with its Ubuntu suite;
 - needrestart's expected effective mode, `l` (owner decision 5);
 - the expected kernel metapackage;
 - Pro and Livepatch expected off (or on, if decision 1 is B);
@@ -19,7 +19,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 **`cmdb/config/baselines/debian-13.yml`** ([owner decision 10](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07) holds Debian's package sources only, in the same `apt:` shape:
 
 - the allowed apt hosts (the Debian archive, its security host, and the mirror the owner names), suites (`trixie`, `trixie-updates`, `trixie-security`, and `trixie-backports`, which Debian's matching supports, ADR 0011) and components (`main`, `contrib`, `non-free`, `non-free-firmware`);
-- the allow-listed vendor repositories for Debian, each with its host and suite (Docker's and PGDG's Debian repositories are separate from their Ubuntu ones).
+- the allow-listed vendor repositories for Debian: the same two vendors, Docker (`download.docker.com`) and PostgreSQL's PGDG (`apt.postgresql.org`), with their Debian suites (Docker's and PGDG's Debian repositories are separate from their Ubuntu ones). Any other repository is flagged on both distributions.
 
 Debian has no other baseline item: no kernel, Pro, Livepatch, snap, needrestart or automatic-update expectation, so none of those codes is ever given to a Debian host.
 
@@ -42,12 +42,12 @@ Both files are checked when the server starts: a malformed file stops it, and so
 - **The fleet list** gains a "Deviates from the baseline" filter on an indexed summary column, in keyset pages.
 - **The Packages tab** marks each package in `apt.vendor_packages` "vendor, not tracked", on Debian and Ubuntu hosts alike.
 - **On a Debian host** the panel is "Package sources": "Packages come only from Debian's archive and the allow-listed vendor repositories (as of <snapshot time>)" when both facts were read and nothing deviates; otherwise the deviation or the vendor note in words. The fleet list's "Deviates from the baseline" filter includes Debian hosts with `apt_sources_outside_baseline`.
-- **The views** (the Baseline panel, the filter, the Packages tab's mark) follow UB-DASH's mockup UB-D01, which covers them; they are built only after the owner approves it.
+- **The views** (the Baseline panel, the filter, the Packages tab's mark) follow the approved mockups (UB-MOCKUP, which blocks this issue).
 - **The operator API's compliance read** (`docs/api/operator/`, OP-COMPLIANCE) returns each code as a host-scoped caveat in the same number of statements. The contract and examples are updated, and "Not covered" names what is still not detected.
 - **A host outside the fleet profile** (plan once-over, 2026-12-07) (an interim or other-LTS Ubuntu, or another Debian release) gets a host caveat, `distribution_not_in_profile`, on both parts of the compliance read. Without it, its CIS part reads as evaluated with every rule `not_applicable`, so `failed` is 0 and a tool gating on that count would pass it (honesty rule 1). Decided by the owner 2026-12-07 (ADR 0036, once-over default 1); ADR 0033 already makes a tool treat an unknown code as not accepted.
 - **The contract's words** (plan once-over, 2026-12-07) (`docs/api/operator/README.md`): `tracker_data_stale` means "the triage data of the host's distribution (Debian's tracker, Ubuntu's VEX data) is stale or was never imported", and `retriage_pending` names "a distribution's triage change"; "Not covered" adds what Ubuntu leaves undetected (universe packages with no Pro fix published, vendor packages' flaws, snaps); `docs/operations/fleet-operations.md`'s gating section lists the new codes.
 - **Settings:** `docs/operations/configuration.md` documents `FLEET_UBUNTU_APT_HOSTS`.
-- **Freshness caveats** (`advisory_data_stale`, `tracker_data_stale`) are computed from the sources of the host's own ecosystem (ADR 0036, honesty rule 8); this holds for the host tab's qualifiers too. UB-PROFILE (advisory data per profile) and UB-TRIAGE-SOURCE (UB-S14a, triage data per tracker) build it; this issue's specs check it once more in the compliance read beside the new codes.
+- **Freshness caveats** (`advisory_data_stale`, `tracker_data_stale`) are computed from the sources of the host's own ecosystem (ADR 0036, honesty rule 8); this holds for the host tab's qualifiers too. UB-PROFILE (advisory data per profile) and UB-TRACKERS (UB-S40, triage data per tracker) build it; this issue's specs check it once more in the compliance read beside the new codes.
 
 ## Test notes
 
@@ -62,6 +62,6 @@ Both files are checked when the server starts: a malformed file stops it, and so
 
 ## Open questions
 
-- **Which vendor repositories are on the allow-list, for Debian and for Ubuntu?** [Owner decisions 7 and 10](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07) name Docker's and PGDG "for example"; `config/baselines/ubuntu-26.04.yml` and `debian-13.yml` need each distribution's exact list, each with its host and suite. It is the same answer as UB-AGENT-EVIDENCE's question.
+None. The allow-list is decided (owner, 2026-12-07): Docker and PGDG only, any other repository flagged on both distributions.
 
-ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 3 (`livepatch_active` is shown, never credited), 5 (`kernel_track_hwe` is a deviation, not a refusal) and 11 (the baseline is a file in fleet-cmdb).
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 3 (`livepatch_active` is shown, never credited), 5 (`kernel_track_hwe` is a deviation, not a refusal) and 11 (the baseline is a file in fleet-cmdb), and once-over default 1 (`distribution_not_in_profile`).

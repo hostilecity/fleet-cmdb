@@ -700,6 +700,7 @@
 # The plan once-over (2026-12-07, refs #378) added UB-CVE-IDS, UB-SEED, UB-NEUTRAL and UB-HANDOFF, widened others for
 # owner decision 3 (one fleet view), and gave every issue its decisions and open questions (stub_extras). The owner's
 # decisions 9 to 12 on #394 (2026-12-07) added UB-API, put vendor-repository caveats on Debian too, and approved every default.
+# The review of #394 split out UB-MOCKUP, UB-FACTS and UB-TRACKERS; the owner let #395 (UB-CIS) go ahead of #380 and #381.
 - key: UB-SPIKE
   title: "DEC-36: measure Ubuntu's data feeds and record 26.04 packaging fixtures"
   milestone: 6
@@ -714,6 +715,20 @@
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md]
   questions: []
 
+- key: UB-MOCKUP
+  title: "FR-1.5, FR-2.5: the mockup for every Ubuntu view (UB-D01)"
+  milestone: 6
+  labels: ["area:dashboard"]
+  covers: [FR-S.7, FR-1.5, FR-2.5]
+  goal: "One set of static mockups shows every page the milestone changes, both distributions side by side, so the owner approves the views and their words once, before any of them is built."
+  done:
+    - "docs/mockups/ubuntu/ shows each view the spec lists (fleet list, Compliance, Data sources, Risk page, host tabs, the Baseline and Package sources panels, the words table), with no JavaScript or external requests."
+    - "axe-core reports no violations on each mockup page, and the owner approves the PR; the issues whose views it covers start their views only after that."
+  blocked_by: [UB-SPIKE]
+  decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0026-dashboard-summaries-and-keyset-pages.md]
+  questions:
+    - "The owner's approval of the mockups (AGENTS.md: dashboard work starts from an approved mockup; ADR 0036 owner decision 3)."
+
 - key: UB-CVE-IDS
   title: "FR-2.4: one CVE id rule for every distribution's advisory ids"
   milestone: 6
@@ -725,6 +740,19 @@
     - "A USN whose upstream names UBUNTU-CVE-2026-5704 joins CVE-2026-5704's KEV entry, EPSS score and triage entry; Debian's results and statement counts are unchanged (specs)."
   blocked_by: []
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0011-vulnerability-data.md, docs/decisions/0022-distribution-triage.md]
+  questions: []
+
+- key: UB-FACTS
+  title: "FR-2.1: prove the existing config fact readers on Ubuntu 26.04 LTS"
+  milestone: 6
+  labels: ["area:agent"]
+  covers: [FR-S.7, FR-2.1]
+  goal: "The agent's existing config fact readers, written and tested on Debian 13, are proven over real Ubuntu 26.04 fixtures, so the CIS-aligned rules for Ubuntu read the right values."
+  done:
+    - "Tests over UB-SPIKE's 26.04 fixtures give each reader's right values: sshd (also with ssh.socket), login and PAM policy, users and groups, automatic updates, ufw, systemd units, /etc/sudoers under sudo-rs."
+    - "FakeHost::ubuntu2604 exists beside FakeHost::debian13, Debian's fact tests pass unchanged, and a fact that cannot be read on 26.04 is listed in the PR with its reason, never hidden."
+  blocked_by: [UB-SPIKE]
+  decisions: [docs/decisions/0036-ubuntu-2604-lts.md]
   questions: []
 
 - key: UB-PROFILE
@@ -765,7 +793,7 @@
     - "Imports, freshness, cooldown, retention of refresh attempts, audit entries and the held-back notice are per feed (a held-back Ubuntu import stays shown after a Debian success); a Ubuntu import never changes a Debian advisory (specs)."
     - "LSN records are skipped and counted; CVE ids come from UB-CVE-IDS's rule; an oversized or malformed kernel record is an error on Data sources; the server image and CI build with the liblzma binding."
     - "The real archive from UB-SPIKE imports within the limits; time and peak memory are in the PR."
-  blocked_by: [UB-PROFILE, UB-CVE-IDS]
+  blocked_by: [UB-PROFILE, UB-CVE-IDS, UB-MOCKUP]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0011-vulnerability-data.md]
   questions: []
 
@@ -806,10 +834,24 @@
     - "Images, companions (module packages), headers and metapackages from the real 26.04 listing are classified, and the classification is listed in the PR for the owner's OK."
     - "A companion of a non-running release is I1, and of the running release K1 or K2 with the image's work item; tools packages are triaged as ordinary packages (specs)."
     - "A running kernel the table does not know gets no kernel rule and the host caveat kernel_not_matched; Debian's results are unchanged (specs)."
-  blocked_by: [UB-MATCH]
+  blocked_by: [UB-MATCH, UB-MOCKUP]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0032-vulnerability-triage-buckets.md]
   questions:
     - "The owner's OK on the PR's classification of every 26.04 kernel binary (image, companion, no runtime code, or ordinary), as for #270's Debian list (ADR 0036 section 6)."
+
+- key: UB-TRACKERS
+  title: "DEC-22: triage freshness and words per distribution's tracker"
+  milestone: 6
+  labels: ["area:server", "area:dashboard"]
+  covers: [FR-S.7, FR-2.5]
+  goal: "Every page and the operator API read triage freshness and words from the host's own tracker, so a stale Debian tracker never marks a Ubuntu host and Ubuntu says its triage is not available until imported."
+  done:
+    - "The host tab, the fleet tier, the Risk page's withholding, Data sources and the compliance read's tracker_data_stale use the host's tracker; a stale Debian tracker never marks a Ubuntu host, and the reverse (specs)."
+    - "With no Ubuntu triage imported, Ubuntu hosts say Ubuntu's triage is not available and the tier says not checked against it; the legend, reasons, chip, audit and run labels name the host's tracker (specs)."
+    - "Debian's results, words and statement counts are unchanged (specs), and axe-core reports no violations on the changed pages."
+  blocked_by: [UB-PROFILE, UB-MOCKUP]
+  decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0022-distribution-triage.md]
+  questions: []
 
 - key: UB-TRIAGE-SOURCE
   title: "DEC-22: import Ubuntu's triage from its VEX data beside each finding"
@@ -820,8 +862,8 @@
   done:
     - "Per release, source and CVE it stores status, whether the fix needs Pro, and priority; Debian's tracker import and data are unchanged (specs over UB-SPIKE fixtures)."
     - "Decompression is capped (compressed, decompressed, entries, bytes per entry), no entry is written to a path from the archive, and no redirect to another host is followed (specs)."
-    - "Freshness is per tracker on every page and the API (a stale Debian tracker never marks a Ubuntu host); with the URL empty, never imported, stale or VEX unusable, Ubuntu findings say so (specs)."
-  blocked_by: [UB-OSV]
+    - "Ubuntu findings show Ubuntu's status, priority and Pro note beside them; the Ubuntu feed's Refresh now refreshes Ubuntu's VEX right after it, as Debian's does its tracker (owner decision T2 on #134; specs)."
+  blocked_by: [UB-OSV, UB-TRACKERS]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0022-distribution-triage.md]
   questions: []
 
@@ -835,7 +877,7 @@
     - "Every row of ADR 0036's table lands in its bucket with its reason, Pro-only fixes are counted apart and never Fix available, and Debian's buckets are unchanged (spec over fixtures)."
     - "A Ubuntu triage change feeds the daily coalesced re-triage with the tracker's name; the tracker change counts per import are recorded."
     - "No Debian wording reaches a Ubuntu host: F1 and every shared reason, the tab's section and score notes, and the control templates name the host's distribution (a spec walks each string)."
-  blocked_by: [UB-TRIAGE-SOURCE, UB-KERNEL]
+  blocked_by: [UB-TRIAGE-SOURCE, UB-KERNEL, UB-MOCKUP]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0032-vulnerability-triage-buckets.md, docs/decisions/0022-distribution-triage.md]
   questions: []
 
@@ -844,15 +886,14 @@
   milestone: 6
   labels: ["area:agent", "area:server", "area:api"]
   covers: [FR-S.7, FR-2.1]
-  goal: "The agent reports Pro, Livepatch, snaps, needrestart and kernel facts on Ubuntu, and apt sources and vendor packages on Debian and Ubuntu (decision 10), read-only, and its existing facts are proven on 26.04."
+  goal: "The agent reports Pro, Livepatch, snaps, needrestart and kernel facts on Ubuntu, and apt sources and vendor packages on Debian and Ubuntu (decision 10), read-only, with no new privilege."
   done:
     - "Each fact is in the manifest with a schema; the agent reads it with no new privilege and no network call, and reports unreadable with a reason, never a guess (tests over UB-SPIKE fixtures)."
     - "The Pro reader never opens private/ and reports no token field; needrestart reads Ubuntu mode; deb822 and one-line sources parse; both VM legs report a package from a local allow-listed vendor repository (tests)."
-    - "Every existing fact reader gives the right values over UB-SPIKE's 26.04 fixtures (sshd, login and PAM policy, users, automatic updates, ufw, systemd units with ssh.socket); the vendor index reader is bounded."
-  blocked_by: [UB-AGENT-INSTALL]
+    - "On the Ubuntu VM leg every manifest fact is read or not_applicable, or listed in the PR with its reason; the vendor index reader reads only Docker's and PGDG's index files, with caps (tests)."
+  blocked_by: [UB-AGENT-INSTALL, UB-MOCKUP, UB-FACTS]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md]
-  questions:
-    - "Which vendor repositories are on the allow-list, for Debian and for Ubuntu? Owner decisions 7 and 10 name Docker and PostgreSQL PGDG as examples; the manifest's parameters need each distribution's exact list (host and suite) before the vendor-package reader can be finished."
+  questions: []
 
 - key: UB-DEVIATIONS
   title: "FR-S.7: show baseline and package-source deviations on the host page and in the operator API"
@@ -864,10 +905,9 @@
     - "Each deviation code in ADR 0036 appears for its fixture and none for a baseline host; unreadable evidence gives baseline_unknown, never a clean result (specs)."
     - "The compliance read lists the new host caveats in the same number of statements, its contract names each tracker neutrally, and a host outside the fleet profile carries a caveat, never a clean CIS part (specs)."
     - "A Debian host with a package from Debian's allow-listed vendor repository shows it vendor, not tracked, with vendor_packages_untracked; any other repository gives apt_sources_outside_baseline; no Ubuntu-only code (specs)."
-  blocked_by: [UB-AGENT-EVIDENCE, UB-KERNEL]
+  blocked_by: [UB-AGENT-EVIDENCE, UB-KERNEL, UB-MOCKUP]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0033-operator-api.md]
-  questions:
-    - "Which vendor repositories are on the allow-list, for Debian and for Ubuntu (owner decisions 7 and 10: for example Docker and PGDG)? Both baseline files need the exact list, each with its host and suite; it is the same answer as UB-AGENT-EVIDENCE's question."
+  questions: []
 
 - key: UB-PRO
   title: "FR-2.4: match hosts with Ubuntu Pro evidence on the Pro profile"
@@ -878,7 +918,7 @@
   done:
     - "A host that gains or loses Pro evidence changes profile, its chunks are matched for the new profile, and its findings move; nothing changes for hosts without evidence (specs)."
     - "Pro-layered verdicts take the Pro entry where one names the source for the advisory, and the standard one otherwise; every page groups a Pro profile under its distribution's name (specs over fixtures)."
-  blocked_by: [UB-MATCH, UB-AGENT-EVIDENCE]
+  blocked_by: [UB-MATCH, UB-AGENT-EVIDENCE, UB-MOCKUP]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0028-content-addressed-package-sets.md]
   questions: []
 
@@ -891,9 +931,10 @@
   done:
     - "Every rule has passing and failing fixtures, follows DEC-10's wording checks, and is not applicable on Debian hosts, and the reverse (rule specs)."
     - "Importing the Ubuntu file with DISABLE_MISSING=1 disables no Debian rule, and the reverse (spec)."
-  blocked_by: [UB-AGENT-INSTALL, UB-PROFILE]
+  blocked_by: [UB-AGENT-INSTALL, UB-PROFILE, UB-FACTS]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0010-cis-rules.md, docs/decisions/0012-rule-condition-format.md]
-  questions: []
+  questions:
+    - "The owner let #395 go ahead of #380 and #381 (2026-12-07). May it also merge ahead of UB-FACTS, which proves the fact readers its rules read, or does its merge wait for UB-FACTS? Recommended: build and review now, merge after UB-FACTS."
 
 - key: UB-TASKS
   title: "FR-3.1, DEC-16: the update and restart tasks on Ubuntu 26.04 LTS"
@@ -904,7 +945,7 @@
   done:
     - "On the Ubuntu VM leg, with needrestart in Ubuntu mode, a service whose package was not upgraded but maps an upgraded library keeps its PID and is listed; nothing reboots; phased packages are reported."
     - "The upgrade step sets NEEDRESTART_SUSPEND=1; ssh.socket stays refused by the .service name check; Ubuntu's apt origins and the phasing block parse (unit tests with captured output)."
-    - "The task catalog, the dashboard's task guide and the operations docs describe both distributions and the new environment variable, with no Debian-only wording."
+    - "On a host upgraded in place to a release outside the fleet profile, the agent refuses both tasks with not_in_fleet_profile, changing nothing (owner, 2026-12-07); the catalog, guide and docs name both systems."
   blocked_by: [UB-AGENT-INSTALL]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0016-package-update-policy.md, docs/decisions/0015-restartable-services.md]
   questions: []
@@ -914,15 +955,14 @@
   milestone: 6
   labels: ["area:server", "area:dashboard"]
   covers: [FR-S.7, FR-1.5, FR-2.5, NFR-3]
-  goal: "Operators see each host's distribution, filter by it on the fleet list and Compliance page at a constant cost per page, and see each distribution's sources and freshness, after an approved mockup."
+  goal: "Operators see each host's distribution, filter by it on the fleet list and Compliance page at a constant cost per page, and see each distribution's totals and data date on the Risk and Compliance pages."
   done:
-    - "The mockup (UB-D01) is approved by the owner before any view is built, and axe-core reports no violations on the changed pages."
+    - "The views follow the approved mockups (UB-MOCKUP), and axe-core reports no violations on the changed pages at 1,280 px and 390 px."
     - "The distribution filter on the fleet list and the Compliance page reads the summary copy through an index in a fixed number of statements at 100,000 hosts (bin/benchmark explain, in the PR)."
     - "Fleet totals on the Risk and Compliance pages say how many hosts of each distribution they count, with each one's data date, and quick wins name the distribution (specs)."
-  blocked_by: [UB-PROFILE, UB-TRIAGE-SOURCE, UB-SEED]
+  blocked_by: [UB-PROFILE, UB-TRACKERS, UB-SEED, UB-MOCKUP]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0026-dashboard-summaries-and-keyset-pages.md]
-  questions:
-    - "The owner's approval of mockup UB-D01, which covers every Ubuntu view of the milestone (AGENTS.md: dashboard work starts from an approved mockup; ADR 0036 owner decision 3)."
+  questions: []
 
 - key: UB-NEUTRAL
   title: "FR-S.7: no page, default or document assumes Debian"
@@ -933,7 +973,7 @@
   done:
     - "Each place the spec lists (rules page, rule form default, Configuration tab's empty state, privacy page, install-server.md, the READMEs) names both distributions or the host's own, per UB-D01 (request specs)."
     - "A test fails when a view, helper or control template names Debian 13 outside an allow-list of Debian-specific places, each with its reason."
-  blocked_by: [UB-PROFILE]
+  blocked_by: [UB-PROFILE, UB-MOCKUP]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md]
   questions: []
 
@@ -945,8 +985,8 @@
   goal: "One operations document tells op-works exactly what its Ubuntu 26.04 image must do for fleet-cmdb (baseline B1 to B10, the agent's opt-in, egress) and what fleet-cmdb checks on its first host."
   done:
     - "docs/operations/ubuntu-image.md lists each baseline item with the setting op-works applies, the evidence fleet-cmdb reads and the deviation it shows, from UB-SPIKE's confirmed names."
-    - "It names what op-works must change in the same release as the baseline file, and how to check a new image (one VM, its Baseline panel and compliance read), with no real hostnames."
-  blocked_by: [UB-SPIKE]
+    - "It says whoever changes the op-works image opens the matching fleet-cmdb baseline PR, linked from the op-works PR (owner, 2026-12-07), and how to check a new image, with no real fleet hostnames."
+  blocked_by: [UB-SPIKE, UB-AGENT-EVIDENCE, UB-DEVIATIONS]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0033-operator-api.md]
   questions: []
 
@@ -972,7 +1012,7 @@
   goal: "The owner accepts Ubuntu 26.04 LTS support from a consolidated delivery note that maps each of AC-4.1 to AC-4.6 to the test or manual check that proved it."
   done:
     - "Each AC-4.x passes on a VM built from the op-works Ubuntu 26.04 image, with the evidence named in the delivery note."
-    - "A deliberately deviating VM shows each of its deviations, no Debian host's results changed through the milestone, and every fleet page shows both distributions in one view."
+    - "A deviating VM shows each deviation, no Debian host's results changed, and the fleet list, Compliance, Risk and Data sources pages show both distributions in one view, filtered by it on the first two."
   blocked_by: [UB-TRIAGE-RULES, UB-DEVIATIONS, UB-CIS, UB-TASKS, UB-DASH, UB-NEUTRAL, UB-HANDOFF, UB-API]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md]
   questions:

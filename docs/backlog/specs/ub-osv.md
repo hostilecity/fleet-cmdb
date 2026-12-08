@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
 ## UB-S06: Feeds
 
@@ -18,11 +18,11 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 - **Retention of refresh attempts, per feed** (plan once-over, 2026-12-07). `Retention` keeps only the newest `AdvisoryRefreshAttempt` (`keep_newest: true`), since it holds the manual refresh's cooldown. With a cooldown per feed it keeps the newest **per feed**, so pruning never shortens Ubuntu's cooldown because Debian's attempt is newer.
 - **Audit** (plan once-over, 2026-12-07). The advisory audit entries (`advisory.imported`, `import_failed`, `import_held_back`, `refresh_requested`, `refresh_refused`, `withdrawals_confirmed`) carry `feed` in their changes, and the audit log's words name it ("Ubuntu advisory data imported"). No new action name, so the audit guard's constraint is unchanged.
-- **The manual refresh** (plan once-over, 2026-12-07) is per feed: Data sources has one refresh per feed, its confirmation page names the feed and its URL, and each has its own cooldown (above). The held-back confirmation acts on its own feed only.
+- **The manual refresh** (plan once-over, 2026-12-07; review of #394) is per feed. Debian's keeps chaining Debian's tracker refresh (owner decision T2 on #134); the Ubuntu feed's chains nothing but KEV and EPSS until UB-TRIAGE-SOURCE chains Ubuntu's triage the same way, and its confirmation and flash name only what it refreshes: Data sources has one refresh per feed, its confirmation page names the feed and its URL, and each has its own cooldown (above). The held-back confirmation acts on its own feed only.
 - **Uploads** (plan once-over, 2026-12-07). The upload form stays as it is (OSV JSON, or a zip of it, for small files). An uploaded file's import is attributed to the feed of its records' ecosystems; a file with records of both feeds' ecosystems is refused with the reason, and a `tar.xz` file is refused with a pointer to the offline import (`advisories:import FEED=ubuntu FILE=…`). The hint under the form names both distributions.
 - **`bin/rails advisories:status`** prints each feed's freshness and last import.
 - **The privacy page** names Canonical's `security-metadata.canonical.com` among the outside sources (UB-NEUTRAL makes that list come from one place).
-- **The views** on Data sources (per-feed rows, refresh, held-back notice, the error for refused records) follow mockup UB-D01 (UB-DASH) and are built after the owner approves it (plan once-over, 2026-12-07).
+- **The views** on Data sources (per-feed rows, refresh, held-back notice, the error for refused records) follow the approved mockups (UB-MOCKUP, which blocks this issue) (plan once-over, 2026-12-07).
 
 ## UB-S06a: The bounded `tar.xz` reader
 

@@ -2,9 +2,9 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
-Added by the plan once-over (2026-12-07, refs #378). The owner decided that op-works builds the hardened Ubuntu images ("We can be opinionated as we will be building the hardened images in opworks"). The image is op-works' work, tracked in that repository; this issue writes down, in fleet-cmdb, what fleet-cmdb needs from it, so op-works can build to it and UB-ACCEPT can run on it. Documentation only.
+Added by the plan once-over (2026-12-07, refs #378). Blocked by UB-AGENT-EVIDENCE and UB-DEVIATIONS (review of #394), so the facts, codes and panels it documents are final. The owner decided that op-works builds the hardened Ubuntu images ("We can be opinionated as we will be building the hardened images in opworks"). The image is op-works' work, tracked in that repository; this issue writes down, in fleet-cmdb, what fleet-cmdb needs from it, so op-works can build to it and UB-ACCEPT can run on it. Documentation only.
 
 ## UB-S37: `docs/operations/ubuntu-image.md`
 
@@ -21,7 +21,7 @@ It also says:
 - **Egress:** the VM reaches the agent hostname and the Ubuntu archive or mirror only; the fleet-cmdb server, not the VM, reaches `security-metadata.canonical.com` (owner decision 4).
 - **No secrets in the image:** no Pro token (U4), no agent credential.
 - **Debian images too** (owner decision 10): a Debian VM's package sources are checked against `cmdb/config/baselines/debian-13.yml` (Debian's archive and the vendor repositories allow-listed for Debian), so op-works' Debian image and service roles keep to that list, or their hosts show `apt_sources_outside_baseline`.
-- **The baseline files** `cmdb/config/baselines/ubuntu-26.04.yml` and `debian-13.yml` are fleet-cmdb's (ADR 0036, decided here 11). A change op-works makes to the image's baseline changes that file in the same release, or every new host shows a deviation. The page names who opens that PR.
+- **The baseline files** `cmdb/config/baselines/ubuntu-26.04.yml` and `debian-13.yml` are fleet-cmdb's (ADR 0036, decided here 11). A change op-works makes to the image's baseline changes that file in the same release, or every new host shows a deviation. **Whoever changes the op-works image opens the matching fleet-cmdb baseline PR, linked from the op-works PR** (owner, 2026-12-07, second round on #394). The vendor allow-list is Docker (`download.docker.com`) and PGDG (`apt.postgresql.org`) only, on both distributions (owner, the same day).
 - **Checking a new image:** build one VM, enroll it, and read its Baseline panel and its compliance read (`GET /hosts/:id/compliance`): no deviation code, no `baseline_unknown`.
 
 No real hostnames or addresses: `vm-01.example.lan`, `mirror.example.lan`, 192.0.2.0/24.
