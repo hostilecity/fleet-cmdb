@@ -60,7 +60,8 @@ RSpec.describe EvaluationRun do
       expect(run.reload).to have_attributes(state: "finished", batch_count: 4, batches_done: 4, host_count: 7, hosts_done: 7, shown_changed: true)
       expect(run.batches).to be_empty
       expect(CisResult.where(host: hosts.last)).to be_empty
-      expect(CisResult.distinct.pluck(:result)).to match_array(%w[pass fail not_applicable not_readable not_evaluated])
+      # No not_applicable row: a rule that cannot apply to a host's os is not stored (UB-CIS-SKIP), in batches as in the job.
+      expect(CisResult.distinct.pluck(:result)).to match_array(%w[pass fail not_readable not_evaluated])
     end
 
     it "splits the fleet into consecutive ranges of host ids, the last one shorter" do

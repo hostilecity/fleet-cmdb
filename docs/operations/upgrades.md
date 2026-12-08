@@ -4,6 +4,16 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 
 **How such an upgrade shows itself.** A migration that would take too long at container start refuses before it changes anything, with a log line that starts `fleet-cmdb upgrade step needed:`. The container then stays up without serving: it does not restart into the migration again. `docker ps` still shows it `Up` (the image has no health check), while `/up` refuses connections, so the deploy's wait for `/up` fails and prints the container's log. **The dashboard and the agent API are down until the step is done**, for its whole length (hours on a very large database). Agents keep running and retry. They do not queue or replay what they missed (requirements, FR-1.2): when the server is back they send their current state. So changes in between are recorded as the state they led to, not one by one, and the hosts' status history has a gap for the outage.
 
+## CIS results only for rules that can apply (#406)
+
+No step is needed. The evaluator no longer stores a result for a rule that cannot apply to a host's operating system ([ADR 0036](../decisions/0036-ubuntu-2604-lts.md) section 7), and the migration `DeleteCisResultsThatCannotApply` deletes the ones it stored before, in batches of 50 hosts (each holding its hosts well under a second, skipping a host an evaluation holds), for at most 120 s at container start. A row it leaves behind reads exactly as before, so the dashboard and the agent API serve meanwhile. If its log line says it did not finish, delete the rest when convenient:
+
+```sh
+docker exec fleet-cmdb bin/rails rules:prune_stale_results
+```
+
+It prints how many it deleted, and can be run again (`AFTER=<host id>` starts after a host). On the benchmark seed (100,000 hosts, half Ubuntu, both starter files) there were 7.2 million such rows: about 4 to 5 minutes with 50-host batches (317 s with 500-host batches), so the migration finishes on a fleet of up to about 40,000 hosts; at a million hosts the task takes about 45 minutes. Only servers that imported a second distribution's rules have any.
+
 ## The service_credential audit actor (#346)
 
 **A step for the PostgreSQL superuser, if the audit log's guard is installed** (it is on every server set up as [install-server.md](install-server.md#the-audit-logs-guard-once-as-the-postgresql-superuser) says). Service credentials for the operator API ([ADR 0033](../decisions/0033-operator-api.md)) add a new kind of actor to the audit log, `service_credential`. The migration `AddServiceCredentialActorType` widens the audit log's `audit_entries_actor_type_valid` constraint, which is a change to the audit log itself. Once the guard is installed the app cannot make it: the guard's event triggers refuse it, and the constraint also reaches `audit_entries_default`, the superuser's default partition, which the app's role does not own. So disabling the event triggers alone is not enough.
