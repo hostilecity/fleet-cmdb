@@ -1,5 +1,8 @@
-# Refreshes advisory data from the configured feed (P2-S13, DEC-11), on the schedule in config/recurring.yml
-# or from bin/rails advisories:refresh. Does nothing when no feed is configured.
+# Refreshes advisory data from one advisory feed (P2-S13, DEC-11; UB-OSV: feed "debian" or "ubuntu", Advisories::Feeds),
+# on the schedule in config/recurring.yml (Ubuntu's 10 minutes after Debian's) or from bin/rails advisories:refresh. Does
+# nothing when that feed is not configured. Everything below is per feed: the conditional request's validators, the
+# start that holds the feed's cool-down, the failure and held-back records, and the confirmation. A Ubuntu import runs
+# with the feed's 30-minute time limit, through the bounded tar.xz reader.
 #
 # The download is conditional on the last successful one's validators: a "not modified" answer is recorded as
 # a successful refresh of the same ecosystems, so freshness reflects that the data was checked (it imports
@@ -38,36 +41,37 @@ class AdvisoryFeedRefreshJob < ApplicationJob
   # attempt_id: the manual attempt Advisories::ManualRefresh.request! recorded. kind: what to record a run
   # without one as ("scheduled", or "task" from bin/rails advisories:refresh). allowed_withdrawals: per
   # ecosystem, how many advisories an operator confirmed this refresh may withdraw ({ "Debian:13" => 41 }).
-  def perform(attempt_id: nil, kind: "scheduled", allowed_withdrawals: {}, triage: false, signals: false)
+  def perform(attempt_id: nil, kind: "scheduled", allowed_withdrawals: {}, triage: false, signals: false, feed: "debian")
     @triage = triage == true
     @signals = signals == true
     @allowed_withdrawals = allowed_withdrawals.to_h.transform_keys(&:to_s)
-    feed = Advisories::Feed.new
-    if feed.url.nil?
-      logger.info("[advisories] no feed configured (FLEET_ADVISORY_FEED_URL); refresh skipped")
+    @feed = Advisories::Feeds.for(feed)
+    unless @feed.configured?
+      logger.info("[advisories] the #{@feed.name} advisory feed is not configured (#{@feed.setting}); refresh skipped")
       return nil
     end
 
     if attempt_id
       @operator = AdvisoryRefreshAttempt.find_by(id: attempt_id)&.operator
     elsif !@start_recorded
-      Advisories::ManualRefresh.record_start!(kind:)
+      Advisories::ManualRefresh.record_start!(kind:, feed: @feed.key)
       @start_recorded = true
     end
-    @source = feed.source
-    last = AdvisoryImport.succeeded.where(origin: "feed", source: @source).order(finished_at: :desc, id: :desc).first
+    downloader = @feed.downloader
+    @source = downloader.source
+    last = AdvisoryImport.succeeded.where(origin: "feed", feed: @feed.key, source: @source).order(finished_at: :desc, id: :desc).first
     # Ask conditionally only when the last download imported cleanly: after malformed records, the same archive
     # is fetched again, so a fixed importer or a raised limit gets another chance at them and at the absence
     # sweep they blocked (review of #103).
     last = nil if last && last.counts["malformed"].to_i.positive?
-    download = feed.fetch(etag: last&.etag, last_modified: last&.last_modified)
+    download = downloader.fetch(etag: last&.etag, last_modified: last&.last_modified)
     result = download.not_modified? ? not_modified(last) : import(download)
     logger.info("[advisories] feed refresh from #{@source} succeeded: #{result.import.counts.to_json}")
     refresh_triage
     result
   rescue Advisories::Import::WithdrawalsRefused => e
     logger.warn("[advisories] feed refresh from #{@source} refused, nothing imported: #{e.message}")
-    import = Advisories::Import.record_held_back(e, origin: "feed", source: @source, full: true, operator: @operator)
+    import = Advisories::Import.record_held_back(e, origin: "feed", source: @source, full: true, operator: @operator, feed: @feed.key)
     refresh_triage
     Advisories::Import::Result.new(import:, changed_packages: {})
   rescue Advisories::Feed::Unavailable, Advisories::Unreadable => e
@@ -94,7 +98,8 @@ class AdvisoryFeedRefreshJob < ApplicationJob
     end
     attempts = [ executions, 1 ].max
     logger.error("[advisories] feed refresh failed after #{attempts} #{'attempt'.pluralize(attempts)}: #{reason}")
-    Advisories::Import.record_failure(origin: "feed", source: @source || Advisories::Feed.new.source, reason:, full: true, operator: @operator)
+    feed = @feed || Advisories::Feeds.for(arguments.first.is_a?(Hash) ? arguments.first.fetch(:feed, "debian") : "debian")
+    Advisories::Import.record_failure(origin: "feed", source: @source || feed.source, reason:, full: true, operator: @operator, feed: feed.key)
   ensure
     refresh_triage
   end
@@ -122,14 +127,14 @@ class AdvisoryFeedRefreshJob < ApplicationJob
 
   def import(download)
     Advisories::Import.new(origin: "feed", source: @source, full: true, operator: @operator, etag: download.etag, last_modified: download.last_modified,
-                           allowed_withdrawals: @allowed_withdrawals)
-                      .call(Advisories::Reader.new(download.file.path, name: File.basename(@source)))
+                           allowed_withdrawals: @allowed_withdrawals, feed: @feed.key)
+                      .call(Advisories::Feeds.reader(@feed, download.file.path, name: File.basename(@source)), time_limit: @feed.time_limit)
   end
 
   # The archive has not changed since the last successful download: the data stays current.
   def not_modified(last)
     now = Time.current
-    import = AdvisoryImport.create!(origin: "feed", source: @source, full: true, operator: @operator, state: "succeeded", ecosystems: last.ecosystems,
+    import = AdvisoryImport.create!(origin: "feed", feed: @feed.key, source: @source, full: true, operator: @operator, state: "succeeded", ecosystems: last.ecosystems,
                                     counts: { "not_modified" => true }, changed_packages: {}, etag: last.etag, last_modified: last.last_modified,
                                     started_at: now, finished_at: now)
     Advisories::Import::Result.new(import:, changed_packages: {})

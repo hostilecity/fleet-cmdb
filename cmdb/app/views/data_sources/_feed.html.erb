@@ -1,0 +1,35 @@
+<%# One advisory feed's panel (UB-OSV, approved mockup docs/mockups/ubuntu/data-sources.html): its source, schedule,
+    staleness, last full import with its counts, the file's date (Ubuntu's), its own "Refresh now" and cool-down, what the
+    refresh chains, and its attribution. Debian's keeps its ids (feed, refresh, cool, feed_off); Ubuntu's are suffixed.
+    locals: feed (AdvisoryDataSources::FeedInfo). %>
+<% info = feed.info %>
+<section class="sheet" aria-labelledby="<%= feed_anchor(info.key) %>" id="<%= feed_anchor(info.key, "feed_sheet") %>">
+  <h3 id="<%= feed_anchor(info.key) %>"><%= info.title %></h3>
+  <% if feed.source %>
+    <dl class="facts tight">
+      <dt>Source</dt><dd class="mono"><%= feed.source %></dd>
+      <dt>Refresh</dt><dd><%= feed_schedule_text(feed) %><%= ", 10 minutes after Debian's" if info.key == "ubuntu" && feed.schedule %></dd>
+      <dt>Stale after</dt><dd><%= pluralize((feed.max_age / 1.hour).round, "hour") %></dd>
+      <% if info.key == "debian" %><dt>Access token</dt><dd><%= feed.token ? "Configured, never shown" : "None" %></dd><% end %>
+      <dt>Last full import</dt><dd id="<%= feed_anchor(info.key, "last_full") %>"><%= feed_last_full_text(feed.last_full) %></dd>
+      <% if info.key == "ubuntu" %><dt>File date</dt><dd id="file_date_ubuntu"><%= feed.last_full&.last_modified ? "#{feed.last_full.last_modified} (Last-Modified)" : "Not known yet" %></dd><% end %>
+    </dl>
+    <% if feed.refresh_at %>
+      <%= tag.p class: "flush", id: feed_anchor(info.key, "refresh"), data: { controller: "refresh-after", refresh_after_seconds_value: (feed.refresh_at - Time.current).ceil } do %>
+        <button class="btn quiet" type="button" disabled aria-describedby="<%= feed_anchor(info.key, "cool") %>">Refresh now</button>
+        <span class="muted" id="<%= feed_anchor(info.key, "cool") %>"><%= refresh_available_text(feed.refresh_at, feed.last_attempt) %></span>
+      <% end %>
+    <% else %>
+      <p class="flush" id="<%= feed_anchor(info.key, "refresh") %>"><%= link_to "Refresh now", refresh_data_sources_path(**(info.key == "debian" ? {} : { feed: info.key })), class: "btn quiet" %></p>
+    <% end %>
+    <p class="hint muted small"><%= feed_chain_text(feed) %> Only the feed's host and path are shown; the source is set in the server's configuration, not here.<% if info.attribution %> <span id="<%= feed_anchor(info.key, "attribution") %>"><%= info.attribution %>.</span><% end %></p>
+  <% else %>
+    <div class="notice info" role="status" id="<%= feed_anchor(info.key, "feed_off") %>"><strong>Automatic <%= info.name %> advisory refresh is off.</strong>
+      <p>No feed is configured on the server (<span class="mono"><%= info.setting %></span> is empty), so <%= info.name %>'s advisory data changes only when a file is imported<%= info.key == "ubuntu" ? " on the server (bin/rails advisories:import FEED=ubuntu FILE=…)" : " or uploaded" %>.</p></div>
+    <dl class="facts tight">
+      <dt>Stale after</dt><dd><%= pluralize((feed.max_age / 1.hour).round, "hour") %></dd>
+      <dt>Last full import</dt><dd id="<%= feed_anchor(info.key, "last_full") %>"><%= feed_last_full_text(feed.last_full) %></dd>
+    </dl>
+    <p class="hint muted small">The source is set in the server's configuration, not here.<% if info.attribution %> <%= info.attribution %>.<% end %></p>
+  <% end %>
+</section>

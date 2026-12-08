@@ -476,7 +476,7 @@ RSpec.describe "Debian's triage in the dashboard", :signed_in, type: :request do
       expect(page.at_css("#refresh_dialog p").text.squish).to include(sentence)
       post "/data-sources/refresh"
       expect(flash[:notice]).to include("Debian's triage is refreshed right after it.")
-      expect(AdvisoryFeedRefreshJob).to have_been_enqueued.with(attempt_id: AdvisoryRefreshAttempt.sole.id, triage: true, signals: true)
+      expect(AdvisoryFeedRefreshJob).to have_been_enqueued.with(attempt_id: AdvisoryRefreshAttempt.sole.id, feed: "debian", triage: true, signals: true)
 
       TriageImport.create!(tracker: "debian", origin: "feed", source: "security-tracker.example.org/tracker/data/json", operator:, state: "failed",
                            reason: "the Debian Security Tracker at security-tracker.example.org answered HTTP 503", started_at: Time.current, finished_at: Time.current)

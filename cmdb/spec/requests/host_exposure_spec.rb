@@ -341,7 +341,10 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     expect(page.at_css("#score_retriage")).to be_nil
     expect(kev_badge.()).to eq("No known exploited exposure")
     quiet = statements.()
-    expect(quiet).to eq(47) # as on main before #364: the marker is read from the evaluation row HostSummary loads
+    # 47 on main before #364 (the marker is read from the evaluation row HostSummary loads); UB-OSV adds one: the refused
+    # records of the feeds' last full imports, read by Advisories::Freshness.statuses and by the tier qualifier (honesty rule 9),
+    # and fetches the held-back refreshes in one statement instead of two.
+    expect(quiet).to eq(48)
 
     allow(VulnerabilityMatchJob).to receive(:perform_later)
     HostVulnerabilityEvaluation.transaction { VulnerabilityTriage::HostFacts.changed!(host.id) }

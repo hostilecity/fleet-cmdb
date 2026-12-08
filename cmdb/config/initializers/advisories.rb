@@ -15,6 +15,14 @@ Rails.application.configure do
   # The largest download accepted.
   advisories.max_download_bytes ||= Integer(ENV.fetch("FLEET_ADVISORY_MAX_DOWNLOAD_MB", "512")).megabytes
 
+  # UB-OSV (ADR 0036 decision 8): Canonical's Ubuntu OSV archive, the second advisory feed, refreshed 10 minutes after
+  # Debian's. HTTPS only, no redirect to another host; empty turns it off. It ships set, so until the egress allowlist
+  # allows security-metadata.canonical.com the refresh fails visibly (failed jobs, Data sources), never silently.
+  advisories.ubuntu_feed_url = ENV.fetch("FLEET_UBUNTU_ADVISORY_FEED_URL", "https://security-metadata.canonical.com/osv/osv-all.tar.xz").presence unless advisories.key?(:ubuntu_feed_url)
+
+  # The largest Ubuntu archive accepted, also the tar.xz reader's compressed cap: 66.8 MiB on 2026-12-08 (UB-SPIKE).
+  advisories.ubuntu_max_download_bytes ||= Integer(ENV.fetch("FLEET_UBUNTU_ADVISORY_MAX_DOWNLOAD_MB", "256")).megabytes
+
   # Data older than this shows a warning on the dashboard (P2-S13).
   advisories.max_age ||= Float(ENV.fetch("FLEET_ADVISORY_MAX_AGE_HOURS", "48")).hours
 
@@ -50,9 +58,14 @@ Rails.application.configure do
   end
 
   config.after_initialize do
-    url = Rails.configuration.x.advisories.feed_url
-    raise "FLEET_ADVISORY_FEED_URL must be an https:// URL" if url && !URI.parse(url).is_a?(URI::HTTPS)
-  rescue URI::InvalidURIError
-    raise "FLEET_ADVISORY_FEED_URL must be an https:// URL"
+    { "FLEET_ADVISORY_FEED_URL" => :feed_url, "FLEET_UBUNTU_ADVISORY_FEED_URL" => :ubuntu_feed_url }.each do |setting, key|
+      url = Rails.configuration.x.advisories[key]
+      valid = begin
+        url.nil? || URI.parse(url).is_a?(URI::HTTPS)
+      rescue URI::InvalidURIError
+        false
+      end
+      raise "#{setting} must be an https:// URL" unless valid
+    end
   end
 end

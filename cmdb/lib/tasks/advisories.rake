@@ -4,39 +4,44 @@ namespace :advisories do
   # FILE, not PATH: shells use PATH.
   # A full import that would withdraw too many advisories is refused with the counts (review of #129), until
   # ALLOW_WITHDRAWALS names them: ALLOW_WITHDRAWALS=Debian:13:41 (ecosystem, colon, count; several separated by commas).
-  desc "Import OSV advisories from a .json file, a directory of them, or a .zip archive: FILE=... [FULL=1 for a complete data set] [ALLOW_WITHDRAWALS=ecosystem:count,...]"
+  # FEED (UB-OSV): debian (the default) or ubuntu. A tar.xz archive (Canonical's osv-all.tar.xz) is read by the bounded
+  # tar.xz reader with the Ubuntu feed's limits and its 30-minute time limit; only the feed's ecosystems are kept.
+  desc "Import OSV advisories from a .json file, a directory of them, a .zip archive, or a .tar.xz archive: [FEED=debian|ubuntu] FILE=... [FULL=1 for a complete data set] [ALLOW_WITHDRAWALS=ecosystem:count,...]"
   task import: :environment do
-    path = ENV["FILE"].presence or abort "Usage: bin/rails advisories:import FILE=path/to/all.zip [FULL=1] [ALLOW_WITHDRAWALS=Debian:13:41]"
+    path = ENV["FILE"].presence or abort "Usage: bin/rails advisories:import [FEED=ubuntu] FILE=path/to/all.zip [FULL=1] [ALLOW_WITHDRAWALS=Debian:13:41]"
+    feed = AdvisoriesTask.feed(ENV["FEED"])
     full = ENV["FULL"] == "1"
     allowed = AdvisoriesTask.allowance(ENV["ALLOW_WITHDRAWALS"])
     source = File.basename(path)
     begin
-      result = Advisories::Import.new(origin: "file", source:, full:, allowed_withdrawals: allowed).call(Advisories::Reader.new(path))
+      reader = Advisories::Feeds.reader(feed, path)
+      result = Advisories::Import.new(origin: "file", source:, full:, allowed_withdrawals: allowed, feed: feed.key).call(reader, time_limit: feed.time_limit)
     rescue Advisories::Unreadable => e
-      Advisories::Import.record_failure(origin: "file", source:, full:, reason: e.message)
+      Advisories::Import.record_failure(origin: "file", source:, full:, reason: e.message, feed: feed.key)
       abort "Nothing imported: #{e.message}"
     rescue Advisories::Import::WithdrawalsRefused => e
-      Advisories::Import.record_held_back(e, origin: "file", source:, full:)
-      abort AdvisoriesTask.refusal(e.withdrawals, "bin/rails advisories:import FILE=#{path} FULL=1")
+      Advisories::Import.record_held_back(e, origin: "file", source:, full:, feed: feed.key)
+      abort AdvisoriesTask.refusal(e.withdrawals, "bin/rails advisories:import FEED=#{feed.key} FILE=#{path} FULL=1")
     end
     AdvisoriesTask.print(result.import)
   end
 
-  desc "Refresh advisory data from the configured feed now (FLEET_ADVISORY_FEED_URL)"
+  desc "Refresh advisory data from a configured feed now: [FEED=debian|ubuntu] (FLEET_ADVISORY_FEED_URL, FLEET_UBUNTU_ADVISORY_FEED_URL)"
   # Runs once, without the job's retries; a failure is recorded and audited as the job's last attempt would be.
   task refresh: :environment do
+    feed = AdvisoriesTask.feed(ENV["FEED"])
     job = AdvisoryFeedRefreshJob.new
     allowed = AdvisoriesTask.allowance(ENV["ALLOW_WITHDRAWALS"])
     begin
-      result = job.perform(kind: "task", allowed_withdrawals: allowed) # not limited by the manual refresh cool-down, but starts it (P2-S15)
+      result = job.perform(kind: "task", allowed_withdrawals: allowed, feed: feed.key) # not limited by the manual refresh cool-down, but starts it (P2-S15)
     rescue StandardError => e
       import = job.give_up(e)
       abort "Refresh failed: #{import.reason}"
     end
-    next puts("No feed is configured (FLEET_ADVISORY_FEED_URL is empty).") unless result
+    next puts("The #{feed.name} advisory feed is not configured (#{feed.setting} is empty).") unless result
 
     if (withdrawals = result.import.counts["would_withdraw"])
-      abort AdvisoriesTask.refusal(withdrawals, "bin/rails advisories:refresh")
+      abort AdvisoriesTask.refusal(withdrawals, "bin/rails advisories:refresh FEED=#{feed.key}")
     end
     AdvisoriesTask.print(result.import)
   end
@@ -80,8 +85,11 @@ namespace :advisories do
       puts "#{status.ecosystem}: #{updated}#{' (older than ' + (max_age / 1.hour).round.to_s + ' hours)' if status.stale}, " \
            "#{AdvisoryPackage.where(ecosystem: status.ecosystem).distinct.count(:advisory_id)} advisories"
     end
-    last = AdvisoryImport.finished.order(finished_at: :desc, id: :desc).first
-    puts "Last import: #{last.state} #{last.finished_at.utc.iso8601} from #{last.source}#{": #{last.reason}" if last.reason}" if last
+    Advisories::Feeds.all.each do |feed|
+      last = AdvisoryImport.finished.of_feed(feed.key).order(finished_at: :desc, id: :desc).first
+      state = feed.configured? ? "from #{feed.source}" : "turned off (#{feed.setting} is empty)"
+      puts "#{feed.name} feed, #{state}: #{last ? "last import #{last.state} #{last.finished_at.utc.iso8601} from #{last.source}#{": #{last.reason}" if last.reason}" : 'never imported'}"
+    end
     DebianTriage::Freshness.statuses.each do |status|
       updated = status.never? ? "never imported" : "last updated #{status.updated_at.utc.iso8601}"
       puts "Debian triage, #{status.release}: #{updated}#{' (older than ' + (max_age / 1.hour).round.to_s + ' hours)' if status.stale}, " \
@@ -92,6 +100,14 @@ end
 
 module AdvisoriesTask
   module_function
+
+  # FEED=debian (the default) or ubuntu.
+  def feed(value)
+    key = value.presence || "debian"
+    abort "FEED must be one of #{Advisories::Feeds::KEYS.join(', ')} (got #{key.inspect})" unless Advisories::Feeds.key?(key)
+
+    Advisories::Feeds.for(key)
+  end
 
   # ALLOW_WITHDRAWALS=Debian:13:41,Other:1:3 => { "Debian:13" => 41, "Other:1" => 3 }. The count follows the last
   # colon, since ecosystem names contain colons.
@@ -140,7 +156,8 @@ module AdvisoriesTask
 
     puts "#{import.source}: #{counts['records']} records, #{counts['created']} added, #{counts['updated']} updated, " \
          "#{counts['unchanged']} unchanged, #{counts['older']} older than stored, #{counts['skipped']} for other ecosystems, " \
-         "#{counts['withdrawn'] + counts['absent']} withdrawn, #{counts['malformed']} malformed."
+         "#{counts['withdrawn'] + counts['absent']} withdrawn, #{counts['malformed']} malformed (#{counts['oversized'].to_i} oversized)" \
+         "#{", #{counts['skipped_lsn']} Livepatch notices skipped" if counts['skipped_lsn'].to_i.positive?}."
     puts "#{counts['rejected_urls']} reference URLs were not http or https and were dropped." if counts["rejected_urls"].positive?
     import.problems.each { |p| puts "  malformed: #{p['location']}#{" (#{p['id']})" if p['id']} #{p['problem']}" }
     puts "  (only the first #{Advisories::Import::PROBLEM_LIMIT} are listed)" if counts["malformed"] > import.problems.size

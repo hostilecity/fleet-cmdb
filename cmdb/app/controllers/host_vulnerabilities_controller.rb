@@ -162,9 +162,15 @@ class HostVulnerabilitiesController < ApplicationController
   def load_evaluation
     @evaluation = HostVulnerabilityEvaluation.find_by(host_id: @host.id)
     @context = HostContext.load([ @host.id ]).first unless @evaluation
-    @freshness = Advisories::Freshness.statuses
+    statuses = Advisories::Freshness.statuses
+    profile = @evaluation&.ecosystem || @context&.ecosystem
+    # Honesty rule 8 (ADR 0036; UB-OSV, now that Ubuntu's feed is always listed): a host's tab shows its own release's
+    # advisory freshness, so Ubuntu data never refreshed does not mark a Debian host, nor the reverse; a host with no
+    # profile shows every release's.
+    own = profile && Advisories::Freshness.for_profile(statuses, profile)
+    @freshness = own ? [ own ] : statuses
     # The run badge is withheld while the advisory data for the host's release is stale (VT-M5 rule 2).
-    @advisories_stale = Advisories::Freshness.stale_for?(@freshness, @evaluation&.ecosystem || @context&.ecosystem)
+    @advisories_stale = Advisories::Freshness.stale_for?(statuses, profile)
     @package_set = HostPackageSet.find_by(host_id: @host.id)
   end
 
