@@ -33,12 +33,13 @@ Both files are checked when the server starts: a malformed file stops it, and so
   - `vendor_packages_untracked` (with the count; not a deviation, a note that these packages are "vendor, not tracked");
   - `needrestart_not_list` (the effective mode is not `l`; `ubuntu_auto` says "services restart automatically after unattended upgrades");
   - `pro_services_incomplete` (Pro attached without `esm-infra`, `esm-apps` or both, with the missing services in its facts; Amendment 1, A3 and A4). A Pro-attached host with both services gets no code: Pro is allowed since 2026-12-08, and `pro_attached` is no longer a code (A2);
+  - `pro_contract_expired` (owner, 2026-12-08, on #418; ADR 0036 Amendment 1, "Expired contracts"): `pro.contract_expires` is present and earlier than the server's clock when the baseline is evaluated, with the date in its facts. The host is on the standard profile (UB-PRO), whatever `pro.services` lists, and gets no `pro_services_incomplete` for the same cause. The date is compared on every config report, not only on a changed snapshot, so a lapse shows within one report interval. A present but unreadable date is `baseline_unknown` (as A5); no date at all changes nothing, and the panel's Pro line says "Contract expiry is not checked";
   - `livepatch_active` (unchanged: Livepatch stays outside the baseline, since it ships only as a snap and B7 purges snapd; never credited);
   - `auto_updates_off`;
   - `snaps_installed` (with the count);
   - `baseline_unknown` (a fact unreadable or missing, for example from an older agent, or `pro.attached` true with `pro.services` unreadable; Amendment 1, A5).
 - `kernel_not_matched` comes from UB-KERNEL's evaluation column.
-- **The host page** shows a "Baseline" panel, with the host's Pro state as information ("Ubuntu Pro: not attached", or "Ubuntu Pro: attached, esm-infra and esm-apps"; not a deviation). It shows "Matches the op-works baseline (as of <snapshot time>)" only when every fact was read and none deviates; otherwise each deviation in words, with what it means for the counts. Snaps and outside sources say "packages from these sources are not checked" (ADR 0036, honesty rules 5 and 6).
+- **The host page** shows a "Baseline" panel, with the host's Pro state as information ("Ubuntu Pro: not attached", or "Ubuntu Pro: attached, esm-infra and esm-apps"; not a deviation), with "Contract expiry is not checked yet" after it until UB-SPIKE's VM capture confirms the expiry field, and "Contract expires <date>" once it is read (approved mockup `baseline-panels.html#u-expired`). It shows "Matches the op-works baseline (as of <snapshot time>)" only when every fact was read and none deviates; otherwise each deviation in words, with what it means for the counts. Snaps and outside sources say "packages from these sources are not checked" (ADR 0036, honesty rules 5 and 6).
 - **The fleet list** gains a "Deviates from the baseline" filter on an indexed summary column, in keyset pages.
 - **The Packages tab** marks each package in `apt.vendor_packages` "vendor, not tracked", on Debian and Ubuntu hosts alike.
 - **On a Debian host** the panel is "Package sources": "Packages come only from Debian's archive and the allow-listed vendor repositories (as of <snapshot time>)" when both facts were read and nothing deviates; otherwise the deviation or the vendor note in words. The fleet list's "Deviates from the baseline" filter includes Debian hosts with `apt_sources_outside_baseline`.
@@ -53,6 +54,7 @@ Both files are checked when the server starts: a malformed file stops it, and so
 
 - Specs:
   - each code for its fixture;
+  - expired contracts (owner, 2026-12-08): a host with both services and `pro.contract_expires` yesterday gets `pro_contract_expired` and no other Pro code; the same host with tomorrow's date gets none, and gets the code after a later config report with no changed fact once the date has passed; no date gives none; an unreadable date gives `baseline_unknown`;
   - Pro (Amendment 1): a Pro host with both ESM services gets no code; one with only `esm-infra`, only `esm-apps` or neither gets `pro_services_incomplete` naming what is missing; `pro.services` unreadable gives `baseline_unknown`; Livepatch enabled gives `livepatch_active`;
   - a baseline host with every fact read gets none;
   - an unreadable fact gives `baseline_unknown` and no "matches" text;
