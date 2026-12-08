@@ -54,7 +54,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-say() { printf '%s ub-spike: %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
+# Progress goes to file descriptor 3, the terminal's stderr, so it shows even inside blocks whose
+# output goes to a log.
+exec 3>&2
+say() { printf '%s ub-spike: %s\n' "$(date -u +%H:%M:%S)" "$*" >&3; }
 die() { say "ERROR: $*"; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root: sudo sh $0 $*"
@@ -137,32 +140,50 @@ T="$R/test-packages"
 TEST_STARTED=0
 VENDOR_FILES=""
 VENDOR_LISTS=""
-SNAPS_ADDED=""
+SNAPS_PENDING=0
 UFW_ENABLED_BY_US=0
 UFW_RULES_ADDED=""
 
-# Every package dpkg has (installed, or half-way after an interrupted run) as "name version status".
+# Every package dpkg knows (installed, half-way after an interrupted run, or only its conffiles
+# left) as "name version status".
 dpkg_state() {
   dpkg-query -W -f='${db:Status-Status} ${Package} ${Version}\n' 2>/dev/null |
-    awk '$1 != "not-installed" && $1 != "config-files" {print $2, $3, $1}' | sort
+    awk '$1 != "not-installed" {print $2, $3, $1}' | sort
 }
 
-# dpkg_retry ARGS...: runs dpkg, retrying for up to 10 minutes while another apt or dpkg holds the
-# lock (dpkg has no lock timeout of its own).
+# The status a package had at the start of the step ("" if dpkg did not know it).
+start_status() {
+  awk -v n="$1" '$1 == n {print $3}' "$T/state-start"
+}
+
+# dpkg_retry ARGS...: runs dpkg without a terminal, retrying for up to 10 minutes only while another
+# apt or dpkg holds the lock (dpkg has no lock timeout of its own). Any other failure is final.
 dpkg_retry() {
   n=0
-  until dpkg "$@"; do
+  while :; do
+    dpkg "$@" < /dev/null > "$T/dpkg-retry.out" 2>&1
+    dr_rc=$?
+    cat "$T/dpkg-retry.out"
+    [ "$dr_rc" -eq 0 ] && return 0
+    if ! grep -qi 'lock' "$T/dpkg-retry.out"; then
+      echo "WARNING: dpkg $* failed (exit $dr_rc); run it by hand"
+      say "cleanup: dpkg $* failed; see the cleanup log"
+      return 1
+    fi
     n=$((n + 1))
-    [ "$n" -lt 60 ] || { echo "WARNING: dpkg $* still fails; run it by hand"; return 1; }
+    [ "$n" -lt 60 ] || { echo "WARNING: dpkg $* still waits for the lock after 10 minutes; run it by hand"; return 1; }
+    say "cleanup: waiting for the dpkg lock ($n of 60, 10 s each)"
     sleep 10
   done
 }
 
-# dpkg --configure -a when an interrupted dpkg left work in its journal.
+# dpkg --configure -a when an interrupted dpkg left work in its journal. Local conffiles are kept and
+# nothing prompts, as for the agent's own upgrades.
 dpkg_configure_pending() {
   if [ -d /var/lib/dpkg/updates ] && [ -n "$(ls -A /var/lib/dpkg/updates 2>/dev/null)" ]; then
     echo "dpkg was interrupted: running dpkg --configure -a"
-    dpkg_retry --configure -a
+    say "cleanup: dpkg was interrupted; running dpkg --configure -a"
+    dpkg_retry --force-confdef --force-confold --configure -a
   fi
   return 0
 }
@@ -173,24 +194,36 @@ wait_apt_idle() {
   n=0
   while systemctl is-active --quiet apt-daily.service apt-daily-upgrade.service 2>/dev/null ||
         pgrep -f '/usr/bin/unattended-upgrade( |$)' >/dev/null 2>&1; do
-    [ "$n" -eq 0 ] && say "waiting for apt-daily or unattended-upgrades to finish"
     n=$((n + 1))
     [ "$n" -lt 180 ] || { note_error "apt-daily or unattended-upgrades still running after 30 minutes"; return 1; }
+    [ $((n % 6)) -eq 1 ] && say "waiting for apt-daily or unattended-upgrades to finish ($((n / 6)) of 30 minutes)"
+    sleep 10
+  done
+  return 0
+}
+
+# Waits (up to 10 minutes) until snapd has no change in progress, so a snap an interrupted
+# `snap install` left to snapd is installed before the cleanup looks.
+wait_snapd_idle() {
+  n=0
+  while snap changes 2>/dev/null | awk 'NR > 1 && ($2 == "Do" || $2 == "Doing" || $2 == "Undo" || $2 == "Undoing")' | grep -q .; do
+    n=$((n + 1))
+    [ "$n" -lt 60 ] || { echo "WARNING: snapd still busy after 10 minutes"; return 1; }
+    say "cleanup: waiting for snapd to finish ($n of 60, 10 s each)"
     sleep 10
   done
   return 0
 }
 
 # install_recorded LOG PKG...: simulates the install, refuses it if it would upgrade, downgrade or
-# remove anything, and installs. Before installing, apt's own plan ("name version" of each new
-# package) goes to $T/planned.txt, so an interrupted install is still undone; afterwards the dpkg
-# diff taken just around the install goes to $T/added.txt. Only planned packages that were not
-# there at the start are ever purged.
+# remove anything, and installs with --no-remove. Before installing, apt's own plan ("name version"
+# of each new package) goes to $T/planned.txt, so an interrupted install is still undone; afterwards
+# the dpkg diff taken just around the install goes to $T/added.txt.
 install_recorded() {
   ir_log=$1; shift
   wait_apt_idle
   # shellcheck disable=SC2086
-  ir_sim=$(apt-get -q -s $LOCK --no-install-recommends install "$@" 2>&1)
+  ir_sim=$(apt-get -q -s $LOCK --no-remove --no-install-recommends install "$@" 2>&1)
   ir_rc=$?
   printf '%s\n' "$ir_sim" > "$ir_log.simulate"
   [ "$ir_rc" -eq 0 ] || { echo "simulation failed"; return 1; }
@@ -201,11 +234,12 @@ install_recorded() {
   printf '%s\n' "$ir_sim" | awk '/^Inst / {v = $3; sub(/^\(/, "", v); print $2, v}' >> "$T/planned.txt"
   dpkg_state > "$T/state-before-install"
   # shellcheck disable=SC2086
-  apt-get -q -y $LOCK --no-install-recommends install "$@" > "$ir_log" 2>&1
+  apt-get -q -y $LOCK --no-remove --no-install-recommends install "$@" > "$ir_log" 2>&1
   ir_rc=$?
   dpkg_state > "$T/state-after-install"
   comm -13 "$T/state-before-install" "$T/state-after-install" | while read -r n v s; do
-    if awk -v n="$n" '$1 == n {f = 1} END {exit !f}' "$T/planned.txt" && ! awk -v n="$n" '$1 == n {f = 1} END {exit !f}' "$T/state-before-install"; then
+    if awk -v n="$n" '$1 == n {f = 1} END {exit !f}' "$T/planned.txt" &&
+       ! awk -v n="$n" '$1 == n && $3 != "config-files" {f = 1} END {exit !f}' "$T/state-before-install"; then
       printf '%s %s\n' "$n" "$v" >> "$T/added.txt"
     else
       printf 'not ours, left alone: %s %s %s (changed while the step ran)\n' "$n" "$v" "$s" >> "$T/cleanup.log"
@@ -214,66 +248,110 @@ install_recorded() {
   return "$ir_rc"
 }
 
+# apt_undo purge|remove NAMES: simulates, refuses if apt would touch anything else, runs, and logs
+# any package the real run removed that the simulation did not name.
+apt_undo() {
+  au_how=$1; shift
+  # shellcheck disable=SC2086
+  au_sim=$(apt-get -q -s $LOCK "$au_how" "$@" 2>&1)
+  printf '%s\n' "$au_sim" >> "$T/undo.simulate"
+  au_other=$(printf '%s\n' "$au_sim" | awk '/^(Remv|Purg|Inst) / {print $2}' | while read -r n; do
+    printf '%s\n' "$@" | grep -qxF "$n" || echo "$n"; done)
+  if [ -n "$au_other" ]; then
+    echo "WARNING: nothing done, because apt would also change: $au_other"
+    echo "         $au_how these by hand if you want them gone: $*"
+    return 1
+  fi
+  case "$au_how" in purge) au_ing=purging ;; *) au_ing=removing ;; esac
+  echo "$au_ing the packages this step installed: $*"
+  say "cleanup: $au_ing $# packages this step installed"
+  # shellcheck disable=SC2086
+  apt-get -q -y $LOCK "$au_how" "$@" > "$T/undo.out" 2>&1
+  au_rc=$?
+  cat "$T/undo.out"
+  # dpkg's own lines: "Removing NAME:ARCH (VERSION) ..." and "Purging configuration files for NAME:ARCH ...".
+  au_done=$(awk '/^Removing / {print $2} /^Purging configuration files for / {print $5}' "$T/undo.out" | sed 's/:[^:]*$//' | sort -u)
+  for n in $au_done; do
+    printf '%s\n' "$@" | grep -qxF "$n" || echo "WARNING: apt also removed $n, which the simulation did not show"
+  done
+  return "$au_rc"
+}
+
 test_cleanup() {
   [ "$TEST_STARTED" -eq 1 ] || return 0
   TEST_STARTED=0
-  say "optional step: cleaning up"
+  say "optional step: cleaning up (progress below; details in its log)"
   {
     echo "== cleanup $(date -u +%FT%TZ)"
     dpkg_configure_pending
     wait_apt_idle
     if [ -s "$T/planned.txt" ]; then
-      # Purge only what this step's installs planned, only if it was not there at the start, and
-      # only at the version apt planned (any dpkg status: an interrupted install leaves some half-way).
+      # Undo only what this step's installs planned, only at the version apt planned (any dpkg
+      # status: an interrupted install leaves some half-way). A package that was installed at the
+      # start is left alone; one whose conffiles alone were left at the start is removed, not
+      # purged, so those conffiles stay.
       PURGE=""
+      REMOVE=""
       while read -r n v; do
-        if awk -v n="$n" '$1 == n {f = 1} END {exit !f}' "$T/state-start"; then
-          echo "not purged: $n was there before the step"; continue
-        fi
-        now=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$n" 2>/dev/null)
-        # shellcheck disable=SC2086
-        case "$now" in
-          ""|not-installed*|config-files*) ;;
-          *" $v") printf '%s\n' $PURGE | grep -qxF "$n" || PURGE="$PURGE $n" ;;
-          *) echo "not purged: this step planned $n $v, but it is now '$now'" ;;
+        was=$(start_status "$n")
+        case "$was" in
+          "") list=PURGE ;;
+          config-files) list=REMOVE ;;
+          *) echo "left alone: $n was $was before the step"; continue ;;
         esac
+        now=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$n" 2>/dev/null)
+        case "$now" in
+          ""|not-installed*|config-files*) continue ;;
+          *" $v") ;;
+          *) echo "left alone: this step planned $n $v, but it is now '$now'"; continue ;;
+        esac
+        if [ "$list" = PURGE ]; then
+          case " $PURGE " in *" $n "*) ;; *) PURGE="$PURGE $n" ;; esac
+        else
+          case " $REMOVE " in *" $n "*) ;; *) REMOVE="$REMOVE $n" ;; esac
+        fi
       done < "$T/planned.txt"
-      # A package an interrupted dpkg left half-installed cannot be removed by apt; dpkg removes it.
+      # A package an interrupted dpkg left half-installed cannot be removed by apt; dpkg removes it
+      # (only --force-remove-reinstreq: dpkg still refuses to break a package that depends on it).
       KEEP=""
       for n in $PURGE; do
         if [ "$(dpkg-query -W -f='${db:Status-Status}' "$n" 2>/dev/null)" = half-installed ]; then
           echo "removing $n, left half-installed by the interruption"
+          say "cleanup: removing $n, left half-installed"
           dpkg_retry --purge --force-remove-reinstreq "$n"
         else KEEP="$KEEP $n"; fi
       done
       PURGE=$KEEP
-      if [ -n "$PURGE" ]; then
-        # shellcheck disable=SC2086
-        SIM=$(apt-get -q -s $LOCK purge $PURGE 2>&1)
-        printf '%s\n' "$SIM" > "$T/purge.simulate"
-        # shellcheck disable=SC2086
-        OTHER=$(printf '%s\n' "$SIM" | awk '/^(Remv|Purg|Inst) / {print $2}' | while read -r n; do
-          printf '%s\n' $PURGE | grep -qxF "$n" || echo "$n"; done)
-        if [ -n "$OTHER" ]; then
-          echo "WARNING: not purged, because apt would also change: $OTHER"
-          echo "         remove these by hand if you want them gone:$PURGE"
-        else
-          echo "purging the packages this step installed:$PURGE"
-          # shellcheck disable=SC2086
-          apt-get -q -y $LOCK purge $PURGE
-        fi
-      fi
+      # shellcheck disable=SC2086
+      [ -z "$PURGE" ] || apt_undo purge $PURGE
+      # shellcheck disable=SC2086
+      [ -z "$REMOVE" ] || apt_undo remove $REMOVE
     fi
+    if [ "$SNAPS_PENDING" -eq 1 ] && command -v snap >/dev/null 2>&1; then
+      # Recorded before `snap install` ran, so an interrupted install is undone too.
+      wait_snapd_idle
+      NEW_SNAPS=$(snap list 2>/dev/null | awk 'NR > 1 {print $1}' | sort | comm -13 "$T/snaps-before" - | grep -vx hello-world)
+      for s in hello-world $NEW_SNAPS; do
+        if snap list "$s" >/dev/null 2>&1; then
+          say "cleanup: removing snap $s"
+          snap remove --purge "$s" && echo "removed snap $s"
+        fi
+      done
+    fi
+    if [ "$UFW_ENABLED_BY_US" -eq 1 ]; then say "cleanup: turning ufw off"; ufw --force disable; fi
+    for p in $UFW_RULES_ADDED; do ufw delete allow "$p/tcp"; done
+    for f in $VENDOR_FILES $VENDOR_LISTS; do rm -f "$f" && echo "removed $f"; done
     if [ -f "$T/state-start" ]; then
       dpkg_state > "$T/state-end"
-      if cmp -s "$T/state-start" "$T/state-end"; then echo "installed packages and versions restored"
-      else echo "WARNING: installed packages or versions differ from the start (- before, + after):"
-           diff "$T/state-start" "$T/state-end" | grep '^[<>]' | sed 's/^</-/; s/^>/+/'; fi
+      if cmp -s "$T/state-start" "$T/state-end"; then
+        echo "installed packages and versions restored"
+        say "cleanup: installed packages and versions restored"
+      else
+        echo "WARNING: installed packages or versions differ from the start (- before, + after):"
+        diff "$T/state-start" "$T/state-end" | grep '^[<>]' | sed 's/^</-/; s/^>/+/'
+        say "cleanup: WARNING: packages differ from the start; see the cleanup log"
+      fi
     fi
-    for f in $VENDOR_FILES $VENDOR_LISTS; do rm -f "$f" && echo "removed $f"; done
-    for s in $SNAPS_ADDED; do snap remove --purge "$s" && echo "removed snap $s"; done
-    if [ "$UFW_ENABLED_BY_US" -eq 1 ]; then ufw --force disable; fi
-    for p in $UFW_RULES_ADDED; do ufw delete allow "$p/tcp"; done
     echo "== cleanup finished $(date -u +%FT%TZ)"
   } >> "$T/cleanup.log" 2>&1
 }
@@ -1002,8 +1080,9 @@ IPV4 = re.compile(r"(?<![0-9])(\d{1,3}(?:\.\d{1,3}){3})(?![0-9])")
 # validated with ipaddress before it counts.
 IPV6_CANDIDATE = re.compile(r"(?<![0-9A-Za-z:.])([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:%[\w.-]+)?)(?![0-9A-Za-z:])")
 MAC = re.compile(r"(?<![0-9A-Za-z:])([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})(?![0-9A-Za-z:])")
-URL_HOST = re.compile(r"[a-z][a-z0-9+.-]*://(?:[^/\s@]+@)?(\[[^\]]+\]|[^/\s:\"'\]]+)", re.I)
-USERINFO = re.compile(r"([a-z][a-z0-9+.-]*://)[^/\s@\"']+@", re.I)
+# User information runs to the last "@" before the host, so a password with "/" or "@" is covered.
+URL_HOST = re.compile(r"[a-z][a-z0-9+.-]*://(?:[^\s\"'<>]*@)?(\[[^\]]+\]|[^/\s:\"'\]]+)", re.I)
+USERINFO = re.compile(r"([a-z][a-z0-9+.-]*://)[^\s\"'<>]*@", re.I)
 NETWORK_FILES = ("sshd", "ssh.socket", "nft", "ufw", "sources", "apt-config", "resolv", "uaclient",
                  "network", "listen", "systemctl", "environment", "status.json", "proxy")
 # Columns that hold versions, where a dotted quad is a version and not an address.
@@ -1029,7 +1108,10 @@ def keep_ip(s):
     ip = as_ip(s)
     if ip is None:
         return True
-    return (ip.is_loopback or ip.is_unspecified or ip.is_multicast or str(ip).startswith("255.")
+    # Never replaced: addresses that identify nothing (loopback, unspecified, multicast, link-local such
+    # as ufw's fe80::/10, broadcast masks) and the documentation ranges. A link-local address built
+    # from a MAC (EUI-64) still loses that MAC: build_map replaces its interface identifier.
+    return (ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local or str(ip).startswith("255.")
             or ip in ipaddress.ip_network("192.0.2.0/24") or ip in ipaddress.ip_network("198.51.100.0/24")
             or ip in ipaddress.ip_network("203.0.113.0/24") or (ip.version == 6 and ip in ipaddress.ip_network("2001:db8::/32")))
 
@@ -1139,9 +1221,22 @@ def name_rx(v):
     return re.compile(r"(?<![A-Za-z0-9])" + re.escape(v) + r"(?![A-Za-z0-9])", re.I)
 
 
+def label_rx(v):
+    """A DNS domain as whole labels only: `internal` in `x.internal`, never in `internal-sftp`."""
+    return re.compile(r"(?<![A-Za-z0-9-])" + re.escape(v) + r"(?![A-Za-z0-9-])", re.I)
+
+
+def eui64(mac):
+    """The IPv6 interface identifier a MAC gives (RFC 4291), as `ip` prints it: 5054:ff:fe12:3456."""
+    b = [int(x, 16) for x in mac.split(":")]
+    b[0] ^= 2
+    return ":".join(f"{g:x}" for g in ((b[0] << 8) | b[1], (b[2] << 8) | 0xFF, (0xFE << 8) | b[3], (b[4] << 8) | b[5]))
+
+
 def ip_rx(v):
     if ":" in v:
-        return re.compile(r"(?<![0-9A-Fa-f:])" + re.escape(v) + r"(?![0-9A-Fa-f:])", re.I)
+        # Also before ":<port>_", as in apt's list name for a source like http://[fd00::9]:3142/.
+        return re.compile(r"(?<![0-9A-Fa-f:])" + re.escape(v) + r"(?:(?![0-9A-Fa-f:])|(?=:[0-9]+_))", re.I)
     return re.compile(r"(?<![0-9.])" + re.escape(v) + r"(?![0-9]|\.[0-9])")
 
 
@@ -1186,11 +1281,16 @@ def build_map():
     for d in sorted(domains, key=len, reverse=True):
         if d.lower() in GENERIC or PUBLIC_HOSTS.search(d.lower()):
             continue
-        rep.append((name_rx(d), "example.lan", "domain", d))
+        rep.append((label_rx(d), "example.lan", "domain", d))
     for i, mac in enumerate(sorted(macs)):
         if mac.lower() in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"):
             continue
-        rep.append((re.compile(re.escape(mac), re.I), f"02:00:00:00:00:{i + 1:02x}", "mac", mac))
+        new_mac = f"02:00:00:00:00:{i + 1:02x}"
+        rep.append((re.compile(re.escape(mac), re.I), new_mac, "mac", mac))
+        # The same MAC inside an EUI-64 IPv6 address (fe80::5054:ff:fe12:3456): only its interface
+        # identifier is replaced, so the link-local prefix stays.
+        iid = eui64(mac)
+        rep.append((re.compile(r"(?<=:)" + re.escape(iid) + r"(?![0-9A-Fa-f:]|:[0-9A-Fa-f])", re.I), eui64(new_mac), "mac", iid))
     for u, new in users.items():
         if u.lower() not in GENERIC:
             rep.append((name_rx(u), new, "user", u))
@@ -1339,7 +1439,10 @@ def check(root):
     rep, v6 = build_map()
     probes = []
     for _rx, _new, kind, orig in rep:
-        probes.append((kind, re.compile(r"(?<![A-Za-z0-9])" + re.escape(orig) + r"(?![A-Za-z0-9])", re.I)))
+        if kind == "domain":
+            probes.append((kind, label_rx(orig)))  # the same whole-label rule as the replacement
+        else:
+            probes.append((kind, re.compile(r"(?<![A-Za-z0-9])" + re.escape(orig) + r"(?![A-Za-z0-9])", re.I)))
     fatal, warn = [], []
     for dirpath, _dirnames, filenames in os.walk(root):
         for fn in filenames:
@@ -1883,34 +1986,29 @@ if [ "$WITH_TEST" -eq 1 ]; then
   apt_outputs "$T/apt"
 
   # 6c. A snap, so the snap list is not empty. Every snap it brings (a base such as core) goes too.
+  # The intent is recorded before `snap install` runs, so the cleanup undoes an interrupted install.
   if command -v snap >/dev/null 2>&1 && ! snap list hello-world >/dev/null 2>&1; then
     snap list 2>/dev/null | awk 'NR > 1 {print $1}' | sort > "$T/snaps-before"
+    SNAPS_PENDING=1
     if snap install hello-world > "$T/snap-install.txt" 2>&1; then
-      NEW_SNAPS=$(snap list 2>/dev/null | awk 'NR > 1 {print $1}' | sort | comm -13 "$T/snaps-before" - | grep -vx hello-world)
-      SNAPS_ADDED=$(printf 'hello-world %s' "$NEW_SNAPS" | tr '\n' ' ')
       cap "$T/snap-list.txt" snap list
       cap "$T/snap-list-all.txt" snap list --all
-    else
-      NEW_SNAPS=$(snap list 2>/dev/null | awk 'NR > 1 {print $1}' | sort | comm -13 "$T/snaps-before" -)
-      SNAPS_ADDED=$(printf '%s' "$NEW_SNAPS" | tr '\n' ' ')
-      note_error "test step: snap install hello-world failed"
-    fi
+    else note_error "test step: snap install hello-world failed"; fi
   fi
 
   # 6d. ufw on: allow sshd's ports first, so the SSH session survives; disabled again in cleanup.
-  # A rule that existed before is never added to the cleanup's list, so it is never deleted.
+  # Each change is recorded before it is made (deleting a rule that is not there is harmless), and a
+  # rule that existed before is never recorded, so it is never deleted.
   if command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: inactive'; then
     ufw show added > "$T/ufw-added-before.txt" 2>&1
     PORTS=$(awk '$1 == "port" {print $2}' "$C/sshd-T.txt" | sort -u)
     for p in ${PORTS:-22}; do
       if grep -qx "ufw allow $p/tcp" "$T/ufw-added-before.txt"; then echo "rule for $p/tcp existed; kept" >> "$T/ufw.log"; continue; fi
-      if ufw allow "$p/tcp" > "$T/ufw-allow-$p.txt" 2>&1 && grep -q 'Rule added' "$T/ufw-allow-$p.txt"; then
-        UFW_RULES_ADDED="$UFW_RULES_ADDED $p"
-      fi
-      cat "$T/ufw-allow-$p.txt" >> "$T/ufw.log"
+      UFW_RULES_ADDED="$UFW_RULES_ADDED $p"
+      ufw allow "$p/tcp" >> "$T/ufw.log" 2>&1
     done
+    UFW_ENABLED_BY_US=1
     if ufw --force enable >> "$T/ufw.log" 2>&1; then
-      UFW_ENABLED_BY_US=1
       mkdir -p "$T/ufw"
       for f in /etc/ufw/*.rules /etc/ufw/ufw.conf; do [ -f "$f" ] && cp "$f" "$T/ufw/"; done
       cap "$T/ufw-status.txt" ufw status verbose

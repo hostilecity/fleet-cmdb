@@ -32,13 +32,13 @@ u = load_analyser()
 # What discover() would find on a VM with a local mirror, an IP-literal source, an IPv6 apt proxy,
 # a user and a machine-id. All of them are documentation or made-up values.
 NAMES = {"mirror.corp-example.internal", "vmsecret", "[fd00:abcd:12::9]"}
-DOMAINS = {"corp-example.internal"}
+DOMAINS = {"corp-example.internal", "internal"}
 IPS = {"10.1.2.3", "2001:470:1f0b::5", "fe80::1c2b:3cff:fe4d:5e6f"}
-MACS = {"52:54:00:12:34:56"}
+MACS = {"52:54:00:12:34:56", "1e:2b:3c:4d:5e:6f"}  # the second gives fe80::1c2b:3cff:fe4d:5e6f (EUI-64)
 USERS = {"jrealname": "user1"}
 MACHINE_IDS = {"3f1c2e5d7a9b4c6d8e0f1a2b3c4d5e6f"}
 SECRETS = ["mirror.corp-example.internal", "vmsecret", "10.1.2.3", "fd00:abcd:12::9", "2001:470:1f0b",
-           "fe80::1c2b", "52:54:00:12:34:56", "jrealname", "3f1c2e5d7a9b", "corp-example.internal"]
+           "1c2b:3cff:fe4d:5e6f", "52:54:00:12:34:56", "jrealname", "3f1c2e5d7a9b", "corp-example.internal"]
 
 
 class Base(unittest.TestCase):
@@ -100,14 +100,25 @@ class Sanitise(Base):
         self.assertNotIn("2001:470", dump)
         notes = self.get("host/notes.txt")
         self.assertNotIn("2001:470", notes)
-        self.assertNotIn("fe80::1c2b", notes)
+        # Link-local stays link-local; only the MAC-derived interface identifier is replaced.
+        self.assertIn("fe80::", notes)
+        self.assertNotIn("1c2b:3cff:fe4d:5e6f", notes)
 
     def test_network_prefixes_kept_lan_subnet_replaced(self):
-        self.put("config/files/etc/ufw/before6.rules",
-                 "-A in -s fe80::/10 -j ACCEPT\n-A x -s 192.168.0.0/16\n-A y -s 10.9.8.0/24\n")
-        self.run_all()
+        # `ip -6 route` always has fe80::/64, so fe80:: itself is discovered on every host.
+        IPS.add("fe80::")
+        try:
+            self.put("config/files/etc/ufw/before6.rules",
+                     "-A in -s fe80::/10 -d fe80::/10 -p udp --sport 547 --dport 546 -j ACCEPT\n"
+                     "-A x -s 192.168.0.0/16\n-A y -s 10.9.8.0/24\n-A z -d ff02::fb -s ::1\n")
+            self.put("host/nft.txt", "ip6 saddr fe80::/10 ip6 daddr ff02::1:2 udp dport 547 accept\n")
+            self.run_all()
+        finally:
+            IPS.discard("fe80::")
         rules = self.get("config/files/etc/ufw/before6.rules")
-        self.assertIn("fe80::/10", rules)
+        self.assertIn("-s fe80::/10 -d fe80::/10", rules)
+        self.assertIn("ff02::fb -s ::1", rules)
+        self.assertIn("fe80::/10", self.get("host/nft.txt"))
         self.assertIn("192.168.0.0/16", rules)
         self.assertNotIn("10.9.8.0", rules)
 
@@ -123,6 +134,33 @@ class Sanitise(Base):
         self.assertNotIn("3f1c2e5d", out)
         self.assertNotIn("52:54:00:12:34:56", out)
         self.assertEqual(self.get("config/files/etc/passwd"), "user1:x:1000:1000::/home/user1:/bin/bash\n")
+
+    def test_single_label_domain_only_as_a_whole_label(self):
+        self.put("config/sshd-T.txt", "subsystem sftp internal-sftp\nx db.internal internal\n")
+        self.run_all()
+        out = self.get("config/sshd-T.txt")
+        self.assertIn("subsystem sftp internal-sftp", out)
+        self.assertIn("x db.example.lan example.lan", out)
+
+    def test_ipv6_mirror_with_port_in_apt_list_names(self):
+        self.put("host/apt-lists.txt", "-rw-r--r-- 1 root root 9 fd00:abcd:12::9:3142_ubuntu_dists_resolute_InRelease\n")
+        self.run_all()
+        out = self.get("host/apt-lists.txt")
+        self.assertRegex(out, r"2001:db8::[0-9a-f]+:3142_ubuntu_dists_resolute_InRelease")
+        self.assertNotIn("fd00", out)
+
+    def test_password_with_slash_and_at(self):
+        self.put("config/apt-config-dump.txt",
+                 'Acquire::http::Proxy "http://bob:pa/ss@w@mirror.corp-example.internal:3128";\n')
+        self.run_all()
+        self.assertEqual(self.get("config/apt-config-dump.txt"),
+                         'Acquire::http::Proxy "http://<redacted>@host-1.example.lan:3128";\n')
+
+    def test_discovery_reads_the_host_after_the_last_at(self):
+        names, ips = u.hosts_in('Acquire::http::Proxy "http://bob:pa/ss@w@proxy.corp-example.internal:3128";')
+        self.assertEqual(names, {"proxy.corp-example.internal"})
+        names, ips = u.hosts_in("deb http://[fd00:abcd:12::9]:3142/ubuntu resolute main")
+        self.assertEqual(ips, {"fd00:abcd:12::9"})
 
     def test_url_credentials(self):
         self.put("config/apt-config-dump.txt", 'Acquire::http::Proxy "http://bob:hunter2@mirror.corp-example.internal:3128";\n')
