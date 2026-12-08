@@ -25,7 +25,9 @@ umask 077
 SCRIPT_VERSION="1"
 OSV_URL="https://security-metadata.canonical.com/osv/osv-all.tar.xz"
 VEX_URL="https://security-metadata.canonical.com/vex/vex-all.tar.xz"
-NEED_KIB=716800 # 700 MiB free in the work directory (two downloads of about 150 MiB, with headroom)
+NEED_KIB=716800       # 700 MiB free in /var/tmp: two downloads of about 150 MiB, with headroom
+NEED_LOCAL_KIB=204800 # 200 MiB with --osv-file and --vex-file: the output and the optional step
+MAX_DOWNLOAD_KIB=1536000 # 1500 MiB a download; more is refused (P2-S10 allows 512 MiB an archive)
 
 WITH_TEST=0
 KEEP_DOWNLOADS=0
@@ -77,11 +79,22 @@ STAMP=$(date -u +%Y%m%d-%H%M%S)
 DATE=$(date -u +%Y-%m-%d)
 mkdir -p "$OUTDIR" || die "cannot create $OUTDIR"
 OUTDIR=$(cd "$OUTDIR" && pwd)
+for f in "$OSV_FILE" "$VEX_FILE"; do
+  [ -z "$f" ] || [ -r "$f" ] || die "cannot read $f"
+done
 WORK=$(mktemp -d /var/tmp/ub-spike.XXXXXX) || die "mktemp failed"
+# The downloads need about 150 MiB, kept below MAX_DOWNLOAD_KIB each; --osv-file and --vex-file
+# are read where they are, so only the output (a few MiB) and the optional step's packages remain.
 FREE_KIB=$(df -Pk "$WORK" | awk 'NR==2 {print $4}')
-if [ -z "$OSV_FILE$VEX_FILE" ] && [ "${FREE_KIB:-0}" -lt "$NEED_KIB" ]; then
+if [ -n "$OSV_FILE" ] && [ -n "$VEX_FILE" ]; then NEED=$NEED_LOCAL_KIB; else NEED=$NEED_KIB; fi
+if [ "${FREE_KIB:-0}" -lt "$NEED" ]; then
   rm -rf "$WORK"
-  die "$WORK has $((FREE_KIB / 1024)) MiB free; 700 MiB are needed"
+  die "/var/tmp has $((FREE_KIB / 1024)) MiB free; $((NEED / 1024)) MiB are needed"
+fi
+OUT_FREE_KIB=$(df -Pk "$OUTDIR" | awk 'NR==2 {print $4}')
+if [ "$KEEP_DOWNLOADS" -eq 1 ] && [ "${OUT_FREE_KIB:-0}" -lt "$NEED" ]; then
+  rm -rf "$WORK"
+  die "$OUTDIR has $((OUT_FREE_KIB / 1024)) MiB free; --keep-downloads needs $((NEED / 1024)) MiB there"
 fi
 
 # Three separate directories: the analyser (code), the downloads (untrusted data), the output.
@@ -90,14 +103,31 @@ DL="$WORK/downloads"
 R="$WORK/ub-spike-$STAMP"
 mkdir -p "$PY" "$DL" "$R/meta" "$R/feeds/osv" "$R/feeds/vex" "$R/host" "$R/evidence" \
   "$R/config" "$R/apt" "$R/confirm" "$R/versions"
+
+# Every apt and dpkg call that could change something, or that needs the lock, waits for it.
+LOCK="-o DPkg::Lock::Timeout=600"
+
 KEEP_OUTPUT=0
+ABNORMAL=0
 cleanup_work() {
+  if [ "$ABNORMAL" -eq 1 ] && [ -f "$T/cleanup.log" ]; then
+    # An interrupted or failed optional step: keep what the cleanup did, outside the work directory.
+    cp "$T/cleanup.log" "$OUTDIR/ub-spike-$STAMP-cleanup.log" 2>/dev/null
+    [ -f "$T/planned.txt" ] && cp "$T/planned.txt" "$OUTDIR/ub-spike-$STAMP-planned.txt" 2>/dev/null
+    say "the optional step was interrupted; its cleanup log is $OUTDIR/ub-spike-$STAMP-cleanup.log:"
+    cat "$T/cleanup.log" >&2
+  fi
+  if [ "$KEEP_DOWNLOADS" -eq 1 ]; then
+    for f in "$DL"/*.tar.xz; do
+      [ -f "$f" ] || continue
+      kept="$OUTDIR/ub-spike-$STAMP-$(basename "$f")"
+      mv "$f" "$kept" && chmod 644 "$kept" && say "kept $kept"
+      if [ -n "${SUDO_USER:-}" ]; then chown "$SUDO_USER" "$kept" 2>/dev/null || true; fi
+    done
+  fi
   if [ "$KEEP_OUTPUT" -eq 1 ]; then
     rm -rf "$PY" "$DL"
     say "the unpacked output is kept in $R for you to inspect; delete it afterwards"
-  elif [ "$KEEP_DOWNLOADS" -eq 1 ] && [ -d "$DL" ]; then
-    say "downloads kept in $DL"
-    rm -rf "$PY" "$R"
   else
     rm -rf "$WORK"
   fi
@@ -106,9 +136,83 @@ cleanup_work() {
 T="$R/test-packages"
 TEST_STARTED=0
 VENDOR_FILES=""
-SNAP_ADDED=0
+VENDOR_LISTS=""
+SNAPS_ADDED=""
 UFW_ENABLED_BY_US=0
 UFW_RULES_ADDED=""
+
+# Every package dpkg has (installed, or half-way after an interrupted run) as "name version status".
+dpkg_state() {
+  dpkg-query -W -f='${db:Status-Status} ${Package} ${Version}\n' 2>/dev/null |
+    awk '$1 != "not-installed" && $1 != "config-files" {print $2, $3, $1}' | sort
+}
+
+# dpkg_retry ARGS...: runs dpkg, retrying for up to 10 minutes while another apt or dpkg holds the
+# lock (dpkg has no lock timeout of its own).
+dpkg_retry() {
+  n=0
+  until dpkg "$@"; do
+    n=$((n + 1))
+    [ "$n" -lt 60 ] || { echo "WARNING: dpkg $* still fails; run it by hand"; return 1; }
+    sleep 10
+  done
+}
+
+# dpkg --configure -a when an interrupted dpkg left work in its journal.
+dpkg_configure_pending() {
+  if [ -d /var/lib/dpkg/updates ] && [ -n "$(ls -A /var/lib/dpkg/updates 2>/dev/null)" ]; then
+    echo "dpkg was interrupted: running dpkg --configure -a"
+    dpkg_retry --configure -a
+  fi
+  return 0
+}
+
+# Waits (up to 30 minutes) while apt-daily, apt-daily-upgrade or unattended-upgrades is running.
+# They are never stopped or disabled; the lock timeouts cover what is left.
+wait_apt_idle() {
+  n=0
+  while systemctl is-active --quiet apt-daily.service apt-daily-upgrade.service 2>/dev/null ||
+        pgrep -f '/usr/bin/unattended-upgrade( |$)' >/dev/null 2>&1; do
+    [ "$n" -eq 0 ] && say "waiting for apt-daily or unattended-upgrades to finish"
+    n=$((n + 1))
+    [ "$n" -lt 180 ] || { note_error "apt-daily or unattended-upgrades still running after 30 minutes"; return 1; }
+    sleep 10
+  done
+  return 0
+}
+
+# install_recorded LOG PKG...: simulates the install, refuses it if it would upgrade, downgrade or
+# remove anything, and installs. Before installing, apt's own plan ("name version" of each new
+# package) goes to $T/planned.txt, so an interrupted install is still undone; afterwards the dpkg
+# diff taken just around the install goes to $T/added.txt. Only planned packages that were not
+# there at the start are ever purged.
+install_recorded() {
+  ir_log=$1; shift
+  wait_apt_idle
+  # shellcheck disable=SC2086
+  ir_sim=$(apt-get -q -s $LOCK --no-install-recommends install "$@" 2>&1)
+  ir_rc=$?
+  printf '%s\n' "$ir_sim" > "$ir_log.simulate"
+  [ "$ir_rc" -eq 0 ] || { echo "simulation failed"; return 1; }
+  if printf '%s\n' "$ir_sim" | grep -q -e '^Inst [^ ]* \[' -e '^Remv ' -e '^Purg '; then
+    echo "refused: installing $* would upgrade, downgrade or remove an installed package"
+    return 1
+  fi
+  printf '%s\n' "$ir_sim" | awk '/^Inst / {v = $3; sub(/^\(/, "", v); print $2, v}' >> "$T/planned.txt"
+  dpkg_state > "$T/state-before-install"
+  # shellcheck disable=SC2086
+  apt-get -q -y $LOCK --no-install-recommends install "$@" > "$ir_log" 2>&1
+  ir_rc=$?
+  dpkg_state > "$T/state-after-install"
+  comm -13 "$T/state-before-install" "$T/state-after-install" | while read -r n v s; do
+    if awk -v n="$n" '$1 == n {f = 1} END {exit !f}' "$T/planned.txt" && ! awk -v n="$n" '$1 == n {f = 1} END {exit !f}' "$T/state-before-install"; then
+      printf '%s %s\n' "$n" "$v" >> "$T/added.txt"
+    else
+      printf 'not ours, left alone: %s %s %s (changed while the step ran)\n' "$n" "$v" "$s" >> "$T/cleanup.log"
+    fi
+  done
+  return "$ir_rc"
+}
 
 test_cleanup() {
   [ "$TEST_STARTED" -eq 1 ] || return 0
@@ -116,26 +220,70 @@ test_cleanup() {
   say "optional step: cleaning up"
   {
     echo "== cleanup $(date -u +%FT%TZ)"
-    if [ -f "$T/dpkg-before.txt" ]; then
-      dpkg-query -W -f='${db:Status-Status} ${Package}\n' | awk '$1 == "installed" {print $2}' | sort > "$T/dpkg-after.txt"
-      NEW=$(comm -13 "$T/dpkg-before.txt" "$T/dpkg-after.txt" | tr '\n' ' ')
-      if [ -n "$NEW" ]; then
-        echo "purging packages this step installed: $NEW"
+    dpkg_configure_pending
+    wait_apt_idle
+    if [ -s "$T/planned.txt" ]; then
+      # Purge only what this step's installs planned, only if it was not there at the start, and
+      # only at the version apt planned (any dpkg status: an interrupted install leaves some half-way).
+      PURGE=""
+      while read -r n v; do
+        if awk -v n="$n" '$1 == n {f = 1} END {exit !f}' "$T/state-start"; then
+          echo "not purged: $n was there before the step"; continue
+        fi
+        now=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$n" 2>/dev/null)
         # shellcheck disable=SC2086
-        apt-get -q -y purge $NEW
+        case "$now" in
+          ""|not-installed*|config-files*) ;;
+          *" $v") printf '%s\n' $PURGE | grep -qxF "$n" || PURGE="$PURGE $n" ;;
+          *) echo "not purged: this step planned $n $v, but it is now '$now'" ;;
+        esac
+      done < "$T/planned.txt"
+      # A package an interrupted dpkg left half-installed cannot be removed by apt; dpkg removes it.
+      KEEP=""
+      for n in $PURGE; do
+        if [ "$(dpkg-query -W -f='${db:Status-Status}' "$n" 2>/dev/null)" = half-installed ]; then
+          echo "removing $n, left half-installed by the interruption"
+          dpkg_retry --purge --force-remove-reinstreq "$n"
+        else KEEP="$KEEP $n"; fi
+      done
+      PURGE=$KEEP
+      if [ -n "$PURGE" ]; then
+        # shellcheck disable=SC2086
+        SIM=$(apt-get -q -s $LOCK purge $PURGE 2>&1)
+        printf '%s\n' "$SIM" > "$T/purge.simulate"
+        # shellcheck disable=SC2086
+        OTHER=$(printf '%s\n' "$SIM" | awk '/^(Remv|Purg|Inst) / {print $2}' | while read -r n; do
+          printf '%s\n' $PURGE | grep -qxF "$n" || echo "$n"; done)
+        if [ -n "$OTHER" ]; then
+          echo "WARNING: not purged, because apt would also change: $OTHER"
+          echo "         remove these by hand if you want them gone:$PURGE"
+        else
+          echo "purging the packages this step installed:$PURGE"
+          # shellcheck disable=SC2086
+          apt-get -q -y $LOCK purge $PURGE
+        fi
       fi
-      dpkg-query -W -f='${db:Status-Status} ${Package}\n' | awk '$1 == "installed" {print $2}' | sort > "$T/dpkg-final.txt"
-      if cmp -s "$T/dpkg-before.txt" "$T/dpkg-final.txt"; then echo "installed package set restored"
-      else echo "WARNING: installed package set differs:"; diff "$T/dpkg-before.txt" "$T/dpkg-final.txt"; fi
     fi
-    for f in $VENDOR_FILES; do rm -f "$f" && echo "removed $f"; done
-    rm -f /var/lib/apt/lists/download.docker.com_* /var/lib/apt/lists/apt.postgresql.org_* && echo "removed the vendor lists"
-    if [ "$SNAP_ADDED" -eq 1 ]; then snap remove --purge hello-world; fi
+    if [ -f "$T/state-start" ]; then
+      dpkg_state > "$T/state-end"
+      if cmp -s "$T/state-start" "$T/state-end"; then echo "installed packages and versions restored"
+      else echo "WARNING: installed packages or versions differ from the start (- before, + after):"
+           diff "$T/state-start" "$T/state-end" | grep '^[<>]' | sed 's/^</-/; s/^>/+/'; fi
+    fi
+    for f in $VENDOR_FILES $VENDOR_LISTS; do rm -f "$f" && echo "removed $f"; done
+    for s in $SNAPS_ADDED; do snap remove --purge "$s" && echo "removed snap $s"; done
     if [ "$UFW_ENABLED_BY_US" -eq 1 ]; then ufw --force disable; fi
     for p in $UFW_RULES_ADDED; do ufw delete allow "$p/tcp"; done
+    echo "== cleanup finished $(date -u +%FT%TZ)"
   } >> "$T/cleanup.log" 2>&1
 }
-trap 'test_cleanup; cleanup_work' EXIT
+on_exit() {
+  trap '' INT TERM HUP # the cleanup itself must not be interrupted
+  if [ "$TEST_STARTED" -eq 1 ]; then ABNORMAL=1; fi
+  test_cleanup
+  cleanup_work
+}
+trap on_exit EXIT
 trap 'exit 130' INT TERM HUP
 
 ERRORS="$R/meta/errors.log"
@@ -199,6 +347,12 @@ LIMITS = {"archive": 512 * MIB, "record": 2 * MIB, "records": 1_000_000, "json":
 LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "README")
 STATUS_WORDS = ("needs-triage", "needed", "deferred", "ignored", "released", "not-affected",
                 "dne", "pending", "in-progress", "pro", "esm", "priority", "negligible")
+
+
+def slurp(path, mode="rb", opener=open, **kw):
+    """A whole file's content, with the file closed again."""
+    with opener(path, mode, **kw) as f:
+        return f.read()
 
 
 def dump(path, obj):
@@ -269,12 +423,29 @@ def new_layout():
             "ext": Counter(), "samples": []}
 
 
+SAFE_ID = re.compile(r"^[A-Z][A-Z0-9]*(?:-[A-Za-z0-9.]+)+$")
+
+
+def write_inside(outdir, sub, name, data):
+    """Writes data as outdir/sub/<name>, refusing any path that would end outside outdir/sub."""
+    base = os.path.realpath(os.path.join(outdir, sub))
+    path = os.path.realpath(os.path.join(base, name))
+    if os.path.dirname(path) != base or not name or name.startswith("."):
+        raise ValueError(f"refused to write {name!r} outside {sub}/")
+    with open(path, "wb") as f:
+        f.write(data)
+    return path
+
+
+def safe_name(name, fallback):
+    s = re.sub(r"[^A-Za-z0-9._-]", "_", name or "")[:100].lstrip(".")
+    return s or re.sub(r"[^A-Za-z0-9._-]", "_", fallback)[:100].lstrip(".") or "unnamed"
+
+
 def keep_license(outdir, name, data):
     base = os.path.basename(name).upper()
     if data is not None and base.startswith(LICENSE_NAMES) and len(data) <= 512 * 1024:
-        safe = re.sub(r"[^A-Za-z0-9._-]", "_", name.strip("./"))
-        with open(os.path.join(outdir, "LICENSE-files", safe), "wb") as f:
-            f.write(data)
+        write_inside(outdir, "LICENSE-files", safe_name(name.strip("./"), "LICENSE"), data)
         return name
     return None
 
@@ -311,6 +482,13 @@ def as_json(name, data):
         return False, data
 
 
+def version_kind(v):
+    for k in ("esm", "ubuntu0.26.04", "~26.04", "ubuntu"):
+        if k in v:
+            return k
+    return "other"
+
+
 def osv(archive, outdir):
     os.makedirs(os.path.join(outdir, "records"), exist_ok=True)
     os.makedirs(os.path.join(outdir, "LICENSE-files"), exist_ok=True)
@@ -322,7 +500,7 @@ def osv(archive, outdir):
     largest, largest_2604, largest_kernel = [], [], []
     pro_distro, pro_distro_any, availability = Counter(), Counter(), Counter()
     pro_only = pro_any = 0
-    versions = {}
+    versions, esm_other, kind_count = {}, {}, Counter()
     modified_max = ""
     licenses = []
     picks = {}
@@ -389,8 +567,14 @@ def osv(archive, outdir):
                     pro_fixed[name] = fixed
             if eco in (REL, PRO):
                 for v in fixed:
-                    if len(versions) < 5000:
-                        versions.setdefault(v, {"source": name, "ecosystem": eco, "record": rid})
+                    k = version_kind(v)
+                    if v not in versions and kind_count[k] < 400:
+                        kind_count[k] += 1
+                        versions[v] = {"source": name, "ecosystem": eco, "record": rid}
+            elif eco.startswith("Ubuntu:Pro:"):
+                for v in fixed:
+                    if "esm" in v and v not in esm_other and len(esm_other) < 20:
+                        esm_other[v] = {"source": name, "ecosystem": eco, "record": rid}
         for eco in ecos:
             eco_records[eco] += 1
         for eco in (REL, PRO):
@@ -422,8 +606,10 @@ def osv(archive, outdir):
     cve_ids = set()
     chosen = {}
     for key, (_better, rid, name, data) in picks.items():
-        with open(os.path.join(outdir, "records", rid + ".json"), "wb") as f:
-            f.write(data)
+        # The id names the file only if it looks like an OSV id (USN-8477-1, UBUNTU-CVE-2026-1);
+        # otherwise the member name, made safe, does. Never a path taken from the data as it is.
+        fname = (rid if SAFE_ID.match(rid) else safe_name(os.path.basename(name).split(".")[0], "record")) + ".json"
+        write_inside(outdir, "records", fname, data)
         rec = json.loads(data)
         ids = [rid] + list(rec.get("aliases") or []) + list(rec.get("upstream") or []) + list(rec.get("related") or [])
         for i in ids:
@@ -454,6 +640,7 @@ def osv(archive, outdir):
     }
     dump(os.path.join(outdir, "measure.json"), result)
     dump(os.path.join(outdir, "versions-2604.json"), versions)
+    dump(os.path.join(outdir, "versions-esm-other-releases.json"), esm_other)
 
 
 def walk(obj, path, out_paths, hits, purls, depth=0):
@@ -480,10 +667,21 @@ def norm_note(s):
     return re.sub(r"\s+", " ", s).strip()[:120]
 
 
+# The six Ubuntu statuses UB-S02 needs VEX examples of, and how each shows in a statement.
+UBUNTU_STATUSES = {
+    "needed": (re.compile(r"\bneeded\b", re.I), ()),
+    "deferred": (re.compile(r"\bdeferred\b", re.I), ()),
+    "ignored": (re.compile(r"\bignored\b", re.I), ()),
+    "needs-triage": (re.compile(r"\bneeds[- _]triage\b", re.I), ()),
+    "released": (re.compile(r"\breleased\b", re.I), ("fixed",)),
+    "not-affected": (re.compile(r"\bnot[- _]affected\b", re.I), ("not_affected",)),
+}
+
+
 def vex(archive, outdir, idfile):
     os.makedirs(os.path.join(outdir, "documents"), exist_ok=True)
     os.makedirs(os.path.join(outdir, "LICENSE-files"), exist_ok=True)
-    want = set(open(idfile).read().split()) if idfile and os.path.exists(idfile) else set()
+    want = set(slurp(idfile, "r").split()) if idfile and os.path.exists(idfile) else set()
     layout = new_layout()
     total = docs = bad = 0
     largest = []
@@ -493,6 +691,7 @@ def vex(archive, outdir, idfile):
     stmts_per_doc, vuln_prefix = Counter(), Counter()
     version_has_release = Counter()
     combos_saved = {}
+    by_status = {}  # Ubuntu status -> (mentions 26.04, member, data)
     saved = []
     saved_bytes = 0
     licenses = []
@@ -550,6 +749,10 @@ def vex(archive, outdir, idfile):
                     for k in p:
                         product_keys[k] += 1
             combos.append((status, pattern))
+            for word, (rx, vex_statuses) in UBUNTU_STATUSES.items():
+                if (rx.search(note) or status in vex_statuses) and len(data) <= 4 * MIB:
+                    if word not in by_status or (mentions_2604 and not by_status[word][0]):
+                        by_status[word] = (mentions_2604, m.name, data)
         for path, purl in purls:
             name, version = purl_parts(purl)
             purl_types["/".join(name.split("/")[:2])] += 1
@@ -571,16 +774,25 @@ def vex(archive, outdir, idfile):
         else:
             for c in combos:
                 key = (c, mentions_2604)
-                if key not in combos_saved and len(combos_saved) < 60 and len(data) <= 2 * MIB:
+                if key not in combos_saved and len(combos_saved) < 30 and len(data) <= 2 * MIB:
                     combos_saved[key] = m.name
                     reason = f"first document with status {c[0]!r} and notes {c[1]!r}" + (" (mentions 26.04)" if mentions_2604 else "")
                     break
         if reason and len(saved) < 80 and saved_bytes + len(data) <= 40 * MIB:
             saved_bytes += len(data)
-            safe = re.sub(r"[^A-Za-z0-9._-]", "_", stem)[:100]
-            with open(os.path.join(outdir, "documents", safe + ".json"), "wb") as f:
-                f.write(data)
+            write_inside(outdir, "documents", safe_name(stem, "document") + ".json", data)
             saved.append({"member": m.name, "bytes": len(data), "why": reason})
+
+    saved_members = {s["member"] for s in saved}
+    for word, (in_2604, name, data) in sorted(by_status.items()):
+        if name not in saved_members:
+            stem = os.path.basename(name).split(".")[0]
+            write_inside(outdir, "documents", safe_name(stem, "document") + ".json", data)
+            saved_members.add(name)
+        saved.append({"member": name, "bytes": len(data), "why": f"example of Ubuntu status {word!r}"
+                      + (" (mentions 26.04)" if in_2604 else " (no document for 26.04 had it)")})
+    statuses_found = {w: ("26.04" if v[0] else "other release only") for w, v in by_status.items()}
+    statuses_missing = [w for w in UBUNTU_STATUSES if w not in by_status]
 
     def pairs(c, n=60):
         return [{"key": list(k) if isinstance(k, tuple) else k, "count": v} for k, v in c.most_common(n)]
@@ -596,6 +808,7 @@ def vex(archive, outdir, idfile):
         "product_keys": product_keys, "purl_types": purl_types, "purl_qualifier_keys": qual_keys,
         "purl_distro_values": distro_vals, "purl_version_release": version_has_release,
         "vulnerability_prefixes": vuln_prefix, "licenses": licenses, "saved_documents": saved,
+        "ubuntu_statuses_found": statuses_found, "ubuntu_statuses_not_found": statuses_missing,
     }
     dump(os.path.join(outdir, "measure.json"), result)
 
@@ -608,15 +821,8 @@ def apt_lists(outdir):
     for fname in files:
         path = os.path.join(lists, fname)
         try:
-            if fname.endswith(".lz4") or fname.endswith(".zst"):
-                raw = subprocess.run(["/usr/lib/apt/apt-helper", "cat-file", path], capture_output=True, check=True).stdout
-            elif fname.endswith(".gz"):
-                raw = gzip.open(path).read()
-            elif fname.endswith(".xz"):
-                raw = lzma.open(path).read()
-            else:
-                raw = open(path, "rb").read()
-        except (OSError, subprocess.CalledProcessError) as e:
+            raw = read_index(path)
+        except (OSError, EOFError, lzma.LZMAError, subprocess.CalledProcessError) as e:
             print(f"cannot read {fname}: {e}", file=sys.stderr)
             continue
         for stanza in raw.decode("utf-8", "replace").split("\n\n"):
@@ -677,13 +883,23 @@ def versions(root):
             pairs.append((installed[src], v, f"installed {src} vs fix in {meta['record']} ({meta['ecosystem']})"))
     kinds = {"ubuntu0.26.04": [], "~26.04": [], "esm": [], "ubuntu": []}
     for v in sorted(osv_versions):
-        for k in kinds:
-            if k in v and len(kinds[k]) < 8:
-                kinds[k].append(v)
-                break
+        k = version_kind(v)
+        if k in kinds and len(kinds[k]) < 8:
+            kinds[k].append(v)
     for k, vs in kinds.items():
         for a, b in zip(vs, vs[1:]):
             pairs.append((a, b, f"two OSV 26.04 fixed versions ({k})"))
+    # ESM builds: from 26.04 when it has them; otherwise from other releases' Pro records, and
+    # summary.md says so.
+    esm_note = f"{len(kinds['esm'])} ESM versions in the 26.04 data"
+    if len(kinds["esm"]) < 4:
+        other = load(os.path.join(root, "feeds/osv/versions-esm-other-releases.json"), {}) or {}
+        for v, meta in sorted(other.items())[:12]:
+            base = re.split(r"[+~]esm", v)[0]
+            pairs.append((base, v, f"ESM build from another release ({meta['ecosystem']}, {meta['record']}) vs its base"))
+        esm_note += f"; {min(len(other), 12)} ESM versions taken from other releases' Pro records instead"
+    with open(os.path.join(root, "versions/esm-note.txt"), "w") as o:
+        o.write(esm_note + "\n")
     by_src = {}
     for v, meta in osv_versions.items():
         by_src.setdefault(meta["source"], []).append(v)
@@ -736,7 +952,7 @@ def needrestart(root):
             conf += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith(".conf")]
         for path in conf:
             try:
-                m = NR_RE.findall(open(path).read())
+                m = NR_RE.findall(slurp(path, "r"))
             except OSError as e:
                 out["files"].append({"path": path, "error": str(e)})
                 continue
@@ -746,7 +962,7 @@ def needrestart(root):
         hook = "/etc/apt/apt.conf.d/99needrestart"
         hook_mu = False
         if os.path.exists(hook):
-            text = "\n".join(l for l in open(hook).read().splitlines() if not l.lstrip().startswith("//"))
+            text = "\n".join(l for l in slurp(hook, "r").splitlines() if not l.lstrip().startswith("//"))
             hook_mu = bool(re.search(r"-m\s*u\b", text))
         out["hook_passes_m_u"] = hook_mu
         out["effective"] = explicit or ("ubuntu_auto" if hook_mu else "i")
@@ -778,38 +994,80 @@ PUBLIC_HOSTS = re.compile(r"(^|\.)(ubuntu\.com|canonical\.com|launchpad\.net|lau
                           r"docker\.com|postgresql\.org|debian\.org|example\.lan|example\.com|example\.org)$")
 GENERIC = {"ubuntu", "localhost", "root", "admin", "user", "server", "ubuntu-server", "localdomain",
            "vm", "test", "nobody", "debian", "ip6-localhost", "ip6-loopback", "ip6-localnet",
-           "ip6-mcastprefix", "ip6-allnodes", "ip6-allrouters", "localhost.localdomain", "lan", "home", "local"}
-IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.])")
-IPV6 = re.compile(r"(?<![\w:.])((?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}|::(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{1,4})(?:/\d+)?(?![\w:])")
-MAC = re.compile(r"(?<![\w:])([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})(?![\w:])")
-URL_HOST = re.compile(r"[a-z][a-z0-9+.-]*://(?:[^/\s@]+@)?(\[[^\]]+\]|[^/\s:\"'\]]+)")
-USERINFO = re.compile(r"([a-z][a-z0-9+.-]*://)[^/\s@]+@")
+           "ip6-mcastprefix", "ip6-allnodes", "ip6-allrouters", "localhost.localdomain", "lan", "home", "local",
+           "example", "host", "vm-01", "user1", "user2", "user3", "dev", "ops", "sys", "bin", "git", "www",
+           "data", "backup", "deploy", "ansible", "packer", "svc", "service", "ubuntu-vm", "cloud"}
+IPV4 = re.compile(r"(?<![0-9])(\d{1,3}(?:\.\d{1,3}){3})(?![0-9])")
+# IPv6 candidates, loose on purpose (compressed forms, "::", zone ids, brackets); each one is
+# validated with ipaddress before it counts.
+IPV6_CANDIDATE = re.compile(r"(?<![0-9A-Za-z:.])([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:%[\w.-]+)?)(?![0-9A-Za-z:])")
+MAC = re.compile(r"(?<![0-9A-Za-z:])([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})(?![0-9A-Za-z:])")
+URL_HOST = re.compile(r"[a-z][a-z0-9+.-]*://(?:[^/\s@]+@)?(\[[^\]]+\]|[^/\s:\"'\]]+)", re.I)
+USERINFO = re.compile(r"([a-z][a-z0-9+.-]*://)[^/\s@\"']+@", re.I)
 NETWORK_FILES = ("sshd", "ssh.socket", "nft", "ufw", "sources", "apt-config", "resolv", "uaclient",
-                 "network", "listen", "systemctl")
+                 "network", "listen", "systemctl", "environment", "status.json", "proxy")
+# Columns that hold versions, where a dotted quad is a version and not an address.
+VERSION_COLUMNS = {"dpkg-query.tsv": {3}, "dpkg-query-with-vendor.tsv": {3}, "kernel-installed.tsv": {3},
+                   "compare.tsv": {0, 2}}
 
 
 def text_of(path):
     try:
-        return open(path, encoding="utf-8", errors="replace").read()
+        return slurp(path, "r", encoding="utf-8", errors="replace")
     except OSError:
         return ""
 
 
-def keep_ip(s):
+def as_ip(s):
     try:
-        ip = ipaddress.ip_address(s.split("/")[0])
+        return ipaddress.ip_address(s.strip("[]").split("%")[0].split("/")[0])
     except ValueError:
+        return None
+
+
+def keep_ip(s):
+    ip = as_ip(s)
+    if ip is None:
         return True
     return (ip.is_loopback or ip.is_unspecified or ip.is_multicast or str(ip).startswith("255.")
             or ip in ipaddress.ip_network("192.0.2.0/24") or ip in ipaddress.ip_network("198.51.100.0/24")
             or ip in ipaddress.ip_network("203.0.113.0/24") or (ip.version == 6 and ip in ipaddress.ip_network("2001:db8::/32")))
 
 
+def ipv6_in(text):
+    """Every valid IPv6 address in text, as written there."""
+    return {m.split("%")[0] for m in IPV6_CANDIDATE.findall(text) if as_ip(m) is not None and as_ip(m).version == 6}
+
+
+def addresses_in(text):
+    return {m for m in IPV4.findall(text) if as_ip(m) is not None} | ipv6_in(text)
+
+
+def hosts_in(text):
+    """URL hosts in text, split into names and addresses (an IPv6 literal loses its brackets)."""
+    names, ips = set(), set()
+    for h in URL_HOST.findall(text):
+        h = h.strip("[]")
+        (ips if as_ip(h) is not None else names).add(h)
+    return names, ips
+
+
+def proxy_hosts(text):
+    """Hosts in `KEY=value` or `key: value` proxy settings that are written without a scheme."""
+    names, ips = set(), set()
+    for m in re.finditer(r"(?im)^\s*[\w.-]*proxy[\w.-]*\s*[=:]\s*[\"']?([^\"'\s]+)", text):
+        v = re.sub(r"^[a-z][a-z0-9+.-]*://", "", m.group(1), flags=re.I).split("@")[-1]
+        host = v.split("/")[0]
+        host = host.strip("[]").rsplit(":", 1)[0] if not host.startswith("[") else host[1:].split("]")[0]
+        if host:
+            (ips if as_ip(host) is not None else names).add(host)
+    return names, ips
+
+
 def discover():
     """The identifiers of this machine and its network. Kept in memory only, never written."""
     names, domains, ips, macs, users, blobs = set(), set(), set(), set(), {}, set()
-    for p in ("/etc/hostname",):
-        names.update(text_of(p).split())
+    names.update(text_of("/etc/hostname").split())
     names.add(os.uname().nodename)
     for line in text_of("/etc/hosts").splitlines():
         parts = line.split("#")[0].split()
@@ -824,13 +1082,13 @@ def discover():
                 domains.update(parts[1:])
             if parts and parts[0] == "nameserver" and len(parts) > 1:
                 ips.add(parts[1])
-    for cmd in (["ip", "-o", "addr"], ["ip", "route"], ["ip", "-6", "route"], ["ip", "-o", "link"], ["ip", "neigh"]):
+    for cmd in (["ip", "-o", "addr"], ["ip", "route"], ["ip", "-6", "route"], ["ip", "-o", "link"], ["ip", "neigh"],
+                ["ip", "-6", "neigh"]):
         try:
             t = subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
         except (OSError, subprocess.SubprocessError):
             t = ""
-        ips.update(IPV4.findall(t))
-        ips.update(m.split("/")[0] for m in IPV6.findall(t))
+        ips.update(addresses_in(t))
         macs.update(MAC.findall(t))
     lease_dir = "/run/systemd/netif/leases"
     if os.path.isdir(lease_dir):
@@ -839,103 +1097,184 @@ def discover():
                 k, _, v = line.partition("=")
                 if k in ("DOMAINNAME", "HOSTNAME"):
                     (domains if k == "DOMAINNAME" else names).update(v.split())
-                ips.update(IPV4.findall(v))
-    for d in ("/etc/netplan",):
-        if os.path.isdir(d):
-            for f in os.listdir(d):
-                t = text_of(os.path.join(d, f))
-                ips.update(IPV4.findall(t))
-                ips.update(m.split("/")[0] for m in IPV6.findall(t))
-                macs.update(MAC.findall(t))
-    for p in ["/etc/apt/sources.list"] + [os.path.join("/etc/apt/sources.list.d", f) for f in
-                                          (os.listdir("/etc/apt/sources.list.d") if os.path.isdir("/etc/apt/sources.list.d") else [])]:
-        for h in URL_HOST.findall(text_of(p)):
-            names.add(h.strip("[]"))
+                ips.update(addresses_in(v))
+    texts = []
+    if os.path.isdir("/etc/netplan"):
+        texts += [text_of(os.path.join("/etc/netplan", f)) for f in os.listdir("/etc/netplan")]
+    for t in texts:
+        ips.update(addresses_in(t))
+        macs.update(MAC.findall(t))
+    # Every place a mirror or proxy can be named: apt's sources and configuration, the Pro client's
+    # configuration, and the system-wide environment.
+    sources = ["/etc/apt/sources.list"]
+    if os.path.isdir("/etc/apt/sources.list.d"):
+        sources += [os.path.join("/etc/apt/sources.list.d", f) for f in os.listdir("/etc/apt/sources.list.d")]
+    hosted = [text_of(p) for p in sources + ["/etc/ubuntu-advantage/uaclient.conf", "/etc/environment"]]
     try:
-        dumpcfg = subprocess.run(["apt-config", "dump"], capture_output=True, text=True, timeout=20).stdout
-        for h in URL_HOST.findall(dumpcfg):
-            names.add(h.strip("[]"))
+        hosted.append(subprocess.run(["apt-config", "dump"], capture_output=True, text=True, timeout=20).stdout)
     except (OSError, subprocess.SubprocessError):
         pass
+    for t in hosted:
+        for n, i in (hosts_in(t), proxy_hosts(t)):
+            names.update(n)
+            ips.update(i)
     for line in text_of("/etc/passwd").splitlines():
         f = line.split(":")
         if len(f) >= 7 and f[2].isdigit() and 1000 <= int(f[2]) < 60000:
             users[f[0]] = f"user{len(users) + 1}"
-    for p in ("/etc/ssh",):
-        if os.path.isdir(p):
-            for f in os.listdir(p):
-                if f.startswith("ssh_host_") and f.endswith(".pub"):
-                    parts = text_of(os.path.join(p, f)).split()
-                    if len(parts) > 1:
-                        blobs.add(parts[1])
+    if os.path.isdir("/etc/ssh"):
+        for f in os.listdir("/etc/ssh"):
+            if f.startswith("ssh_host_") and f.endswith(".pub"):
+                parts = text_of(os.path.join("/etc/ssh", f)).split()
+                if len(parts) > 1:
+                    blobs.add(parts[1])
     machine_ids = {text_of(p).strip() for p in ("/etc/machine-id", "/var/lib/dbus/machine-id")} - {""}
     return names, domains, ips, macs, users, blobs, machine_ids
 
 
+# Boundaries: a value ends where no letter or digit follows. "_", "-" and "." are boundaries, so
+# apt's list file names (`mirror.lan_ubuntu_dists_…`, `192.0.2.10_ubuntu_…`) are caught. The leak
+# check uses the same rule, so a value it would report is always one the replacement handled.
+def name_rx(v):
+    return re.compile(r"(?<![A-Za-z0-9])" + re.escape(v) + r"(?![A-Za-z0-9])", re.I)
+
+
+def ip_rx(v):
+    if ":" in v:
+        return re.compile(r"(?<![0-9A-Fa-f:])" + re.escape(v) + r"(?![0-9A-Fa-f:])", re.I)
+    return re.compile(r"(?<![0-9.])" + re.escape(v) + r"(?![0-9]|\.[0-9])")
+
+
 def build_map():
+    """(regex, replacement, kind, original) for every discovered identifier."""
     names, domains, ips, macs, users, blobs, machine_ids = discover()
-    rep = []  # (regex, replacement, kind)
-    own = {os.uname().nodename} | set(text_of("/etc/hostname").split())
-    ip_n = [0]
+    rep = []
+    own = {o.lower() for o in ({os.uname().nodename} | set(text_of("/etc/hostname").split()))}
+    own_short = {o.split(".")[0] for o in own}
+    seen_ips = {}
 
     def add_ip(ip):
-        if keep_ip(ip):
+        ip = ip.strip("[]").split("%")[0]
+        if keep_ip(ip) or ip.lower() in seen_ips:
             return
-        ip_n[0] += 1
-        n = ip_n[0]
+        n = len(seen_ips) + 1
         new = f"192.0.2.{min(n, 254)}" if ":" not in ip else f"2001:db8::{n:x}"
-        if ":" in ip:
-            rx = re.compile(r"(?<![\w.:])" + re.escape(ip) + r"(?![\w:])", re.I)
-        else:
-            rx = re.compile(r"(?<![\w.])" + re.escape(ip) + r"(?!\w|\.\d)")
-        rep.append((rx, new, "address"))
+        seen_ips[ip.lower()] = new
+        rep.append((ip_rx(ip), new, "address", ip))
+        parsed = as_ip(ip)
+        if parsed is not None and parsed.version == 6:
+            # The same address written another way (expanded, or compressed differently).
+            for alt in {parsed.compressed, parsed.exploded} - {ip}:
+                rep.append((ip_rx(alt), new, "address", alt))
 
     for ip in sorted(ips, key=len, reverse=True):
         add_ip(ip)
     other = 0
     for name in sorted(names, key=len, reverse=True):
         low = name.lower().rstrip(".")
-        if len(low) < 3 or low in GENERIC or PUBLIC_HOSTS.search(low) or IPV4.fullmatch(low) or ":" in low:
-            if IPV4.fullmatch(low):
-                add_ip(low)
+        if as_ip(low) is not None:
+            add_ip(low)
             continue
-        if low in {o.lower() for o in own} or low.split(".")[0] in {o.lower().split(".")[0] for o in own}:
+        if len(low) < 3 or low in GENERIC or PUBLIC_HOSTS.search(low):
+            continue
+        if low in own or low.split(".")[0] in own_short:
             new = "vm-01.example.lan" if "." in low else "vm-01"
         else:
             other += 1
             new = f"host-{other}.example.lan"
-        rep.append((re.compile(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-]|\.[A-Za-z0-9])", re.I), new, "hostname"))
+        rep.append((name_rx(name.rstrip(".")), new, "hostname", name.rstrip(".")))
     for d in sorted(domains, key=len, reverse=True):
-        if d.lower() in GENERIC or PUBLIC_HOSTS.search(d.lower()) or d.lower() == "example.lan":
+        if d.lower() in GENERIC or PUBLIC_HOSTS.search(d.lower()):
             continue
-        rep.append((re.compile(r"(?<![\w-])" + re.escape(d) + r"(?![\w-])", re.I), "example.lan", "domain"))
+        rep.append((name_rx(d), "example.lan", "domain", d))
     for i, mac in enumerate(sorted(macs)):
         if mac.lower() in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"):
             continue
-        rep.append((re.compile(re.escape(mac), re.I), f"02:00:00:00:00:{i + 1:02x}", "mac"))
+        rep.append((re.compile(re.escape(mac), re.I), f"02:00:00:00:00:{i + 1:02x}", "mac", mac))
     for u, new in users.items():
-        if u.lower() in GENERIC:
-            continue
-        rep.append((re.compile(r"(?<![\w.-])" + re.escape(u) + r"(?![\w-])"), new, "user"))
+        if u.lower() not in GENERIC:
+            rep.append((name_rx(u), new, "user", u))
     for b in blobs:
-        rep.append((re.compile(re.escape(b)), "AAAA-ssh-host-key-removed", "ssh_host_key"))
+        rep.append((re.compile(re.escape(b)), "AAAA-ssh-host-key-removed", "ssh_host_key", b))
     for mid in machine_ids:
-        rep.append((re.compile(re.escape(mid), re.I), "0" * 32, "machine_id"))
-    return rep, rep
+        rep.append((re.compile(re.escape(mid), re.I), "0" * 32, "machine_id", mid))
+    # Discovered IPv6 addresses by value, so any other spelling of one is found too.
+    v6 = {as_ip(k): v for k, v in seen_ips.items() if ":" in k}
+    return rep, v6
+
+
+def v6_respell(text, v6):
+    """Replaces any spelling of a discovered IPv6 address. Returns (text, count)."""
+    n = 0
+
+    def sub(m):
+        nonlocal n
+        ip = as_ip(m.group(1))
+        if ip is not None and ip in v6:
+            n += 1
+            return v6[ip]
+        return m.group(0)
+    return IPV6_CANDIDATE.sub(sub, text), n
+
+
+def tsv_version_columns(fn, text):
+    if fn in VERSION_COLUMNS:
+        return VERSION_COLUMNS[fn]
+    if fn.endswith(".tsv"):
+        header = text.split("\n", 1)[0].split("\t")
+        return {i for i, h in enumerate(header) if "version" in h.lower()}
+    return set()
+
+
+def generic_network(text):
+    """In network files, any address nobody told us about."""
+    n = 0
+
+    def a_network(m, v6=False):
+        """A short-prefix network literal (`192.168.0.0/16`, `fe80::/10` in ufw's rules) is kept."""
+        pm = re.match(r"/(\d{1,3})", m.string[m.end():])
+        if not pm or int(pm.group(1)) > 16:
+            return False
+        try:
+            ipaddress.ip_network(m.group(1).split("%")[0] + "/" + pm.group(1), strict=True)
+            return True
+        except ValueError:
+            return False
+
+    def v4(m):
+        nonlocal n
+        if keep_ip(m.group(1)) or a_network(m):
+            return m.group(0)
+        n += 1
+        return "192.0.2.250"
+
+    def v6(m):
+        nonlocal n
+        cand = m.group(1)
+        ip = as_ip(cand)
+        if ip is None or ip.version != 6 or keep_ip(cand) or a_network(m, True):
+            return m.group(0)
+        n += 1
+        return "2001:db8::fa"
+
+    text = IPV4.sub(v4, text)
+    text = IPV6_CANDIDATE.sub(v6, text)
+    text, k = MAC.subn("02:00:00:00:00:fa", text)
+    return text, n + k
 
 
 def sanitise(root, skip_dirs):
-    rep, originals = build_map()
+    rep, v6 = build_map()
     counts = Counter()
     files = 0
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, _dirnames, filenames in os.walk(root):
         rel = os.path.relpath(dirpath, root)
         if any(rel == s or rel.startswith(s + os.sep) for s in skip_dirs):
             continue
         for fn in filenames:
             path = os.path.join(dirpath, fn)
             try:
-                raw = open(path, "rb").read()
+                raw = slurp(path)
             except OSError:
                 continue
             if b"\0" in raw[:4096]:
@@ -944,11 +1283,28 @@ def sanitise(root, skip_dirs):
             orig = text
             text, n = USERINFO.subn(r"\1<redacted>@", text)
             counts["url_credentials"] += n
-            for rx, new, kind in rep:
-                if kind == "address" and fn.endswith(".tsv"):
-                    continue  # package and version listings: a dotted quad there is a version
-                text, n = rx.subn(new, text)
-                counts[kind] += n
+            vcols = tsv_version_columns(fn, text)
+
+            def apply(t, with_addresses=True):
+                for rx, new, kind, _orig in rep:
+                    if kind == "address" and not with_addresses:
+                        continue
+                    t, k = rx.subn(new, t)
+                    counts[kind] += k
+                return t
+
+            if vcols:
+                # Version columns keep their dotted quads; every other cell is fully replaced.
+                lines = []
+                for line in text.split("\n"):
+                    cells = line.split("\t")
+                    cells = [apply(c, i not in vcols) for i, c in enumerate(cells)]
+                    lines.append("\t".join(cells))
+                text = "\n".join(lines)
+            else:
+                text = apply(text)
+            text, k = v6_respell(text, v6)
+            counts["address"] += k
             if fn in ("passwd", "group") or fn.startswith(("passwd", "group")):
                 lines = []
                 for line in text.splitlines():
@@ -960,39 +1316,59 @@ def sanitise(root, skip_dirs):
                 text = "\n".join(lines) + ("\n" if text.endswith("\n") else "")
             low = fn.lower() + " " + rel.lower()
             if any(k in low for k in NETWORK_FILES):
-                n_before = text
-                text = IPV4.sub(lambda m: m.group(0) if keep_ip(m.group(1)) else "192.0.2.250", text)
-                text = IPV6.sub(lambda m: m.group(0) if keep_ip(m.group(1)) or m.group(1).count(":") < 2 else "2001:db8::fa", text)
-                counts["address_generic"] += int(n_before != text)
-                text = MAC.sub("02:00:00:00:00:fa", text)
+                text, k = generic_network(text)
+                counts["address_generic"] += k
             if text != orig:
                 files += 1
                 with open(path, "wb") as f:
                     f.write(text.encode("utf-8", "surrogateescape"))
-    # Check: nothing discovered survives anywhere in the output, the feeds included.
-    left = []
-    for dirpath, _, filenames in os.walk(root):
-        for fn in filenames:
-            path = os.path.join(dirpath, fn)
-            rel = os.path.relpath(path, root)
-            if any(rel.startswith(s + os.sep) for s in skip_dirs):
-                continue
-            t = text_of(path)
-            for rx, _new, kind in originals:
-                if kind == "address" and fn.endswith(".tsv"):
-                    continue
-                if rx.search(t):
-                    left.append(rel)
-                    break
     with open(os.path.join(root, "meta/sanitise-report.txt"), "w") as f:
         f.write("Replacements made (counts only; the originals are never written):\n")
         for k, v in sorted(counts.items()):
             f.write(f"  {k}: {v}\n")
         f.write(f"files changed: {files}\n")
         f.write(f"identifiers discovered: {len(rep)}\n")
-        f.write("files still holding a discovered identifier: " + (", ".join(left) if left else "none") + "\n")
-    if left:
-        print("sanitising left identifiers in: " + ", ".join(left), file=sys.stderr)
+
+
+def check(root):
+    """The leak check, run last over every file. Each discovered value is searched for as text:
+    case-insensitively, anywhere, except that a letter or digit right before or after it means a
+    longer token (`kvm1` is not the host `vm1`, `10.0.0.12` is not `10.0.0.1`). So it does not
+    share the replacement patterns' boundaries. Hits in Canonical's feed data and in version
+    columns are listed but not fatal: they cannot come from this VM."""
+    rep, v6 = build_map()
+    probes = []
+    for _rx, _new, kind, orig in rep:
+        probes.append((kind, re.compile(r"(?<![A-Za-z0-9])" + re.escape(orig) + r"(?![A-Za-z0-9])", re.I)))
+    fatal, warn = [], []
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for fn in filenames:
+            path = os.path.join(dirpath, fn)
+            rel = os.path.relpath(path, root)
+            try:
+                raw = slurp(path)
+            except OSError:
+                continue
+            text = raw.decode("utf-8", "replace")
+            vcols = tsv_version_columns(fn, text)
+            if any(as_ip(c) in v6 for c in IPV6_CANDIDATE.findall(text)):
+                (warn if rel.startswith("feeds" + os.sep) else fatal).append(f"{rel} (address)")
+            for kind, rx in probes:
+                m = rx.search(text)
+                if not m:
+                    continue
+                benign = rel.startswith("feeds" + os.sep)
+                if not benign and vcols and kind == "address":
+                    # Only version cells hold it?
+                    benign = all(i in vcols for line in text.split("\n")
+                                 for i, c in enumerate(line.split("\t")) if rx.search(c))
+                (warn if benign else fatal).append(f"{rel} ({kind})")
+    with open(os.path.join(root, "meta/leak-check.txt"), "w") as f:
+        f.write(f"values searched for: {len(probes)} (the values themselves are never written)\n")
+        f.write("files still holding a discovered value: " + (", ".join(sorted(set(fatal))) or "none") + "\n")
+        f.write("in Canonical's data or a version column only (not from this VM): " + (", ".join(sorted(set(warn))) or "none") + "\n")
+    if fatal:
+        print("leak check: " + ", ".join(sorted(set(fatal))), file=sys.stderr)
         sys.exit(3)
 
 
@@ -1031,7 +1407,7 @@ def summary(root, date, runtime):
       f"`{osr.get('PRETTY_NAME', '?').strip(chr(34))}`, "
       f"kernel `{read(os.path.join(root, 'host/uname-r')).strip()}`.\n")
     w("Every number below was measured by the script, streaming each archive with Python's `tarfile` and `lzma` "
-      "(nothing unpacked to disk). Hostnames and addresses were replaced (`meta/sanitise-report.txt`).\n")
+      "(nothing unpacked to disk). Hostnames and addresses were replaced (`meta/sanitise-report.txt`), and the leak check passed (`meta/leak-check.txt`).\n")
     w("## UB-S01: Measurements\n")
     w("| What | Result | How measured |\n|---|---|---|")
     if o:
@@ -1096,6 +1472,11 @@ def summary(root, date, runtime):
     for k, why in (o.get("fixtures_not_found") or {}).items():
         w(f"- OSV, **not found**: {why}")
     w(f"- VEX: {len(v.get('saved_documents') or [])} documents in `feeds/vex/documents/` (reasons in `feeds/vex/measure.json`, `saved_documents`)")
+    for word, where in sorted((v.get("ubuntu_statuses_found") or {}).items()):
+        w(f"- VEX status `{word}`: example kept ({'a 26.04 document' if where == '26.04' else '**only from another release**'})")
+    for word in v.get("ubuntu_statuses_not_found") or ([] if v else list(UBUNTU_STATUSES)):
+        w(f"- VEX status `{word}`: **not found** in any document")
+    w("- ESM versions for the dpkg corpus: " + read(os.path.join(root, "versions/esm-note.txt"), 400).strip())
     w("- Packages and kernel: `host/dpkg-query.tsv` (the agent's format), `host/kernel-installed.tsv`, `host/kernel-archive.tsv`, `host/uname-r`, `host/os-release`")
     w("- Evidence: `evidence/` (pro, livepatch, snaps, apt, needrestart); config facts' sources: `config/`; versions: `versions/compare.tsv`; apt output: `apt/`")
     tp = os.path.join(root, "test-packages")
@@ -1116,9 +1497,22 @@ def summary(root, date, runtime):
         f.write("\n".join(L) + "\n")
 
 
+def read_index(path):
+    """An apt index file, decompressed whatever apt stored it as."""
+    if path.endswith((".lz4", ".zst")):
+        return subprocess.run(["/usr/lib/apt/apt-helper", "cat-file", path], capture_output=True, check=True).stdout
+    if path.endswith(".gz"):
+        return slurp(path, opener=gzip.open)
+    if path.endswith(".xz"):
+        return slurp(path, opener=lzma.open)
+    if path.endswith(".bz2"):
+        return slurp(path, opener=bz2.open)
+    return slurp(path)
+
+
 def trim_index(src, dst, keep):
     """Keeps the stanzas of `keep` packages and five others from an apt index file."""
-    raw = open(src, "rb").read().decode("utf-8", "replace")
+    raw = read_index(src).decode("utf-8", "replace")
     stanzas = [s for s in raw.split("\n\n") if s.strip()]
     kept = [s for s in stanzas if re.search(r"^Package: (" + "|".join(map(re.escape, keep)) + r")$", s, re.M)] if keep else []
     others = [s for s in stanzas if s not in kept][:5]
@@ -1143,6 +1537,8 @@ def main():
         redact_json(*args)
     elif cmd == "sanitise":
         sanitise(args[0], args[1:])
+    elif cmd == "check":
+        check(*args)
     elif cmd == "summary":
         summary(*args)
     elif cmd == "trim-index":
@@ -1161,26 +1557,35 @@ pyrun() { python3 -I "$PY/ubspike.py" "$@"; }
 # 1. Feeds (UB-S01, UB-S02 OSV and VEX). The only network access of a default run.
 # ---------------------------------------------------------------------------------------------
 fetch() { # fetch URL DEST INFOFILE HEADERFILE
-  if [ "$FETCH" = curl ]; then
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsS -L --max-redirs 3 --retry 2 \
-      -D "$4" -o "$2" -w '%{http_code} %{url_effective} redirects=%{num_redirects} bytes=%{size_download} seconds=%{time_total}\n' \
-      "$1" > "$3"
-  else
-    wget --https-only --max-redirect=3 --tries=3 -S -O "$2" "$1" 2> "$4" &&
-      printf 'wget %s bytes=%s\n' "$1" "$(wc -c < "$2")" > "$3"
-  fi
+  # The size is capped twice: by curl, and by the shell's file size limit (512-byte blocks in a
+  # POSIX shell), which also bounds wget.
+  (
+    ulimit -f $((MAX_DOWNLOAD_KIB * 2)) 2>/dev/null
+    if [ "$FETCH" = curl ]; then
+      curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsS -L --max-redirs 3 --retry 2 \
+        --max-filesize $((MAX_DOWNLOAD_KIB * 1024)) \
+        -D "$4" -o "$2" -w '%{http_code} %{url_effective} redirects=%{num_redirects} bytes=%{size_download} seconds=%{time_total}\n' \
+        "$1" > "$3"
+    else
+      # wget's --https-only does not cover redirects outside recursive mode, so redirects are
+      # refused altogether: a redirect fails the download, and curl is needed then.
+      wget --https-only --secure-protocol=TLSv1_2 --max-redirect=0 --tries=3 -S -O "$2" "$1" 2> "$4" &&
+        printf 'wget %s bytes=%s (no redirect followed)\n' "$1" "$(wc -c < "$2")" > "$3"
+    fi
+  )
 }
 
 feed() { # feed osv|vex URL LOCALFILE
   feed_dir="$R/feeds/$1"
-  feed_file="$DL/$1-all.tar.xz"
   if [ -n "$3" ]; then
-    cp "$3" "$feed_file" || { note_error "cannot read $3"; return 0; }
+    feed_file=$3 # read in place: no copy, nothing to fit in /var/tmp
     printf 'local file %s (not downloaded)\n' "$(basename "$3")" > "$R/meta/download-$1.txt"
   else
+    feed_file="$DL/$1-all.tar.xz"
     say "downloading $2"
     if ! fetch "$2" "$feed_file" "$R/meta/download-$1.txt" "$R/meta/headers-$1.txt"; then
-      note_error "download of $2 failed"
+      note_error "download of $2 failed (over $((MAX_DOWNLOAD_KIB / 1024)) MiB, a redirect wget refused, or a network error; meta/headers-$1.txt)"
+      rm -f "$feed_file"
       return 0
     fi
   fi
@@ -1350,15 +1755,20 @@ if command -v nft >/dev/null 2>&1; then cap "$C/nft-list-ruleset.txt" nft list r
 # ---------------------------------------------------------------------------------------------
 apt_outputs() { # apt_outputs DIR
   mkdir -p "$1"
-  # The agent's pending check (agent/src/tasks/apply_updates/apt.rs PENDING_ARGS).
-  cap "$1/apt-get-simulate-upgrade.txt" apt-get -q --simulate -o APT::Ignore-Hold=true -o APT::Get::Upgrade-Allow-New=true upgrade
+  wait_apt_idle
+  # The agent's pending check (agent/src/tasks/apply_updates/apt.rs PENDING_ARGS), plus the lock wait.
+  # shellcheck disable=SC2086
+  cap "$1/apt-get-simulate-upgrade.txt" apt-get -q $LOCK --simulate -o APT::Ignore-Hold=true -o APT::Get::Upgrade-Allow-New=true upgrade
   # The agent's upgrade (UPGRADE_ARGS) with --assume-no instead of -y: apt prints its plan, the
-  # phasing block included, and stops before changing anything.
-  cap_abort "$1/apt-get-upgrade-assume-no.txt" apt-get -q --assume-no -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef \
+  # phasing block included, and stops before changing anything. (The agent waits 300 s for the lock.)
+  # shellcheck disable=SC2086
+  cap_abort "$1/apt-get-upgrade-assume-no.txt" apt-get -q --assume-no $LOCK -o Dpkg::Options::=--force-confdef \
     -o Dpkg::Options::=--force-confold -o APT::Get::Upgrade-Allow-New=false --no-remove upgrade
   # The same with phased updates always held back, so the block shows whatever this machine's phase.
-  cap "$1/apt-get-simulate-upgrade-never-phased.txt" apt-get -q --simulate -o APT::Get::Never-Include-Phased-Updates=true upgrade
-  cap_abort "$1/apt-get-upgrade-assume-no-never-phased.txt" apt-get -q --assume-no -o APT::Get::Never-Include-Phased-Updates=true --no-remove upgrade
+  # shellcheck disable=SC2086
+  cap "$1/apt-get-simulate-upgrade-never-phased.txt" apt-get -q $LOCK --simulate -o APT::Get::Never-Include-Phased-Updates=true upgrade
+  # shellcheck disable=SC2086
+  cap_abort "$1/apt-get-upgrade-assume-no-never-phased.txt" apt-get -q --assume-no $LOCK -o APT::Get::Never-Include-Phased-Updates=true --no-remove upgrade
 }
 say "capturing apt output"
 apt_outputs "$R/apt"
@@ -1381,52 +1791,68 @@ cap "$R/apt/apt-cache-show-curl-minisign.txt" apt-cache show curl minisign
 if [ "$WITH_TEST" -eq 1 ]; then
   say "OPTIONAL STEP: adding test packages (they are removed at the end)"
   mkdir -p "$T"
+  : > "$T/added.txt"
+  : > "$T/planned.txt"
+  : > "$T/cleanup.log"
+  wait_apt_idle
   TEST_STARTED=1
-  dpkg-query -W -f='${db:Status-Status} ${Package}\n' | awk '$1 == "installed" {print $2}' | sort > "$T/dpkg-before.txt"
-  cap "$T/apt-get-update.txt" apt-get -q update
+  dpkg_state > "$T/state-start"
+  # shellcheck disable=SC2086
+  cap "$T/apt-get-update.txt" apt-get -q $LOCK update
+  apt-config dump | grep -i -e GzipIndexes -e CompressionTypes -e 'Acquire::Languages' > "$T/apt-index-settings.txt" 2>&1
 
   # 6a. A vendor repository in one-line form (the stock ubuntu.sources is the deb822 one).
-  mkdir -p /etc/apt/keyrings
   VENDOR=""
   CODENAME=${VERSION_CODENAME:-resolute}
-  for v in docker pgdg; do
-    if [ "$v" = docker ]; then
-      KEY=/etc/apt/keyrings/ub-spike-docker.asc; LIST=/etc/apt/sources.list.d/ub-spike-docker.list
-      KEYURL=https://download.docker.com/linux/ubuntu/gpg
-      LINE="deb [arch=amd64 signed-by=$KEY] https://download.docker.com/linux/ubuntu $CODENAME stable"
-      PKG=docker-compose-plugin
-    else
-      KEY=/etc/apt/keyrings/ub-spike-pgdg.asc; LIST=/etc/apt/sources.list.d/ub-spike-pgdg.list
-      KEYURL=https://www.postgresql.org/media/keys/ACCC4CF8.asc
-      LINE="deb [arch=amd64 signed-by=$KEY] https://apt.postgresql.org/pub/repos/apt $CODENAME-pgdg main"
-      PKG=pgdg-keyring
-    fi
-    VENDOR_FILES="$VENDOR_FILES $KEY $LIST"
-    if [ "$FETCH" = curl ]; then curl --proto '=https' -fsSL -o "$KEY" "$KEYURL"; else wget --https-only -qO "$KEY" "$KEYURL"; fi || { note_error "test step: cannot fetch the $v key"; continue; }
-    chmod 644 "$KEY"
-    printf '%s\n' "$LINE" > "$LIST"
-    chmod 644 "$LIST"
-    cap "$T/apt-get-update-$v.txt" apt-get -q update -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
-    if grep -q '^0$' "$T/apt-get-update-$v.txt.rc" && apt-cache policy "$PKG" | grep -q 'Candidate: [^(]'; then
-      VENDOR=$v; break
-    fi
-    note_error "test step: the $v repository has nothing for $CODENAME; trying the next"
-    rm -f "$KEY" "$LIST"
-  done
-  if [ -n "$VENDOR" ]; then
-    cap "$T/install-vendor-$PKG.txt" apt-get -q -y --no-install-recommends install "$PKG"
-    mkdir -p "$T/sources.list.d" "$T/lists"
-    cp "$LIST" "$T/sources.list.d/"
-    for f in /var/lib/apt/lists/download.docker.com_*Packages /var/lib/apt/lists/apt.postgresql.org_*Packages \
-             /var/lib/apt/lists/download.docker.com_*Release /var/lib/apt/lists/apt.postgresql.org_*Release; do
-      [ -f "$f" ] || continue
-      case "$f" in
-        *Packages) pyrun trim-index "$f" "$T/lists/$(basename "$f")" "$PKG" ;;
-        *) cp "$f" "$T/lists/" ;;
-      esac
+  if grep -rqs -e 'download\.docker\.com' -e 'apt\.postgresql\.org' /etc/apt/sources.list /etc/apt/sources.list.d/; then
+    echo "skipped: this VM already has a Docker or PGDG source, which the default run captured in evidence/apt/" > "$T/vendor-skipped.txt"
+    note_error "test step: vendor repository skipped, because one is already configured"
+  else
+    mkdir -p /etc/apt/keyrings
+    for v in docker pgdg; do
+      if [ "$v" = docker ]; then
+        KEY=/etc/apt/keyrings/ub-spike-docker.asc; LIST=/etc/apt/sources.list.d/ub-spike-docker.list
+        KEYURL=https://download.docker.com/linux/ubuntu/gpg
+        LINE="deb [arch=amd64 signed-by=$KEY] https://download.docker.com/linux/ubuntu $CODENAME stable"
+        PKG=docker-compose-plugin
+      else
+        KEY=/etc/apt/keyrings/ub-spike-pgdg.asc; LIST=/etc/apt/sources.list.d/ub-spike-pgdg.list
+        KEYURL=https://www.postgresql.org/media/keys/ACCC4CF8.asc
+        LINE="deb [arch=amd64 signed-by=$KEY] https://apt.postgresql.org/pub/repos/apt $CODENAME-pgdg main"
+        PKG=pgdg-keyring
+      fi
+      VENDOR_FILES="$VENDOR_FILES $KEY $LIST"
+      if [ "$FETCH" = curl ]; then curl --proto '=https' --proto-redir '=https' --max-filesize 1048576 -fsSL -o "$KEY" "$KEYURL"
+      else wget --https-only --max-redirect=0 -qO "$KEY" "$KEYURL"; fi || { note_error "test step: cannot fetch the $v key"; rm -f "$KEY"; continue; }
+      chmod 644 "$KEY"
+      printf '%s\n' "$LINE" > "$LIST"
+      chmod 644 "$LIST"
+      find /var/lib/apt/lists -maxdepth 1 -type f -printf '%f\n' | sort > "$T/lists-before-$v"
+      # shellcheck disable=SC2086
+      cap "$T/apt-get-update-$v.txt" apt-get -q $LOCK update -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
+      # Only the list files this update created are deleted again.
+      for f in $(find /var/lib/apt/lists -maxdepth 1 -type f -printf '%f\n' | sort | comm -13 "$T/lists-before-$v" -); do VENDOR_LISTS="$VENDOR_LISTS /var/lib/apt/lists/$f"; done
+      if grep -q '^0$' "$T/apt-get-update-$v.txt.rc" && apt-cache policy "$PKG" | grep -q 'Candidate: [^(]'; then
+        VENDOR=$v; break
+      fi
+      note_error "test step: the $v repository has nothing for $CODENAME; trying the next"
+      rm -f "$KEY" "$LIST"
     done
-    cap "$T/apt-cache-policy-$PKG.txt" apt-cache policy "$PKG"
-    dpkg-query --show --showformat='${db:Status-Status}\t${Package}\t${Architecture}\t${Version}\t${source:Package}\n' > "$T/dpkg-query-with-vendor.tsv"
+  fi
+  if [ -n "$VENDOR" ]; then
+    if install_recorded "$T/install-vendor-$PKG.txt" "$PKG" >> "$T/install.log" 2>&1; then
+      mkdir -p "$T/sources.list.d" "$T/lists"
+      cp "$LIST" "$T/sources.list.d/"
+      for f in $VENDOR_LISTS; do
+        [ -f "$f" ] || continue
+        case "$f" in
+          *Packages*) pyrun trim-index "$f" "$T/lists/$(basename "$f" | sed 's/\.\(gz\|xz\|lz4\|zst\|bz2\)$//')" "$PKG" 2>> "$ERRORS" ;;
+          *Release) cp "$f" "$T/lists/" ;;
+        esac
+      done
+      cap "$T/apt-cache-policy-$PKG.txt" apt-cache policy "$PKG"
+      dpkg-query --show --showformat='${db:Status-Status}\t${Package}\t${Architecture}\t${Version}\t${source:Package}\n' > "$T/dpkg-query-with-vendor.tsv"
+    else note_error "test step: the vendor package was not installed (test-packages/install.log)"; fi
   fi
 
   # 6b. A phased package: one already pending, or the release version of a phasing package.
@@ -1435,38 +1861,54 @@ if [ "$WITH_TEST" -eq 1 ]; then
   INSTALLED_LIST=$(awk -F '\t' '$1 == "installed" {print $2}' "$H/dpkg-query.tsv")
   # shellcheck disable=SC2013
   for p in $(awk -F '\t' 'NR > 1 && $3 + 0 < 100 {print $1}' "$T/phased.tsv" | sort -u); do
-    if printf '%s\n' "$INSTALLED_LIST" | grep -qx "$p"; then PHASED="$p (installed; its update is phasing)"; break; fi
+    if printf '%s\n' "$INSTALLED_LIST" | grep -qxF "$p"; then PHASED="$p (installed; its update is phasing)"; break; fi
   done
   if [ -z "$PHASED" ]; then
     # shellcheck disable=SC2013
     for p in $(awk -F '\t' 'NR > 1 && $3 + 0 < 100 && $5 + 0 < 2048 {print $1}' "$T/phased.tsv" | sort -u | head -n 40); do
       REL=$(apt-cache madison "$p" 2>/dev/null | awk -F'|' -v c="$CODENAME" '$3 ~ c"/" && $3 !~ c"-(updates|security|backports|proposed)" {gsub(/ /, "", $2); print $2; exit}')
       [ -n "$REL" ] || continue
-      SIM=$(apt-get -s -q --no-install-recommends install "$p=$REL" 2>&1) || continue
-      # Only new packages (at most 25, all purged again): nothing installed may be changed.
-      printf '%s\n' "$SIM" | grep -q '^Inst [^ ]* \[' && continue
+      # shellcheck disable=SC2086
+      SIM=$(apt-get -s -q $LOCK --no-install-recommends install "$p=$REL" 2>&1) || continue
+      # At most 25 new packages; install_recorded refuses any upgrade, downgrade or removal.
       [ "$(printf '%s\n' "$SIM" | grep -c '^Inst ')" -le 25 ] || continue
-      cap "$T/install-phased-$p.txt" apt-get -q -y --no-install-recommends install "$p=$REL"
-      PHASED="$p (installed at $REL by this step)"
-      break
+      printf '%s\n' "$SIM" | grep -q -e '^Inst [^ ]* \[' -e '^Remv ' && continue
+      if install_recorded "$T/install-phased-$p.txt" "$p=$REL" >> "$T/install.log" 2>&1; then
+        PHASED="$p (installed at $REL by this step)"
+        break
+      fi
     done
   fi
   printf '%s\n' "${PHASED:-no phasing package found or installable}" > "$T/phased-package.txt"
   apt_outputs "$T/apt"
 
-  # 6c. A snap, so the snap list is not empty.
+  # 6c. A snap, so the snap list is not empty. Every snap it brings (a base such as core) goes too.
   if command -v snap >/dev/null 2>&1 && ! snap list hello-world >/dev/null 2>&1; then
+    snap list 2>/dev/null | awk 'NR > 1 {print $1}' | sort > "$T/snaps-before"
     if snap install hello-world > "$T/snap-install.txt" 2>&1; then
-      SNAP_ADDED=1
+      NEW_SNAPS=$(snap list 2>/dev/null | awk 'NR > 1 {print $1}' | sort | comm -13 "$T/snaps-before" - | grep -vx hello-world)
+      SNAPS_ADDED=$(printf 'hello-world %s' "$NEW_SNAPS" | tr '\n' ' ')
       cap "$T/snap-list.txt" snap list
       cap "$T/snap-list-all.txt" snap list --all
-    else note_error "test step: snap install hello-world failed"; fi
+    else
+      NEW_SNAPS=$(snap list 2>/dev/null | awk 'NR > 1 {print $1}' | sort | comm -13 "$T/snaps-before" -)
+      SNAPS_ADDED=$(printf '%s' "$NEW_SNAPS" | tr '\n' ' ')
+      note_error "test step: snap install hello-world failed"
+    fi
   fi
 
   # 6d. ufw on: allow sshd's ports first, so the SSH session survives; disabled again in cleanup.
+  # A rule that existed before is never added to the cleanup's list, so it is never deleted.
   if command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: inactive'; then
+    ufw show added > "$T/ufw-added-before.txt" 2>&1
     PORTS=$(awk '$1 == "port" {print $2}' "$C/sshd-T.txt" | sort -u)
-    for p in ${PORTS:-22}; do ufw allow "$p/tcp" >> "$T/ufw.log" 2>&1 && UFW_RULES_ADDED="$UFW_RULES_ADDED $p"; done
+    for p in ${PORTS:-22}; do
+      if grep -qx "ufw allow $p/tcp" "$T/ufw-added-before.txt"; then echo "rule for $p/tcp existed; kept" >> "$T/ufw.log"; continue; fi
+      if ufw allow "$p/tcp" > "$T/ufw-allow-$p.txt" 2>&1 && grep -q 'Rule added' "$T/ufw-allow-$p.txt"; then
+        UFW_RULES_ADDED="$UFW_RULES_ADDED $p"
+      fi
+      cat "$T/ufw-allow-$p.txt" >> "$T/ufw.log"
+    done
     if ufw --force enable >> "$T/ufw.log" 2>&1; then
       UFW_ENABLED_BY_US=1
       mkdir -p "$T/ufw"
@@ -1493,16 +1935,20 @@ pyrun versions "$R" 2>> "$ERRORS" || note_error "version comparison failed"
   echo "free_kib_at_start=$FREE_KIB"
 } > "$R/meta/run.txt"
 say "sanitising"
-if ! pyrun sanitise "$R" feeds; then
-  KEEP_OUTPUT=1
-  die "sanitising left identifiers behind; nothing was packed (see $R/meta/sanitise-report.txt)"
-fi
+pyrun sanitise "$R" feeds 2>> "$ERRORS" || note_error "sanitising failed"
 RUNTIME=$(( $(date +%s) - STARTED ))
 pyrun summary "$R" "$DATE" "$RUNTIME" 2>> "$ERRORS" || note_error "summary failed"
+# The leak check runs last, over every file that goes into the tarball (summary.md and the error
+# log included). It searches for each discovered value as text, not with the replacement patterns.
+if ! pyrun check "$R"; then
+  KEEP_OUTPUT=1
+  die "a discovered hostname, address or identifier is still in the output; nothing was packed (see $R/meta/leak-check.txt)"
+fi
 # Packed without the downloaded archives; only what is described in summary.md.
 TARBALL="$OUTDIR/ub-spike-$STAMP.tar.gz"
 tar -C "$WORK" -czf "$TARBALL" "ub-spike-$STAMP" || die "cannot write $TARBALL"
 if [ -n "${SUDO_USER:-}" ]; then chown "$SUDO_USER" "$TARBALL" 2>/dev/null || true; fi
+[ "$KEEP_DOWNLOADS" -eq 1 ] && say "the archives are moved beside it at exit (ub-spike-$STAMP-osv-all.tar.xz, -vex-all.tar.xz)"
 chmod 644 "$TARBALL"
 say "done in ${RUNTIME}s: $TARBALL ($(du -h "$TARBALL" | cut -f1))"
 say "review it before sending: tar -xzf $(basename "$TARBALL") && less ub-spike-$STAMP/summary.md"
