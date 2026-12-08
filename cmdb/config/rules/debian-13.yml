@@ -10,8 +10,12 @@
 # Tests:   spec/rules/debian_13_rules_spec.rb, with a passing and a failing value per rule in
 #          spec/fixtures/cis_rules/debian-13.yml
 #
+# `platforms` says which systems this file covers: an import with DISABLE_MISSING=1 disables only missing rules
+# that apply within them, so it never touches another distribution's rules (UB-S20).
+#
 # Every rule omits `enabled`, so a new rule is enabled and a re-import never undoes a rule an operator disabled.
 format_version: 1
+platforms: [{ distribution: debian, versions: ["13"] }]
 rules:
 
   # SSH server

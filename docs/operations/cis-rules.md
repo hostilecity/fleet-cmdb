@@ -4,9 +4,18 @@ The server checks each host's configuration against rules that are data, not cod
 
 Passing the rules makes a host **CIS-aligned**. The product never says "CIS compliant": say "passes N of M checks".
 
-## The starter set
+## The starter sets
 
-`cmdb/config/rules/debian-13.yml` holds 71 rules for Debian 13 (DEC-01). They cover the fact areas in the fact manifest:
+There is one file per distribution and release, and each carries `platforms` (see "Several distributions" below):
+
+| File | For | Rules | Keys | References |
+|---|---|---|---|---|
+| `cmdb/config/rules/debian-13.yml` | Debian 13 (DEC-01) | 71 | as below, such as `ssh-root-login-off` | CIS Debian Linux 13 Benchmark v1.0.0 |
+| `cmdb/config/rules/ubuntu-26.04.yml` | Ubuntu 26.04 LTS (DEC-36) | 73 | `ubuntu-2604-` and the Debian key, such as `ubuntu-2604-ssh-root-login-off` | CIS Ubuntu Linux 26.04 LTS Benchmark v1.0.0 |
+
+Each rule applies to its own release only, so a Debian host shows every Ubuntu rule as not applicable, and the reverse; not applicable rules are left out of the pass rate, which therefore does not change when the other file is imported.
+
+`debian-13.yml`'s 71 rules for Debian 13 (DEC-01) They cover the fact areas in the fact manifest:
 
 - **SSH server**: root login, empty and password logins, host-based trust, `.rhosts`, user environment, PAM, attempt and session limits, login grace time, log level, banner, keep-alives, weak ciphers, key exchange methods, and MACs, forwarding, and access to `sshd_config`.
 - **Login and password policy**: password age limits and warning, the hashing method in `login.defs`, locking inactive accounts, default umask, and `pwquality` length, credits, character classes, and repeats.
@@ -15,10 +24,11 @@ Passing the rules makes a host **CIS-aligned**. The product never says "CIS comp
 - **File permissions**: `passwd`, `group`, `shadow`, and `gshadow` and their backups, `sudoers`, `grub.cfg`, `crontab` and the cron directories, and the login banners.
 - **Services**: cron, auditd, AppArmor, and the journal run; mDNS, printing, SNMP, DHCP, NFS, rpcbind, Samba, FTP, web servers, telnet, and rsh do not.
 
-Import it on a running server:
+Import them on a running server (import the Ubuntu file once the fleet has Ubuntu hosts; until then it only adds not applicable results, and it has a cost: every host stores a result for every rule, applicable or not, so the 73 Ubuntu rules roughly double each host's evaluation time and its `cis_results` rows, measured in #390's PR):
 
 ```sh
 bin/rails rules:import FILE=config/rules/debian-13.yml
+bin/rails rules:import FILE=config/rules/ubuntu-26.04.yml
 bin/rails rules:list
 ```
 
@@ -35,6 +45,21 @@ Two areas have no rule yet, because a rule inspects one fact and these need two:
 
 `firewall.enabled` covers the second in part.
 
+### Ubuntu 26.04 LTS
+
+`ubuntu-26.04.yml` has a rule for each Debian rule, on the same fact, with the section the Ubuntu benchmark gives it (UB-CIS, UB-S19). Where the two benchmarks agree, the condition is the same. What differs:
+
+- **ufw.** The Ubuntu benchmark's firewall section covers ufw only, so two more rules check that the firewall the agent finds is ufw (`firewall.backend`) and that `ufw.service` is enabled and running. `firewall-enabled` still passes for any enabled firewall. A host that uses nftables on purpose fails the two ufw rules: disable them.
+- **MACs.** The benchmark also counts `umac-128-etm@openssh.com` as weak, so the MAC rule lists it, and a host on OpenSSH's stock MAC list fails until `MACs` is set.
+- **Forwarding.** The benchmark asks for `DisableForwarding yes`, which the manifest does not report. The X11 and TCP forwarding rules read `X11Forwarding` and `AllowTcpForwarding`, which `sshd -T` reports as set even when `DisableForwarding` is on, so the remediation says to set both.
+- **sudo-rs**, the default `sudo`, reads `/etc/sudoers` as classic sudo does, so the sudoers permission rule applies as it is.
+- **SSH socket activation.** `ssh.service` can read `disabled` while `ssh.socket` starts SSH. No rule reads an SSH unit's state; the `sshd.*` facts are sshd's effective settings, the same either way.
+- **Wording that names a unit.** The DHCP, telnet, and rsh rules say exactly what they read (the ISC server's unit, `telnet.socket`, `rsh.socket`), because a Kea server or a server started by inetd is not seen.
+
+**Profile.** The rules follow the benchmark's Level 1 Server profile, except two that come from Level 2 Server: `ubuntu-2604-auditd-running` and `ubuntu-2604-password-min-age`. They are kept because `debian-13.yml` has the same rules; disable them for a strict Level 1 Server set. The file marks them with a comment.
+
+**Not yet covered.** Recommendations that need a fact the manifest does not have are listed in the pull request that added the file (#390's), as candidates for new facts ([config-facts.md](config-facts.md)).
+
 ## Adding a rule
 
 1. **Pick the fact** from the manifest (`GET /api/v1/manifest/config`, or `cmdb/config/fact_manifest.yml`). If the fact you need is not there, add it first: see [config-facts.md](config-facts.md).
@@ -43,8 +68,8 @@ Two areas have no rule yet, because a rule inspects one fact and these need two:
 4. **Write the title and remediation in your own words** (see "Licensing" below). The title is a short statement of the good state ("SSH does not accept logins as root"), not an instruction. The remediation says what to change and how to apply it.
    - A rule inspects one fact, so the title claims only what that fact shows. For example, "SSH password authentication is off", not "SSH accepts keys only", which also depends on keyboard-interactive and public key settings.
    - When the setting is only part of the story, the remediation says what else to check. For example, `ENCRYPT_METHOD` in `login.defs` is not what PAM uses for passwords changed with `passwd`.
-5. **Set `reference`** to the benchmark section as a pointer only: `CIS Debian Linux 13 v1.0.0 5.1.21`. If no single section matches, name the section the rule belongs to, such as `CIS Debian Linux 13 v1.0.0 2.1`.
-6. **Add fixtures**: give the rule a passing and a failing value in `cmdb/spec/fixtures/cis_rules/debian-13.yml`, plus edge cases under `also_pass` and `also_fail`. Choose the values by hand, as a host would report them, so a wrong condition fails its own test.
+5. **Set `reference`** to the benchmark section as a pointer only: `CIS Debian Linux 13 v1.0.0 5.1.21`, or `CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.22`. If no single section matches, name the section the rule belongs to, such as `CIS Debian Linux 13 v1.0.0 2.1`.
+6. **Add fixtures**: give the rule a passing and a failing value in the fixtures file of the same name under `cmdb/spec/fixtures/cis_rules/`, plus edge cases under `also_pass` and `also_fail`. Choose the values by hand, as a host would report them, so a wrong condition fails its own test.
 7. **Run the specs**: `bundle exec rspec spec/rules`. The spec checks four things:
    - the file validates and imports;
    - every rule has fixtures that are valid values for its fact;
@@ -56,6 +81,14 @@ Two areas have no rule yet, because a rule inspects one fact and these need two:
 Edit the rule in the file and import it again, or edit it on its page in the dashboard (**Edit**, then **Preview the effect**, which lists the hosts whose result would change, then **Save**). A rule with one comparison is edited as an operator and an expected value; any other condition is edited as YAML or JSON text, with the same checks as an import. A changed condition, title, severity, or remediation becomes a new version of the rule: old versions stay readable, results name the version that produced them, and the change is audited with before and after values. Then every host is re-evaluated. Change the fixtures with the rule.
 
 To keep your own thresholds without editing the shipped file, keep a copy of the file and import that instead. Keys that the copy no longer lists stay as they are unless you import with `DISABLE_MISSING=1`.
+
+## Several distributions: `platforms` and `DISABLE_MISSING`
+
+A rule file's `platforms` header says which systems it covers ([format](../api/rules/README.md#platforms)). With `DISABLE_MISSING=1` (or "Disable rules this file does not list" in the dashboard), an import disables only missing rules that lie entirely within the file's platforms (UB-S20):
+
+- importing `ubuntu-26.04.yml` this way never disables a Debian rule, and importing `debian-13.yml` never disables an Ubuntu one;
+- a rule whose `applies_to` has an entry with no `versions` ("every release"), or names another distribution, is never disabled by such an import; the preview lists it as outside the file's platforms, left enabled;
+- a file without `platforms` keeps the old behaviour (every missing rule) while all stored rules and the file name one distribution. Once there are rules for more than one, that import is refused, with the reason in the preview, and nothing is written. Add `platforms` to your copy, or import it without `DISABLE_MISSING`.
 
 ## Licensing (DEC-10)
 

@@ -132,6 +132,31 @@ RSpec.describe "Rule imports", :signed_in, type: :request do
     expect(page.text).to include("None.")
   end
 
+  describe "scoped to the file's platforms (UB-S20)" do
+    let(:ubuntu) { cis_rule_hash(key: "ubuntu-2604-ssh-root-login-off", applies_to: [ { "distribution" => "ubuntu", "versions" => [ "26.04" ] } ]) }
+
+    before { define_cis_rules(ubuntu) }
+
+    it "refuses to disable missing rules for a file without platforms once two distributions' rules exist, and says why" do
+      before = written
+      upload(rules_file(max_auth, root_login, banner), disable_missing: true)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.css("#import_problems tbody tr").map { |row| row.css("td").map { |td| td.text.squish } })
+        .to eq([ [ "/", "#{CisRules::Scope::REFUSED}" ] ])
+      expect([ written, RuleImportPreview.count ]).to eq([ before, 0 ])
+    end
+
+    it "disables only missing rules within the platforms, and lists the others as left enabled" do
+      text = JSON.pretty_generate({ "format_version" => 1, "platforms" => [ { "distribution" => "debian", "versions" => [ "13" ] } ], "rules" => [ max_auth, root_login, ciphers ] })
+      upload(text, disable_missing: true)
+      follow_redirect!
+      expect(section("#import_flags").text.squish).to include("− Disable login-banner-set")
+      expect(section("#import_outside").text.squish).to eq("Outside the platforms this file covers, left enabled: ubuntu-2604-ssh-root-login-off.")
+      perform_enqueued_jobs { post "/rules/import/#{preview.token}/apply" }
+      expect(CisRule.where(key: %w[login-banner-set ubuntu-2604-ssh-root-login-off]).order(:key).pluck(:enabled)).to eq([ false, true ])
+    end
+  end
+
   it "disables a listed rule the file says is off" do
     upload(rules_file(max_auth.merge("enabled" => false)))
     follow_redirect!

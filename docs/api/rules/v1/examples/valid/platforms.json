@@ -1,0 +1,18 @@
+{
+  "format_version": 1,
+  "platforms": [
+    { "distribution": "ubuntu", "versions": ["26.04"] }
+  ],
+  "rules": [
+    {
+      "key": "ubuntu-2604-ssh-root-login-off",
+      "reference": "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.22",
+      "title": "SSH does not accept logins as root",
+      "severity": "high",
+      "applies_to": [{ "distribution": "ubuntu", "versions": ["26.04"] }],
+      "fact": "sshd.permitrootlogin",
+      "condition": { "eq": "no" },
+      "remediation": "Set PermitRootLogin no for sshd, then reload ssh."
+    }
+  ]
+}

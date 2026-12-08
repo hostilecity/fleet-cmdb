@@ -45,7 +45,8 @@ module CisRules
       end
     end
 
-    attr_reader :rules, :problems
+    # platforms: the file's `platforms` (UB-S20), or nil when it has none or is not valid.
+    attr_reader :rules, :problems, :platforms
 
     def self.parse(text, manifest: ConfigManifest.current) = new(manifest, text:).freeze
 
@@ -74,6 +75,7 @@ module CisRules
       data = text ? read(text) : wrap(rule)
       nul_problems(data) if @problems.empty?
       validate(data) if @problems.empty? # a file that could not be read, or holds a NUL, has nothing more to check
+      @platforms = data["platforms"] if @problems.empty? && text
       @rules = [] if @problems.any?
       @problems = @problems.first(MAX_ERRORS)
       @problems = @problems.map { |problem| problem.with(pointer: within_rule(problem.pointer)) } unless text

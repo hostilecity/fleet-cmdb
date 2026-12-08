@@ -3,8 +3,8 @@
 Rules are data, never code ([DEC-12](../../decisions/0012-rule-condition-format.md)). The operator keeps them in a YAML (or JSON) file and imports it; the server checks the whole file and stores nothing unless every rule is right. Rules are worded in our own words with CIS section numbers as pointers only ([DEC-10](../../decisions/0010-cis-rules.md)), and the product says "CIS-aligned", never "CIS compliant".
 
 - Schema: [`v1/cis-rules.schema.json`](v1/cis-rules.schema.json) (format 1). Examples the tests check: [`v1/examples/`](v1/examples/).
-- Starter set: [`cmdb/config/rules/debian-13.yml`](../../../cmdb/config/rules/debian-13.yml), 71 rules for Debian 13. Adding and tuning rules, and the licensing rules for them: [docs/operations/cis-rules.md](../../operations/cis-rules.md).
-- Import: `bin/rails rules:import FILE=rules.yml` (add `DISABLE_MISSING=1` to disable rules the file no longer lists); `bin/rails rules:list`. See `cmdb/README.md`, "CIS-aligned rules".
+- Starter sets: [`cmdb/config/rules/debian-13.yml`](../../../cmdb/config/rules/debian-13.yml), 71 rules for Debian 13, and [`cmdb/config/rules/ubuntu-26.04.yml`](../../../cmdb/config/rules/ubuntu-26.04.yml), 73 rules for Ubuntu 26.04 LTS. Adding and tuning rules, and the licensing rules for them: [docs/operations/cis-rules.md](../../operations/cis-rules.md).
+- Import: `bin/rails rules:import FILE=rules.yml` (add `DISABLE_MISSING=1` to disable rules the file no longer lists, within the file's `platforms`; see "Platforms" below); `bin/rails rules:list`. See `cmdb/README.md`, "CIS-aligned rules".
 - These files are not part of the agent API: agents never see rules, so a rule change needs no agent update (FR-2.2).
 
 ## A rule
@@ -48,6 +48,23 @@ condition:
 ```
 
 What the import checks, beyond the schema: every key appears once, the fact is in the manifest, each operator fits the fact's type and its operand fits the value (so `eq: no` on a string fact is refused with a hint), patterns compile on their own, and a condition has at most 64 parts nested at most 8 deep.
+
+## Platforms
+
+A file may say which systems it covers, at the top level:
+
+```yaml
+format_version: 1
+platforms: [{ distribution: ubuntu, versions: ["26.04"] }]   # each platform lists its versions
+rules: [...]
+```
+
+It matters only to an import that disables the rules the file does not list (`DISABLE_MISSING=1`, or "Disable rules this file does not list" in the dashboard), UB-S20:
+
+- With `platforms`, the import disables a missing rule only when **every** `applies_to` entry of the rule is within them: the entry names one of the distributions and lists versions that are all among that distribution's versions in `platforms`. An entry with no `versions` ("every release") is never within, so such a rule is never disabled this way. The preview lists the rules outside the platforms as left enabled.
+- Without `platforms`, the import disables every missing rule, as before, but only while the stored rules and the file name a single distribution between them. Once there is more than one, it is refused with the reason, and nothing is written; import the file without disabling missing rules, or add `platforms`.
+
+Both starter sets carry `platforms`, so importing one with `DISABLE_MISSING=1` never disables the other's rules.
 
 ## Versions
 
