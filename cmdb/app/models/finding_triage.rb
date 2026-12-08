@@ -29,25 +29,24 @@ class FindingTriage
     def available? = reason.nil?
   end
 
-  # The CVE ids an advisory's triage is looked up by: its own id for a DEBIAN-CVE-* record, and its aliases and
-  # upstream ids (stored together as aliases) for DSA-* and DLA-* records.
-  def self.cve_ids(advisory)
-    [ advisory.advisory_id.delete_prefix("DEBIAN-"), *advisory.aliases ].grep(DebianTriage::Releases::CVE).uniq.sort
-  end
+  # The CVE ids an advisory's triage is looked up by (AdvisoryCves, UB-CVE-IDS): its own id for a distribution's CVE
+  # record, and its aliases and upstream ids (stored together as aliases) for DSA, DLA and USN records, each with a
+  # distribution prefix removed.
+  def self.cve_ids(advisory) = AdvisoryCves.of(advisory.advisory_id, advisory.aliases)
 
   # The findings of one host that the "Debian: no security update planned" chip counts (T3), in SQL, so the tab never
   # loads every open finding to count them (review of #253, S6): the same rule as DebianTriageHelper#triage_no_dsa?
   # over FindingTriage, for a relation of findings with details joined to advisories. The host's triage must be
   # available (its release mapped, imported, and not stale: status from DebianTriage::Freshness), else none match.
   # A finding matches when its source package has a tracker entry for the release, for one of the advisory's CVE ids
-  # (its own id without DEBIAN-, or an alias; tracker entries are CVE ids only, so other ids match nothing), with a
+  # (advisory_cve_ids: its id and aliases with a distribution prefix removed, the CVE-shaped ones), with a
   # no-DSA note and a status other than resolved. A backport's finding never matches (#274): the release's triage is
   # about the release's own package (the "backport" reason).
   NO_DSA = <<~SQL.squish.freeze
     EXISTS (SELECT 1 FROM triage_entries t
             WHERE t.tracker = :tracker AND t.release = :release AND t.package = vulnerability_findings.source
               AND t.no_dsa AND t.status <> 'resolved'
-              AND t.cve_id = ANY (array_append(advisories.aliases, regexp_replace(advisories.advisory_id, '^DEBIAN-', ''))))
+              AND t.cve_id = ANY (#{AdvisoryCves::ADVISORIES_SQL}))
   SQL
 
   # Not one of the release's backports (Ecosystems::BACKPORTS): the finding's ecosystem has no marker, or its installed

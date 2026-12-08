@@ -34,10 +34,10 @@ class HostVulnerabilitiesController < ApplicationController
   # network (#280: the finding's package is one a process holding a socket on the network loads, by the host's current
   # library scan, the evidence rule N5 and the "Listening: network" signal read; listening_filter).
   SIGNALS = %w[kev epss network listening].freeze
-  # The advisory's CVE ids, as VulnerabilityTriage::Base reads them: its id without "DEBIAN-", and its aliases.
+  # The advisory's CVE ids, as VulnerabilityTriage::Base reads them (AdvisoryCves, UB-CVE-IDS).
   EPSS_HIGH_SQL = <<~SQL.squish.freeze
     EXISTS (SELECT 1 FROM epss_scores e WHERE e.band = 'high'
-            AND e.cve_id = ANY (array_append(advisories.aliases, regexp_replace(advisories.advisory_id, '^DEBIAN-', '')::varchar)))
+            AND e.cve_id = ANY (#{AdvisoryCves::ADVISORIES_SQL}))
   SQL
   QUERY_MAX = 100
 

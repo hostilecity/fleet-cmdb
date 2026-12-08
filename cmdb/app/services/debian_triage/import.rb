@@ -173,7 +173,7 @@ module DebianTriage
 
       package.entries.each do |id, entry|
         @counts["entries"] += 1
-        next @counts["other_ids"] += 1 unless id.match?(Releases::CVE)
+        next @counts["other_ids"] += 1 unless id.match?(AdvisoryCves::PATTERN)
 
         rows(name, id, entry)
       end

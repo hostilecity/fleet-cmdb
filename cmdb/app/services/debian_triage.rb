@@ -16,7 +16,7 @@ module DebianTriage
   def config = Rails.configuration.x.debian_triage
 
   # The tracker's page for a CVE, for the views (P2-D08): built only from a validated CVE id.
-  def tracker_url_for(cve_id) = (cve_id.to_s.match?(Releases::CVE) ? "https://security-tracker.debian.org/tracker/#{cve_id}" : nil)
+  def tracker_url_for(cve_id) = (cve_id.to_s.match?(AdvisoryCves::PATTERN) ? "https://security-tracker.debian.org/tracker/#{cve_id}" : nil)
 
   def feed
     Advisories::Feed.new(url: config.tracker_url, token: nil, max_bytes: config.max_download_bytes, label: "Debian Security Tracker",

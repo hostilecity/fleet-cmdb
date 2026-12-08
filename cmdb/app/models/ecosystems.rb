@@ -38,6 +38,12 @@ module Ecosystems
   # The package manager whose version order each ecosystem's ranges use (PackageVersions).
   MANAGERS = { "Debian:13" => "dpkg", "Debian:14" => "dpkg", "Debian:15" => "dpkg" }.freeze
 
+  # The prefixes a distribution puts before a CVE id to name its own record of that CVE (DEBIAN-CVE-2026-1234,
+  # UBUNTU-CVE-2026-1234), in advisory ids and in aliases (ADR 0036 section 4, UB-CVE-IDS). AdvisoryCves removes them
+  # to find an advisory's CVE ids, and the SQL function advisory_cve_ids does the same (a spec checks they agree, so
+  # a change here needs a new version of that function).
+  ADVISORY_PREFIXES = %w[DEBIAN- UBUNTU-].freeze
+
   # What the dashboard calls each ecosystem beside its OSV name (P2-D06).
   NAMES = { "Debian:13" => "Debian 13 (trixie)", "Debian:14" => "Debian 14 (forky)", "Debian:15" => "Debian 15 (duke)" }.freeze
 
