@@ -12,11 +12,12 @@ Owner decision 1 (2026-12-07) said no Pro on the images, and a host that reports
 - **Pockets.** Main's fixes come through `esm-infra` and universe's through `esm-apps`. A Pro fix is the host's fix only when its pocket's service is enabled:
   - UB-SPIKE found each fix's pocket readable from the purl's `distro` qualifier (2026-12-08: `esm-apps/resolute` 2,526 entries and `resolute` 12 in `Ubuntu:Pro:26.04:LTS`, no `esm-infra/resolute` yet; [summary in draft PR #407](https://github.com/hostilecity/fleet-cmdb/pull/407)). So the profile key names the enabled services: `Ubuntu:26.04:LTS+pro` for both (the baseline's Pro setup), and `+pro-infra` or `+pro-apps` for one (a deviation, `pro_services_incomplete`, UB-DEVIATIONS). Each is a row of `Ecosystems::PROFILES`;
   - a fix from the missing service's pocket stays N3, named after that service ("No security fix for this host without esm-apps (fixed in X in esm-apps)");
-  - **a Pro entry whose pocket is neither `esm-infra` nor `esm-apps`** (the 12 `distro=resolute` entries, probably the 12 that need a Livepatch subscription) is never the host's fix on any profile. It stays a Pro-only fix, N3, named: an ESM-only host cannot install it, and Livepatch is never credited (Amendment 1, A1).
+  - **a Pro entry whose pocket is neither `esm-infra` nor `esm-apps`** (`pro_pocket` `other`, such as the 12 `distro=resolute` entries, probably the 12 that need a Livepatch subscription, or null, with no `distro` qualifier) is never the host's fix on any profile. It is N3 with its own reason ("Fixed only outside the ESM services this fleet allows (X)", UB-TRIAGE-RULES): an ESM-only host cannot install it, and Livepatch is never credited (Amendment 1, A1).
+  - **F2 follows the same rule:** a VEX `released` that needs Pro is F2 only when this host's profile took the Pro entry for that advisory (an enabled ESM pocket); otherwise it is N3 (UB-TRIAGE-RULES).
   - `HostContext` reads the evidence in its existing statements (one more column), so loading many hosts stays a fixed number of queries.
 - **Pro-layered verdicts:** for each advisory and source, the `Ubuntu:Pro:26.04:LTS` entry decides where one exists and its pocket is in the profile, and the standard entry otherwise. A change in either ecosystem touches every Pro profile's evaluations (`touches`, UB-PROFILE). Chunks are matched per profile and locked per profile (ADR 0028 decision 7 is unchanged).
 - **A change of evidence** changes the profile. The host's set is matched for the new profile where its chunks have no current evaluation for it, and its transitions run (one host). A finding that resolves because the Pro fix is installed resolves as `fixed`. One that opens because Pro was detached opens as usual.
-- On `+pro`, F1 uses the Pro fix from either ESM pocket, and `pro_fix_count` counts only the non-ESM entries above (0 today, apart from those 12). On `+pro-infra` or `+pro-apps`, it also counts the missing pocket's fixes.
+- On `+pro`, F1 uses the Pro fix from either ESM pocket, and `pro_fix_count` counts only findings whose Pro fix is in a non-ESM pocket (A1; 12 records in the spike's data). On `+pro-infra` or `+pro-apps`, it also counts findings whose Pro fix is in the missing pocket. This issue owns `pro_fix_count`'s definition on the three Pro profiles; UB-TRIAGE-RULES defines it on the standard profile.
 - **One fleet view** (plan once-over, 2026-12-07): every page that shows or filters by a distribution (the fleet list and Compliance filters, Data sources' host counts, quick wins, the Risk page's totals) counts a Pro host under "Ubuntu 26.04 LTS" (`Ecosystems.display_name`, UB-PROFILE); the host page and quick wins add "(Pro)" where the fix differs. No page shows a `+pro` key as a distribution of its own. The views follow the approved mockups (UB-MOCKUP, which blocks this issue).
 
 ## Test notes
@@ -27,13 +28,14 @@ Owner decision 1 (2026-12-07) said no Pro on the images, and a host that reports
   - a source only in the standard data on a Pro host;
   - a new standard advisory re-matches a Pro host's chunks (no stale verdicts);
   - a host with only `esm-infra` and an `esm-apps` fix (not F1; N3 with the note naming esm-apps), and the reverse;
-  - a Pro entry with `distro=resolute` on a `+pro` host (not F1; N3, named);
+  - a Pro entry with `distro=resolute` on a `+pro` host, and one with no `distro` qualifier (not F1, not F2; N3 with the non-ESM reason);
+  - on a `+pro-infra` host, VEX `released` that needs Pro with an `esm-apps` fix: N3, not F2 (review of #416);
   - Pro attached with no ESM service, and with `pro.services` unreadable (both stay on the standard profile);
   - hosts without evidence unchanged.
 - UB-SEED's seed gains `--pro-share PERCENT` (Ubuntu hosts whose config reports Pro attached with both `esm-infra` and `esm-apps`, the baseline's Pro setup), and the benchmark from UB-MATCH is re-run with 10% Pro hosts: verdict rows and full match time, in the PR.
 
 ## Open questions
 
-None.
+- **Expired contracts (for the owner, review of #416).** Does the Pro client's public status file still show `esm-infra` and `esm-apps` as enabled after the contract expires? If so, a lapsed host stays on `+pro` while new Pro fixes become uninstallable. UB-SPIKE's fixtures should capture an expired contract; if the file carries an expiry date (not a secret), the reader could report it and an expired contract count as no ESM service. Until the owner decides, nothing reads an expiry (ADR 0036, Amendment 1).
 
 ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 3 (Livepatch is not credited on a Pro host either). Amendment 1 (owner, 2026-12-08) and its conservative defaults A1 (non-ESM pockets are never the fix), A4 and A5 (no ESM service, or unreadable services: standard profile), listed for the owner's OK in its PR.

@@ -950,7 +950,8 @@
     - "Pro-layered verdicts take the Pro entry where its ESM pocket is enabled, and the standard one otherwise; a missing service's fixes and non-ESM pockets stay N3, named; pages group a Pro profile under its distribution (specs over fixtures)."
   blocked_by: [UB-MATCH, UB-AGENT-EVIDENCE, UB-MOCKUP]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0028-content-addressed-package-sets.md]
-  questions: []
+  questions:
+    - "Expired contracts: does the Pro public status file still show esm-infra and esm-apps enabled after expiry? If so, should an expiry date be read so a lapsed host leaves +pro (ADR 0036 Amendment 1)?"
 
 - key: UB-CIS
   title: "FR-2.2: CIS-aligned starter rules for Ubuntu 26.04 LTS"
