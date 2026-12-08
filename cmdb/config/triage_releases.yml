@@ -1,8 +1,10 @@
 # Which release of a triage source each host's distribution is (P2-S16, ADR 0022): a host's inventory reports
 # os-release's ID and VERSION_ID, and the source names its releases its own way. The import keeps the releases
 # that active hosts map to through this table (owner decision on #135), and a finding is joined to the triage of
-# its host's release. Adding a release, or another
-# distribution's tracker, is a change to this file, not to code. It is checked when the server starts.
+# its host's release. Each top-level key is a tracker (DEC-36): debian, Debian's security tracker, and ubuntu, Canonical's
+# VEX data. Adding a release, or another distribution's tracker, is a change to this file, not to code (a new tracker
+# also needs its name in DebianTriage::Releases::TRACKERS). It is checked when the server starts: a malformed row, an
+# unknown tracker, or an os listed twice stops the boot.
 #
 # version_id: null is a host whose os-release has no VERSION_ID (Debian unstable, and testing before its release).
 debian:
@@ -10,3 +12,8 @@ debian:
   - { id: debian, version_id: "13", release: trixie }
   - { id: debian, version_id: "14", release: forky }
   - { id: debian, version_id: null, release: sid }
+
+# Ubuntu's own triage, from Canonical's VEX data (DEC-36, ADR 0036 section 4; imported by UB-TRIAGE-SOURCE). Only the
+# fleet profile's LTS release is listed: interim releases and other LTS releases are not in the fleet profile.
+ubuntu:
+  - { id: ubuntu, version_id: "26.04", release: resolute }

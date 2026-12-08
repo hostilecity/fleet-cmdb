@@ -14,4 +14,4 @@ These files are adapted from Canonical's Ubuntu Security Notices data, as publis
 
 ## Our own captures
 
-`kernel/archive-binaries.tsv` (from the apt index files of an `ubuntu:26.04` container) and `dpkg/compare-versions.tsv` (pairs from the OSV data and the container's packages, ordered by 26.04's `dpkg --compare-versions`) are facts we gathered, under the repository's licence.
+`kernel/archive-binaries.tsv` (from the apt index files of an `ubuntu:26.04` container) and the Ubuntu version pairs (from the OSV data and the container's packages, ordered by 26.04's `dpkg --compare-versions`; UB-PROFILE moved them into the dpkg corpus, [`../dpkg/compare-versions.tsv`](../dpkg/compare-versions.tsv)) are facts we gathered, under the repository's licence.

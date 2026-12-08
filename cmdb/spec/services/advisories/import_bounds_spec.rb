@@ -59,6 +59,7 @@ RSpec.describe Advisories::Import do
 
     it "applies the same rule to any ecosystem, not only the fleet's current one" do
       stub_const("Ecosystems::TABLE", Ecosystems::TABLE.merge([ "example", "1" ] => "Example:1"))
+      stub_const("Ecosystems::PROFILES", Ecosystems::PROFILES.merge("Example:1" => { "family" => "Example", "feed" => "debian", "reads" => { "Example:1" => "verdicts" } }))
       import_advisories(*(1..3).map { |i| osv_record(id: "EX-#{i}", ecosystem: "Example:1") }, full: true)
       only_one = Advisories::Reader.new(osv_directory(osv_record(id: "EX-1", ecosystem: "Example:1")))
       expect { described_class.new(origin: "feed", source: "x.zip", full: true).call(only_one) }.to raise_error(described_class::WithdrawalsRefused) { |error|

@@ -36,13 +36,15 @@ class EvaluationRun
   # transitions' check that every chunk is current with the newest import.
   class Advisories
     # The scope of a re-match started because how packages of sources are matched changed, not their advisories
-    # (#270: a row added to config/signed_sources.yml), in every supported ecosystem: the same work as an import that
-    # changed them, labelled for its progress line. nil when no ecosystem is supported or no source is given.
+    # (#270: a row added to config/signed_sources.yml), in every supported profile whose family has rows in that table
+    # (Debian's until Ubuntu's are added, ADR 0036 section 3): the same work as an import that changed them, labelled for
+    # its progress line. nil when no such profile exists or no source is given.
     def self.matching_scope(sources)
       sources = Array(sources).compact_blank.uniq.sort
-      return nil if sources.empty? || Ecosystems.supported.empty?
+      profiles = Ecosystems.supported.select { |profile| SignedSources.rules(profile).any? }
+      return nil if sources.empty? || profiles.empty?
 
-      { "packages" => Ecosystems.supported.index_with { sources }, "reason" => "matching" }
+      { "packages" => profiles.index_with { sources }, "reason" => "matching" }
     end
 
     # The scope of a re-match of every stored backport (#274: bin/rails vulnerabilities:rematch_backports, and the first
@@ -159,11 +161,11 @@ class EvaluationRun
 
     private
 
-    # [chunk ecosystem, sources, backports] for the fleet's ecosystems (VulnerabilityMatcher::Chunks.touches): a change
-    # in Debian:13 touches its chunks with those sources, and one in Debian:14 only its chunks with a backport of them
-    # (#274), so an advisory naming only Debian:14 (a CVE in code only newer series have) re-matches the hosts holding a
-    # backport of its source, not every host with the source.
-    def touches = VulnerabilityMatcher::Chunks.touches(packages).select { |ecosystem, _, _| Ecosystems.supported?(ecosystem) }
+    # [chunk profile, sources, backports] for the profiles that read a changed ecosystem (VulnerabilityMatcher::Chunks.touches):
+    # a change in Debian:13 touches its chunks with those sources, and one in Debian:14 only Debian:13's chunks with a
+    # backport of them (#274), so an advisory naming only Debian:14 (a CVE in code only newer series have) re-matches the
+    # hosts holding a backport of its source, not every host with the source.
+    def touches = VulnerabilityMatcher::Chunks.touches(packages)
 
     # With the signed-template sources built from them (SignedSources): a change to linux's advisories is one to
     # linux-signed-amd64's images.

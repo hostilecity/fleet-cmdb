@@ -22,7 +22,8 @@ module SignedSources
   # { "Debian" => { signed name => Rule } }
   def table = Rails.configuration.x.signed_sources
 
-  def rules(ecosystem) = table.fetch(ecosystem.to_s.split(":").first, {})
+  # A profile's rows are its family's (Ecosystems.family: "Ubuntu:26.04:LTS+pro" is Ubuntu); an OSV ecosystem's, its name's.
+  def rules(ecosystem) = table.fetch(Ecosystems.family(ecosystem) || ecosystem.to_s.split(":").first, {})
 
   # The source and version a package (name, its reported source or nil, its version) is matched as in the
   # ecosystem: the reported source and version unless the table has a row for them.

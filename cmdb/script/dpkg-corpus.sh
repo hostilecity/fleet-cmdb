@@ -4,8 +4,8 @@
 #   script/dpkg-corpus.sh           rewrite the expected column of spec/fixtures/dpkg/compare-versions.tsv
 #   script/dpkg-corpus.sh --check   fail if any expected value differs from what this dpkg says
 #
-# CI runs --check inside debian:13, so the committed results are Debian 13's dpkg. Each row is
-# left<TAB>right<TAB>expected, where expected is -1, 0, or 1 (left lt, eq, gt right), or invalid when dpkg
+# CI runs --check inside debian:13 and ubuntu:26.04 (UB-PROFILE), so the committed results are what both systems'
+# dpkg say. Each row is left<TAB>right<TAB>expected, where expected is -1, 0, or 1 (left lt, eq, gt right), or invalid when dpkg
 # refuses either version with an error (a warning still compares). Lines starting with # are kept as they are.
 # Versions in the corpus contain no whitespace or tabs, and do not start with "-" (dpkg would read an option).
 set -eu
