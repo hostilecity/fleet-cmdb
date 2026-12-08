@@ -58,12 +58,13 @@ class HostComplianceRead
 
   # The host's rows the vulnerability part reads, in one statement of primary-key and unique-index probes: its summary
   # (the counts), its last matching run (with the package and advisory pairs it could not check, and its re-check marker,
-  # #364), its package report, its config report, whether it waits in the recount queue, and whether a control on it is past its last day (one probe of
+  # #364), its package report, its config report, its os (UB-CIS-SKIP: the rules that cannot apply to it have no stored row,
+  # so the CIS part derives them), whether it waits in the recount queue, and whether a control on it is past its last day (one probe of
   # index_finding_decisions_active: its findings stay in Low risk by rule O1 until FindingDecisionExpiryJob ends it).
   HOST_SQL = <<~SQL.squish.freeze
     SELECT s.host_id IS NOT NULL, s.vuln_evaluated, s.vuln_fix, s.vuln_attention, s.vuln_low_risk, s.vuln_ignorable, s.vuln_open,
            e.evaluated_at, e.ecosystem, e.package_set_id, COALESCE(e.not_evaluated_count, 0), e.retriage_requested_at IS NOT NULL, p.package_set_id,
-           p.received_at, c.received_at,
+           p.received_at, c.received_at, (SELECT i.stable -> 'os' FROM host_inventories i WHERE i.host_id = :id),
            EXISTS (SELECT 1 FROM host_compliance_recounts q WHERE q.host_id = :id),
            EXISTS (SELECT 1 FROM finding_decisions d WHERE d.host_id = :id AND d.ended_at IS NULL AND d.kind = 'control' AND d.expires_on < :today)
       FROM (SELECT :id::bigint AS id) h
@@ -103,9 +104,9 @@ class HostComplianceRead
   def load_host
     sql = ApplicationRecord.sanitize_sql_array([ HOST_SQL, { id: @host.id, today: @now.in_time_zone.to_date } ])
     @summary, @vuln_evaluated, fix, attention, low_risk, ignorable, @open, @evaluated_at, @ecosystem, @evaluated_set, @not_checked, @retriage_queued,
-      @package_set, @packages_received_at, @config_received_at, @queued, @control_lapsed = connection.select_all(sql).cast_values.first
+      @package_set, @packages_received_at, @config_received_at, os, @queued, @control_lapsed = connection.select_all(sql).cast_values.first
     @buckets = [ fix, attention, low_risk, ignorable ]
-    @rows = CisCompliance.tab_rows(@host.id)
+    @rows = CisCompliance.tab_rows(@host.id, platform: [ os.is_a?(String) ? JSON.parse(os) : os, !@config_received_at.nil? ])
     # As the Vulnerabilities tab reads it (HostFacts.listener_coverage): one primary-key read of host_applicability.
     @listeners = VulnerabilityTriage::HostFacts.listener_coverage(@host.id, now: @now)
   end
@@ -120,9 +121,18 @@ class HostComplianceRead
     results = @rows.map { |_, result| result }
     counts = RESULT_FIELDS.values.index_with(0)
     results.each { |result| counts[RESULT_FIELDS.fetch(result&.result || "not_evaluated")] += 1 }
-    evaluated = results.compact.reject { |result| result.result == "not_evaluated" }
+    # Evaluated only from the stored rows (review of #412): a derived result (a rule that cannot apply to the host's
+    # os, UB-CIS-SKIP) says nothing about whether the evaluator has run. So a host that reported but was never evaluated
+    # stays evaluated: false with null counts, as before. Only where every rule that can apply is disabled (or there is
+    # none, as on an Ubuntu 26.10 host) and some rule is derived not applicable is there nothing left to evaluate: the host
+    # reads as evaluated, as the stored not_applicable rows made it before, with its config report's time as evaluated_at.
+    # A stored not_evaluated row of an enabled rule does not count: it was written before the host's first config report,
+    # and the evaluation that replaces it has not run (re-review of #412).
+    stored = results.grep(CisResult).reject { |result| result.result == "not_evaluated" }
+    nothing_applies = @rows.all? { |rule, result| result.is_a?(CisCompliance::Derived) || !rule.enabled } &&
+                      results.any? { |result| result.is_a?(CisCompliance::Derived) && result.result == "not_applicable" }
     base = { "config_report_received_at" => iso(@config_received_at) }
-    if evaluated.empty?
+    if stored.empty? && !nothing_applies
       return { "evaluated" => false, **counts.transform_values { nil }, "score" => nil, "failing_rules" => nil, "evaluated_at" => nil, **base,
                "caveats" => listed(CIS_CAVEATS, "not_evaluated" => true) }
     end
@@ -130,7 +140,7 @@ class HostComplianceRead
     counted = counts.values_at("passed", "failed", "not_readable").sum
     { "evaluated" => true, **counts, "score" => counted.zero? ? nil : counts["passed"].fdiv(counted),
       "failing_rules" => @rows.filter_map { |rule, result| rule.key if result&.result == "fail" }.sort,
-      "evaluated_at" => iso(evaluated.map(&:evaluated_at).max), **base, "caveats" => listed(CIS_CAVEATS, cis_caveats(evaluated)) }
+      "evaluated_at" => iso(stored.map(&:evaluated_at).max || @config_received_at), **base, "caveats" => listed(CIS_CAVEATS, cis_caveats(stored)) }
   end
 
   def cis_caveats(evaluated)

@@ -44,7 +44,7 @@ RSpec.describe CisEvaluation do
     expect(CisResult.where(result: "not_evaluated").pluck(:cis_rule_version_id, :config_snapshot_id).uniq).to eq([ [ nil, nil ] ])
   end
 
-  it "is not_readable when the host has not reported its operating system, and not_applicable on another distribution" do
+  it "is not_readable when the host has not reported its operating system, and stores nothing on another distribution (UB-CIS-SKIP)" do
     define_cis_rules(cis_rule_hash)
     bare = enrolled_host.first
     record_config(bare)
@@ -53,7 +53,9 @@ RSpec.describe CisEvaluation do
     record_config(elsewhere)
     evaluate([ bare, elsewhere ])
     expect(results(bare)).to eq([ [ "ssh-root-login-off", "not_readable", "The host has not reported its operating system." ] ])
-    expect(results(elsewhere).first[1]).to eq("not_applicable")
+    expect(results(elsewhere)).to eq([]) # derived as not_applicable by the readers
+    expect(CisResultChange.where(host: elsewhere)).to be_empty
+    expect(CisCompliance.for_host(elsewhere.id)).to have_attributes(not_applicable: 1, not_evaluated: 0)
   end
 
   it "writes a change only when the result changes, while keeping the current value and its time up to date" do
@@ -186,7 +188,8 @@ RSpec.describe CisEvaluation do
     sql, binds = reads.sole
     expect(sql).to include("IN ('sshd.permitrootlogin')")
     expect(binds).to eq([ ConfigSnapshot.find_by!(host:).id ])
-    expect(results(elsewhere)).to eq([ [ "ssh-root-login-off", "not_evaluated", CisEvaluation::DISABLED ] ])
+    expect(results(elsewhere)).to eq([]) # derived as not_evaluated (disabled) by the readers
+    expect(CisCompliance.tab_rows(elsewhere.id).sole.last).to have_attributes(result: "not_evaluated", reason: CisEvaluation::DISABLED)
   end
 
   it "refuses a history row that is not a change (the database checks it)" do

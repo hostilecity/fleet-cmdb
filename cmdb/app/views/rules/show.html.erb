@@ -40,10 +40,10 @@
         <tbody>
           <% @results.rows.each do |row| %>
             <tr id="result_host_<%= row.host.id %>">
-              <td><%= link_to row.host.name, row.stored ? config_host_path(row.host) : host_path(row.host) %></td>
+              <td><%= link_to row.host.name, row.stored || row.version ? config_host_path(row.host) : host_path(row.host) %></td>
               <td><%= result_lamp(row.result) %></td>
               <td><% if row.result.in?(%w[pass fail]) %><%= observed_value(row.stored.observed, @version.fact) %><% else %><span class="reason-line"><%= row.reason %></span><% end %></td>
-              <td><% if (used = row.stored&.cis_rule_version) %><span class="badge<%= ' old' unless used.id == @version.id %>">v<%= used.version %></span><% else %><span class="muted">—</span><% end %></td>
+              <td><% if (used = row.version) %><span class="badge<%= ' old' unless used.id == @version.id %>">v<%= used.version %></span><% else %><span class="muted">—</span><% end %></td>
               <td><%= row.stored ? rule_time(row.stored.changed_at) : tag.span("—", class: "muted") %></td>
             </tr>
           <% end %>
