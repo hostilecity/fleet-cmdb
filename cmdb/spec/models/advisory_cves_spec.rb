@@ -23,7 +23,8 @@ RSpec.describe AdvisoryCves do
       [ "CVE-2026-0005", [], [ "CVE-2026-0005" ] ],                                                 # a plain CVE id
       [ "USN-1-1", [ "TEMP-0000000-ABCDEF", "LP-2101234", "ALPINE-CVE-2026-0006", "debian-CVE-2026-0007", "UBUNTU-DEBIAN-CVE-2026-0008",
                      "DEBIAN-UBUNTU-CVE-2026-0009", "CVE-2026-123", "CVE-26-1234", "CVE-2026-12345678901234567890", "CVE-2026-1234\n",
-                     " CVE-2026-1234", "CVE-2026-1234 ", "CVE-2026-١٢٣٤", "UBUNTU-", "DEBIAN-", "", "CVE-2026-1234X" ], [] ], # junk
+                     " CVE-2026-1234", "CVE-2026-1234 ", "CVE-2026-١٢٣٤", "UBUNTU-", "DEBIAN-", "", "CVE-2026-1234X",
+                     "cve-2026-1234", "UBUNTU-cve-2026-1234" ], [] ], # junk; the pattern is case-sensitive, as the prefixes are
       [ "GHSA-xxxx-yyyy-zzzz", [ "CVE-2026-1234567890123456789" ], [ "CVE-2026-1234567890123456789" ] ] # 19 digits, the longest
     ]
   end
