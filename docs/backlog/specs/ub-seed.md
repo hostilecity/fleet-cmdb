@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design accepted** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
+**Decided by the owner 2026-12-07; design accepted** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
 Added by the plan once-over (2026-12-07, refs #378). UB-MATCH, UB-DASH and UB-PRO each measure a fleet half Debian and half Ubuntu at 100,000 hosts (ADR 0036 section 12), but `bin/benchmark seed` copies one Debian 13 template host and imports only `Debian:13` advisories (`script/benchmark/seed.rb`, `jobs.rb`), and `bin/simulate-fleet` reports only Debian 13 (`lib/fleet_simulator/phase2.rb`). This issue makes both tools take a Ubuntu share, so the measuring issues need not each build it.
 
