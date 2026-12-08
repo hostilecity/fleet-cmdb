@@ -13,7 +13,11 @@
 # - Evaluated as saving would evaluate it (CisRule.define! then CisEvaluation): on every host in the fleet (not
 #   retired), from its latest config snapshot and the os of its inventory, with CisEvaluation.outcome, so the
 #   evaluator, applicability, not-readable, and not-evaluated rules are the same. A host's current result is its
-#   stored CisResult for the rule; a new rule (its key not defined yet) has none on any host.
+#   stored CisResult for the rule; a new rule (its key not defined yet) has none on any host. The evaluator keeps no
+#   row where the rule cannot apply (UB-CIS-SKIP), so a host with no row whose os the current definition cannot match
+#   shows what it would have stored (CisEvaluation.derived), and one whose os it can match has not been evaluated yet.
+#   A change is what saving records: where the definition can apply (a row is written), any change of the stored
+#   result; where it cannot (no row is kept), only a real result dropping out.
 # - A host that would drop out, going from a real result (pass, fail, or not_readable) to not_applicable, is
 #   listed (kind :to_not_applicable), so the operator sees which hosts the rule would stop checking. Any other
 #   host the rule would not apply to (already not applicable, or with no result yet, as on a new rule), and a
@@ -89,13 +93,16 @@ module CisDryRun
     facts = latest_facts(ids, definition.fact)
     os = HostInventory.where(host_id: ids).pluck(:host_id, CisEvaluation::OS).to_h
     results = stored ? CisResult.where(cis_rule_id: stored.id, host_id: ids).pluck(:host_id, :result, :observed).to_h { |id, *rest| [ id, rest ] } : {}
+    keeps_row = ->(host_os) { CisEvaluation.stored?(definition.applies_to, host_os) }
 
     tally = Hash.new(0)
     changes = []
     hosts.each do |host_id, name, hostname|
-      from, current_observed = results[host_id]
+      row, current_observed = results[host_id]
+      from = row || (CisEvaluation.derived(current, enabled: stored.enabled, reported: facts.key?(host_id), os: os[host_id])&.result if current)
       outcome = CisEvaluation.outcome(definition, enabled:, facts: facts[host_id], os: os[host_id], manifest:)
-      changing = saves && CisEvaluation.change?(from, outcome.result)
+      recorded = keeps_row.(os[host_id]) ? CisEvaluation.change?(row, outcome.result) : REAL_RESULTS.include?(row)
+      changing = saves && recorded
       bucket = if !facts.key?(host_id) then :no_report
       elsif outcome.result == "not_applicable" && !(changing && REAL_RESULTS.include?(from)) then :not_applicable
       end

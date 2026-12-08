@@ -60,6 +60,17 @@ RSpec.describe "rules rake tasks (P2-S04)" do
     expect { expect { run("rules:import", "FILE" => "/nonexistent/rules.yml") }.to output(/Cannot read \/nonexistent\/rules.yml/).to_stderr }.to raise_error(SystemExit)
   end
 
+  it "deletes stored results of rules that cannot apply to their host (UB-CIS-SKIP)" do
+    allow(CisEvaluationJob).to receive(:perform_later)
+    rule, = define_cis_rules(cis_rule_hash(applies_to: [ { "distribution" => "ubuntu", "versions" => [ "26.04" ] } ]))
+    host = enrolled_host.first
+    record_inventory(host) # Debian 13
+    CisResult.create!(host:, cis_rule: rule, cis_rule_version: rule.current_version, result: "not_applicable", evaluated_at: Time.current, changed_at: Time.current)
+    stub_const("CisEvaluation::StaleRows::PAUSE", 0)
+    expect(run("rules:prune_stale_results", "AFTER" => "0")).to eq("Deleted 1 of 1 stale results in 1 batches.\n")
+    expect(CisResult.count).to eq(0)
+  end
+
   it "says when there are no rules" do
     expect(run("rules:list")).to include("No rules.")
   end

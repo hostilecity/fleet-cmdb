@@ -41,6 +41,13 @@ Each derives "not applicable" from the host's os where no row is stored, in a fi
 - Query-count specs for each reader, unchanged in count.
 - **Benchmark:** `bin/benchmark` at a million hosts, seeded with UB-SEED (half Ubuntu), with both rule files: `cis_results` and `cis_result_changes` rows and bytes, a full evaluation's time, and `chunk_cap`, before and after this change, in the PR and the ADR note. Drop the benchmark databases afterwards.
 
+## Delivered (#406's PR)
+
+- **UB-S42.** `CisEvaluation` stores rows only where `stored?` (the rule can apply, or the os is unknown); `derived` gives what it would have stored for the rest. A rule that stopped applying has its row deleted in the same chunk, and a `CisResultChange` to the derived result only where the row held a real result. Chunks are sized by `rules_per_host`, the most rules one platform named by the rules can have. `CisDryRun` shows a missing row's derived result and counts as changes only what saving records (fewer unlisted changes where the rule cannot apply, since nothing is written there).
+- **UB-S43.** `CisCompliance.platforms` reads hosts' os and whether they reported in one statement; `tab_rows` and `for_hosts` return or count `Derived` results; `HostComplianceRead` reads the os in its host statement (still 17 statements); `RuleResults` reads the os with the hosts; `RuleList` derives not applicable and not evaluated from the fleet's reporting hosts in its one counting statement; a version's "results use it" adds the reporting hosts with no row. The Configuration tab lists rules for other systems only on request (`?other=1`), with a count; a stale real result is always listed. Statements: `tab_rows` 4 to 5, `for_host` 2 to 3, the rest unchanged; fixed whatever the hosts and rules (spec).
+- **UB-S44.** Migration `20261208406001` and `bin/rails rules:prune_stale_results` (`CisEvaluation::StaleRows`); `upgrades.md`, `cis-rules.md`, and ADR 0036 section 7 with the benchmark.
+- Decided while building (in the PR): a missing row derives as the evaluator would have stored it, not always as not applicable; the benchmark used a scratch script to make half the seeded fleet Ubuntu, since UB-SEED (#401) is not built; the migration does not refuse container start, because a row left behind reads the same.
+
 ## Open questions
 
 None.

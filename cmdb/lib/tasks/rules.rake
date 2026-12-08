@@ -28,4 +28,11 @@ namespace :rules do
       puts [ rule.key, "v#{version.version}", rule.enabled ? "enabled" : "disabled", version.severity, version.fact ].join("  ")
     end
   end
+
+  desc "Delete stored CIS results of rules that cannot apply to their host (UB-CIS-SKIP, after the upgrade): [AFTER=host id]"
+  task prune_stale_results: :environment do
+    before = CisEvaluation::StaleRows.count
+    result = CisEvaluation::StaleRows.run!(after: ENV.fetch("AFTER", "0").to_i)
+    puts "Deleted #{result.deleted} of #{before} stale results in #{result.batches} batches#{"; #{result.skipped} busy hosts skipped, run again" if result.skipped.positive?}."
+  end
 end

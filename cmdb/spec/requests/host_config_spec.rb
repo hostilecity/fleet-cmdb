@@ -204,7 +204,10 @@ RSpec.describe "Host configuration", :signed_in, type: :request do
       expect(page.css("#results_section .group-head").map { |head| words(head) }).to eq([ "SSH server 1 of 4 checks needs attention", "Login and password policy 1 of 1 check needs attention" ])
       expect(check_cells("ssh-max-auth-tries")).to eq([ "Fail", "Medium", "SSH limits authentication attempts CIS Debian Linux 13 v1.0.0 5.1.16 · ssh-max-auth-tries · rule v1 Remediation Set PermitRootLogin to no.", "Observed 6 Expected at most 4" ])
       expect(check_row("ssh-root-login-off")).to be_nil
-      expect(words(page.at_css("#checks_pager"))).to eq("2 checks need attention. The other 4 are filtered out. Show all 6")
+      # The Ubuntu rule cannot apply to this Debian host (UB-CIS-SKIP): still counted in the chips, listed only on request.
+      expect(words(page.at_css("#checks_pager"))).to eq("2 checks need attention. The other 3 are filtered out. Show all 5")
+      expect(words(page.at_css("#other_systems"))).to eq("1 rule for other systems is not listed: it cannot apply to this host's operating system, so it counts " \
+                                                         "as not applicable (not evaluated while the host has sent no config report, or for a disabled rule). Show them")
     end
 
     it "shows an unreadable fact's reason in the facts list and, naming the fact, in the check that depends on it (AC-2.5)" do
@@ -216,7 +219,14 @@ RSpec.describe "Host configuration", :signed_in, type: :request do
 
     it "filters by result, severity, and text, keeping the filter in the URL" do
       get "/hosts/#{host.id}/config", params: { result: "all" }
+      expect(page.css("tr.check").map { |row| row["id"] }).to eq(%w[check_ssh-max-auth-tries check_ssh-root-login-off check_ssh-later check_password-min-length check_shadow-file-mode])
+      show_other = page.at_css("#other_systems a")["href"]
+      expect(Rack::Utils.parse_query(URI(show_other).query)).to eq("result" => "all", "other" => "1")
+
+      get "/hosts/#{host.id}/config", params: { result: "all", other: "1" }
       expect(page.css("tr.check").map { |row| row["id"] }).to eq(%w[check_ssh-max-auth-tries check_ssh-root-login-off check_ubuntu-crash-reports-off check_ssh-later check_password-min-length check_shadow-file-mode])
+      expect(words(page.at_css("#other_systems"))).to eq("Listed above: 1 rule for other systems, which cannot apply to this host's operating system. Hide them")
+      expect(Rack::Utils.parse_query(URI(page.at_css("#other_systems a")["href"]).query)).to eq("result" => "all")
       expect(check_cells("ubuntu-crash-reports-off").last).to eq("Applies to ubuntu 24.04; this host runs debian 13.")
       expect(check_cells("ssh-later").last).to eq(CisEvaluation::DISABLED)
       expect(check_cells("shadow-file-mode").last).to eq(%(Observed {"mode":"0640","group":"shadow","owner":"root"} Expected mode at most 0640, owner equals "root", group is one of "root", "shadow"))
@@ -227,12 +237,12 @@ RSpec.describe "Host configuration", :signed_in, type: :request do
       expect(page.at_css("#check_filters input[name=result]")["value"]).to eq("pass")
       expect(page.at_css("#check_filters select[name=severity] option[selected]")["value"]).to eq("high")
       expect(page.at_css("#check_filters input[name=q]")["value"]).to eq("SHADOW")
-      expect(words(page.at_css("#checks_pager"))).to eq("1 check shown. The other 5 are filtered out. Show all 6")
+      expect(words(page.at_css("#checks_pager"))).to eq("1 check shown. The other 4 are filtered out. Show all 5")
       chip = page.css(".chips a").find { |a| a.text.start_with?("Fail") }["href"]
       expect(Rack::Utils.parse_query(URI(chip).query)).to eq("result" => "fail", "severity" => "high", "q" => "SHADOW")
 
       get "/hosts/#{host.id}/config", params: { q: "nothing like this", result: "bogus", severity: "bogus" }
-      expect(words(page.at_css("#no_checks"))).to eq("No checks match. Show all 6 checks")
+      expect(words(page.at_css("#no_checks"))).to eq("No checks match. Show all 5 checks")
       expect(page.at_css(".chips a[aria-current]").text).to start_with("Needs attention")
     end
 
