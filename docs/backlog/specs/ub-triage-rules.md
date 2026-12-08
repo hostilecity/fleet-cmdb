@@ -40,4 +40,4 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 None.
 
-ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 1 (`ignored` is N3) and 2 (`negligible` is never Ignorable; it is L4). Amendment 1 (owner, 2026-12-08) and its default A1 (non-ESM pockets are never the fix), listed for the owner's OK in its PR.
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 1 (`ignored` is N3) and 2 (`negligible` is never Ignorable; it is L4). Amendment 1 (owner, 2026-12-08) and its default A1 (non-ESM pockets are never the fix), approved by the owner on 2026-12-08.
