@@ -10,10 +10,10 @@ class RuleVersionsController < ApplicationController
     @author = AuditEntry.for_target(@rule).where(action: [ Audit::Actions::RULE_CREATED, Audit::Actions::RULE_EDITED ]).order(:occurred_at, :id)
                         .find { |entry| Array(entry.changeset["version"]).last == @version.version }
     @records = AuditLog::Records.for([ @author ].compact)
-    @results_using = CisResult.joins(:host).merge(Host.in_fleet).where(cis_rule_version_id: @version.id).count
-    # The evaluator keeps no row where the rule cannot apply to a host's platform (UB-CIS-SKIP); there an enabled rule's
-    # result would be not applicable under its current version, so those hosts use the current version too. A host the
-    # rule can apply to and has not been evaluated on yet uses no version (CisPlatformCounts).
-    @results_using += CisPlatformCounts.derived_not_applicable(@rule) if @version == @current
+    # The hosts whose stored result names this version and, for the current version, those whose result is derived not
+    # applicable (UB-CIS-SKIP): the evaluator keeps no row where the rule cannot apply to a host's platform. A host the
+    # rule can apply to and has not been evaluated on yet uses no version. Read from the kept per-rule fleet counts, one
+    # statement whatever the fleet's size (CisPlatformCounts, UB-CIS-COUNTS #415).
+    @results_using = CisPlatformCounts.using_version(@rule, @version)
   end
 end

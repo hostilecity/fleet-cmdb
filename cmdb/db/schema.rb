@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_406001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -265,6 +265,39 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_406001) do
     t.index ["config_snapshot_id"], name: "index_cis_results_on_config_snapshot_id"
     t.index ["host_id", "cis_rule_id"], name: "index_cis_results_on_host_id_and_cis_rule_id", unique: true
     t.check_constraint "result::text = ANY (ARRAY['pass'::character varying, 'fail'::character varying, 'not_applicable'::character varying, 'not_readable'::character varying, 'not_evaluated'::character varying]::text[])", name: "cis_results_result_valid"
+  end
+
+  create_table "cis_rule_count_backfills", force: :cascade do |t|
+    t.bigint "after_host_id", default: 0, null: false
+    t.datetime "started_at", null: false
+  end
+
+  create_table "cis_rule_count_deltas", force: :cascade do |t|
+    t.bigint "cis_rule_id"
+    t.bigint "cis_rule_version_id"
+    t.text "os_id"
+    t.text "os_version"
+    t.boolean "reported", null: false
+    t.string "result", limit: 16
+    t.integer "hosts", null: false
+  end
+
+  create_table "cis_rule_count_hosts", primary_key: "host_id", id: :bigint, default: nil, force: :cascade do |t|
+    t.boolean "counted", null: false
+    t.text "os_id"
+    t.text "os_version"
+    t.boolean "reported", null: false
+  end
+
+  create_table "cis_rule_fleet_counts", id: false, force: :cascade do |t|
+    t.bigint "cis_rule_id"
+    t.bigint "cis_rule_version_id"
+    t.text "os_id"
+    t.text "os_version"
+    t.boolean "reported", null: false
+    t.string "result", limit: 16
+    t.integer "hosts", null: false
+    t.index ["cis_rule_id", "cis_rule_version_id", "os_id", "os_version", "reported", "result"], name: "index_cis_rule_fleet_counts_on_key", unique: true, nulls_not_distinct: true
   end
 
   create_table "cis_rule_versions", force: :cascade do |t|
@@ -1280,6 +1313,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_406001) do
   add_foreign_key "cis_results", "cis_rule_versions"
   add_foreign_key "cis_results", "cis_rules"
   add_foreign_key "cis_results", "hosts"
+  add_foreign_key "cis_rule_count_hosts", "hosts"
   add_foreign_key "cis_rule_versions", "cis_rules"
   add_foreign_key "cis_rules", "cis_rule_versions", column: "current_version_id"
   add_foreign_key "enrollment_tokens", "hosts"
@@ -2231,6 +2265,173 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_406001) do
       $function$
   SQL
 
+  create_function :cis_rule_counts_sync, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.cis_rule_counts_sync(host_ids bigint[])
+       RETURNS void
+       LANGUAGE plpgsql
+      AS $function$
+      DECLARE
+        pending bigint[] := host_ids;
+        done bigint[];
+      BEGIN
+        -- Brings each host's row in cis_rule_count_hosts in line with the host (UB-CIS-COUNTS #415): whether it is in the
+        -- fleet (counted), its platform (the os-release id and version_id of its inventory, read as CisRules::Evaluator reads
+        -- them: CisPlatformCounts::OS_ID and OS_VERSION) and whether it has sent a config report. When one of these changed,
+        -- the host and its CIS results move: minus one at the old key, plus one at the new, appended to cis_rule_count_deltas.
+        -- A host with no row yet (made now, or not reached by the backfill) gets one, and its results are added as they are.
+        --
+        -- Its rows are locked first, in host id order, and read in later statements, so they see what the locks' holders
+        -- committed. cis_rule_counts_results takes the same rows FOR SHARE before it reads a key, so a host never moves while
+        -- another transaction counts a result under its old key, nor the other way round.
+        WHILE pending IS NOT NULL AND cardinality(pending) > 0 LOOP
+          PERFORM 1 FROM cis_rule_count_hosts c WHERE c.host_id = ANY (pending) ORDER BY c.host_id FOR UPDATE;
+
+          WITH truth AS (
+            SELECT h.id AS host_id, h.enrollment_state <> 'retired' AS counted,
+                   CASE WHEN jsonb_typeof(i.stable -> 'os' -> 'id') = 'string' AND (i.stable -> 'os' ->> 'id') ~ '[^[:space:]]'
+                        THEN i.stable -> 'os' ->> 'id' END AS os_id,
+                   CASE WHEN jsonb_typeof(i.stable -> 'os' -> 'version_id') = 'string' THEN i.stable -> 'os' ->> 'version_id' END AS os_version,
+                   EXISTS (SELECT 1 FROM host_configs hc WHERE hc.host_id = h.id) AS reported
+              FROM hosts h LEFT JOIN host_inventories i ON i.host_id = h.id
+             WHERE h.id = ANY (pending)
+          ), was AS (
+            SELECT t.*, o.host_id IS NOT NULL AS existed, COALESCE(o.counted, false) AS old_counted,
+                   o.os_id AS old_os_id, o.os_version AS old_os_version, o.reported AS old_reported
+              FROM truth t LEFT JOIN cis_rule_count_hosts o ON o.host_id = t.host_id
+          ), changed AS (
+            SELECT * FROM was
+             WHERE NOT existed OR (old_counted, old_os_id, old_os_version, old_reported) IS DISTINCT FROM (counted, os_id, os_version, reported)
+          ), updated AS (
+            UPDATE cis_rule_count_hosts c SET counted = m.counted, os_id = m.os_id, os_version = m.os_version, reported = m.reported
+              FROM changed m WHERE m.existed AND c.host_id = m.host_id
+            RETURNING c.host_id
+          ), inserted AS (
+            -- A row another transaction is inserting at the same time is waited for, then left to the next pass of the loop.
+            INSERT INTO cis_rule_count_hosts (host_id, counted, os_id, os_version, reported)
+            SELECT host_id, counted, os_id, os_version, reported FROM changed WHERE NOT existed ORDER BY host_id
+            ON CONFLICT (host_id) DO NOTHING
+            RETURNING host_id
+          ), moved AS (
+            SELECT m.* FROM changed m WHERE m.host_id IN (SELECT host_id FROM updated UNION ALL SELECT host_id FROM inserted)
+          ), deltas AS (
+            SELECT NULL::bigint AS cis_rule_id, NULL::bigint AS cis_rule_version_id, old_os_id AS os_id, old_os_version AS os_version,
+                   old_reported AS reported, NULL::varchar AS result, -1 AS hosts
+              FROM moved WHERE old_counted
+            UNION ALL
+            SELECT NULL, NULL, os_id, os_version, reported, NULL, 1 FROM moved WHERE counted
+            UNION ALL
+            SELECT r.cis_rule_id, r.cis_rule_version_id, m.old_os_id, m.old_os_version, m.old_reported, r.result, -1
+              FROM moved m JOIN cis_results r ON r.host_id = m.host_id WHERE m.old_counted
+            UNION ALL
+            SELECT r.cis_rule_id, r.cis_rule_version_id, m.os_id, m.os_version, m.reported, r.result, 1
+              FROM moved m JOIN cis_results r ON r.host_id = m.host_id WHERE m.counted
+          ), appended AS (
+            INSERT INTO cis_rule_count_deltas (cis_rule_id, cis_rule_version_id, os_id, os_version, reported, result, hosts)
+            SELECT cis_rule_id, cis_rule_version_id, os_id, os_version, reported, result, sum(hosts)
+              FROM deltas
+             GROUP BY cis_rule_id, cis_rule_version_id, os_id, os_version, reported, result
+            HAVING sum(hosts) <> 0
+          )
+          SELECT ARRAY(SELECT host_id FROM truth WHERE host_id NOT IN (SELECT host_id FROM changed WHERE NOT existed)
+                       UNION ALL SELECT host_id FROM inserted)
+            INTO done;
+
+          pending := ARRAY(SELECT p FROM unnest(pending) p WHERE p <> ALL (done) AND EXISTS (SELECT 1 FROM hosts h WHERE h.id = p));
+        END LOOP;
+      END;
+      $function$
+  SQL
+
+  create_function :cis_rule_counts_results, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.cis_rule_counts_results()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      DECLARE
+        rows_sql text;
+        host_ids bigint[];
+      BEGIN
+        -- Appends what a statement on cis_results changed in the per-rule fleet counts (UB-CIS-COUNTS #415): minus one for
+        -- each old row, plus one for each new row, under its host's key in cis_rule_count_hosts (platform and report state),
+        -- summed per (rule, rule version, platform, reported, result). Only hosts in the fleet are counted. A host with no
+        -- key row yet is left out: the backfill adds its results as they are once it reaches it, under the host's row lock,
+        -- which every writer of results holds (CisEvaluation, CisEvaluation::StaleRows).
+        --
+        -- Nothing is updated in place: rows are only appended, so parallel evaluation chunks never wait for each other here,
+        -- and CisRuleCounts.fold! adds them up later. Queries over the transition tables run through EXECUTE, so they are
+        -- planned for this statement's rows (as host_compliance_summaries_changed v02, #224).
+        IF TG_OP = 'INSERT' THEN
+          rows_sql := 'SELECT host_id, cis_rule_id, cis_rule_version_id, result, 1 AS hosts FROM new_rows';
+        ELSIF TG_OP = 'DELETE' THEN
+          rows_sql := 'SELECT host_id, cis_rule_id, cis_rule_version_id, result, -1 AS hosts FROM old_rows';
+        ELSE
+          -- An update that leaves every row's key as it was (a re-evaluation with nothing changed) appends nothing and
+          -- locks nothing.
+          rows_sql := $q$
+            SELECT o.host_id, o.cis_rule_id, o.cis_rule_version_id, o.result, -1 AS hosts
+              FROM old_rows o JOIN new_rows n ON n.id = o.id
+             WHERE (o.host_id, o.cis_rule_id, o.cis_rule_version_id, o.result) IS DISTINCT FROM (n.host_id, n.cis_rule_id, n.cis_rule_version_id, n.result)
+            UNION ALL
+            SELECT n.host_id, n.cis_rule_id, n.cis_rule_version_id, n.result, 1
+              FROM old_rows o JOIN new_rows n ON n.id = o.id
+             WHERE (o.host_id, o.cis_rule_id, o.cis_rule_version_id, o.result) IS DISTINCT FROM (n.host_id, n.cis_rule_id, n.cis_rule_version_id, n.result)
+          $q$;
+        END IF;
+
+        EXECUTE format('SELECT ARRAY(SELECT DISTINCT host_id FROM (%s) r ORDER BY host_id)', rows_sql) INTO host_ids;
+        IF cardinality(host_ids) = 0 THEN
+          RETURN NULL;
+        END IF;
+
+        -- The hosts' keys cannot move until this transaction ends (cis_rule_counts_sync takes them FOR UPDATE).
+        PERFORM 1 FROM cis_rule_count_hosts c WHERE c.host_id = ANY (host_ids) ORDER BY c.host_id FOR SHARE;
+
+        EXECUTE format($q$
+          INSERT INTO cis_rule_count_deltas (cis_rule_id, cis_rule_version_id, os_id, os_version, reported, result, hosts)
+          SELECT r.cis_rule_id, r.cis_rule_version_id, c.os_id, c.os_version, c.reported, r.result, sum(r.hosts)
+            FROM (%s) r JOIN cis_rule_count_hosts c ON c.host_id = r.host_id AND c.counted
+           GROUP BY r.cis_rule_id, r.cis_rule_version_id, c.os_id, c.os_version, c.reported, r.result
+          HAVING sum(r.hosts) <> 0
+        $q$, rows_sql);
+        RETURN NULL;
+      END;
+      $function$
+  SQL
+
+  create_function :cis_rule_counts_host, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.cis_rule_counts_host()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      BEGIN
+        -- A change that can move a host between keys of the per-rule fleet counts (UB-CIS-COUNTS #415): a new host, one
+        -- retired or brought back (hosts), a new or changed operating system (host_inventories), a first config report
+        -- (host_configs). Row triggers with WHEN clauses, so the writes that cannot move a host (heartbeats, a report with the
+        -- same os, every config report after the first) call nothing.
+        IF TG_TABLE_NAME = 'hosts' THEN
+          PERFORM cis_rule_counts_sync(ARRAY[NEW.id]);
+        ELSE
+          PERFORM cis_rule_counts_sync(CASE TG_OP WHEN 'INSERT' THEN ARRAY[NEW.host_id] WHEN 'DELETE' THEN ARRAY[OLD.host_id]
+                                                  ELSE ARRAY[LEAST(OLD.host_id, NEW.host_id), GREATEST(OLD.host_id, NEW.host_id)] END);
+        END IF;
+        RETURN NULL;
+      END;
+      $function$
+  SQL
+
+  create_function :cis_rule_counts_truncate_guard, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.cis_rule_counts_truncate_guard()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      BEGIN
+        -- TRUNCATE fires no row or statement triggers, so it would leave the per-rule fleet counts wrong (UB-CIS-COUNTS #415).
+        RAISE EXCEPTION '% is not truncated: the rules list''s fleet counts are built from it (delete the rows instead, or run bin/rails rules:rebuild_counts afterwards with this trigger disabled)', TG_TABLE_NAME
+          USING ERRCODE = 'insufficient_privilege';
+      END;
+      $function$
+  SQL
+
   create_trigger :audit_entries_no_update_or_delete, sql_definition: <<-SQL
       CREATE TRIGGER audit_entries_no_update_or_delete BEFORE DELETE OR UPDATE ON public.audit_entries FOR EACH ROW EXECUTE FUNCTION audit_entries_append_only()
   SQL
@@ -2409,5 +2610,57 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_406001) do
 
   create_trigger :host_compliance_summaries_flush, sql_definition: <<-SQL
       CREATE CONSTRAINT TRIGGER host_compliance_summaries_flush AFTER INSERT ON public.host_compliance_flushes DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION host_compliance_summaries_flush()
+  SQL
+
+  create_trigger :cis_rule_counts_results_delete, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_counts_results_delete AFTER DELETE ON public.cis_results REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION cis_rule_counts_results()
+  SQL
+
+  create_trigger :cis_rule_counts_results_update, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_counts_results_update AFTER UPDATE ON public.cis_results REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION cis_rule_counts_results()
+  SQL
+
+  create_trigger :cis_rule_counts_results_insert, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_counts_results_insert AFTER INSERT ON public.cis_results REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION cis_rule_counts_results()
+  SQL
+
+  create_trigger :host_configs_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER host_configs_no_truncate BEFORE TRUNCATE ON public.host_configs FOR EACH STATEMENT EXECUTE FUNCTION cis_rule_counts_truncate_guard()
+  SQL
+
+  create_trigger :cis_rule_counts_configs_insert_delete, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_counts_configs_insert_delete AFTER INSERT OR DELETE ON public.host_configs FOR EACH ROW EXECUTE FUNCTION cis_rule_counts_host()
+  SQL
+
+  create_trigger :cis_rule_counts_configs_update, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_counts_configs_update AFTER UPDATE OF host_id ON public.host_configs FOR EACH ROW WHEN ((old.host_id <> new.host_id)) EXECUTE FUNCTION cis_rule_counts_host()
+  SQL
+
+  create_trigger :cis_rule_counts_inventory_insert_delete, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_counts_inventory_insert_delete AFTER INSERT OR DELETE ON public.host_inventories FOR EACH ROW EXECUTE FUNCTION cis_rule_counts_host()
+  SQL
+
+  create_trigger :cis_rule_counts_inventory_update, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_counts_inventory_update AFTER UPDATE ON public.host_inventories FOR EACH ROW WHEN ((((old.stable -> 'os'::text) IS DISTINCT FROM (new.stable -> 'os'::text)) OR (old.host_id <> new.host_id))) EXECUTE FUNCTION cis_rule_counts_host()
+  SQL
+
+  create_trigger :cis_rule_counts_hosts_insert, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_counts_hosts_insert AFTER INSERT ON public.hosts FOR EACH ROW EXECUTE FUNCTION cis_rule_counts_host()
+  SQL
+
+  create_trigger :cis_rule_counts_hosts_update, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_counts_hosts_update AFTER UPDATE OF enrollment_state ON public.hosts FOR EACH ROW WHEN ((((old.enrollment_state)::text = 'retired'::text) IS DISTINCT FROM ((new.enrollment_state)::text = 'retired'::text))) EXECUTE FUNCTION cis_rule_counts_host()
+  SQL
+
+  create_trigger :cis_rule_count_hosts_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_count_hosts_no_truncate BEFORE TRUNCATE ON public.cis_rule_count_hosts FOR EACH STATEMENT EXECUTE FUNCTION cis_rule_counts_truncate_guard()
+  SQL
+
+  create_trigger :cis_rule_count_deltas_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_count_deltas_no_truncate BEFORE TRUNCATE ON public.cis_rule_count_deltas FOR EACH STATEMENT EXECUTE FUNCTION cis_rule_counts_truncate_guard()
+  SQL
+
+  create_trigger :cis_rule_fleet_counts_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER cis_rule_fleet_counts_no_truncate BEFORE TRUNCATE ON public.cis_rule_fleet_counts FOR EACH STATEMENT EXECUTE FUNCTION cis_rule_counts_truncate_guard()
   SQL
 end

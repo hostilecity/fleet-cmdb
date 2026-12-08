@@ -40,5 +40,6 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0034](0034-rematch-only-changed-verdicts.md) | An import's run re-matches only the hosts whose chunk verdicts changed, found by a version each chunk takes from a sequence (accepted by the owner 2026-12-02; supersedes 0028's build note 4 for import runs) | #273 |
 | [0035](0035-sentry-error-reporting.md) | Errors go to Sentry when `SENTRY_DSN` is set, without personal data or exception messages, capped per kind (decided by the owner 2026-12-06) | #366 |
 | [0036](0036-ubuntu-2604-lts.md) | Ubuntu 26.04 LTS on x86_64 joins the fleet profile with full parity, on a stated op-works baseline; OSV and Ubuntu's VEX data, per-ecosystem keys, deviations shown (accepted by the owner 2026-12-07; amends 0001, extends 0011, 0016, 0018, 0022, 0028, 0032, 0034) | DEC-36 |
+| [0037](0037-per-rule-fleet-counts.md) | The rules list's per-rule fleet counts are kept by triggers as appended deltas, folded every minute and summed with the rest on read (proposed; amends 0026's rejection of incremental counters for this table) | #415 |
 
 Not an ADR: [`phase-3-threat-model.md`](phase-3-threat-model.md) is the Phase 3 threat model ([P3-X01](../backlog/specs/p3-security.md)). It decides nothing by itself; its proposals become binding only through a spec or an ADR.
