@@ -4,12 +4,13 @@ Collected on 2026-12-08 by `script/ub-spike/collect.sh` and the UB-SPIKE pull re
 
 ## Canonical's data: `osv/` and `vex/`
 
-These files are adapted from Canonical's Ubuntu Security Notices data, as published in `osv-all.tar.xz` and `vex-all.tar.xz` at `security-metadata.canonical.com` on 2026-12-08 (`Last-Modified: Tue, 08 Dec 2026 06:58:36 GMT`), the same data as <https://github.com/canonical/ubuntu-security-notices>.
+These files are adapted from Canonical's Ubuntu Security Notices data, as published at <https://security-metadata.canonical.com/osv/osv-all.tar.xz> and <https://security-metadata.canonical.com/vex/vex-all.tar.xz> on 2026-12-08 (`Last-Modified: Tue, 08 Dec 2026 06:58:36 GMT`), the same data as <https://github.com/canonical/ubuntu-security-notices>.
 
 - **Copyright** Canonical Ltd.
-- **Licence:** [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/) (CC BY-SA 4.0), as that repository's `LICENSE` file states. The tarballs have no `LICENSE` of their own.
-- **Changes made:** in `osv/`, `UBUNTU-CVE-2015-7837`, `UBUNTU-CVE-2016-9843` and `LSN-0122-1` keep only their `Ubuntu:26.04:LTS` and `Ubuntu:Pro:26.04:LTS` entries plus their first `Ubuntu:24.04:LTS` entry; the other five records are unchanged. In `vex/`, each document keeps only the statements that name 26.04 (purl `distro` `resolute` or `esm-apps/resolute`), and in them only the `arch=source` and `arch=amd64` products of 26.04 and of 24.04 (`noble`). The JSON was re-indented. No text was changed.
-- These adapted files are shared under the same licence, CC BY-SA 4.0, not under the repository's MIT licence.
+- **Licence:** [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/) (CC BY-SA 4.0), as that repository's `README.md` and `LICENSE` state. The tarballs have no `LICENSE` of their own.
+- **Changes made:** in `osv/`, `UBUNTU-CVE-2015-7837`, `UBUNTU-CVE-2016-9843` and `LSN-0122-1` keep only their `Ubuntu:26.04:LTS` and `Ubuntu:Pro:26.04:LTS` entries, and the two CVE records also their first `Ubuntu:24.04:LTS` entry (`LSN-0122-1` has none); the other five records are unchanged. In `vex/`, each document keeps only the statements that name 26.04 (purl `distro` `resolute` or `esm-apps/resolute`), and in them only the `arch=source` and `arch=amd64` products of 26.04 and of 24.04 (`noble`). The JSON was re-indented. No text was changed.
+- These adapted files are shared under the same licence, CC BY-SA 4.0, not under the repository's MIT licence (see the repository's `NOTICE`). The owner approved committing them on 2026-12-08.
+- The vulnerability descriptions inside them come from the CVE List (and, for kernel CVEs, kernel commit messages), which Canonical redistributes; CVE List text is used under the [CVE Terms of Use](https://www.cve.org/Legal/TermsOfUse).
 
 ## Our own captures
 

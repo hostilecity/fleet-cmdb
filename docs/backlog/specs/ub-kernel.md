@@ -9,7 +9,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 `config/triage_applicability.yml` gains `Ubuntu:` (the loader is keyed by family already, VT-S05):
 
 - `kernel.source: linux`.
-- `kernel.image`: `linux-image-<release>` and `linux-image-unsigned-<release>`. The release is what `uname -r` prints (`7.0.0-22-generic`), and the flavour is its last part (`generic`). The exact pattern is written from UB-SPIKE's listing.
+- `kernel.image`: `linux-image-<release>`, `linux-image-unsigned-<release>` and `linux-image-uc-<release>` (a second signed image, UB-SPIKE). The release is what `uname -r` prints (`7.0.0-22-generic`), and the flavour is its last part (`generic`). The exact pattern is written from UB-SPIKE's listing, with the release group **starting with a digit**, as Debian's `KERNEL_IMAGE = /\Alinux-image-\d/` does: otherwise `linux-image-uc-7.0.0-48-generic` would parse as release `uc-7.0.0-48-generic`, which never equals `uname -r`, and I1 would make its findings Ignorable. A spec pins it.
 - `kernel.compare: dpkg`.
 - **`kernel.companions` (new, optional per family):** patterns with a `release` group for packages that carry the code of one kernel release besides its image: `linux-modules-<release>`. UB-SPIKE found no `linux-modules-extra-*` for 26.04 amd64 (2026-12-08, `cmdb/spec/fixtures/ubuntu/kernel/archive-binaries.tsv`); the companions of a running kernel as installed are confirmed on a VM (UB-SPIKE's VM half). Debian's family has none. The loader checks the column like the others.
 - `no_runtime_code.linux`:

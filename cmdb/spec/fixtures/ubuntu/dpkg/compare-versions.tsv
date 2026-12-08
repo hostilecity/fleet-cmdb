@@ -95,3 +95,14 @@
 1:2.0-1	2.0-1ubuntu5	1
 2.0~rc1-1	2.0-1	-1
 2.0-1build1	2.0-1ubuntu1	-1
+# Signed kernel and bpftool pairs from kernel/archive-binaries.tsv, ordered by dpkg 1.22.6 (Ubuntu 24.04) in the build environment: the comparison
+# algorithm is the same, and UB-PROFILE's ubuntu:26.04 CI leg re-checks every line with 26.04's dpkg.
+7.0.0-34.34	7.0.0-38.38	-1
+7.0.0-38.38	7.0.0-42.42	-1
+7.0.0-42.42	7.0.0-43.43	-1
+7.0.0-43.43	7.0.0-44.44	-1
+7.0.0-44.44	7.0.0-48.48	-1
+7.0.0-14.14	7.0.0-48.48	-1
+7.7.0+7.0.0-48.48	7.0.0-48.48	1
+7.7.0+7.0.0-44.44	7.0.0-48.48	1
+7.7.0+7.0.0-14.14	7.7.0+7.0.0-48.48	-1
