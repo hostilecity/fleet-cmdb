@@ -216,7 +216,7 @@ The rule table of [VT-M1](../backlog/specs/vt-epic.md#vt-m1-the-triage-model) is
     | A version page's "results use it" count | 527 ms | 622 ms | 1.2 |
     | Deleting the old rows (`CisEvaluation::StaleRows`) | | 7,200,073 rows in 351 s; a 50-host batch holds its hosts 198 ms (median), 443 ms at most | |
 
-    The rules list is slower because it now reads each host's platform (a non-parallel CTE over the fleet's inventories) and groups the stored rows by it, so that only a platform the rule cannot match counts as not applicable; it was already a full scan of `cis_results` per view.
+    The rules list is slower because it now reads each host's platform (a non-parallel CTE over the fleet's inventories) and groups the stored rows by it, so that only a platform the rule cannot match counts as not applicable; it was already a full scan of `cis_results` per view. [UB-CIS-COUNTS](../backlog/specs/ub-cis-counts.md) (#415, before UB-ACCEPT) precomputes per-rule fleet counts the ADR 0026 way, so the view no longer scans results.
 
     Importing a release file now costs the hosts of other releases nothing but reading their os, so the cost no longer grows with the number of supported releases.
 - **Facts.** The starter set reuses the fact manifest. Differences the spike checks: `sudo-rs` reads `/etc/sudoers` (its file-permission rules still apply); SSH may be started by a socket unit, in which case `ssh.service` reads as `disabled` or `indirect` while `ssh.socket` is enabled (the SSH service rules read the units that exist); the host firewall is usually `ufw`, and `firewall.backend` already reports it.

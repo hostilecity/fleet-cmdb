@@ -274,6 +274,24 @@ RSpec.describe "CIS results only for rules that can apply (UB-CIS-SKIP)", :signe
       expect(CisCompliance.tab_rows(fleet[:ubuntu].id).find { |r, _| r.id == rule.id }.last).to be_nil # shown as not evaluated yet
     end
 
+    it "a host evaluated before its first config report, then reported: waiting on the rules list and in the API until evaluated" do
+      fresh = host("deb-04") # inventory, no config report yet
+      CisEvaluation.evaluate!([ fresh.id ]) # as its first inventory's os change makes InventoryRecorder do
+      expect(CisResult.where(host: fresh).distinct.pluck(:result)).to eq([ "not_evaluated" ])
+      record_config(fresh, facts_for(debian_fixtures, [ "ssh-root-login-off" ])) # CisEvaluationJob not run (stubbed)
+      rule = CisRule.find_by!(key: "ssh-root-login-off")
+      counts = fleet_counts(rule)
+      expect(counts.counts).to include("awaiting" => 1, "not_evaluated" => 1) # deb-04 waits; deb-02 has never reported
+      expect(lamp(rule)).to include("Not evaluated yet on 1 host")
+      expect(lamp(rule).join(" ")).not_to match(/on all/)
+      read = HostComplianceRead.new(fresh).as_json["cis"]
+      expect(read).to include("evaluated" => false, "passed" => nil, "failed" => nil, "not_applicable" => nil, "failing_rules" => nil, "evaluated_at" => nil)
+
+      evaluate([ fresh ])
+      expect(fleet_counts(rule).counts).not_to include("awaiting")
+      expect(HostComplianceRead.new(fresh).as_json["cis"]).to include("evaluated" => true, "not_applicable" => ubuntu_count - 1)
+    end
+
     it "the operator API: a host that reported but was never evaluated is not evaluated, with nulls, as before" do
       pending = host("deb-03", facts: {})
       read = HostComplianceRead.new(pending).as_json["cis"]

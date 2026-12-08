@@ -7,8 +7,8 @@
 #   (CisEvaluation.derived), not_applicable when the rule is enabled and the host has reported, else not_evaluated.
 # - Any other host with no row (the rule can apply, or the os is unknown): not evaluated. One that has reported is
 #   counted as "awaiting": it has not been evaluated for the rule yet (a new rule, a widened applies_to, a run not
-#   finished or failed), so a reader never says the rule passes everywhere or does not apply while any are left. It is
-#   never not applicable. One that has not reported is not_evaluated, as the evaluator would store it.
+#   finished or failed, or a stored not_evaluated row from before the host's first report), so a reader never says the
+#   rule passes everywhere or does not apply while any are left. It is never not applicable. One that has not reported is not_evaluated, as the evaluator would store it.
 #
 # One statement a view: each host's platform is read once (a CTE over the fleet's hosts, their inventories and config
 # reports), then the hosts are counted per platform and the stored rows grouped by rule, result, and platform, joined to
@@ -64,10 +64,21 @@ module CisPlatformCounts
     SQL
   end
 
-  # The rule's counts: its stored results, and every host without a row as derived or not_evaluated.
+  # The rule's counts: its stored results, and every host without a row as derived or not_evaluated. A stored
+  # not_evaluated row of an enabled rule on a host that has reported since is stale (re-review of #412): it was written
+  # before the host's first config report, or while the rule was disabled, and the evaluation that replaces it has not
+  # run. It counts as awaiting where the rule can apply, and as derived (not applicable) where it cannot.
   def counts(rule, platforms, stored)
     out = Hash.new(0)
-    stored.each_value { |results| results.each { |result, count| out[result] += count } }
+    stored.each do |(id, version_id, reported), results|
+      results.each do |result, count|
+        next out[result] += count unless result == "not_evaluated" && rule.enabled && reported
+
+        os = id && { "id" => id, "version_id" => version_id }
+        outcome = os && CisEvaluation.derived(rule.current_version, enabled: true, reported: true, os:)
+        out[outcome ? outcome.result : "awaiting"] += count
+      end
+    end
     derived(rule, platforms, stored).each { |result, count| out[result] += count }
     out.reject { |_, count| count.zero? }
   end

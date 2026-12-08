@@ -63,7 +63,7 @@ RSpec.describe DeleteCisResultsThatCannotApply do
       expect(CisPlatformCounts.by_rule([ ubuntu_rule ]).fetch(ubuntu_rule.id)).not_to include("not_applicable") # counted as it is stored
       kept.delete # with no row, the rules list still counts it as unknown os: waiting, never not applicable
       counts = CisPlatformCounts.by_rule([ ubuntu_rule ]).fetch(ubuntu_rule.id)
-      expect(counts).to include("awaiting" => 1)
+      expect(counts.keys).to eq([ "awaiting" ]) # its stored not_evaluated row (a stale one, as it has reported) waits too
       expect(counts).not_to include("not_applicable")
       store(unknown, ubuntu_rule, "not_evaluated")
     end
@@ -109,6 +109,11 @@ RSpec.describe DeleteCisResultsThatCannotApply do
     stub_const("CisStaleResultsPruneJob::TIME_LIMIT", 10.minutes)
     expect { CisStaleResultsPruneJob.perform_now(after: hosts.second.id) }.not_to have_enqueued_job(CisStaleResultsPruneJob)
     expect(stale_count).to eq(0)
+  end
+
+  it "runs one CisStaleResultsPruneJob at a time, for longer than a run lasts" do
+    expect(CisStaleResultsPruneJob.concurrency_limit).to eq(1)
+    expect(CisStaleResultsPruneJob.concurrency_duration).to be > CisStaleResultsPruneJob::TIME_LIMIT
   end
 
   it "says so when it cannot enqueue the job, naming the rake task" do

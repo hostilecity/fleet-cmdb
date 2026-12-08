@@ -714,7 +714,8 @@
 # owner decision 3 (one fleet view), and gave every issue its decisions and open questions (stub_extras). The owner's
 # decisions 9 to 12 on #394 (2026-12-07) added UB-API, put vendor-repository caveats on Debian too, and approved every default.
 # The review of #394 split out UB-MOCKUP, UB-FACTS and UB-TRACKERS; the owner let #395 (UB-CIS) go ahead of #380 and #381.
-# UB-CIS-SKIP comes from #395's review (the cost of storing not-applicable results).
+# UB-CIS-SKIP comes from #395's review (the cost of storing not-applicable results); UB-CIS-COUNTS from #412's re-review
+# (the rules list's per-view scan of every result).
 - key: UB-SPIKE
   title: "DEC-36: measure Ubuntu's data feeds and record 26.04 packaging fixtures"
   milestone: 6
@@ -1032,6 +1033,20 @@
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0010-cis-rules.md, docs/decisions/0012-rule-condition-format.md, docs/decisions/0027-time-partitioned-history.md]
   questions: []
 
+- key: UB-CIS-COUNTS
+  title: "FR-2.2, NFR-3: precomputed per-rule fleet counts for the rules list and version pages"
+  milestone: 6
+  labels: ["area:server"]
+  covers: [FR-2.2, NFR-3]
+  goal: "The rules list and a rule version's page read each rule's fleet counts from small tables maintained as results change (the ADR 0026 way), instead of scanning every CIS result on every view."
+  done:
+    - "The rules list and a version page read their counts from tables sized rules x platforms x results, matching today's CisPlatformCounts in specs over random fleets, os changes, retire and unretire."
+    - "Statement-level triggers append deltas to an append-only table and a job folds them every minute; readers add the unfolded deltas, so counts are never behind the results."
+    - "bin/benchmark at 100,000 hosts (and at a million once UB-SEED allows) shows the rules list in milliseconds, flat in fleet size, with the trigger cost on evaluation measured."
+  blocked_by: [UB-CIS-SKIP]
+  decisions: [docs/decisions/0026-dashboard-summaries-and-keyset-pages.md, docs/decisions/0036-ubuntu-2604-lts.md]
+  questions: []
+
 - key: UB-ACCEPT
   title: "AC-4.1 to AC-4.6: Ubuntu 26.04 LTS acceptance on an op-works image"
   milestone: 6
@@ -1041,7 +1056,7 @@
   done:
     - "Each AC-4.x passes on a VM built from the op-works Ubuntu 26.04 image, with the evidence named in the delivery note."
     - "A deviating VM shows each deviation, no Debian host's results changed, and the fleet list, Compliance, Risk and Data sources pages show both distributions in one view, filtered by it on the first two."
-  blocked_by: [UB-TRIAGE-RULES, UB-DEVIATIONS, UB-CIS, UB-TASKS, UB-DASH, UB-NEUTRAL, UB-HANDOFF, UB-API, UB-CIS-SKIP]
+  blocked_by: [UB-TRIAGE-RULES, UB-DEVIATIONS, UB-CIS, UB-TASKS, UB-DASH, UB-NEUTRAL, UB-HANDOFF, UB-API, UB-CIS-SKIP, UB-CIS-COUNTS]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md]
   questions:
     - "When is the op-works Ubuntu 26.04 image available, and on which test server does the owner run acceptance? Acceptance needs both (ADR 0036 section 9 and decided here 11)."

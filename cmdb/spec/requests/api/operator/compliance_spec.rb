@@ -70,6 +70,30 @@ RSpec.describe "Operator API compliance", type: :request do
                                      "score" => nil, "failing_rules" => nil, "evaluated_at" => nil)
     end
 
+    # Re-review of #412: every new host is evaluated before its first config report (its first inventory changes its os),
+    # which stores not_evaluated rows. Once it reports, until its evaluation runs (or after that job failed), it must not
+    # read as evaluated just because the other distribution's rules are derived not applicable.
+    it "keeps a host evaluated before its first report, then reported, not evaluated until it is evaluated again" do
+      debian_rule, = define_cis_rules(cis_rule_hash(key: "deb-a"))
+      ubuntu_rules
+      CisEvaluation.evaluate!([ host.id ]) # before the first config report
+      expect(CisResult.where(host:).pluck(:result)).to eq([ "not_evaluated" ])
+      # Its re-evaluation is enqueued once the report commits; here enqueuing it fails, so it never runs.
+      allow(CisEvaluationJob).to receive(:perform_later).and_raise(StandardError, "the job failed")
+      expect { record_config(host) }.to raise_error(StandardError, "the job failed")
+      expect(HostConfig.where(host:)).to exist # the report itself is stored
+      compliance
+      expect_contract
+      expect(json["cis"]).to include("evaluated" => false, "passed" => nil, "failed" => nil, "not_applicable" => nil, "not_evaluated" => nil,
+                                     "score" => nil, "failing_rules" => nil, "evaluated_at" => nil)
+
+      CisEvaluation.evaluate!([ host.id ])
+      compliance
+      expect(json["cis"]).to include("evaluated" => true, "not_applicable" => 1, "not_evaluated" => 0)
+      expect(json["cis"]["passed"] + json["cis"]["failed"]).to eq(1)
+      expect(debian_rule.reload).to be_enabled
+    end
+
     it "counts them as not applicable once the host is evaluated, with the latest stored evaluation as evaluated_at" do
       rules
       ubuntu_rules
