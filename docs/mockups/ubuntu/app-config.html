@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App server: configuration (Ubuntu 26.04 LTS) · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html" aria-current="page">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). The Configuration tab of a Ubuntu host, as built today, with: the <strong>rules for other systems hidden behind a Show/Hide link</strong> (UB-CIS-SKIP, #412: the words are #412's), the Ubuntu starter rules' keys (<span class="mono">ubuntu-2604-…</span>, UB-CIS), and the new facts grouped under two areas of their own, <strong>"Package sources"</strong> (both distributions) and <strong>"Ubuntu baseline"</strong> (UB-AGENT-EVIDENCE), instead of "Other". Rule titles are our own words; section numbers are examples until UB-CIS maps them.</p>
+<div class="host-head"><div><h1>App server</h1><div class="sub"><span class="mono">vm-21.example.lan</span><span class="lamp online">Online</span><span>Last seen 20 seconds ago</span><span>Ubuntu 26.04 LTS</span><span><span class="tag">web</span></span></div></div><div class="actions"><a class="btn" href="../phase-3/create-type.html">Run a task on this host</a><a class="btn quiet" href="../phase-1/host-edit.html">Edit</a></div></div>
+<nav class="tabs" aria-label="Host sections"><a href="baseline-panels.html#u-match">Overview</a><a href="app-config.html" aria-current="page">Configuration</a><a href="../phase-2/host-packages.html">Packages <span class="count">1,088</span></a><a href="app-vulns.html">Vulnerabilities <span class="count">70 to act on</span></a><a href="../phase-3/host-tasks.html">Tasks</a></nav>
+
+<section aria-labelledby="results" id="results_section">
+  <h2 id="results">CIS-aligned checks</h2>
+  <p>This host passes <strong>69 of 73</strong> checks (94.5%). Not applicable and not evaluated checks are not counted. Rules are written in our own words and the numbers point at the CIS benchmark sections they align with.</p>
+  <ul class="chips" aria-label="Filter checks by result">
+    <li><a href="app-config.html" aria-current="true">Needs attention <span class="n">4</span></a></li>
+    <li><a href="app-config.html?result=fail">Fail <span class="n">4</span></a></li>
+    <li><a href="app-config.html?result=not_readable">Not readable <span class="n">0</span></a></li>
+    <li><a href="app-config.html?result=pass">Pass <span class="n">69</span></a></li>
+    <li><a href="app-config.html?result=all">All <span class="n">73</span></a></li>
+  </ul>
+  <p class="muted" id="other_systems">71 rules for other systems are not counted or listed here: they cannot apply to this host's operating system. <a href="app-config.html?other=1#results">Show the 71 rules for other systems</a></p>
+  <form class="filters" role="search" action="app-config.html" method="get">
+    <label>Severity<select name="severity"><option>All severities</option><option>Critical</option><option>High</option><option>Medium</option><option>Low</option></select></label>
+    <label>Search checks<input type="search" name="q" placeholder="ssh or 5.1" maxlength="100"></label>
+    <button class="btn quiet" type="submit">Apply</button>
+  </form>
+  <div class="group-head"><h3>SSH server</h3><span class="muted">1 of 9 checks needs attention</span></div>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="SSH server: checks"><table><caption class="visually-hidden">SSH server: checks</caption>
+    <thead><tr><th scope="col">Result</th><th scope="col">Severity</th><th scope="col">Check</th><th scope="col">Observed and expected</th></tr></thead><tbody>
+    <tr><td><span class="lamp fail">Fail</span></td><td><span class="sev high">High</span></td><td>The SSH server refuses root logins<span class="ref">CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.x (example) · <code>ubuntu-2604-ssh-root-login-off</code> · rule v1</span></td><td><span class="state-note">Observed</span><span class="val">prohibit-password</span><span class="state-note">Expected no</span></td></tr>
+    </tbody></table></div>
+  <div class="group-head"><h3>Automatic updates</h3><span class="muted">1 of 2 checks needs attention</span></div>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Automatic updates: checks"><table><caption class="visually-hidden">Automatic updates: checks</caption>
+    <thead><tr><th scope="col">Result</th><th scope="col">Severity</th><th scope="col">Check</th><th scope="col">Observed and expected</th></tr></thead><tbody>
+    <tr><td><span class="lamp fail">Fail</span></td><td><span class="sev medium">Medium</span></td><td>Security updates install automatically<span class="ref">CIS Ubuntu Linux 26.04 LTS v1.0.0 1.2.x (example) · <code>ubuntu-2604-auto-updates-on</code> · rule v1</span></td><td><span class="state-note">Observed</span><span class="val">false</span><span class="state-note">Expected true</span></td></tr>
+    </tbody></table></div>
+  <p class="pager"><span>4 checks need attention. The other 69 are filtered out.</span><a href="app-config.html?result=all#results">Show all 73</a></p>
+
+  <h3 id="shown_other">With the rules for other systems shown</h3>
+  <p class="muted">Counted and listed: 71 rules for other systems, which cannot apply to this host's operating system. <a href="app-config.html#results">Hide the rules for other systems</a></p>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="SSH server: checks, with the rules for other systems"><table><caption class="visually-hidden">SSH server: checks, with the rules for other systems</caption>
+    <thead><tr><th scope="col">Result</th><th scope="col">Severity</th><th scope="col">Check</th><th scope="col">Observed and expected</th></tr></thead><tbody>
+    <tr><td><span class="lamp na">Not applicable</span></td><td><span class="sev high">High</span></td><td>The SSH server refuses root logins<span class="ref">CIS Debian Linux 13 v1.0.0 5.1.x (example) · <code>ssh-root-login-off</code> · rule v2</span></td><td><span class="reason-line">Applies to Debian 13; this host runs Ubuntu 26.04 LTS.</span></td></tr>
+    </tbody></table></div>
+</section>
+
+<section aria-labelledby="facts" id="facts_section">
+  <h2 id="facts">Configuration facts</h2>
+  <p class="muted">52 facts in the latest snapshot: 52 OK. Unreadable, unsupported, and missing facts keep their reason; they are never hidden or guessed.</p>
+  <div class="group-head"><h3>Package sources</h3></div>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Package sources: facts"><table><caption class="visually-hidden">Package sources: facts</caption><thead><tr><th scope="col">Fact</th><th scope="col">State</th><th scope="col">Value</th><th scope="col">Reason</th></tr></thead><tbody>
+    <tr><td><span class="mono">apt.sources</span><span class="state-note">Enabled apt sources: host, suite and components</span></td><td><span class="lamp online">OK</span></td><td><span class="val">mirror.example.lan resolute main restricted universe<br>mirror.example.lan resolute-updates main restricted universe<br>mirror.example.lan resolute-security main restricted universe</span></td><td><span class="muted">—</span></td></tr>
+    <tr><td><span class="mono">apt.vendor_packages</span><span class="state-note">Installed packages offered by an allow-listed vendor repository</span></td><td><span class="lamp online">OK</span></td><td><span class="val">0 packages</span></td><td><span class="muted">—</span></td></tr>
+  </tbody></table></div>
+  <div class="group-head"><h3>Ubuntu baseline</h3></div>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Ubuntu baseline: facts"><table><caption class="visually-hidden">Ubuntu baseline: facts</caption><thead><tr><th scope="col">Fact</th><th scope="col">State</th><th scope="col">Value</th><th scope="col">Reason</th></tr></thead><tbody>
+    <tr><td><span class="mono">pro.attached</span><span class="state-note">Ubuntu Pro is attached (from the Pro client's public status file)</span></td><td><span class="lamp online">OK</span></td><td><span class="val">false</span></td><td><span class="muted">—</span></td></tr>
+    <tr><td><span class="mono">pro.services</span><span class="state-note">Enabled Ubuntu Pro services</span></td><td><span class="lamp online">OK</span></td><td><span class="val">none</span></td><td><span class="muted">—</span></td></tr>
+    <tr><td><span class="mono">livepatch.state</span><span class="state-note">Livepatch client state</span></td><td><span class="lamp online">OK</span></td><td><span class="val">absent</span></td><td><span class="muted">—</span></td></tr>
+    <tr><td><span class="mono">snaps.count</span><span class="state-note">Installed snaps</span></td><td><span class="lamp online">OK</span></td><td><span class="val">0</span></td><td><span class="muted">—</span></td></tr>
+    <tr><td><span class="mono">needrestart.mode</span><span class="state-note">needrestart's effective restart mode</span></td><td><span class="lamp online">OK</span></td><td><span class="val">l</span></td><td><span class="muted">—</span></td></tr>
+    <tr><td><span class="mono">kernel.metapackage</span><span class="state-note">Installed kernel flavour metapackages</span></td><td><span class="lamp online">OK</span></td><td><span class="val">linux-generic</span></td><td><span class="muted">—</span></td></tr>
+  </tbody></table></div>
+  <p class="pager"><span>Showing all 52 facts.</span><a href="app-config.html#facts">Show the ones with a rule or a problem</a></p>
+</section>
+
+<h2 id="debian_excerpt">The same areas on a Debian host (Build runner, default view)</h2>
+<div class="group-head"><h3>Package sources</h3></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Package sources on a Debian host: facts"><table><caption class="visually-hidden">Package sources on a Debian host: facts</caption><thead><tr><th scope="col">Fact</th><th scope="col">State</th><th scope="col">Value</th><th scope="col">Reason</th></tr></thead><tbody>
+  <tr><td><span class="mono">apt.sources</span><span class="state-note">Enabled apt sources: host, suite and components</span></td><td><span class="lamp online">OK</span></td><td><span class="val">deb.example.lan trixie main contrib non-free-firmware<br>deb.example.lan trixie-updates main<br>security.example.lan trixie-security main<br>download.docker.com trixie stable</span></td><td><span class="muted">—</span></td></tr>
+  <tr><td><span class="mono">apt.vendor_packages</span><span class="state-note">Installed packages offered by an allow-listed vendor repository</span></td><td><span class="lamp online">OK</span></td><td><span class="val">3 packages: containerd.io, docker-ce, docker-ce-cli</span></td><td><span class="muted">—</span></td></tr>
+</tbody></table></div>
+<div class="group-head"><h3>Ubuntu baseline</h3></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Ubuntu baseline on a Debian host: facts"><table><caption class="visually-hidden">Ubuntu baseline on a Debian host: facts</caption><thead><tr><th scope="col">Fact</th><th scope="col">State</th><th scope="col">Value</th><th scope="col">Reason</th></tr></thead><tbody>
+  <tr><td><span class="mono">pro.attached</span><span class="state-note">Ubuntu Pro is attached</span></td><td><span class="lamp na">Not applicable</span></td><td><span class="unavailable">No value</span></td><td><span class="reason-line">Not applicable to Debian 13</span></td></tr>
+  <tr><td><span class="mono">pro.services</span><span class="state-note">Enabled Ubuntu Pro services</span></td><td><span class="lamp na">Not applicable</span></td><td><span class="unavailable">No value</span></td><td><span class="reason-line">Not applicable to Debian 13</span></td></tr>
+  <tr><td><span class="mono">livepatch.state</span><span class="state-note">Livepatch client state</span></td><td><span class="lamp na">Not applicable</span></td><td><span class="unavailable">No value</span></td><td><span class="reason-line">Not applicable to Debian 13</span></td></tr>
+  <tr><td><span class="mono">snaps.count</span><span class="state-note">Installed snaps</span></td><td><span class="lamp na">Not applicable</span></td><td><span class="unavailable">No value</span></td><td><span class="reason-line">Not applicable to Debian 13</span></td></tr>
+  <tr><td><span class="mono">needrestart.mode</span><span class="state-note">needrestart's effective restart mode</span></td><td><span class="lamp na">Not applicable</span></td><td><span class="unavailable">No value</span></td><td><span class="reason-line">Not applicable to Debian 13</span></td></tr>
+  <tr><td><span class="mono">kernel.metapackage</span><span class="state-note">Installed kernel flavour metapackages</span></td><td><span class="lamp na">Not applicable</span></td><td><span class="unavailable">No value</span></td><td><span class="reason-line">Not applicable to Debian 13</span></td></tr>
+</tbody></table></div>
+<p class="note">The fact list's default view shows "the ones a rule checks or that are not OK" (today's rule). On a Debian host the six "Ubuntu baseline" facts are not applicable, so today's rule lists them by default, as drawn. That is today's behaviour applied to new facts; the owner may prefer the area hidden on Debian hosts until "Show all" (a question in the <a href="index.html#questions">index</a>). The public vendor host <span class="mono">download.docker.com</span> appears because it is the allow-listed repository's name (owner decision 13); the archive mirrors are <span class="mono">example.lan</span> placeholders, as in the baseline files.</p>
+<p class="note">With no rules defined, the empty state names the starter file for the host's distribution (UB-NEUTRAL): "Import the starter rules with <span class="mono">bin/rails rules:import FILE=config/rules/ubuntu-26.04.yml</span>" on this host, <span class="mono">debian-13.yml</span> on a Debian host, and both files on a host outside the fleet profile.</p>
+</main>
+</body>
+</html>

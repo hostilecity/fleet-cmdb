@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge proxy: overview with the Baseline panel · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html" aria-current="page">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). The host Overview of a <strong>deviating Ubuntu host</strong>, to show where the Baseline panel sits: the right-hand column, first. The inventory and history are today's, trimmed. Example data: the stock 26.04 image's sources enable <span class="mono">resolute-backports</span> and <span class="mono">multiverse</span> (UB-SPIKE, container only), which B3 flags until op-works rewrites them.</p>
+<div class="host-head">
+  <div>
+    <h1>Edge proxy</h1>
+    <div class="sub"><span class="mono">vm-24.example.lan</span><span class="lamp online">Online</span><span>Last seen 9 seconds ago</span><span>Ubuntu 26.04 LTS</span><span><span class="tag">web</span></span></div>
+  </div>
+  <div class="actions"><a class="btn" href="../phase-3/create-type.html">Run a task on this host</a><a class="btn quiet" href="../phase-1/host-edit.html">Edit</a></div>
+</div>
+<nav class="tabs" aria-label="Host sections"><a href="edge-overview.html" aria-current="page">Overview</a><a href="app-config.html">Configuration</a><a href="build-packages.html">Packages <span class="count">1,212</span></a><a href="app-vulns.html">Vulnerabilities <span class="count">17 to act on</span></a><a href="../phase-3/host-tasks.html">Tasks</a></nav>
+<div class="columns">
+<div>
+  <section class="sheet" aria-labelledby="inventory_heading">
+    <h2 id="inventory_heading">Inventory</h2>
+    <p class="muted">Reported 2 minutes ago. Collected by the agent at 2026-12-08 12:08 UTC.</p>
+    <dl class="facts">
+      <dt>Hostname</dt><dd class="mono">vm-24.example.lan</dd>
+      <dt>Operating system</dt><dd>Ubuntu 26.04 LTS <span class="muted">(ubuntu 26.04)</span></dd>
+      <dt>Distribution</dt><dd>Ubuntu 26.04 LTS <span class="muted">in the fleet profile</span></dd>
+      <dt>Kernel</dt><dd class="mono">7.0.0-48-generic</dd>
+      <dt>Architecture</dt><dd class="mono">x86_64</dd>
+      <dt>Agent</dt><dd class="mono">0.6.0</dd>
+    </dl>
+    <h3>Network</h3>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Interface</th><th scope="col">Addresses</th><th scope="col">Primary</th></tr></thead><tbody><tr><td class="mono">ens18</td><td class="mono">192.0.2.24/24</td><td>Default route</td></tr></tbody></table></div>
+  </section>
+</div>
+<div>
+  <section class="sheet baseline" aria-labelledby="u-deviates-h" id="u-deviates">
+  <div class="panel-head"><h2 id="u-deviates-h">Baseline</h2><span class="muted">As of the config snapshot of 2026-12-08 11:58 UTC</span></div>
+  <p class="pro-state">Ubuntu Pro: not attached.</p>
+  <ul class="dev-list"><li class=""><span class="what">Package sources outside the baseline (2 entries).</span><ul class="entries"><li>mirror.example.lan resolute-backports main restricted universe multiverse</li><li>mirror.example.lan resolute multiverse</li></ul><span class="means">Packages from these sources are not checked: Ubuntu's data covers only its archive's own pockets, and backports cannot be told apart by version.</span> <span class="code">apt_sources_outside_baseline</span></li><li class=""><span class="what">needrestart is not in list mode (effective mode: ubuntu_auto).</span><span class="means">Services restart automatically after unattended upgrades, at a time no operator chose, including those the update task left listed.</span> <span class="code">needrestart_not_list</span></li><li class="note-only"><span class="what">2 packages from allow-listed vendor repositories: vendor, not tracked.</span><span class="means">Docker (download.docker.com): docker-ce, containerd.io. Their flaws are not checked; no vendor publishes data this server reads. This is a note, not a deviation.</span> <span class="code">vendor_packages_untracked</span></li></ul>
+</section>
+  <section class="sheet" aria-labelledby="agent_heading"><h2 id="agent_heading">Agent</h2><p class="muted">Today's agent and report panels, unchanged.</p></section>
+</div>
+</div>
+<p class="note">"Distribution" is a new inventory row: the fleet profile's name and whether the host is in the profile, beside "Operating system" (the host's own <span class="mono">PRETTY_NAME</span>, unchanged). Off-profile it reads "Ubuntu 26.10 <span class="muted">not in the fleet profile</span>".</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New rule: no distribution preselected · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html" aria-current="page">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). The new rule form (UB-NEUTRAL, ADR 0036 once-over default 4, decided by the owner 2026-12-07): <strong>no distribution is preselected</strong> (today <span class="mono">debian</span> <span class="mono">13</span> is filled in), and the preview refuses a rule with none, as it refuses other missing fields. The reference placeholder and the Rules page's search placeholder name no distribution. The rest of the form is today's and is trimmed.</p>
+<div class="page-head"><div><h1>New rule</h1><p>Nothing is saved until you confirm the preview.</p></div></div>
+<h2 class="mt0">As first opened</h2>
+<form class="form wide" action="rule-form.html" method="post">
+  <div class="field"><label for="k1">Key</label><input id="k1" class="mono" placeholder="ssh-ignore-rhosts" aria-describedby="k1h"><p class="hint" id="k1h">Lower case letters, digits, and hyphens. It never changes after saving and is never reused for another rule.</p></div>
+  <div class="row">
+    <div class="field"><label for="r1">Reference</label><input id="r1" aria-describedby="r1h"><p class="hint" id="r1h">The benchmark, its version and a section number, such as <span class="mono">CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.9</span>. A section number only, never benchmark text.</p></div>
+    <div class="field"><label for="s1">Severity</label><select id="s1"><option>High</option></select></div>
+  </div>
+  <fieldset id="applies1" aria-describedby="a1h">
+    <legend>Applies to</legend>
+    <div class="row">
+      <div class="field"><label for="d1">Distribution</label><input id="d1" class="mono" autocomplete="off"></div>
+      <div class="field"><label for="v1">Releases</label><input id="v1" class="mono" autocomplete="off"></div>
+    </div>
+    <p class="hint" id="a1h">Choose at least one. The fleet profile's distributions are <span class="mono">debian</span> <span class="mono">13</span> and <span class="mono">ubuntu</span> <span class="mono">26.04</span>. Releases are comma separated; leave them empty for every release. To add another distribution, fill in the empty row; an empty row is left out.</p>
+  </fieldset>
+  <button class="btn" type="submit">Preview</button>
+</form>
+<h2>Previewed with no distribution</h2>
+<form class="form wide" action="rule-form.html" method="post" novalidate>
+  <div class="notice error" role="alert"><strong>The rule was not added. 1 problem:</strong><ul><li><a href="#d2">Applies to: choose a distribution. A rule with none applies to no host.</a></li></ul></div>
+  <fieldset id="applies2" class="invalid" aria-describedby="a2h a2e">
+    <legend>Applies to</legend>
+    <div class="row">
+      <div class="field invalid"><label for="d2">Distribution</label><input id="d2" class="mono" autocomplete="off" aria-invalid="true"></div>
+      <div class="field"><label for="v2">Releases</label><input id="v2" class="mono" autocomplete="off"></div>
+    </div>
+    <p class="hint" id="a2h">The fleet profile's distributions are <span class="mono">debian</span> <span class="mono">13</span> and <span class="mono">ubuntu</span> <span class="mono">26.04</span>.</p>
+    <p class="error-text" id="a2e">Choose a distribution. A rule with none applies to no host.</p>
+  </fieldset>
+</form>
+<h2>The Rules page's search</h2>
+<form class="filters" role="search" action="rule-form.html" method="get"><label>Search title, key, or reference<input type="search" name="q" placeholder="ssh or 5.1" maxlength="100"></label><button class="btn quiet" type="submit">Apply</button></form>
+<p class="note">The fields stay free text, as today, with the fleet profile's values named in the hint, rather than becoming a list: a rule may name a release outside the profile (a rule written ahead of a new release), which a list would forbid. A rule with a distribution outside the profile is accepted as today and applies to no current host. Today's search placeholder was "ssh or CIS Debian 13 5.1"; the reference placeholder "CIS Debian Linux 13 v1.0.0 5.1.9" moves into the hint with a Ubuntu example.</p>
+</main>
+</body>
+</html>

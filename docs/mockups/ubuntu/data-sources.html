@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data sources per distribution · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html" aria-current="page">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). Data sources as built today, with <strong>rows per distribution</strong>: Debian's OSV feed and tracker (unchanged), and Ubuntu's OSV feed and triage from Canonical (UB-OSV, UB-TRACKERS, UB-TRIAGE-SOURCE), each with its freshness, last import, counts (malformed, oversized, Livepatch notices skipped) and attribution. Example values are UB-SPIKE's measurements of 2026-12-08 (#407): the counts, the Pro ecosystem's 2,487 records, the 3 LSN records, VEX's 322,036 rows for 26.04. UB-SPIKE found that Ubuntu's VEX data reduces to (pocket, source package, CVE) without inference, so <strong>option B is not needed</strong>: Ubuntu's triage is drawn imported here, and the "not imported yet", "turned off" and option B "not available" states are on <a href="data-sources-states.html">data-sources-states.html</a>. The KEV and EPSS panels are today's and are not drawn.</p>
+<div class="page-head"><div><h1>Data sources</h1><p>Advisory data, each distribution's triage, and exploitation signals: where they come from, how fresh they are, and what the last imports did. Every source is fetched by the server; agents never contact them.</p></div></div>
+<p class="muted" id="advisory_freshness">Advisory data last updated: Debian 13 3 hours ago, Ubuntu 26.04 LTS 3 hours ago. <span id="triage_freshness">Debian's triage for trixie: 3 hours ago. Ubuntu's triage for resolute: 3 hours ago.</span> <span id="signal_freshness">Known exploited (CISA KEV): 5 hours ago. Exploit prediction (FIRST EPSS): scores of 2026-12-08.</span></p>
+
+<section aria-labelledby="eco">
+  <h2 id="eco">Freshness</h2>
+  <div class="table-wrap"><table id="ecosystems"><caption class="visually-hidden">Advisory data freshness by ecosystem</caption>
+    <thead><tr><th scope="col">Ecosystem</th><th scope="col">Freshness</th><th scope="col">Last successful full import</th><th scope="col">Advisories</th><th scope="col">Hosts using it</th></tr></thead>
+    <tbody>
+      <tr><td><span class="mono">Debian:13</span><span class="state-note">Debian 13 (trixie)</span></td><td><span class="lamp online">Fresh</span></td><td>2026-12-08 09:03 UTC <span class="state-note">3 hours ago</span></td><td>41,212 current<span class="state-note">312 withdrawn</span></td><td><a href="compliance.html?distribution=debian-13">5 hosts</a></td></tr>
+      <tr><td><span class="mono">Debian:14</span><span class="state-note">Debian 14 (forky): used for Debian 13's backports</span></td><td><span class="lamp online">Fresh</span></td><td>2026-12-08 09:03 UTC <span class="state-note">3 hours ago</span></td><td>38,904 current<span class="state-note">97 withdrawn</span></td><td><span class="muted">Backports only</span></td></tr>
+      <tr><td><span class="mono">Ubuntu:26.04:LTS</span><span class="state-note">Ubuntu 26.04 LTS (resolute)</span></td><td><span class="lamp online">Fresh</span></td><td>2026-12-08 09:12 UTC <span class="state-note">3 hours ago</span></td><td>22,057 current<span class="state-note">189 withdrawn</span></td><td><a href="compliance.html?distribution=ubuntu-26.04">7 hosts</a></td></tr>
+      <tr><td><span class="mono">Ubuntu:Pro:26.04:LTS</span><span class="state-note">Ubuntu Pro (ESM) fixes for Ubuntu 26.04 LTS</span></td><td><span class="lamp online">Fresh</span></td><td>2026-12-08 09:12 UTC <span class="state-note">3 hours ago</span></td><td>2,487 current<span class="state-note">729 with a Pro-only fix</span></td><td><span class="muted">Read with Ubuntu 26.04 LTS</span></td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted small">Data is stale when its last successful full import is older than 48 hours, or when it was never imported. Each distribution's hosts are flagged only for the sources they use: a stale Debian source never marks a Ubuntu host, and the reverse. <span class="mono">Ubuntu:Pro:26.04:LTS</span> comes in the same archive as <span class="mono">Ubuntu:26.04:LTS</span>, so it shares its import; it holds the fixes that need Ubuntu Pro (ESM), which only hosts with the matching ESM service can install.</p>
+</section>
+
+<h2 id="feeds">Scheduled feeds</h2>
+<div class="cols-2 pair">
+  <section class="sheet" aria-labelledby="feed_debian" id="feed_debian_sheet">
+    <h3 id="feed_debian" class="mt0">Debian advisories (OSV)</h3>
+    <dl class="facts tight">
+      <dt>Source</dt><dd class="mono">storage.googleapis.com/osv-vulnerabilities/Debian/all.zip</dd>
+      <dt>Refresh</dt><dd>Every 6 hours; next at 15:00 UTC</dd>
+      <dt>Stale after</dt><dd>48 hours</dd>
+      <dt>Last full import</dt><dd>2026-12-08 09:03 UTC: 41,212 advisories, 0 malformed, 0 oversized</dd>
+    </dl>
+    <p class="flush"><a class="btn quiet" href="../phase-2/data-sources.html#refresh">Refresh now</a></p>
+    <p class="hint muted small">Refreshes Debian's advisories, then Debian's tracker, KEV and EPSS. Data from OSV.dev, CC BY 4.0.</p>
+  </section>
+  <section class="sheet" aria-labelledby="feed_ubuntu" id="feed_ubuntu_sheet">
+    <h3 id="feed_ubuntu" class="mt0">Ubuntu advisories (Canonical OSV)</h3>
+    <dl class="facts tight">
+      <dt>Source</dt><dd class="mono">security-metadata.canonical.com/osv/osv-all.tar.xz</dd>
+      <dt>Refresh</dt><dd>Every 6 hours, 10 minutes after Debian's; next at 15:10 UTC</dd>
+      <dt>Stale after</dt><dd>48 hours</dd>
+      <dt>Last full import</dt><dd>2026-12-08 09:12 UTC: 24,251 advisories (22,057 Ubuntu 26.04 LTS, 2,487 Ubuntu Pro); 54,634 records for other Ubuntu releases skipped; 3 Livepatch notices (LSN) skipped; 0 malformed; 0 oversized</dd>
+      <dt>File date</dt><dd>2026-12-08 06:58 UTC (<span class="mono">Last-Modified</span>)</dd>
+    </dl>
+    <p class="flush"><button class="btn quiet" type="button" disabled aria-describedby="cool_ubuntu">Refresh now</button> <span class="muted" id="cool_ubuntu">Available again at 12:42 UTC (once every 30 minutes per feed).</span></p>
+    <p class="hint muted small">Refreshes Ubuntu's advisories, then Ubuntu's triage, KEV and EPSS. Ubuntu Security Notices data © Canonical Ltd., CC BY-SA 4.0.</p>
+  </section>
+</div>
+<p class="note">One panel per feed (UB-OSV): each has its own source, schedule, cooldown and "Refresh now", and its confirmation page names the feed, its URL and what it chains ("Ubuntu's triage is refreshed right after it", UB-TRIAGE-SOURCE). A Debian refresh never chains Ubuntu's triage, nor the reverse. The cooldown drawn on the Ubuntu panel is the existing one, kept per feed. "Last full import" gives the counts the spec asks for: malformed, oversized and LSN skipped, per feed; when the last full import of an ecosystem refused any record, Data sources shows the error notice on <a href="data-sources-states.html#oversized">data-sources-states.html</a>, never only a count.</p>
+
+<section class="sheet" aria-labelledby="up">
+  <h2 id="up" class="mt0">Upload an advisory file</h2>
+  <form action="data-sources.html" method="post">
+    <div class="field">
+      <label for="advisory_file">Advisory file</label>
+      <input type="file" id="advisory_file" name="advisory_file" accept=".json,.zip" aria-describedby="advisory_file_hint">
+      <p class="hint" id="advisory_file_hint">OSV JSON, or a zip archive of it, up to 25 MiB, for small files, for Debian 13 or Ubuntu 26.04 LTS. A file with records for both is refused; split it. A full archive, such as Canonical's <span class="mono">osv-all.tar.xz</span> (about 67 MB), comes through the scheduled feed or <span class="mono">bin/rails advisories:import FEED=ubuntu FILE=…</span> on the server. Records for other ecosystems are skipped.</p>
+    </div>
+    <button class="btn" type="submit">Upload and import</button>
+  </form>
+</section>
+
+<section aria-labelledby="imps">
+  <h2 id="imps">Recent imports</h2>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Recent advisory imports"><table id="imports"><caption class="visually-hidden">Recent advisory imports</caption>
+    <thead><tr><th scope="col">When (UTC)</th><th scope="col">Feed</th><th scope="col">How</th><th scope="col">Result</th><th scope="col">What happened</th><th scope="col">By</th></tr></thead>
+    <tbody>
+      <tr><td>2026-12-08 09:12</td><td>Ubuntu</td><td>Scheduled refresh</td><td><span class="lamp online">Succeeded</span></td><td>Full import: 24,251 unchanged, 3 updated, 0 withdrawn. 3 LSN skipped.</td><td>Server</td></tr>
+      <tr><td>2026-12-08 09:03</td><td>Debian</td><td>Scheduled refresh</td><td><span class="lamp online">Succeeded</span></td><td>Full import: 41,201 unchanged, 11 updated, 0 withdrawn.</td><td>Server</td></tr>
+      <tr><td>2026-12-08 03:12</td><td>Ubuntu</td><td>Scheduled refresh</td><td><span class="lamp">Not modified</span></td><td>The file had not changed since the last import.</td><td>Server</td></tr>
+    </tbody>
+  </table></div>
+  <p class="pager"><span>Showing the latest 3 imports.</span><span>Every import is in the <a href="../phase-1/audit.html">audit log</a>, as "Ubuntu advisory data imported" or "Debian advisory data imported".</span></p>
+</section>
+
+<h2 id="triage">Each distribution's triage</h2>
+<div class="cols-2 pair">
+  <section class="sheet" aria-labelledby="tracker_heading" id="tracker">
+    <h3 id="tracker_heading" class="mt0">Debian Security Tracker <span class="badge">Triage only</span></h3>
+    <p class="measure">Debian's own triage, shown beside Debian hosts' findings. Never changes a finding's state, severity, or count.</p>
+    <div class="table-wrap"><table><caption class="visually-hidden">Debian Security Tracker data by release</caption>
+      <thead><tr><th scope="col">Release</th><th scope="col">Freshness</th><th scope="col">Last import</th><th scope="col">Entries kept</th><th scope="col">Hosts</th></tr></thead>
+      <tbody><tr><td><span class="mono">trixie</span><span class="state-note">Debian 13</span></td><td><span class="lamp online">Fresh</span></td><td>2026-12-08 09:05 UTC</td><td>58,320 entries<span class="state-note">2,114 open</span></td><td><a href="compliance.html?distribution=debian-13">5 hosts</a></td></tr></tbody>
+    </table></div>
+    <p class="muted small">From <span class="mono">security-tracker.debian.org/tracker/data/json</span>, every 6 hours. Debian's "Refresh now" refreshes it too.</p>
+  </section>
+  <section class="sheet" aria-labelledby="ubuntu_triage_heading" id="ubuntu_triage">
+    <h3 id="ubuntu_triage_heading" class="mt0">Ubuntu Security (VEX) <span class="badge">Triage only</span></h3>
+    <p class="measure">Ubuntu's own status for each source package and CVE, shown beside Ubuntu hosts' findings. Never changes a finding's state, severity, or count.</p>
+    <div class="table-wrap"><table><caption class="visually-hidden">Ubuntu triage data by release</caption>
+      <thead><tr><th scope="col">Release</th><th scope="col">Freshness</th><th scope="col">Last import</th><th scope="col">Entries kept</th><th scope="col">Hosts</th></tr></thead>
+      <tbody><tr><td><span class="mono">resolute</span><span class="state-note">Ubuntu 26.04 LTS</span></td><td><span class="lamp online">Fresh</span></td><td>2026-12-08 09:27 UTC</td><td>322,036 entries<details class="fix"><summary>Statuses</summary><p>not affected 179,345 · released 84,518 · needed 25,125 · being worked on 17,791 · needs triage 12,817 · ignored 945 · does not exist 860 · deferred 635. 3,351 are in esm-apps (Ubuntu Pro).</p></details></td><td><a href="compliance.html?distribution=ubuntu-26.04">7 hosts</a></td></tr></tbody>
+    </table></div>
+    <p class="muted small" id="ubuntu_triage_counts">Last import: 0 malformed; 13,999 statements about single binary packages skipped (they name no source package, so they are not used); 0 held back. File date 2026-12-08 06:58 UTC, the same as the advisory file.</p>
+    <p class="muted small">From <span class="mono">security-metadata.canonical.com/vex/vex-all.tar.xz</span>, every 6 hours, 15 minutes after Ubuntu's advisories; Ubuntu's "Refresh now" refreshes it too. Ubuntu Security Notices data © Canonical Ltd., CC BY-SA 4.0.</p>
+  </section>
+</div>
+<p class="note">One triage panel per tracker (UB-TRACKERS), side by side. Ubuntu's counts (UB-TRIAGE-SOURCE): entries per release, the statuses in Ubuntu's own words, malformed, held back, and the binary-only statements the importer skips (13,999 for 26.04 in UB-SPIKE's data; skipping them is the cautious choice, since they cannot be keyed by source). The file dates are shown because I3 and I4 compare the two Ubuntu files: when they are more than 24 hours apart a warning appears (<a href="data-sources-states.html#apart">data-sources-states.html</a>). Attribution is the line UB-SPIKE recorded for both Ubuntu feeds. Public feed hosts are shown as today's Debian panels show theirs: they are the defaults in ADR 0036, not homelab hosts.</p>
+</main>
+</body>
+</html>

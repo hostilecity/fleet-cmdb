@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ubuntu states: stale, empty, not evaluated · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html" aria-current="page">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). Each state the specs list for the fleet, Compliance, Risk and host views, drawn as it would appear. Data sources' states are on <a href="data-sources-states.html">data-sources-states.html</a>. The rule throughout: stale, missing or not yet evaluated data is said in words, and never shown as zero, empty or "matches" (ADR 0036 section 10).</p>
+<div class="page-head"><div><h1>Ubuntu states</h1><p>Each block is one state of one page.</p></div></div>
+
+<section class="state-block" aria-labelledby="fleet-stale">
+  <h2 id="fleet-stale">Fleet list: Ubuntu's advisory data stale, Debian's fresh</h2>
+  <div class="notice" role="alert"><strong>Vulnerability data is out of date.</strong>
+    <p>Ubuntu 26.04 LTS advisory data was last updated 3 days ago (2026-12-05 09:12 UTC), so findings on Ubuntu hosts may be missing. <a href="data-sources.html">See the data sources</a>.</p></div>
+  <p class="muted">Advisory data last updated: Debian 13 3 hours ago.</p>
+  <p class="state-note">Only the stale distribution is named (honesty rule 8). Ubuntu hosts' Work cells say "as of advisory data 3 days ago"; Debian hosts' cells are unchanged. The same notice is on Compliance, Risk and each Ubuntu host's Vulnerabilities tab, never on a Debian host's.</p>
+</section>
+
+<section class="state-block" aria-labelledby="fleet-empty">
+  <h2 id="fleet-empty">Fleet list and Compliance: a distribution or baseline filter with no hosts</h2>
+  <div class="sheet empty"><p><strong>No hosts match distribution "Not in the fleet profile".</strong></p><p><a href="fleet.html">Clear the search and filters</a></p></div>
+  <div class="sheet empty" id="no_deviations"><p><strong>No host deviates from the baseline.</strong> Every active host with a config report matches its distribution's baseline. Hosts whose baseline is not known are listed under this filter, so none is left out.</p><p><a href="fleet.html">Show the whole fleet</a></p></div>
+  <p class="state-note">Today's empty-filter sentence, with the new filters named. The second follows the pattern of today's "only this filter" messages: the outcome said as such.</p>
+</section>
+
+<section class="state-block" aria-labelledby="off-profile">
+  <h2 id="off-profile">Host outside the fleet profile (Sandbox, Ubuntu 26.10, upgraded in place)</h2>
+  <h3>Vulnerabilities tab</h3>
+  <div class="sheet" id="not_evaluated"><p><span class="not-eval"><strong>Not evaluated.</strong></span> Ubuntu 26.10 is not in the fleet profile (Debian 13 and Ubuntu 26.04 LTS on x86_64), so no advisory data is matched for it. This is not "no findings". Inventory, package and config reports go on as before. (A host evaluated as Ubuntu 26.04 LTS before its upgrade keeps those findings, listed with this caveat; this one has none.)</p></div>
+  <h3>A task on it</h3>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Task result"><table><caption class="visually-hidden">Task result</caption><thead><tr><th scope="col">Host</th><th scope="col">Task</th><th scope="col">Result</th></tr></thead>
+    <tbody><tr><td>Sandbox<span class="host-line">vm-30.example.lan</span></td><td>Apply package updates</td><td><span class="lamp offline">Refused by the agent</span><span class="reason-line">This host runs Ubuntu 26.10, outside the fleet profile; the agent refuses this task.</span><span class="state-note"><code>not_in_fleet_profile</code>. Nothing was run.</span></td></tr></tbody></table></div>
+  <p class="state-note">On the task creation page the targets list it as "Sandbox: outside the fleet profile: the agent will refuse" (UB-TASKS); the server still sends the task, since the agent's check is the control. <code>refresh_reports</code> is not refused. In the operator API's compliance read it carries <code>distribution_not_in_profile</code> (UB-DEVIATIONS).</p>
+</section>
+
+<section class="state-block" aria-labelledby="hwe">
+  <h2 id="hwe">Vulnerabilities tab: a kernel this server does not recognise (Lab kernel, HWE)</h2>
+  <div class="notice" role="status" id="kernel_not_matched"><strong>This host runs a kernel this server does not recognise; its kernel findings may be incomplete.</strong>
+    <p>Running <span class="mono">7.1.0-9-generic</span> (from <span class="mono">linux-generic-hwe-26.04</span>), which no installed image of a known kernel source matches. Its kernel packages are triaged as ordinary packages, never Ignorable, and no reboot is suggested for them. <a href="baseline-panels.html#u-hwe">See the baseline</a>.</p></div>
+  <p class="state-note">From UB-KERNEL's evaluation column. The tier adds "kernel findings may be incomplete", and the compliance read gives <code>kernel_not_matched</code>.</p>
+</section>
+
+<section class="state-block" aria-labelledby="no-advisories">
+  <h2 id="no-advisories">Vulnerabilities tab: no Ubuntu advisory data yet</h2>
+  <div class="sheet"><p><span class="not-eval"><strong>Not evaluated.</strong></span> No advisory data for Ubuntu 26.04 LTS has been imported yet, so this host's packages have not been matched. This is not "no findings". <a href="data-sources-states.html#s-never">See the data sources</a>.</p></div>
+</section>
+
+<section class="state-block" aria-labelledby="no-triage">
+  <h2 id="no-triage">Vulnerabilities tab: Ubuntu's triage not imported, turned off or not available</h2>
+  <div class="glance" role="group" aria-label="Host summary (excerpt)">
+    <a href="app-vulns.html#score"><span class="label">Vulnerability exposure</span><span class="big"><span class="tier t3">Exposed, no fix</span></span><span class="detail">226 points · not checked against Ubuntu's triage</span></a>
+  </div>
+  <p class="triage-legend">Ubuntu's triage for <span class="mono">resolute</span> is not imported yet, so no Ubuntu line is shown beside findings. The rules that need it (F2, I3, I4, N3 for <q>ignored</q>, L4) do not apply, which is more cautious.</p>
+  <p class="state-note">"Turned off on this server" and "not available" read the same way with their own reason (UB-TRACKERS). The Ubuntu chip is not shown. Debian hosts are unaffected.</p>
+</section>
+
+<section class="state-block" aria-labelledby="triage-stale">
+  <h2 id="triage-stale">Vulnerabilities tab: Ubuntu's triage out of date</h2>
+  <div class="notice info" role="status"><strong>Ubuntu's triage is out of date, so it is not shown.</strong>
+    <p>Triage data for <span class="mono">resolute</span> was last imported 2 days ago (2026-12-05 21:27 UTC). Findings, severity, and counts come from the advisory data and are not affected; the triage rules still use the old data, and the tier says so. <a href="data-sources-states.html#s-tstale">See the data sources</a>.</p></div>
+  <p class="state-note">Today's Debian notice, per tracker. The tier qualifier reads "Ubuntu's triage data is out of date".</p>
+</section>
+
+<section class="state-block" aria-labelledby="not-fully">
+  <h2 id="not-fully">Host tier: the last Ubuntu import refused records</h2>
+  <div class="glance" role="group" aria-label="Host summary (excerpt, refused records)">
+    <a href="app-vulns.html#score"><span class="label">Vulnerability exposure</span><span class="big"><span class="tier t3">Exposed, no fix</span></span><span class="detail">212 points · not fully checked: 12 Ubuntu advisories could not be read</span></a>
+  </div>
+</section>
+
+<section class="state-block" aria-labelledby="risk-stale">
+  <h2 id="risk-stale">Risk page: one distribution's data stale</h2>
+  <p id="fleet_tiers_stale"><strong>Hosts per tier:</strong> Known exploited 1 · Exposed, no fix 3 · Fixes waiting 3 · Low 5 · None 0 <span class="muted">(12 of 13 active hosts scored)</span>
+    <span class="state-note">Tiers and points: Ubuntu's triage data is out of date (resolute), so Ubuntu 26.04 LTS hosts are scored without it. A tier is never shown lower for that.</span></p>
+  <p class="state-note">The "By distribution" table's Data cell for Ubuntu reads "Triage: Ubuntu's VEX data for resolute, out of date since 2026-12-05 21:27 UTC". Hosts withheld from Good habits for stale data are counted per their own distribution's data.</p>
+</section>
+
+<section class="state-block" aria-labelledby="old-agent">
+  <h2 id="old-agent">An agent too old to report the baseline facts (Old agent)</h2>
+  <p>The fleet list shows "Baseline not known" under its distribution, and the Baseline panel says which facts are missing (<a href="baseline-panels.html#u-unknown">baseline-panels.html</a>). It is listed under "Deviates from the baseline", since not known is not a match. Its findings and tier are evaluated as usual: the baseline does not gate matching.</p>
+</section>
+</main>
+</body>
+</html>

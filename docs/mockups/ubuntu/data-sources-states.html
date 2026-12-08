@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data sources: Ubuntu states · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html" aria-current="page">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). Every state the specs list for Ubuntu's rows on Data sources, each as it would appear on the page. Debian's states are unchanged and are on <a href="../phase-2/data-sources-stale.html">phase-2/data-sources-stale.html</a> and <a href="../phase-2/data-sources-held.html">data-sources-held.html</a>.</p>
+<div class="page-head"><div><h1>Data sources: Ubuntu states</h1><p>Each block is one state of the page.</p></div></div>
+
+<section class="state-block" aria-labelledby="s-never">
+  <h2 id="s-never">Ubuntu's advisories never imported (the egress alias not yet allowed)</h2>
+  <div class="notice" role="alert"><strong>Vulnerability data has never been refreshed.</strong>
+    <p>Ubuntu 26.04 LTS advisory data has never been updated from the feed or a full import, so findings may be missing. The last 4 refreshes failed; see the imports below, or the failed jobs page.</p></div>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Recent advisory imports"><table><caption class="visually-hidden">Recent advisory imports</caption>
+    <thead><tr><th scope="col">When (UTC)</th><th scope="col">Feed</th><th scope="col">How</th><th scope="col">Result</th><th scope="col">What happened</th></tr></thead>
+    <tbody><tr><td>2026-12-08 09:10</td><td>Ubuntu</td><td>Scheduled refresh</td><td><span class="lamp offline">Failed</span></td><td>Could not connect to <span class="mono">security-metadata.canonical.com</span>: connection refused. Nothing was imported.</td></tr></tbody></table></div>
+  <p class="state-note">The default URL ships set (UB-OSV), so until the owner's OPNsense alias allows the host the refresh fails visibly here and on the failed jobs page, never silently. Debian's rows stay fresh, and Debian hosts are not flagged. Every Ubuntu host's Vulnerabilities tab says "Not evaluated: no advisory data for Ubuntu 26.04 LTS yet" (<a href="states.html#no-advisories">states.html</a>).</p>
+</section>
+
+<section class="state-block" aria-labelledby="s-held">
+  <h2 id="s-held">Ubuntu's refresh held back while Debian's succeeds</h2>
+  <div class="notice" role="alert" id="advisory_held_ubuntu"><strong>The last Ubuntu advisory refresh was held back.</strong>
+    <p>It would have marked 21,904 of 22,057 <span class="mono">Ubuntu:26.04:LTS</span> advisories withdrawn (2026-12-08 09:12 UTC), so nothing was imported and Ubuntu's data may be going stale. <a href="../phase-2/data-sources-held.html">Review the counts</a>.</p></div>
+  <p class="state-note">Held back is kept per feed (UB-OSV): a Debian refresh that succeeds ten minutes later does not hide this notice, and confirming the withdrawals acts on Ubuntu's feed only.</p>
+</section>
+
+<section class="state-block" aria-labelledby="oversized">
+  <h2 id="oversized">Records refused as oversized or malformed</h2>
+  <div class="notice error" role="alert" id="records_refused"><strong>12 Ubuntu 26.04 LTS records could not be read; findings may be missing.</strong>
+    <p>The last full Ubuntu import (2026-12-08 09:12 UTC) refused 12 records over the 2 MiB record limit (<span class="mono">USN-9020-1</span>, <span class="mono">USN-8959-1</span> and 10 more; most are kernel advisories). Hosts' findings for them are missing until a full import reads them. The record limit for the Ubuntu feed is in <span class="mono">docs/operations/configuration.md</span>.</p></div>
+  <p class="state-note">An error, not a warning (ADR 0036, honesty rule 9): a refused kernel record hides the kernel's findings. Counted per ecosystem; Ubuntu hosts' tier says "not fully checked" while the last full import of their ecosystem had any. The 12 are UB-SPIKE's real count at <span class="mono">main</span>'s 2 MiB limit; UB-OSV sizes the Ubuntu limit from the spike so that today none is refused.</p>
+</section>
+
+<section class="state-block" aria-labelledby="apart">
+  <h2 id="apart">The Ubuntu advisory and triage files more than 24 hours apart</h2>
+  <div class="notice" role="status" id="files_apart"><strong>Ubuntu's advisory and triage files are 31 hours apart.</strong>
+    <p>The advisory file is dated 2026-12-08 06:58 UTC and the triage file 2026-12-07 00:12 UTC. Where they disagree about a version (Ubuntu says not affected, or fixed at the installed version), the older one may be behind. Both come from Canonical; the next refreshes usually close the gap.</p></div>
+</section>
+
+<section class="state-block" aria-labelledby="s-tnot">
+  <h2 id="s-tnot">Ubuntu's triage not imported yet</h2>
+  <div class="sheet"><h3 id="ut1" class="mt0">Ubuntu Security (VEX) <span class="badge">Triage only</span></h3>
+    <div class="notice info" role="status"><strong>Not imported yet, so not shown beside findings.</strong><p>resolute not imported yet. Ubuntu hosts are triaged without it: the rules that need it (F2, I3, I4, N3 for <q>ignored</q>, L4) do not apply, which is more cautious, and their tier says "not checked against Ubuntu's triage".</p></div>
+    <p class="muted" id="no_ubuntu_imports">Nothing imported yet.</p></div>
+</section>
+
+<section class="state-block" aria-labelledby="s-tstale">
+  <h2 id="s-tstale">Ubuntu's triage stale</h2>
+  <div class="sheet"><h3 id="ut2" class="mt0">Ubuntu Security (VEX) <span class="badge">Triage only</span></h3>
+    <div class="notice info" role="status"><strong>Out of date since 2026-12-05 21:27 UTC, so not shown beside findings.</strong><p>resolute last imported 2 days ago. The last 10 refreshes failed (see the failed jobs page). The triage rules still use it (ADR 0032 point 4), and Ubuntu hosts' tier says "Ubuntu's triage data is out of date".</p></div></div>
+</section>
+
+<section class="state-block" aria-labelledby="s-toff">
+  <h2 id="s-toff">Ubuntu's triage turned off</h2>
+  <div class="sheet"><h3 id="ut3" class="mt0">Ubuntu Security (VEX) <span class="badge">Triage only</span></h3>
+    <div class="notice info" role="status"><strong>Ubuntu's triage: turned off on this server.</strong><p><span class="mono">FLEET_UBUNTU_TRIAGE_URL</span> is empty. Its data changes only when a file is imported on the server (<span class="mono">bin/rails advisories:triage_import TRACKER=ubuntu FILE=…</span>).</p></div></div>
+</section>
+
+<section class="state-block" aria-labelledby="s-tna">
+  <h2 id="s-tna">Ubuntu's triage not available (option B; does not apply)</h2>
+  <div class="sheet"><h3 id="ut4" class="mt0">Ubuntu's triage</h3>
+    <div class="notice info" role="status"><strong>Ubuntu's triage: not available.</strong><p>This server has no triage source for Ubuntu. Ubuntu hosts are triaged from the advisory data alone, with "no tracker entry" everywhere: the rules that need a distribution's triage do not apply, which is more cautious.</p></div></div>
+  <p class="state-note">UB-TRACKERS draws this state for option B of owner decision 2. UB-SPIKE (#407) found that Ubuntu's VEX data is usable, so UB-TRIAGE-SOURCE is built and this state is not expected; it is kept here so its words are approved too.</p>
+</section>
+</main>
+</body>
+</html>

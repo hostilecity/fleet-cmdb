@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ubuntu 26.04 LTS mockups · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html" aria-current="page">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<div class="page-head"><div><h1>Ubuntu 26.04 LTS mockups</h1><p>Static screens for the owner's review before any Ubuntu view is built (UB-D01, #398, <a href="../../backlog/specs/ub-mockup.md">UB-MOCKUP</a>; <a href="../../decisions/0036-ubuntu-2604-lts.md">ADR 0036</a> with Amendment 1; <a href="../../decisions/0026-dashboard-summaries-and-keyset-pages.md">ADR 0026</a>). Debian 13 and Ubuntu 26.04 LTS hosts appear side by side in one fleet. Opens with no server; reuses the <a href="../phase-1/index.html">Phase 1</a>, <a href="../phase-2/index.html">Phase 2</a> and <a href="../vuln-triage/index.html">vulnerability triage</a> styles. Every screen is "UB-D01 review" until the owner approves it; the nine issues it gates start their views only after that.</p></div></div>
+
+<div class="table-wrap"><table>
+<thead><tr><th scope="col">Screen</th><th scope="col">What it shows</th><th scope="col">Built in</th></tr></thead>
+<tbody>
+<tr><td><a href="fleet.html">Fleet list</a></td><td>Debian and Ubuntu hosts in one list; the Distribution column and filter; the Baseline filter ("Deviates from the baseline"); a host outside the profile ("Ubuntu 26.10: not in the fleet profile"); Pro hosts under "Ubuntu 26.04 LTS"; freshness per distribution.</td><td>UB-DASH, UB-DEVIATIONS, UB-PRO</td></tr>
+<tr><td><a href="compliance.html">Compliance</a></td><td>The distribution under each host's name, a visible Distribution filter, the totals line per distribution, one fleet pass rate, the off-profile host not evaluated.</td><td>UB-DASH</td></tr>
+<tr><td><a href="risk.html">Risk page</a></td><td>Totals "5 Debian 13, 7 Ubuntu 26.04 LTS", a By distribution table with each one's data dates, tier qualifiers per distribution, quick wins naming the distribution and "(Pro)". No distribution filter.</td><td>UB-DASH, UB-PRO, UB-TRACKERS</td></tr>
+<tr><td><a href="data-sources.html">Data sources</a></td><td>Freshness rows per ecosystem (Debian, Ubuntu, Ubuntu Pro); one feed panel per distribution with its own refresh, counts (malformed, oversized, LSN skipped) and attribution; imports with a Feed column; Debian's and Ubuntu's triage panels side by side.</td><td>UB-OSV, UB-TRACKERS, UB-TRIAGE-SOURCE</td></tr>
+<tr><td><a href="data-sources-states.html">Data sources: states</a></td><td>Ubuntu feed never imported (egress not allowed yet), held back per feed, refused records as an error, files more than 24 hours apart, Ubuntu's triage not imported, stale, turned off, and option B's "not available" (not expected after UB-SPIKE).</td><td>UB-OSV, UB-TRACKERS, UB-TRIAGE-SOURCE</td></tr>
+<tr><td><a href="app-vulns.html">Host: Vulnerabilities (Ubuntu, no Pro)</a></td><td>Ubuntu's status beside each finding, the "Pro-only fix" count and its N3 reason, <q>ignored</q> as N3 with its reason text, <q>deferred</q> and <q>negligible</q> as Low risk, F1 and F2 in Ubuntu's words, the kernel and its modules package as one work item, Ubuntu's chip and legend.</td><td>UB-TRIAGE-SOURCE, UB-TRIAGE-RULES, UB-KERNEL, UB-TRACKERS</td></tr>
+<tr><td><a href="reports-vulns.html">Host: Vulnerabilities (Pro, both ESM services)</a></td><td>A Pro host that matches the baseline: the esm-apps fix is Fix available, marked "(Pro)"; the Pro state as information.</td><td>UB-PRO</td></tr>
+<tr><td><a href="queue-vulns.html">Host: Vulnerabilities (Pro without esm-apps)</a></td><td><code>pro_services_incomplete</code> named on the tab, the esm-apps fix N3 "without esm-apps", the Pro-only count for a missing service.</td><td>UB-PRO, UB-TRIAGE-RULES, UB-DEVIATIONS</td></tr>
+<tr><td><a href="app-vuln-package.html">Host: package page (Ubuntu)</a></td><td>"Ubuntu triage for resolute", Ubuntu's line per finding, the Pro fix named in "Fixed in" without counting as the host's fix.</td><td>UB-TRACKERS, UB-TRIAGE-SOURCE</td></tr>
+<tr><td><a href="app-config.html">Host: Configuration (Ubuntu)</a></td><td>The rules for other systems behind #412's Show/Hide link, Ubuntu rule keys, the "Package sources" and "Ubuntu baseline" fact areas, and the same areas on a Debian host.</td><td>UB-AGENT-EVIDENCE, UB-CIS-SKIP, UB-NEUTRAL</td></tr>
+<tr><td><a href="baseline-panels.html">Baseline and Package sources panels</a></td><td>Every panel state, Debian beside Ubuntu: matches (with and without Pro), "vendor, not tracked", outside sources, needrestart, <code>pro_services_incomplete</code>, <code>livepatch_active</code> with snaps, HWE and an unknown kernel, automatic updates off, not known, no report, off-profile.</td><td>UB-DEVIATIONS</td></tr>
+<tr><td><a href="edge-overview.html">Host: Overview with the Baseline panel</a></td><td>Where the panel sits (right column, first), on a deviating Ubuntu host; the new Distribution inventory row.</td><td>UB-DEVIATIONS, UB-DASH</td></tr>
+<tr><td><a href="build-packages.html">Host: Packages (Debian with Docker)</a></td><td>"vendor, not tracked" on Docker's packages from Debian's allow-listed repository, "Not checked" for their findings.</td><td>UB-DEVIATIONS, UB-AGENT-EVIDENCE</td></tr>
+<tr><td><a href="states.html">Host and fleet states</a></td><td>Stale per distribution, empty filters, an off-profile host (not evaluated, the task refused), an unrecognised kernel, no Ubuntu advisory data, no or stale Ubuntu triage, refused records in the tier, the Risk page with stale data, an old agent.</td><td>UB-DASH, UB-TRACKERS, UB-KERNEL, UB-TASKS, UB-DEVIATIONS</td></tr>
+<tr><td><a href="rule-form.html">New rule form</a></td><td>No distribution preselected, the preview's refusal, neutral placeholders.</td><td>UB-NEUTRAL</td></tr>
+<tr><td><a href="words.html">Words table</a></td><td>Every changed text of the milestone: today, a Debian host after, a Ubuntu host, and the issue.</td><td>UB-NEUTRAL and every issue above</td></tr>
+</tbody></table></div>
+
+<h2 id="fleet-example">The example fleet</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Example hosts and what each shows"><table><caption class="visually-hidden">Example hosts and what each shows</caption>
+<thead><tr><th scope="col">Host</th><th scope="col">Distribution</th><th scope="col">Shows</th></tr></thead>
+<tbody>
+<tr><td>Media server, Web A, DNS resolver (vm-01, 02, 05)</td><td>Debian 13</td><td>Matches its package sources; Media server is VT-D01's approved Debian host.</td></tr>
+<tr><td>Build runner (vm-03)</td><td>Debian 13</td><td>Docker from Debian's allow-listed repository: "vendor, not tracked".</td></tr>
+<tr><td>Git mirror (vm-08)</td><td>Debian 13</td><td>A repository outside the allow-list: <code>apt_sources_outside_baseline</code>.</td></tr>
+<tr><td>App server (vm-21)</td><td>Ubuntu 26.04 LTS</td><td>No Pro, matches the baseline; Pro-only fixes, <q>ignored</q>, a kernel reboot.</td></tr>
+<tr><td>Reports (vm-22)</td><td>Ubuntu 26.04 LTS</td><td>Pro with esm-infra and esm-apps: matches; the Pro fix is Fix available.</td></tr>
+<tr><td>Queue (vm-23)</td><td>Ubuntu 26.04 LTS</td><td>Pro with esm-infra only: <code>pro_services_incomplete</code>.</td></tr>
+<tr><td>Edge proxy (vm-24)</td><td>Ubuntu 26.04 LTS</td><td>The stock image's backports and multiverse, needrestart in Ubuntu's auto mode, Docker.</td></tr>
+<tr><td>Lab kernel (vm-25)</td><td>Ubuntu 26.04 LTS</td><td>HWE kernel the tables do not know; automatic updates off.</td></tr>
+<tr><td>Old agent (vm-26)</td><td>Ubuntu 26.04 LTS</td><td>An agent too old to report the baseline facts: not known.</td></tr>
+<tr><td>Analytics (vm-27)</td><td>Ubuntu 26.04 LTS</td><td>Pro with both services plus Livepatch and snaps.</td></tr>
+<tr><td>Sandbox (vm-30)</td><td>Ubuntu 26.10</td><td>Upgraded in place: not in the fleet profile.</td></tr>
+<tr><td>Lab sandbox (vm-11)</td><td>Not reported</td><td>Pending enrollment.</td></tr>
+</tbody></table></div>
+
+<h2 id="decided">Decided (the owner's, drawn here)</h2>
+<ul class="index-list">
+<li><strong>One fleet view regardless of distribution (decision 3, 2026-12-07; "I want a unified view regardless of the distro").</strong> A Pro host counts under "Ubuntu 26.04 LTS" on every list, filter and total; only host pages and quick wins add "(Pro)" where the fix differs (UB-PRO). <span class="muted">fleet.html, risk.html, reports-vulns.html</span></li>
+<li><strong>Ubuntu Pro allowed, ESM only (Amendment 1, owner 2026-12-08).</strong> Both esm-infra and esm-apps enabled matches the baseline; Pro state is information in the Baseline panel only (A2). <span class="muted">baseline-panels.html#u-pro</span></li>
+<li><strong>A Pro host missing a service carries <code>pro_services_incomplete</code>, naming the missing service (Amendment 1, A3, A4).</strong> Its fixes from that pocket stay N3, named after the service. <span class="muted">queue-vulns.html, baseline-panels.html#u-incomplete</span></li>
+<li><strong><code>livepatch_active</code> stays a deviation; Livepatch is never credited (decided here 3, unchanged by Amendment 1).</strong> A Livepatch host also shows <code>snaps_installed</code>. <span class="muted">baseline-panels.html#u-livepatch</span></li>
+<li><strong>On a host without Pro, a Pro-only fix is Needs attention (N3) and is named (decision 6).</strong> Counted as "Pro-only fix", never Fix available, work or a quick win. <span class="muted">app-vulns.html#pro_only</span></li>
+<li><strong>Ubuntu <q>ignored</q> is N3, with the reason text shown (decided here 1; UB-SPIKE: 276 of 298 carry free text).</strong>  <span class="muted">app-vulns.html#attn</span></li>
+<li><strong><q>negligible</q> is never Ignorable; it is Low risk (decided here 2).</strong>  <span class="muted">app-vulns.html#low</span></li>
+<li><strong>Vendor allow-list: Docker and PostgreSQL PGDG only, shown as "vendor, not tracked", on both distributions (decisions 7, 10, 13).</strong> Any other repository is <code>apt_sources_outside_baseline</code>. <span class="muted">build-packages.html, baseline-panels.html</span></li>
+<li><strong>Snaps are Ubuntu-only (decision 10).</strong>  <span class="muted">baseline-panels.html</span></li>
+<li><strong>Off-profile hosts keep reporting but the agent refuses update and restart tasks (decision 16).</strong>  <span class="muted">states.html#off-profile</span></li>
+<li><strong>A host outside the profile carries <code>distribution_not_in_profile</code> (once-over default 1).</strong>  <span class="muted">baseline-panels.html#unknown</span></li>
+<li><strong>The Ubuntu chip follows the host's tracker (once-over default 2).</strong>  <span class="muted">app-vulns.html#triage_filter</span></li>
+<li><strong>The new rule form preselects no distribution (once-over default 4).</strong>  <span class="muted">rule-form.html</span></li>
+<li><strong>The Configuration tab hides other systems' rules behind a Show/Hide link (#412).</strong> Words are #412's. <span class="muted">app-config.html#other_systems</span></li>
+<li><strong>The Risk page shows totals per distribution and has no distribution filter (UB-MOCKUP spec).</strong>  <span class="muted">risk.html#by_distribution</span></li>
+<li><strong>Option B is not needed (UB-SPIKE, #407): Ubuntu's VEX reduces to (pocket, source, CVE).</strong> Ubuntu's triage is drawn imported; option B's words are kept for approval. <span class="muted">data-sources.html, data-sources-states.html#s-tna</span></li>
+</ul>
+
+<h2 id="needs-ok">Needs the owner's OK</h2>
+<p>Wording and layout choices these mockups make that no decision fixes. Each was decided conservatively; approving the PR approves them, or name the ones to change.</p>
+<ol class="index-list">
+<li id="ok1"><strong>O1. Fleet list column.</strong> "Operating system" becomes <strong>Distribution</strong>, showing the profile's name ("Debian 13"), not the host's PRETTY_NAME, which moves to the Overview only. <span class="muted">fleet.html</span></li>
+<li id="ok2"><strong>O2. Off-profile wording.</strong> "Ubuntu 26.10: not in the fleet profile" in the Distribution cell, Compliance and the Overview; Exposure "Not evaluated" with that reason; CIS "No rule applies to Ubuntu 26.10". <span class="muted">fleet.html, compliance.html</span></li>
+<li id="ok3"><strong>O3. Freshness line.</strong> Display names ("Debian 13 3 hours ago, Ubuntu 26.04 LTS 3 hours ago") replace today's raw keys everywhere but Data sources' table, which shows both. <span class="muted">fleet.html</span></li>
+<li id="ok4"><strong>O4. Distribution filter values.</strong> Debian 13, Ubuntu 26.04 LTS, Not in the fleet profile, Not reported: one select on the fleet list and on Compliance. <span class="muted">fleet.html, compliance.html</span></li>
+<li id="ok5"><strong>O5. Baseline filter.</strong> One select, "Baseline", with one choice, "Deviates from the baseline". It <strong>includes</strong> <code>baseline_unknown</code> (not known is not a match) and <strong>excludes</strong> a host whose only note is "vendor, not tracked". The short line under the distribution ("Deviates from the baseline", "Baseline not known") is new. <span class="muted">fleet.html</span></li>
+<li id="ok6"><strong>O6. Compliance totals.</strong> "12 of 13 hosts evaluated: 5 Debian 13, 7 Ubuntu 26.04 LTS." and the added pass-rate sentence. One fleet pass rate weighs each distribution by its number of checks. <span class="muted">compliance.html</span></li>
+<li id="ok7"><strong>O7. Risk page layout.</strong> A <strong>By distribution</strong> table under the bucket strip (hosts, evaluated, four buckets, data dates), instead of splitting each bucket card. <span class="muted">risk.html#by_distribution</span></li>
+<li id="ok8"><strong>O8. Quick wins.</strong> The distribution after the counts, and "(Pro)" when the fix is a Pro fix (counting only Pro hosts with that service). Two rows for one source when the distributions' fixed versions differ. <span class="muted">risk.html#quick_panel</span></li>
+<li id="ok9"><strong>O9. Pro-only fix count.</strong> A line under the bucket strip, with a "Show them" filter link, not a fifth card; shown only when above 0, so Pro hosts with both services show none. <span class="muted">app-vulns.html#pro_fix_count</span></li>
+<li id="ok10"><strong>O10. Ubuntu triage lines.</strong> "Ubuntu: needed · priority high", "Ubuntu: ignored, will not fix in resolute" with "Ubuntu's reason: “…”", "released for Ubuntu Pro (esm-apps) in X" with "Fix needs Ubuntu Pro." <span class="muted">app-vulns.html</span></li>
+<li id="ok11"><strong>O11. Reasons.</strong> F1 "Ubuntu fixed it for 26.04 in X", the Pro F1 "… in Ubuntu Pro (esm-apps) in X; this host has esm-apps and Y", F2, I3, I4, N3 (ignored, no Pro, missing service), L4 and L5 in the words table. <span class="muted">words.html</span></li>
+<li id="ok12"><strong>O12. "(Pro)" mark.</strong> After the fixed version and the action on a Pro host, and after the distribution on a quick win. Nowhere on lists. <span class="muted">reports-vulns.html</span></li>
+<li id="ok13"><strong>O13. Deviation pointer on the Vulnerabilities tab.</strong> A notice above the buckets only for deviations that change the tab's counts, linking to the panel (drawn for <code>pro_services_incomplete</code>). <span class="muted">queue-vulns.html</span></li>
+<li id="ok14"><strong>O14. Baseline panel place.</strong> On the Overview, right column, first; a Pro host's state is also one line on its Vulnerabilities tab. <span class="muted">edge-overview.html, reports-vulns.html#pro_state</span></li>
+<li id="ok15"><strong>O15. Each deviation's sentence.</strong> What it is, what it means for the counts, and the code small after it. <span class="muted">baseline-panels.html</span></li>
+<li id="ok16"><strong>O16. Debian Package sources wording.</strong> "Packages come only from Debian's archive and the allow-listed vendor repositories (as of …)." <span class="muted">baseline-panels.html#d-match</span></li>
+<li id="ok17"><strong>O17. Packages tab.</strong> The dashed tag "vendor, not tracked", the line above the table, and "Not checked" (not "—") as a vendor package's open findings. <span class="muted">build-packages.html</span></li>
+<li id="ok18"><strong>O18. Overview inventory row.</strong> A new "Distribution" row beside "Operating system". <span class="muted">edge-overview.html</span></li>
+<li id="ok19"><strong>O19. Data sources layout.</strong> One Freshness table (with a Ubuntu Pro row "Read with Ubuntu 26.04 LTS"), one feed panel per distribution side by side, a Feed column in imports, one triage panel per tracker side by side, and the counts in a "Last full import" line. <span class="muted">data-sources.html</span></li>
+<li id="ok20"><strong>O20. Data sources error and warning words.</strong> "12 Ubuntu 26.04 LTS records could not be read; findings may be missing." and "Ubuntu's advisory and triage files are N hours apart." <span class="muted">data-sources-states.html</span></li>
+<li id="ok21"><strong>O21. Ubuntu triage statuses.</strong> Shown in Ubuntu's words ("being worked on" for VEX's pending, "does not exist" for DNE), and the binary-only statements counted as skipped. <span class="muted">data-sources.html#ubuntu_triage</span></li>
+<li id="ok22"><strong>O22. Not applicable reason on Configuration.</strong> "Applies to Debian 13; this host runs Ubuntu 26.04 LTS." (a proposal; #412 builds the reason). <span class="muted">app-config.html#shown_other</span></li>
+<li id="ok23"><strong>O23. Kernel words.</strong> The <code>kernel_not_matched</code> notice place (above the buckets) and the modules package's note. <span class="muted">states.html#hwe, app-vulns.html#fix</span></li>
+<li id="ok24"><strong>O24. Rule form.</strong> Free-text fields kept, with the profile's values in the hint, rather than a list; the reference example moves into the hint; search placeholder "ssh or 5.1". <span class="muted">rule-form.html</span></li>
+</ol>
+
+<h2 id="questions">Questions</h2>
+<ul class="index-list">
+<li><strong>Should the Risk page show a fleet-wide Pro-only count?</strong> The spec asks for none; the By distribution note mentions it in words only. Nothing is built unless you ask.</li>
+<li><strong>Should the "Ubuntu baseline" fact area be hidden on Debian hosts until "Show all"?</strong> Today's rule lists facts that are not OK, so a Debian host shows six "Not applicable" rows by default (drawn). Hiding them changes that rule.</li>
+<li><strong>Expired Pro contracts (open from ADR 0036 Amendment 1).</strong> Nothing is drawn for an expired contract; until you decide, a host whose status file still lists both services reads as matching.</li>
+</ul>
+
+<h2>Wording, data, and accessibility</h2>
+<ul>
+<li>Hosts are <code>*.example.lan</code> and addresses are from 192.0.2.0/24. Real values come from UB-SPIKE (#407, 2026-12-08): kernel ABIs 7.0.0-43 and 7.0.0-48, <span class="mono">USN-8477-1</span> (tar), <span class="mono">USN-9386-1</span> (node-postcss, an esm-apps fix), and Data sources' counts. Other advisory ids (<span class="mono">UBUNTU-CVE-2026-9xxxx</span>), packages' findings and counts are invented. Public feed hosts appear as today's Data sources shows Debian's; they are ADR 0036's defaults. CIS section numbers are marked as examples; no benchmark text is used.</li>
+<li>No JavaScript, no inline styles, and no external requests: each page loads only the shared CSS files beside it. Distributions, Pro state, deviations and "vendor, not tracked" are words, never colour or a logo alone.</li>
+<li>axe-core 4.14.1 (WCAG 2.2 A and AA, best practices) reports no violations on every page at 1,280 px and 390 px, in headless Chrome with no network: see the PR for the command and output.</li>
+</ul>
+</main>
+</body>
+</html>

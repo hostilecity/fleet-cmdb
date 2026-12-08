@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compliance with distributions · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html" aria-current="page">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). The Compliance page as built today (CIS-aligned checks only, #335), with the plan once-over's changes (2026-12-07): the <strong>distribution under each host's name</strong>, a visible <strong>Distribution</strong> filter (today a hidden parameter reached only from Data sources' "Hosts using it" links), and the totals line saying how many hosts of each distribution it counts. The pass rate stays <strong>one fleet figure</strong> (owner decision 3) over each host's own rules: Debian hosts are checked against <code>debian-13.yml</code>, Ubuntu hosts against <code>ubuntu-26.04.yml</code>, and neither counts the other's rules (UB-CIS-SKIP).</p>
+<div class="page-head"><div><h1>Compliance</h1><p>CIS-aligned check results for the 13 active hosts. Retired hosts are not counted.</p></div>
+  <div class="actions"><a class="btn quiet" href="rule-form.html">Manage rules</a><a class="btn quiet" href="data-sources.html">Data sources</a></div></div>
+<section aria-labelledby="cis_totals_h" id="cis_totals">
+  <div class="strip-title"><h2 id="cis_totals_h">Open CIS-aligned check failures</h2>
+    <span class="muted" id="cis_counted">12 of 13 hosts evaluated: 5 Debian 13, 7 Ubuntu 26.04 LTS. Not evaluated hosts are not counted (1 not in the fleet profile).</span></div>
+  <div class="sevstrip four" role="group" aria-label="Open CIS-aligned check failures by severity">
+    <a href="compliance.html?cis=critical"><span class="count">2</span><span class="sev critical">Critical</span></a>
+    <a href="compliance.html?cis=high"><span class="count">9</span><span class="sev high">High</span></a>
+    <a href="compliance.html?cis=medium"><span class="count">21</span><span class="sev medium">Medium</span></a>
+    <a href="compliance.html?cis=low"><span class="count">6</span><span class="sev low">Low</span></a>
+  </div>
+  <p class="muted" id="fleet_pass_rate">Fleet pass rate: <strong>92.5%</strong>, 776 of 839 checks pass on the 12 hosts evaluated. Each host is counted against the rules for its own distribution.</p>
+</section>
+<form class="filters" role="search" action="compliance.html" method="get">
+  <label>Search name or hostname<input type="search" name="q" placeholder="vm-01 or Media server" maxlength="100"></label>
+  <label>Tag<select name="tag"><option>All tags</option><option>ci</option><option>infra</option><option>web</option></select></label>
+  <label>Distribution<select name="distribution"><option>All distributions</option><option>Debian 13</option><option>Ubuntu 26.04 LTS</option><option>Not in the fleet profile</option><option>Not reported</option></select></label>
+  <label>Status<select name="status"><option>All hosts</option><option>Not evaluated</option></select></label>
+  <label>Sort<select name="sort"><option>Lowest pass rate first</option><option>Name</option></select></label>
+  <button class="btn quiet" type="submit">Apply</button>
+</form>
+<div class="table-wrap"><table id="compliance_table">
+  <caption class="visually-hidden">Compliance by host, lowest pass rate first</caption>
+  <thead>
+    <tr class="group"><th rowspan="2" scope="col" aria-sort="none"><a href="#">Host</a></th><th rowspan="2" scope="col" aria-sort="ascending"><a href="#">CIS pass rate</a></th><th colspan="4" scope="colgroup">Open CIS-aligned check failures</th><th rowspan="2" scope="col">Last reports</th></tr>
+    <tr><th scope="col" class="num">Critical</th><th scope="col" class="num">High</th><th scope="col" class="num">Medium</th><th scope="col" class="num">Low</th></tr>
+  </thead>
+  <tbody>
+  <tr><th scope="row"><a href="../phase-2/host-config.html">Media server</a><span class="dist">Debian 13</span><span class="state-note"><span class="lamp online">Online</span></span></th><td><span class="rate">80.6%</span><span class="rate-detail">29 of 36 pass</span></td><td class="sevcount hot">1</td><td class="sevcount hot">2</td><td class="sevcount">2</td><td class="sevcount zero">0</td><td class="muted">3 minutes ago</td></tr>
+  <tr><th scope="row"><a href="../phase-2/host-config.html">Build runner</a><span class="dist">Debian 13</span><span class="state-note"><span class="lamp online">Online</span></span></th><td><span class="rate">83.3%</span><span class="rate-detail">20 of 24 pass</span></td><td class="sevcount hot">1</td><td class="sevcount hot">1</td><td class="sevcount">2</td><td class="sevcount zero">0</td><td class="muted">4 minutes ago</td></tr>
+  <tr><th scope="row"><a href="app-config.html">Edge proxy</a><span class="dist">Ubuntu 26.04 LTS</span><span class="state-note"><span class="lamp online">Online</span></span></th><td><span class="rate">87.7%</span><span class="rate-detail">64 of 73 pass</span></td><td class="sevcount zero">0</td><td class="sevcount hot">2</td><td class="sevcount">5</td><td class="sevcount">2</td><td class="muted">1 minute ago</td></tr>
+  <tr><th scope="row"><a href="app-config.html">Analytics</a><span class="dist">Ubuntu 26.04 LTS</span><span class="state-note"><span class="lamp online">Online</span></span></th><td><span class="rate">90.4%</span><span class="rate-detail">66 of 73 pass</span></td><td class="sevcount zero">0</td><td class="sevcount hot">1</td><td class="sevcount">5</td><td class="sevcount">1</td><td class="muted">2 minutes ago</td></tr>
+  <tr><th scope="row"><a href="app-config.html">App server</a><span class="dist">Ubuntu 26.04 LTS</span><span class="state-note"><span class="lamp online">Online</span></span></th><td><span class="rate">94.5%</span><span class="rate-detail">69 of 73 pass</span></td><td class="sevcount zero">0</td><td class="sevcount hot">1</td><td class="sevcount">2</td><td class="sevcount">1</td><td class="muted">1 minute ago</td></tr>
+  <tr class="not-evaluated"><th scope="row"><a href="states.html#off-profile">Sandbox</a><span class="dist off">Ubuntu 26.10: not in the fleet profile</span><span class="state-note"><span class="lamp offline">Offline</span></span></th><td colspan="5"><span class="not-eval">Not evaluated</span><span class="reason-line">No rule applies to Ubuntu 26.10: it is not in the fleet profile. This is not zero failures.</span></td><td class="muted">2 hours ago</td></tr>
+  </tbody>
+</table></div>
+<p class="pager" id="compliance_pager"><span>6 of 13 active hosts (example rows).</span></p>
+<p class="note">The distribution line under the name is the same display name as the fleet list's column. The totals line counts the evaluated hosts per distribution in the same single sum over the summaries (UB-DASH), and says how many are not evaluated and why when one is outside the fleet profile. The pass rate stays one figure: the owner chose one fleet view, and each host's rate is already over its own distribution's rules, so a fleet with more Ubuntu rules than Debian rules weighs Ubuntu checks more. Data sources' "Hosts using it" links now set the visible filter, and the "Showing hosts running …" line under the filters (today's) names the display name.</p>
+<p class="note">An off-profile host is "Not evaluated" here with its reason (honesty rule 1), as on the fleet list; in the operator API's compliance read it carries <code>distribution_not_in_profile</code> on both parts (UB-DEVIATIONS), so no gate passes it on empty counts.</p>
+</main>
+</body>
+</html>
