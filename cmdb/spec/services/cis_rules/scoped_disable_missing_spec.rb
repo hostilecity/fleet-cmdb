@@ -57,9 +57,36 @@ RSpec.describe "Scoped DISABLE_MISSING" do
   it "never disables a rule with an every-release entry, or one spanning two distributions" do
     import(ubuntu_text)
     import(file(ubuntu_rule(key: "ubuntu-any", applies_to: [ { "distribution" => "ubuntu" } ]),
-                ubuntu_rule(key: "ubuntu-or-debian", applies_to: [ *ubuntu2604, { "distribution" => "debian", "versions" => [ "13" ] } ]), platforms: ubuntu2604), disable_missing: false)
+                ubuntu_rule(key: "ubuntu-or-debian", applies_to: [ *ubuntu2604, { "distribution" => "debian", "versions" => [ "13" ] } ])), disable_missing: false)
     expect(plan(ubuntu_text).plan.not_listed.map { |rule| [ rule.key, rule.disable, rule.outside ] }).to contain_exactly([ "ubuntu-any", false, true ], [ "ubuntu-or-debian", false, true ])
     expect(import(ubuntu_text)).to have_attributes(ok?: true, disabled: [])
+  end
+
+  describe "a file whose rules lie outside its own platforms (review of #395)" do
+    # The reviewer's case: a copy of ubuntu-26.04.yml whose header was copied from debian-13.yml.
+    mislabelled = ubuntu_text.sub('platforms: [{ distribution: ubuntu, versions: ["26.04"] }]', 'platforms: [{ distribution: debian, versions: ["13"] }]')
+
+    it "is refused as a file, in the preview and the import, with or without DISABLE_MISSING, and disables no Debian rule" do
+      expect(mislabelled).not_to eq(ubuntu_text)
+      import(debian_text)
+      [ true, false ].each do |disable_missing|
+        expect(plan(mislabelled, disable_missing:)).to have_attributes(ok?: false, plan: nil)
+        result = import(mislabelled, disable_missing:)
+        expect(result).to have_attributes(ok?: false, created: [], disabled: [])
+        expect(result.errors.size).to eq(ubuntu_keys.size)
+        expect(result.errors.first).to eq("/platforms: does not cover ubuntu-2604-ssh-root-login-off (/rules/0): every rule in the file must apply within the file's platforms")
+      end
+      expect(CisRule.enabled.pluck(:key)).to match_array(debian_keys)
+    end
+
+    it "refuses a rule for every release, or for another release, under single-release platforms" do
+      any = ubuntu_rule(key: "ubuntu-any", applies_to: [ { "distribution" => "ubuntu" } ])
+      other = ubuntu_rule(key: "ubuntu-2404", applies_to: [ { "distribution" => "ubuntu", "versions" => [ "24.04" ] } ])
+      expect(CisRules::RuleFile.parse(file(ubuntu_rule, any, other, platforms: ubuntu2604)).errors)
+        .to eq([ "/platforms: does not cover ubuntu-any (/rules/1): every rule in the file must apply within the file's platforms",
+                 "/platforms: does not cover ubuntu-2404 (/rules/2): every rule in the file must apply within the file's platforms" ])
+      expect(CisRules::RuleFile.parse(file(ubuntu_rule, platforms: ubuntu2604)).errors).to eq([])
+    end
   end
 
   describe "a file without platforms" do

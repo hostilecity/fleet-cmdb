@@ -15,7 +15,7 @@
       "const": 1
     },
     "platforms": {
-      "description": "The systems this file covers, for an import that disables the rules a file does not list (DISABLE_MISSING): it disables only missing rules whose every applies_to entry is within these platforms. Each platform names its versions. Optional, but once rules for more than one distribution are stored, such an import of a file without it is refused.",
+      "description": "The systems this file covers, for an import that disables the rules a file does not list (DISABLE_MISSING): it disables only missing rules whose every applies_to entry is within these platforms. Each platform names its versions, and every rule in the file must lie within them (checked by the import). Optional, but once rules for more than one distribution are stored, such an import of a file without it is refused.",
       "type": "array",
       "minItems": 1,
       "maxItems": 16,

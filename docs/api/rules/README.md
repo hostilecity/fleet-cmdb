@@ -61,6 +61,7 @@ rules: [...]
 
 It matters only to an import that disables the rules the file does not list (`DISABLE_MISSING=1`, or "Disable rules this file does not list" in the dashboard), UB-S20:
 
+- Every rule in a file with `platforms` must lie within them, as defined below; otherwise the file is refused, whatever the import's options, with a problem at `/platforms` naming each rule outside.
 - With `platforms`, the import disables a missing rule only when **every** `applies_to` entry of the rule is within them: the entry names one of the distributions and lists versions that are all among that distribution's versions in `platforms`. An entry with no `versions` ("every release") is never within, so such a rule is never disabled this way. The preview lists the rules outside the platforms as left enabled.
 - Without `platforms`, the import disables every missing rule, as before, but only while the stored rules and the file name a single distribution between them. Once there is more than one, it is refused with the reason, and nothing is written; import the file without disabling missing rules, or add `platforms`.
 

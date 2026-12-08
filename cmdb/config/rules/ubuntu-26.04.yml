@@ -7,8 +7,11 @@
 #
 # The set follows debian-13.yml rule for rule (same facts and, where the benchmark agrees, the same conditions),
 # with keys prefixed ubuntu-2604-, plus two ufw rules, since the benchmark's firewall section covers ufw only.
-# Every rule maps to a Level 1 Server recommendation except the two marked "Level 2 Server" below, which are kept
-# because debian-13.yml has them too (see docs/operations/cis-rules.md, "Ubuntu 26.04 LTS").
+# Profiles: 64 rules map to a Level 1 Server recommendation (the two ufw rules among them) and 2 to Level 2 Server
+# ones. Five have no recommendation of their own (password login, any firewall enabled, automatic updates, sudoers
+# permissions, rsh): they are our additions, kept because debian-13.yml has them, and cite the section they belong
+# to. Two more (the DHCP and telnet rules) read less than their recommendation asks, so they cite its section too.
+# Each of these nine is marked below (docs/operations/cis-rules.md, "Ubuntu 26.04 LTS").
 #
 # Differences from Debian 13 that these rules allow for:
 # - sudo is sudo-rs, which reads /etc/sudoers as classic sudo does, so the sudoers permission rule applies as is.
@@ -49,6 +52,7 @@ rules:
     condition: { eq: false }
     remediation: "Set PermitEmptyPasswords no for sshd, then reload ssh."
 
+  # Ours, beyond the benchmark: no recommendation makes this check, so the reference names its section.
   - key: ubuntu-2604-ssh-password-login-off
     reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1"
     title: "SSH password authentication is off"
@@ -182,7 +186,7 @@ rules:
     applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
     fact: "sshd.macs"
     condition: { not_in: ["hmac-md5", "hmac-md5-96", "hmac-ripemd160", "hmac-sha1-96", "umac-64@openssh.com", "hmac-md5-etm@openssh.com", "hmac-md5-96-etm@openssh.com", "hmac-ripemd160-etm@openssh.com", "hmac-sha1-96-etm@openssh.com", "umac-64-etm@openssh.com", "umac-128-etm@openssh.com"] }
-    remediation: "Remove MD5, RIPEMD-160, truncated SHA-1, and UMAC algorithms from MACs for sshd, then reload ssh. OpenSSH's stock list includes UMAC algorithms, so a host that does not set MACs fails: set it explicitly, for example to hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256."
+    remediation: "Remove MD5, RIPEMD-160, truncated SHA-1, the 64-bit UMACs, and umac-128-etm@openssh.com from MACs for sshd, then reload ssh (umac-128@openssh.com is not on the list). OpenSSH's stock list includes the ones this rule refuses, so a host that does not set MACs fails: set it explicitly, for example to hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256."
 
   - key: ubuntu-2604-ssh-x11-forwarding-off
     reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.9"
@@ -347,6 +351,7 @@ rules:
 
   # Firewall (ufw) and automatic updates
 
+  # Ours, beyond the benchmark: no recommendation makes this check, so the reference names its section.
   - key: ubuntu-2604-firewall-enabled
     reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 4"
     title: "A host firewall is enabled"
@@ -374,6 +379,7 @@ rules:
     condition: { all: [{ field: "active", eq: "active" }, { field: "enabled", eq: "enabled" }] }
     remediation: "Run systemctl unmask ufw.service, then systemctl enable --now ufw.service. The unit can run while ufw itself is off, so also run ufw enable (allow SSH first); the firewall-enabled rule checks that."
 
+  # Ours, beyond the benchmark: no recommendation makes this check, so the reference names its section.
   - key: ubuntu-2604-automatic-updates
     reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 1.2.2"
     title: "Security updates install automatically"
@@ -458,6 +464,7 @@ rules:
     condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0640" }, { field: "owner", eq: "root" }, { field: "group", in: ["root", "shadow"] }] }] }
     remediation: "Run chown root:shadow /etc/gshadow- and chmod 0640 /etc/gshadow-."
 
+  # Ours, beyond the benchmark: no recommendation makes this check, so the reference names its section.
   - key: ubuntu-2604-sudoers-access
     reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.2"
     title: "/etc/sudoers is read-only and owned by root"
@@ -627,8 +634,9 @@ rules:
     condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
     remediation: "Run apt purge snmpd unless the host is monitored over SNMP; then keep it and disable this rule."
 
+  # Reads less than the matching recommendation asks (a unit it may not use), so the reference names its section.
   - key: ubuntu-2604-dhcp-server-not-in-use
-    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.3"
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1"
     title: "The ISC DHCP server is not running"
     severity: medium
     applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
@@ -690,8 +698,9 @@ rules:
     condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
     remediation: "Run apt purge nginx unless this host is a web server; then disable this rule for it."
 
+  # Reads less than the matching recommendation asks (a unit it may not use), so the reference names its section.
   - key: ubuntu-2604-telnet-not-in-use
-    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.16"
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1"
     title: "No telnet server is started by a socket unit"
     severity: critical
     applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
@@ -699,6 +708,7 @@ rules:
     condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
     remediation: "Remove the telnet server package (for example apt purge telnetd inetutils-telnetd) and use SSH. This rule reads telnet.socket only: a telnet server started by inetd is not seen, so check dpkg -l for telnetd too."
 
+  # Ours, beyond the benchmark: no recommendation makes this check, so the reference names its section.
   - key: ubuntu-2604-rsh-not-in-use
     reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1"
     title: "No rsh server is started by a socket unit"
