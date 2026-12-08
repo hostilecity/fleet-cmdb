@@ -27,10 +27,13 @@ class RiskController < ApplicationController
 
   private
 
-  # The ecosystems whose advisory data is stale, or whose release's tracker data is stale or never imported: a run or
-  # badge on their hosts is withheld (VT-M5 rule 2; VulnerabilityExposure.withheld).
+  # The profiles whose advisory data is stale or not listed (Advisories::Freshness.stale_for?, by the profile's verdicts
+  # ecosystem, so a +pro key is withheld with Ubuntu:26.04:LTS), or whose release's tracker data is stale or never
+  # imported: a run or badge on their hosts is withheld (VT-M5 rule 2; VulnerabilityExposure.withheld).
   def stale_ecosystems
     stale_trackers = @trackers.select(&:stale).map(&:release)
-    @advisory_freshness.select { |status| status.stale || DebianTriage::Releases.for_ecosystem(status.ecosystem).in?(stale_trackers) }.map(&:ecosystem)
+    Ecosystems::PROFILES.keys.select do |profile|
+      Advisories::Freshness.stale_for?(@advisory_freshness, profile) || DebianTriage::Releases.for_ecosystem(profile).in?(stale_trackers)
+    end
   end
 end

@@ -18,8 +18,8 @@ module Ecosystems
   # Every place where a profile meets an ecosystem reads this table: VulnerabilityMatcher::Chunks.touches and restamp!,
   # AdvisoryImport.covering, HostContext's "no advisory data", Advisories::Freshness, HostComplianceRead's
   # advisory_data_stale, and SignedSources (by "family"). "feed" names the advisory feed the profile's data comes from.
-  # A profile key is never an OSV ecosystem name: it is its verdicts ecosystem, or that name followed by "+" and a
-  # suffix, and no profile reads it (check!, at boot). The +pro keys are listed for UB-PRO, which assigns them; until then
+  # A profile key is its verdicts ecosystem (the standard profiles, which coincide with their OSV name on purpose), or
+  # "<verdicts ecosystem>+<suffix>", which is never an OSV ecosystem name and which no profile reads (check!, at boot). The +pro keys are listed for UB-PRO, which assigns them; until then
   # no host has one.
   PROFILES = {
     "Debian:13" => { "family" => "Debian", "feed" => "debian",
@@ -36,6 +36,10 @@ module Ecosystems
 
   ROLES = %w[verdicts backports pro_fix pro].freeze
   POCKETS = %w[esm-infra esm-apps].freeze
+  # The values a profile's "family" (SignedSources' table key) and "feed" (Advisories::Freshness::FEEDS, a subset) may
+  # take: a typo would otherwise drop a profile from freshness or from its signed sources without a word (check!).
+  FAMILIES = %w[Debian Ubuntu].freeze
+  FEEDS = %w[debian ubuntu].freeze
 
   # Backports (#274, ADR 0011; the owner chose matching them against the release they are built from on 2026-11-23). A
   # package from the release's backports suite (trixie-backports) is not the release's own: Debian builds it from the
@@ -176,7 +180,10 @@ module Ecosystems
 
   # Refuses a malformed fleet profile, so the server does not start with one (config/initializers/ecosystems.rb). Raises
   # ArgumentError naming the first problem. The tables are arguments so specs can check broken ones.
-  def check!(profiles: PROFILES, table: TABLE, backports: BACKPORTS, managers: MANAGERS)
+  def check!(profiles: PROFILES, table: TABLE, backports: BACKPORTS, managers: MANAGERS, refreshed: Advisories::Freshness::FEEDS)
+    unknown = refreshed - FEEDS
+    raise ArgumentError, "Advisories::Freshness::FEEDS: #{unknown.join(', ')} is not a feed in Ecosystems::FEEDS" if unknown.any?
+
     read = profiles.values.flat_map { |row| row.is_a?(Hash) && row["reads"].is_a?(Hash) ? row["reads"].keys : [] }
     profiles.each { |key, row| check_profile!(key, row, read, backports, managers) }
     table.each do |os, profile|
@@ -191,6 +198,8 @@ module Ecosystems
     fail = ->(problem) { raise ArgumentError, "Ecosystems::PROFILES: #{key.inspect} #{problem}" }
     fail.call("must be a { family, feed, reads } row") unless key.is_a?(String) && row.is_a?(Hash) && row["reads"].is_a?(Hash) && row["reads"].any? &&
                                                               [ row["family"], row["feed"] ].all? { |v| v.is_a?(String) && v.match?(/\A[A-Za-z][A-Za-z0-9-]{0,31}\z/) }
+    fail.call("names an unknown family #{row['family']} (#{FAMILIES.join(', ')})") unless FAMILIES.include?(row["family"])
+    fail.call("names an unknown feed #{row['feed']} (#{FEEDS.join(', ')})") unless FEEDS.include?(row["feed"])
     roles = row["reads"].values
     fail.call("reads in an unknown role: #{(roles - ROLES).join(', ')}") unless (roles - ROLES).empty?
     fail.call("must read exactly one verdicts ecosystem, listed first") unless roles.first == "verdicts" && roles.count("verdicts") == 1

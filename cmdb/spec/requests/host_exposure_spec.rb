@@ -99,6 +99,32 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     expect(words(page.at_css("#run_badge"))).to eq("Run withheld: the advisory data is out of date")
   end
 
+  # UB-PROFILE (review of #420): every per-host freshness read goes by the profile's verdicts ecosystem, so a +pro key is
+  # never looked up literally, which would find no status and show the run on stale data.
+  it "withholds the run of a +pro-keyed host while Ubuntu's advisory data is stale, on the fleet list, the Risk page and the tab" do
+    findings!(host, "medium", rule: "N4")
+    backdate(no_fixable_critical_since: 41.days)
+    HostVulnerabilityEvaluation.where(host:).update_all(ecosystem: "Ubuntu:26.04:LTS+pro")
+    at = 1.hour.ago
+    AdvisoryImport.create!(origin: "file", source: "ubuntu.zip", full: true, state: "succeeded", ecosystems: %w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS],
+                           started_at: at, finished_at: at)
+    cell = -> { get "/"; words(page.at_css("tr#row_host_#{host.id} td:nth-child(7)")) }
+    longest = -> { get "/risk"; words(page.at_css("#longest_run")) }
+    expect(cell.call).to eq("Nothing to install 1 finding needs attention, no fix yet No fixable critical for 41 days")
+    expect(longest.call).to eq("Longest run: Media server No fixable critical for 41 days")
+    get tab
+    expect(words(page.at_css("#run_badge"))).to eq("No fixable critical for 41 days") # fresh: shown, not withheld for want of a status
+    AdvisoryImport.where(source: "ubuntu.zip").update_all(finished_at: 10.days.ago) # Debian's data stays current
+    expect(cell.call).to eq("Nothing to install 1 finding needs attention, no fix yet")
+    expect(longest.call).to start_with("No run can be shown now")
+    get tab
+    expect(words(page.at_css("#run_badge"))).to eq("Run withheld: the advisory data is out of date")
+    AdvisoryImport.where(source: "ubuntu.zip").delete_all # no Ubuntu data at all: no status, still withheld
+    expect([ cell.call, longest.call ]).to match([ "Nothing to install 1 finding needs attention, no fix yet", start_with("No run can be shown now") ])
+    stale = Advisories::Freshness.stale_by_profile(Advisories::Freshness.statuses)
+    expect(stale.values_at("Debian:13", "Ubuntu:26.04:LTS+pro", nil)).to eq([ false, true, true ]) # nil: a host not evaluated yet
+  end
+
   it "qualifies the work and withholds the run while the release's tracker data is stale or missing (re-check of #305, S2)" do
     backdate(no_fixable_critical_since: 12.days)
     get tab

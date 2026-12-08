@@ -130,8 +130,12 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
     end
   end
 
-  # Test notes: a Debian-only fleet's results, counts and Data sources rows are identical before and after.
-  describe "a Debian-only fleet", :signed_in, type: :request do
+  # Test notes: a Debian-only fleet's results, counts and Data sources rows are identical before and after (review of #420).
+  # The same Debian-only scenario is run twice from an empty database, each run in a savepoint rolled back afterwards: once
+  # with the shipped tables and once with the tables as they were before Ubuntu was added (DEBIAN_ONLY), each importing
+  # and matching on its own. Their pages, findings, evaluations, freshness and Data sources rows must be equal, and the
+  # data must equal what the same scenario gave on ub-spike (5a881821), before this change (BEFORE, pinned literally).
+  describe "a Debian-only fleet, before and after", :signed_in, type: :request do
     DEBIAN_ONLY = {
       "Ecosystems::TABLE" => { [ "debian", "13" ] => "Debian:13" },
       "Ecosystems::PROFILES" => Ecosystems::PROFILES.slice("Debian:13"),
@@ -139,36 +143,104 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
       "Ecosystems::NAMES" => Ecosystems::NAMES.slice("Debian:13", "Debian:14", "Debian:15")
     }.freeze
 
-    # The page as text, without what differs on every request (the CSRF token, the request id).
+    BEFORE = {
+      findings: [
+        [ "Debian A", "Debian:13", "linux-image-6.12.48+deb13-amd64", "linux", "open", "6.12.57-1" ],
+        [ "Debian A", "Debian:13", "linux-image-7.0.9+bpo-amd64", "linux", "open", nil ], # a backport: no fix counted from Debian:13's data
+        [ "Debian A", "Debian:13", "openssl", "openssl", "open", "3.5.1-1+deb13u1" ]
+      ],
+      evaluations: [ [ "Debian A", "evaluated", "Debian:13", nil ], [ "Debian B", "evaluated", "Debian:13", nil ],
+                     [ "Ubuntu 24.04", "not_evaluated", nil, "unmapped_distribution" ] ],
+      freshness: [ [ "Debian:13", true, false ] ],
+      sources: [ [ "Debian:13", "Debian 13 (trixie)", 3, 0, 2 ] ],
+      backports: [ [ "Debian:13", "Debian:14", true ], [ "Debian:13", "Debian:15", false ] ],
+      imported: %w[Debian:13 Debian:14 Debian:15],
+      releases: { [ "debian", "12" ] => "bookworm", [ "debian", "13" ] => "trixie", [ "debian", "14" ] => "forky", [ "debian", nil ] => "sid" }
+    }.freeze
+
+    # A page's main element, with every number of two or more digits in an attribute replaced by its order of first
+    # appearance, since record ids differ between the two runs (text is compared as it is).
     def body_of(path)
       get path
       expect(response).to have_http_status(:ok)
-      Nokogiri::HTML(response.body).tap { |doc| doc.css("meta[name=csrf-token], input[name=authenticity_token]").each(&:remove) }.at_css("main").to_html
+      doc = Nokogiri::HTML(response.body)
+      doc.css("meta[name=csrf-token], input[name=authenticity_token], turbo-cable-stream-source").each(&:remove)
+      ids = Hash.new { |all, id| all[id] = "N#{all.size}" }
+      doc.css("main *").each do |node|
+        node.attribute_nodes.each { |attribute| attribute.value = attribute.value.gsub(/\d{2,}/) { |n| ids[n] } }
+      end
+      doc.at_css("main").to_html
     end
 
-    def snapshot
-      { data_sources: body_of("/data-sources"), hosts: body_of("/"), compliance: body_of("/compliance"), risk: body_of("/risk"),
-        tabs: @hosts.map { |host| body_of("/hosts/#{host.id}/vulnerabilities") },
-        freshness: Advisories::Freshness.statuses(now:), sources: AdvisoryDataSources.new(now:).ecosystems.map(&:to_h),
-        findings: VulnerabilityFinding.with_details.order(:id).pluck(:host_id, :ecosystem, :package, :state, :fixed_version),
-        evaluations: HostVulnerabilityEvaluation.order(:host_id).pluck(:host_id, :state, :ecosystem, :reason) }
-    end
-
-    it "reads the same as with the tables before Ubuntu was added" do
-      hosts = [ debian_host(packages: [ [ "openssl", "3.5.0-1", "openssl" ], [ "linux-image-6.12.48+deb13-amd64", "6.12.48-1", "linux-signed-amd64" ] ]),
-                debian_host(packages: [ [ "openssl", "3.5.1-1+deb13u1", "openssl" ] ]) ]
-      import_advisories(osv_record(id: "DSA-4-1"), osv_record(id: "DSA-5-1", package: "linux", fixed: "6.12.57-1"), full: true)
+    def scenario
+      hosts = [ debian_host(name: "Debian A", hostname: "vm-01.example.lan", packages: [ [ "openssl", "3.5.0-1", "openssl" ], [ "linux-image-6.12.48+deb13-amd64", "6.12.48-1", "linux-signed-amd64" ],
+                                                          [ "linux-image-7.0.9+bpo-amd64", "7.0.9-1~bpo13+1", "linux-signed-amd64" ] ]),
+                debian_host(name: "Debian B", hostname: "vm-02.example.lan", packages: [ [ "openssl", "3.5.1-1+deb13u1", "openssl" ] ]),
+                debian_host(name: "Ubuntu 24.04", hostname: "vm-03.example.lan", os: { "id" => "ubuntu", "version_id" => "24.04", "pretty_name" => "Ubuntu 24.04 LTS" }) ]
+      import_advisories(osv_record(id: "DSA-4-1"), osv_record(id: "DSA-5-1", package: "linux", fixed: "6.12.57-1"),
+                        osv_record(id: "DEBIAN-CVE-2026-90001", package: "linux", fixed: "7.0.12-1", ecosystem: "Debian:14"), full: true)
+      import_advisories(osv_record(id: "DSA-6-1", package: "curl"))
       perform_enqueued_jobs
       perform_evaluation_jobs
-      VulnerabilityMatcher.match!(hosts.map(&:id), now:)
+      VulnerabilityMatcher.match!(hosts.map(&:id), now: Time.current)
       get "/" # shows the sign-in flash once
-      @hosts = hosts
-      with_ubuntu = snapshot
-      DEBIAN_ONLY.each { |name, value| stub_const(name, value) }
+      names = Host.pluck(:id, :name).to_h
+      { pages: [ "/data-sources", "/", "/compliance", "/risk", *hosts.map { |host| "/hosts/#{host.id}/vulnerabilities" } ].map { |path| body_of(path) },
+        findings: VulnerabilityFinding.with_details.pluck(:host_id, :ecosystem, :package, :source, :state, :fixed_version).map { |id, *rest| [ names[id], *rest ] }.sort_by { |row| row.map(&:to_s) },
+        evaluations: HostVulnerabilityEvaluation.pluck(:host_id, :state, :ecosystem, :reason).map { |id, *rest| [ names[id], *rest ] }.sort_by(&:first),
+        freshness: Advisories::Freshness.statuses.map { |s| [ s.ecosystem, s.updated_at.present?, s.stale ] },
+        sources: AdvisoryDataSources.new.ecosystems.map { |e| [ e.status.ecosystem, e.name, e.current, e.withdrawn, e.hosts ] },
+        backports: AdvisoryDataSources.new.backports.map { |b| [ b.into, b.status.from, b.status.complete ] },
+        imported: Ecosystems.imported, releases: DebianTriage::Releases.table }
+    end
+
+    def run(tables = {})
+      result = nil
+      ActiveRecord::Base.transaction(requires_new: true) do
+        RSpec::Mocks.with_temporary_scope do
+          tables.each { |name, value| stub_const(name, value) }
+          expect(Ecosystems.check!).to be(true)
+          result = scenario
+        end
+        raise ActiveRecord::Rollback
+      end
+      result
+    end
+
+    it "gives the same pages, findings, evaluations and Data sources rows with and without the Ubuntu rows, as before this change" do
+      travel_to(now) do
+        after = run
+        before = run(DEBIAN_ONLY)
+        expect(after.except(:imported)).to eq(before.except(:imported)) # imported adds the two Ubuntu ecosystems, nothing else
+        expect(after[:imported]).to eq(BEFORE[:imported] + %w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS])
+        expect(before.except(:pages)).to eq(BEFORE)
+        expect(after[:pages].join).not_to include("Ubuntu:26.04:LTS", "resolute")
+      end
+    end
+  end
+
+  # UB-OSV adds "ubuntu" to Advisories::Freshness::FEEDS as a constant (review of #420); this pins what that gives, so its
+  # PR only removes the stub. A fleet with a Ubuntu host and no Ubuntu data then says so on every page that shows freshness,
+  # whether or not a feed URL is configured.
+  describe "once Ubuntu has a feed (UB-OSV)", :signed_in, type: :request do
+    before { stub_const("Advisories::Freshness::FEEDS", %w[debian ubuntu]) }
+
+    it "shows Ubuntu:26.04:LTS as never refreshed in the banner and on Data sources, with or without a feed URL" do
+      ubuntu_host
+      without_jobs { import_advisories(osv_record(id: "DSA-7-1"), full: true) } # Debian's data is current
       expect(Ecosystems.check!).to be(true)
-      expect(snapshot).to eq(with_ubuntu)
-      expect(with_ubuntu[:findings].size).to eq(2)
-      expect(with_ubuntu[:freshness].map(&:ecosystem)).to eq([ "Debian:13" ])
+      saved = Advisories.config.feed_url
+      { "https://feeds.example.lan/osv/all.zip" => "Ubuntu:26.04:LTS advisory data has never been updated from the feed or a full import",
+        nil => "Ubuntu:26.04:LTS has never been updated from a full import" }.each do |url, notice|
+        Advisories.config.feed_url = url
+        get "/"
+        expect(page.at_css("#advisory_freshness").text.squish).to include(notice)
+        get "/data-sources"
+        row = page.css("#ecosystems tbody tr").find { |tr| tr.text.include?("Ubuntu:26.04:LTS") }
+        expect(row.text.squish).to include("Ubuntu 26.04 LTS (resolute)", "Never", "1 host")
+      end
+    ensure
+      Advisories.config.feed_url = saved
     end
   end
 

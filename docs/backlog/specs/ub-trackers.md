@@ -22,6 +22,8 @@ Today every freshness reader asks Debian's tracker (`DebianTriage::Freshness`, k
 **Docs:** `docs/operations/health-and-jobs.md` gains a "Ubuntu triage" section beside "Debian triage", saying for now that it is not available and what that means for the buckets (UB-TRIAGE-SOURCE fills in the source); `docs/operations/README.md`'s row names both.
 
 
+**Mapping a profile to its tracker** (review of #420). UB-PROFILE added `DebianTriage::Releases.tracker_release(os)` → `[tracker, release]` and kept `for_os`, `for_ecosystem`, `table` and `in_use` on Debian's tracker. When the readers move to `tracker_release`, a profile key is mapped to its os through `Ecosystems::TABLE.key(Ecosystems.primary(profile))`, never by splitting the key: `for_ecosystem` splits on the first `:`, so `"Ubuntu:26.04:LTS"` becomes `["Ubuntu", "26.04:LTS"]`, which no tracker table matches, and a `+pro` key would be worse.
+
 ## UB-S41: The host tab's words and "not available"
 
 `DebianTriageHelper` becomes per tracker (`host_vulnerabilities/show.html.erb`, `package.html.erb`, `_groups.html.erb`):

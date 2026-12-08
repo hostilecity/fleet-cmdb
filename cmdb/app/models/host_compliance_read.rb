@@ -183,7 +183,7 @@ class HostComplianceRead
       "retriage_queued" => @retriage_queued,
       "summary_recount_pending" => @queued,
       "upgrade_recount_pending" => upgrade_recount_pending?,
-      "advisory_data_stale" => Advisories::Freshness.for_profile(@advisories, @ecosystem)&.stale != false,
+      "advisory_data_stale" => Advisories::Freshness.stale_for?(@advisories, @ecosystem),
       "tracker_data_stale" => tracker_stale?,
       "kev_data_stale" => kev.stale,
       "epss_data_stale" => epss.stale,

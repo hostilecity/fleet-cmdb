@@ -9,6 +9,12 @@ RSpec.describe Ecosystems do
     expect(described_class.for_os("id" => "Ubuntu", "version_id" => "26.04")).to eq("Ubuntu:26.04:LTS")
     expect(described_class.for_os("id" => "debian", "version_id" => "12")).to be_nil
     # Matched exactly, never as a number: interim releases and other LTS releases are not in the profile (ADR 0036, 1 and 2).
+    # A point release keeps VERSION_ID "26.04" (the spike's 26.04.1 host: VERSION="26.04.1 LTS (Resolute Raccoon)",
+    # VERSION_ID="26.04"), so it maps; "26.04.1" never occurs as a VERSION_ID and is refused only defensively.
+    expect(described_class.for_os("id" => "ubuntu", "version_id" => "26.04", "pretty_name" => "Ubuntu 26.04.1 LTS")).to eq("Ubuntu:26.04:LTS")
+    release = Rails.root.join("../agent/tests/fixtures/ubuntu/collect/etc/os-release").read.scan(/^(ID|VERSION_ID|PRETTY_NAME)="?([^"\n]*)"?$/).to_h
+    expect(release).to include("PRETTY_NAME" => "Ubuntu 26.04.1 LTS", "VERSION_ID" => "26.04")
+    expect(described_class.for_os(release.transform_keys(&:downcase))).to eq("Ubuntu:26.04:LTS")
     %w[24.04 26.10 26.04.1 26.4 26 28.04].each { |version| expect(described_class.for_os("id" => "ubuntu", "version_id" => version)).to be_nil }
     expect(described_class.for_os("id" => "ubuntu", "version_id" => nil)).to be_nil
     expect(described_class.for_os("id" => "ubuntu")).to be_nil
@@ -118,6 +124,16 @@ RSpec.describe Ecosystems do
         [ [], %w[esm-infra livepatch], "esm-apps" ].each do |pockets|
           expect(refused(profiles: { "Ubuntu:26.04:LTS+pro" => pro.merge("pockets" => pockets) })).to eq('Ecosystems::PROFILES: "Ubuntu:26.04:LTS+pro" lists unknown pockets')
         end
+      end
+
+      it "refuses a family or feed it does not know, and a refreshed feed no profile may name" do
+        expect(refused(profiles: { "Ubuntu:26.04:LTS" => ubuntu.merge("feed" => "ubunto") }))
+          .to eq('Ecosystems::PROFILES: "Ubuntu:26.04:LTS" names an unknown feed ubunto (debian, ubuntu)')
+        expect(refused(profiles: { "Ubuntu:26.04:LTS" => ubuntu.merge("family" => "Kubuntu") }))
+          .to eq('Ecosystems::PROFILES: "Ubuntu:26.04:LTS" names an unknown family Kubuntu (Debian, Ubuntu)')
+        expect(refused(refreshed: %w[debian canonical])).to eq("Advisories::Freshness::FEEDS: canonical is not a feed in Ecosystems::FEEDS")
+        expect(described_class.check!(refreshed: %w[debian ubuntu])).to be(true) # UB-OSV's change passes
+        expect(Advisories::Freshness::FEEDS - described_class::FEEDS).to eq([])
       end
 
       it "refuses a fleet profile row that maps to no profile, or to one that is not its own verdicts ecosystem" do

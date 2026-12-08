@@ -10,13 +10,16 @@ module Advisories
       def never? = updated_at.nil?
     end
 
-    # The advisory feeds this server refreshes (Ecosystems::PROFILES' "feed"). UB-OSV adds "ubuntu" with its feed.
+    # The advisory feeds this server has a refresh for: a constant, not configuration (Ecosystems::FEEDS lists every feed a
+    # profile may name). A feed whose URL is empty (refresh turned off) stays listed, as Debian's does, so its profile is
+    # still flagged when its data goes stale. UB-OSV adds "ubuntu" here, unconditionally.
     FEEDS = %w[debian].freeze
 
     module_function
 
     # One Status per profile a host's os maps to (Ecosystems.supported, ADR 0036 section 3), for its verdicts ecosystem,
-    # in one query. A profile is listed when this server refreshes its feed, or once any import has had data for it: so
+    # in one query. A profile is listed when its feed is one this server has a refresh for (FEEDS, a constant), or once
+    # any import has had data for it: so
     # until UB-OSV adds Ubuntu's feed, a Debian-only server's notices are as before, and a Ubuntu host is "not
     # evaluated" for having no advisory data (HostContext) rather than covered by this notice. Data uploaded for Ubuntu
     # by hand is listed, and goes stale like any.
@@ -39,6 +42,14 @@ module Advisories
       ecosystem = Ecosystems.primary(profile)
       statuses.find { |status| status.ecosystem == ecosystem }
     end
+
+    # Whether a profile's advisory data is stale, for every per-host read (the fleet list, the Risk page, the host tab,
+    # HostComplianceRead): its verdicts ecosystem's status, and stale when none is listed (no profile, or no data and no
+    # refresh), so a profile key is never read literally and a missing status never passes for fresh.
+    def stale_for?(statuses, profile) = for_profile(statuses, profile)&.stale != false
+
+    # { profile => stale } for a page's rows, with stale_for? as the answer for any key: { "Ubuntu:26.04:LTS+pro" => ... }.
+    def stale_by_profile(statuses) = Hash.new { |all, profile| all[profile] = stale_for?(statuses, profile) }
 
     def stale?(**) = statuses(**).any?(&:stale)
 
