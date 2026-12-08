@@ -433,6 +433,19 @@
     - "The fleet list and compliance view load under 2 s at 50 hosts and heartbeat p95 stays under 200 ms."
   blocked_by: [P1-OPERABILITY, P2-CONFIG-REPORTS, P2-CIS-ENGINE, P2-PACKAGES, P2-VULNS, P2-AGENT-FACTS, P2-AGENT-PACKAGES, P1-ACCEPT, P2-CIS-RULES, P2-DASH-HOST, P2-DASH-FLEET, P2-RULE-DRYRUN, P2-REFRESH-LIMIT, P2-DEBIAN-TRIAGE]
 
+- key: DEB-CIS-WORDING
+  title: "FR-2.2: precise wording for five Debian 13 CIS-aligned rules"
+  milestone: 2
+  labels: ["area:server"]
+  covers: [FR-2.2]
+  goal: "Five rules in config/rules/debian-13.yml say exactly what they check: the forwarding remediations and the DHCP, telnet and rsh titles, found by the UB-CIS builder in #395."
+  done:
+    - "The X11 and TCP forwarding remediations no longer offer DisableForwarding yes as enough, and the DHCP, telnet and rsh titles name the one unit each rule reads (rule specs, DEC-10 wording checks)."
+    - "Only those five rules get new versions; their facts, conditions and fixtures are unchanged, and no other Debian rule changes (spec)."
+  blocked_by: []
+  decisions: [docs/decisions/0010-cis-rules.md]
+  questions: []
+
 - key: P3-TASK-MODEL
   title: "Task catalog, task and batch models, state machine"
   milestone: 3
@@ -701,6 +714,7 @@
 # owner decision 3 (one fleet view), and gave every issue its decisions and open questions (stub_extras). The owner's
 # decisions 9 to 12 on #394 (2026-12-07) added UB-API, put vendor-repository caveats on Debian too, and approved every default.
 # The review of #394 split out UB-MOCKUP, UB-FACTS and UB-TRACKERS; the owner let #395 (UB-CIS) go ahead of #380 and #381.
+# UB-CIS-SKIP comes from #395's review (the cost of storing not-applicable results).
 - key: UB-SPIKE
   title: "DEC-36: measure Ubuntu's data feeds and record 26.04 packaging fixtures"
   milestone: 6
@@ -1004,6 +1018,20 @@
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0033-operator-api.md]
   questions: []
 
+- key: UB-CIS-SKIP
+  title: "FR-2.2, NFR-3: store no CIS results for rules that cannot apply to a host's release"
+  milestone: 6
+  labels: ["area:server"]
+  covers: [FR-S.7, FR-2.2, NFR-3]
+  goal: "The evaluator stores no result or history row for a rule whose applies_to cannot match the host's distribution and release, and every reader derives not applicable from the host's os instead."
+  done:
+    - "A Debian host stores no cis_results or cis_result_changes rows for Ubuntu rules, and the reverse; the Configuration tab, operator API, summaries and rule pages still show them as not applicable (specs)."
+    - "Pass rates and every count are unchanged; an os change deletes stale rows, keeping a change to not applicable only where a real result existed; a batched migration removes the stored mismatched rows (specs)."
+    - "bin/benchmark at a million hosts measures rows, history, evaluation time and chunk size with both rule files, before and after, in the PR and the ADR note."
+  blocked_by: [UB-CIS, UB-SEED]
+  decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0010-cis-rules.md, docs/decisions/0012-rule-condition-format.md, docs/decisions/0027-time-partitioned-history.md]
+  questions: []
+
 - key: UB-ACCEPT
   title: "AC-4.1 to AC-4.6: Ubuntu 26.04 LTS acceptance on an op-works image"
   milestone: 6
@@ -1013,7 +1041,7 @@
   done:
     - "Each AC-4.x passes on a VM built from the op-works Ubuntu 26.04 image, with the evidence named in the delivery note."
     - "A deviating VM shows each deviation, no Debian host's results changed, and the fleet list, Compliance, Risk and Data sources pages show both distributions in one view, filtered by it on the first two."
-  blocked_by: [UB-TRIAGE-RULES, UB-DEVIATIONS, UB-CIS, UB-TASKS, UB-DASH, UB-NEUTRAL, UB-HANDOFF, UB-API]
+  blocked_by: [UB-TRIAGE-RULES, UB-DEVIATIONS, UB-CIS, UB-TASKS, UB-DASH, UB-NEUTRAL, UB-HANDOFF, UB-API, UB-CIS-SKIP]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md]
   questions:
     - "When is the op-works Ubuntu 26.04 image available, and on which test server does the owner run acceptance? Acceptance needs both (ADR 0036 section 9 and decided here 11)."
