@@ -6,15 +6,25 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 
 ## CIS results only for rules that can apply (#406)
 
-No step is needed, and the upgrade adds at most a few seconds of downtime. The evaluator no longer stores a result for a rule that cannot apply to a host's operating system ([ADR 0036](../decisions/0036-ubuntu-2604-lts.md) section 7). The migration `DeleteCisResultsThatCannotApply` deletes the ones it stored before. It runs in `db:prepare`, before the server starts and after the deploy has stopped the old container, so it is downtime: it deletes for at most 5 seconds (batches of 50 hosts, each holding its hosts' rows well under a second and skipping a host an evaluation holds), then enqueues `CisStaleResultsPruneJob`, which deletes the rest in the background, 10 minutes a run, on the `evaluation` queue, once the server is up. A row not deleted yet reads exactly as the result the server now derives, so nothing waits for the job. If the migration's log says it could not enqueue the job, delete the rest when convenient:
+No step is needed, and the upgrade adds about five seconds of downtime. The evaluator no longer stores a result for a rule that cannot apply to a host's operating system ([ADR 0036](../decisions/0036-ubuntu-2604-lts.md) section 7). The migration `DeleteCisResultsThatCannotApply` deletes the ones it stored before. It runs in `db:prepare`, before the server starts and after the deploy has stopped the old container, so it is downtime: it deletes for about 5 seconds (the deadline is checked after each batch, so 5 seconds plus at most one batch, well under a second; batches of 50 hosts, each holding its hosts' rows well under a second and skipping a host an evaluation holds), then enqueues `CisStaleResultsPruneJob`, which deletes the rest in the background, 10 minutes a run, on the `evaluation` queue, once the server is up. A row not deleted yet reads exactly as the result the server now derives, so nothing waits for the job. Only one runs at a time. If the migration's log says it could not enqueue the job, or the job ends failed, delete the rest when convenient:
 
 ```sh
 docker exec fleet-cmdb bin/rails rules:prune_stale_results
 ```
 
-It prints how many it deleted, and can be run again (`AFTER=<host id>` starts after a host). Only servers that imported a second distribution's rules have any such rows. On the benchmark seed (100,000 hosts, half Ubuntu, both starter files) there were 7.2 million: the measured time is in #412. A million-host fleet has about ten times as many; that figure is extrapolated, not measured.
+It prints how many it deleted, and can be run again (`AFTER=<host id>` starts after a host).
 
-**Rolling back** to an image from before #406 is safe, and its `down` does nothing: the old evaluator stores those rows again as it evaluates each host. Until then, on the Configuration tabs and the rules list, the rules that cannot apply to a host show as **Not evaluated** rather than Not applicable. That is honest (nothing is stored for them), and each host shows Not applicable again after its next evaluation, or every host after any rule change's fleet-wide run.
+**A deploy during the job.** A deploy that stops the jobs container within its shutdown timeout releases the job, and it carries on from where it was once the new container's worker starts. If the worker is killed instead, the job ends failed (Solid Queue's `ProcessExitError`) and is not retried, and nothing enqueues it again at the next boot. Nothing is wrong meanwhile, since the rows left read as before; run `rules:prune_stale_results` as above to finish (the evaluator also drops each host's rows when it next evaluates it).
+
+**Which servers have such rows:** those with hosts on a release some rules don't cover: for example both starter files imported, or a Debian 12 or Ubuntu 26.10 host, another distribution enrolled, or a custom rule with a narrower `applies_to`. Each such host had a stored not applicable row for every rule that cannot apply to it. On the benchmark seed (100,000 hosts, half Ubuntu, both starter files) there were 7.2 million: the measured time is in #412. A million-host fleet has about ten times as many; that figure is extrapolated, not measured.
+
+**Rolling back** to an image from before #406 is safe, and its `down` does nothing: the old evaluator stores those rows again as it evaluates each host. Until then:
+
+- a host's Configuration tab shows the rules that cannot apply to it as **Not evaluated** rather than Not applicable;
+- the rules list counts only stored rows, so it leaves those hosts out of a rule's counts (a rule for a distribution none of whose hosts has a stored row reads "Not evaluated: no config report yet");
+- the old evaluator's first full run (any rule change's fleet-wide run) records a history row, none to not applicable, for every host and rule it stores again: about 7.2 million on the 100,000-host seed, in that day's partition.
+
+Each host shows Not applicable again after its next evaluation. **Rolling forward again** does not re-run the migration, so delete the rows the old image stored with `rules:prune_stale_results` (the evaluator also drops each host's as it evaluates it).
 
 ## The service_credential audit actor (#346)
 
