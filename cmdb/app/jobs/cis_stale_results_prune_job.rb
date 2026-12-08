@@ -9,8 +9,8 @@ class CisStaleResultsPruneJob < ApplicationJob
 
   def perform(after: 0)
     result = CisEvaluation::StaleRows.run!(after:, deadline: Process.clock_gettime(Process::CLOCK_MONOTONIC) + TIME_LIMIT.to_f)
-    Rails.logger.info("[cis] deleted #{result.deleted} stale CIS results in #{result.batches} batches up to host #{result.last_host_id}" \
-                      "#{", #{result.skipped} busy hosts left for rules:prune_stale_results" if result.skipped.positive?}")
+    busy = result.skipped.positive? ? ", #{result.skipped} busy hosts left for rules:prune_stale_results" : ""
+    Rails.logger.info("[cis] deleted #{result.deleted} stale CIS results in #{result.batches} batches up to host #{result.last_host_id}#{busy}")
     self.class.perform_later(after: result.last_host_id) unless result.done
     result
   end
