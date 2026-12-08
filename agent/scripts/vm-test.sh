@@ -625,8 +625,10 @@ vm "printf '%s\n' '' 'update_confirm_seconds = 60' '' '[heartbeat]' 'interval_se
 config_sum=$(vm 'sha256sum /etc/fleet-agent/config.toml')
 # Files with content must keep it; empty ones (the task ledger and its lock with no task yet, P3-A02)
 # must still be there.
-state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -size +0 ! -name 'update*' -printf '%f '")
-empty_state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -empty ! -name 'update*' -printf '%f '")
+# A write in progress (src/fsx.rs TEMP_MARKER, renamed over its file a moment later) is not state: a snapshot taken
+# during a heartbeat's write once listed one, and every later check failed on it (#419's run 48066811738).
+state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -size +0 ! -name 'update*' ! -name '*.fleet-agent-tmp-*' -printf '%f '")
+empty_state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -empty ! -name 'update*' ! -name '*.fleet-agent-tmp-*' -printf '%f '")
 echo "vm-test: installed; state files: $state_files; empty: $empty_state_files"
 # The units this branch's installer writes, which every build here carries (#232).
 UNIT_DIR=/etc/systemd/system
@@ -874,8 +876,8 @@ recovery_mode() {
     wait_until "the agent to record the result as reported" 30 vm_ok "test ! -e $STATE/task-result.json"
     # What must stay unchanged is what is there now (in "all", with the package scenarios' task files too).
     config_sum=$(vm 'sha256sum /etc/fleet-agent/config.toml')
-    state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -size +0 ! -name 'update*' ! -name '$MARKER' -printf '%f '")
-    empty_state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -empty ! -name 'update*' -printf '%f '")
+    state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -size +0 ! -name 'update*' ! -name '$MARKER' ! -name '*.fleet-agent-tmp-*' -printf '%f '")
+    empty_state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -empty ! -name 'update*' ! -name '*.fleet-agent-tmp-*' -printf '%f '")
     [[ " $state_files " == *" task-ledger.jsonl "* ]] || fail "the task ledger is empty before the update: $state_files"
     vm_ok "grep -qx '\[tasks\]' /etc/fleet-agent/config.toml" || fail "the config has no [tasks] section"
     offer faulty "$FAULTY"
