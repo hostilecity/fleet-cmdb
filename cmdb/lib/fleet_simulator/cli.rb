@@ -40,12 +40,12 @@ module FleetSimulator
       transport = @transport || HttpTransport.new(url: options.url, agent_host: HostSeparation.agent_host,
                                                   dashboard_host: HostSeparation.dashboard_host, clock: @clock)
       payloads = Payloads.new(agent_version: options.agent_version)
-      hosts = SimHost.build_all(options.hosts, now: @clock.now,
+      hosts = SimHost.build_all(options.hosts, now: @clock.now, ubuntu_share: options.ubuntu_share, pro_share: options.pro_share,
                                 counts: { stop: options.stop, hostile: options.hostile, churn: options.churn, duplicates: options.duplicates })
-      @out.puts "Enrolling #{hosts.size} hosts through #{options.url} (#{options.enroll_via})..."
+      @out.puts "Enrolling #{hosts.size} hosts through #{options.url} (#{options.enroll_via})#{distributions(hosts)}..."
       Enroller.new(transport:, payloads:, via: options.enroll_via, clock: @clock, out: @out, state_file: @state_file).enroll_all(hosts)
 
-      @out.puts "Phase 2 data: #{Phase2.prepare!}." if options.phase2
+      @out.puts "Phase 2 data: #{Phase2.prepare!(ubuntu: hosts.any?(&:ubuntu?))}." if options.phase2
 
       stats = Stats.new
       probe = FleetListProbe.new(transport:, stats:, cookie: OperatorCookie.header(HostSeparation.dashboard_host),
@@ -80,9 +80,17 @@ module FleetSimulator
     # when at least two seeded package reports give it something to compare, its package comparison.
     def phase2_pages(host, options)
       pages = [ FleetListProbe::Page.new(kind: :compliance, path: "/compliance", expect: ">#{NAME_PREFIX}"),
-                FleetListProbe::Page.new(kind: :vulnerabilities, path: "/hosts/#{host.host_id}/vulnerabilities", expect: "SIM-") ]
+                FleetListProbe::Page.new(kind: :vulnerabilities, path: "/hosts/#{host.host_id}/vulnerabilities", expect: host.ubuntu? ? "SIMU-" : "SIM-") ]
       pages << FleetListProbe::Page.new(kind: :package_diff, path: "/hosts/#{host.host_id}/packages/compare", expect: "simpkg-") if options.seed_reports >= 2
       pages
+    end
+
+    # ", 5 of them Ubuntu 26.04 LTS (1 with Pro)", or nothing for a Debian-only fleet (UB-SEED).
+    def distributions(hosts)
+      ubuntu = hosts.count(&:ubuntu?)
+      return "" if ubuntu.zero?
+
+      ", #{ubuntu} of them Ubuntu 26.04 LTS (#{hosts.count { |h| h.distribution == :ubuntu_pro }} with Pro)"
     end
 
     def run_fleet(options, runner, stats, liveness)

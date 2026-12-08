@@ -107,6 +107,13 @@ RSpec.describe "Agent API contract (docs/api)" do
       expect(ApiContract.real_data_problems({ "value" => [ "ssh.servicehost.com" ] })).to include(/servicehost\.com/)
     end
 
+    it "accepts a listed package's dpkg fields, and only those, which look like hostnames and addresses (UB-SEED)" do
+      package = { "name" => "login.defs", "version" => "1.3.4.20260129-1", "source" => "shadow", "architecture" => "all" }
+      expect(ApiContract.real_data_problems({ "packages" => [ package ] })).to eq([])
+      expect(ApiContract.real_data_problems(package)).to include(/login\.defs/, /1\.3\.4\.20/)
+      expect(ApiContract.real_data_problems({ "packages" => [ package.merge("hostname" => "nas.home.arpa") ] })).to include(/nas\.home\.arpa/)
+    end
+
     it "still checks hostname, credential, and address fields that hold a unit name (review of #108)" do
       expect(ApiContract.real_data_problems({ "hostname" => "ssh.service" })).to include(/hostname "ssh\.service"/)
       expect(ApiContract.real_data_problems({ "credential" => "ssh.service" })).to include(/credential value/)

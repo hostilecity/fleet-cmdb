@@ -38,30 +38,51 @@ module FleetBenchmark
     sorted[((pct / 100.0) * (sorted.size - 1)).round]
   end
 
-  # Request bodies from the shared contract examples (docs/api/examples), as the simulator builds them.
+  # The seed's distribution shares (UB-SEED), read back from the Debian template's tags so that queries and load send
+  # each seeded host its own distribution's reports: { ubuntu_share: 50, pro_share: 10 }, or zeros for a Debian-only
+  # seed (which writes no such tag, as before UB-SEED).
+  def shares
+    tags = Host.where(name: format("bench-%07d", 0)).pick(:tags) || []
+    share = ->(name) { tags.grep(/\A#{name}-\d+\z/).first.to_s.split("-").last.to_i }
+    { ubuntu_share: share.("ubuntu-share"), pro_share: share.("pro-share") }
+  end
+
+  # Request bodies from the shared contract examples (docs/api/examples), as the simulator builds them. A seeded host's
+  # distribution follows the seed's shares (FleetSimulator::Phase2.distribution; host 0, the Debian template, is
+  # Debian); a body for a given distribution can be asked for with distribution:.
   class Payloads
+    def initialize(shares = FleetBenchmark.shares)
+      @shares = shares
+    end
+
     def example(name, file) = FleetSimulator::Payloads.example(name, file)
+
+    def distribution(index) = FleetSimulator::Phase2.distribution(index, **@shares)
 
     def heartbeat(index)
       example("heartbeat.request", "tasks").merge("agent_version" => AGENT_VERSION, "hostname" => hostname(index), "agent_time" => Time.now.utc.iso8601(3))
     end
 
-    def inventory(index, kernel: 0)
-      example("inventory.request", "full").merge(
+    def inventory(index, kernel: 0, distribution: distribution(index))
+      report = example("inventory.request", "full").merge(
         "agent_version" => AGENT_VERSION, "report_id" => SecureRandom.uuid, "collected_at" => Time.now.utc.iso8601, "hostname" => hostname(index),
         "machine_id" => machine_id(index), "kernel_version" => "6.12.0-bench.#{kernel}-amd64", "memory_available_bytes" => 4_000_000_000 + rand(1 << 26)
       )
+      return report if distribution == :debian
+
+      report.merge("os" => example("inventory.request", "ubuntu-26.04").fetch("os"), "kernel_version" => "7.0.0-#{44 + kernel}-generic")
     end
 
-    def config(index, generation: 0)
+    def config(index, generation: 0, distribution: distribution(index))
       report = example("config.request", "typical").merge("agent_version" => AGENT_VERSION, "report_id" => SecureRandom.uuid, "collected_at" => Time.now.utc.iso8601)
       report["facts"]["sshd.permitrootlogin"] = { "state" => "ok", "value" => generation.odd? ? "yes" : "no", "reason" => nil }
+      report["facts"].merge!(distribution == :ubuntu_pro ? FleetSimulator::Phase2::PRO_FACTS : FleetSimulator::Phase2::NO_PRO_FACTS) unless distribution == :debian
       report
     end
 
-    def packages(_index, generation: 0)
+    def packages(index, generation: 0, distribution: distribution(index))
       example("packages.request", "dpkg").merge("agent_version" => AGENT_VERSION, "report_id" => SecureRandom.uuid, "collected_at" => Time.now.utc.iso8601,
-                                               "packages" => FleetSimulator::Phase2.packages(generation))
+                                               "packages" => FleetSimulator::Phase2.packages(generation, distribution:))
     end
 
     def task_poll = { "schema_version" => 1, "agent_version" => AGENT_VERSION, "agent_state" => "idle" }

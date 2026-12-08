@@ -12,7 +12,7 @@ module FleetBenchmark
     end
 
     def call
-      puts format("%-58s %10s %10s %10s %8s %12s", "job", "median ms", "min ms", "max ms", "units", "ms per unit")
+      puts format("%-72s %10s %10s %10s %8s %12s", "job", "median ms", "min ms", "max ms", "units", "ms per unit")
       measurements.each do |name, (units, work, setup, warm)|
         next if @only && !name.include?(@only)
 
@@ -20,7 +20,7 @@ module FleetBenchmark
 
         times = Array.new(@repeat) { setup ? rolled_back { setup.call && time(&work) } : time(&work) }
         median = FleetBenchmark.median(times)
-        puts format("%-58s %10.1f %10.1f %10.1f %8d %12.3f", name, median, times.min, times.max, units, median / [ units, 1 ].max)
+        puts format("%-72s %10.1f %10.1f %10.1f %8d %12.3f", name, median, times.min, times.max, units, median / [ units, 1 ].max)
       end
     end
 
@@ -52,10 +52,6 @@ module FleetBenchmark
       active = Host.active.count
       cis_hosts = bench_hosts.order(:id).limit(@samples).pluck(:id)
       package_hosts = bench_hosts.where(id: VulnerabilityFinding.select(:host_id)).order(:id).limit(@samples).pluck(:id)
-      sources = { "Debian:13" => [ FleetSimulator::Phase2.source_name(1) ] }
-      scope = { "packages" => sources }
-      targeted = Host.in_fleet.where(id: HostPackageSet.where(package_set_id: PackageSet.holding_sources(sources.values.flatten)).select(:host_id)).count
-      chunks = PackageChunkEntry.where("COALESCE(source, name) IN (?)", sources.values.flatten).distinct.count(:package_chunk_id)
       {
         # Both start from a healthy fleet (rolled back afterwards). Steady: nothing changes. Mass: evaluated 20 minutes later,
         # so every host goes offline at once, as after a server outage.
@@ -64,13 +60,7 @@ module FleetBenchmark
         "CIS evaluation, every rule (per host)" => [ cis_hosts.size, -> { CisEvaluation.evaluate!(cis_hosts) }, nil, true ],
         # Transitions only: the warm run matches the chunks (ADR 0028), as the first host on a set does.
         "vulnerability matching, every package (per host)" => [ package_hosts.size, -> { VulnerabilityMatcher.match!(package_hosts) }, nil, true ],
-        "vulnerability matching, every chunk again (per chunk)" => [ ChunkEvaluation.count, -> { rolled_back { VulnerabilityMatcher::Chunks.ensure!(ChunkEvaluation.pluck(:package_chunk_id), "Debian:13", force: true) } } ],
-        "advisory import: one changed source, chunks (per chunk)" => [ chunks, -> { rolled_back { EvaluationRun::Advisories.new(scope).prepare! } } ],
-        "advisory import: one changed source (per affected host)" => [ targeted, lambda {
-          work = EvaluationRun::Advisories.new(scope)
-          work.prepare!
-          work.call(Host.minimum(:id)..Host.maximum(:id))
-        }, nil, true ],
+        **matching_measurements,
         **triage_measurements(package_hosts),
         **decision_measurements(package_hosts),
         **risk_measurements(package_hosts),
@@ -81,6 +71,34 @@ module FleetBenchmark
         "retention dry run (counts only)" => [ 1, -> { Retention.prune!(dry_run: true) && Retention.retire!(dry_run: true) } ],
         "task expiry and leases (per run)" => [ 1, -> { rolled_back { TaskLeases.expire! && TaskLeases.lapse! } } ]
       }
+    end
+
+    # Per matching profile the seed's hosts use (Debian:13, and Ubuntu:26.04:LTS with a Ubuntu share; UB-SEED): every chunk
+    # matched again, and an advisory import of one changed source in that profile's ecosystem alone, so a Ubuntu import
+    # can be seen not to re-match Debian chunks (UB-MATCH). Its units are the chunks and hosts of the profiles reading it.
+    def matching_measurements
+      source = [ FleetSimulator::Phase2.source_name(1) ]
+      profiles = ChunkEvaluation.distinct.order(:ecosystem).pluck(:ecosystem)
+      profiles = [ "Debian:13" ] if profiles.empty?
+      # A Debian-only seed keeps the names it had before UB-SEED.
+      label = ->(profile) { profiles == [ "Debian:13" ] ? "" : " #{profile}" }
+      profiles.each_with_object({}) do |profile, all|
+        ecosystem = Ecosystems.primary(profile) || profile
+        readers = Ecosystems.readers(ecosystem).map(&:first)
+        scope = { "packages" => { ecosystem => source } }
+        holding = PackageChunkEntry.where("COALESCE(source, name) IN (?)", source).select(:package_chunk_id)
+        chunks = ChunkEvaluation.where(ecosystem: readers, package_chunk_id: holding).count
+        targeted = Host.in_fleet.where(id: HostPackageSet.where(package_set_id: PackageSet.holding_sources(source)).select(:host_id))
+                       .where(id: HostVulnerabilityEvaluation.where(ecosystem: readers).select(:host_id))
+        all["vulnerability matching#{label.(profile)}, every chunk again (per chunk)"] =
+          [ ChunkEvaluation.where(ecosystem: profile).count, -> { rolled_back { VulnerabilityMatcher::Chunks.ensure!(ChunkEvaluation.where(ecosystem: profile).pluck(:package_chunk_id), profile, force: true) } } ]
+        all["advisory import#{label.(profile)}: one changed source, chunks (per chunk)"] = [ chunks, -> { rolled_back { EvaluationRun::Advisories.new(scope).prepare! } } ]
+        all["advisory import#{label.(profile)}: one changed source (per affected host)"] = [ targeted.count, lambda {
+          work = EvaluationRun::Advisories.new(scope)
+          work.prepare!
+          work.call(Host.minimum(:id)..Host.maximum(:id))
+        }, nil, true ]
+      end
     end
 
     # VT-BUCKETS #259: a KEV listing of one CVE every package host has (the seed's advisories name CVE-2099-...), a day's

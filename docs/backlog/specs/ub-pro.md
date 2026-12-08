@@ -34,7 +34,7 @@ Owner decision 1 (2026-12-07) said no Pro on the images, and a host that reports
   - Pro attached with no ESM service, and with `pro.services` unreadable (both stay on the standard profile);
   - both services with `pro.contract_expires` in the past (standard profile, the Pro fix N3) and in the future (`+pro`); a date that passes between two config reports with no changed fact moves the host at the second;
   - hosts without evidence unchanged.
-- UB-SEED's seed gains `--pro-share PERCENT` (Ubuntu hosts whose config reports Pro attached with both `esm-infra` and `esm-apps`, the baseline's Pro setup), and the benchmark from UB-MATCH is re-run with 10% Pro hosts: verdict rows and full match time, in the PR.
+- UB-SEED's seed has `--pro-share PERCENT` (Ubuntu hosts whose config reports Pro attached with both `esm-infra` and `esm-apps`, the baseline's Pro setup; built with UB-SEED on 2026-12-08). This issue checks that those hosts are then matched on `+pro`, and the benchmark from UB-MATCH is re-run with 10% Pro hosts: verdict rows and full match time, in the PR.
 
 ## Open questions
 

@@ -107,12 +107,17 @@ module ApiContract
     out
   end
 
+  # A listed package's dpkg fields, which hold no host data but often look like it: real 26.04 package names and
+  # versions such as "login.defs" and "1.3.4.20260129-1" (UB-SEED's listing from UB-SPIKE) read as a hostname and an
+  # address. Exempt only inside a "packages" list, so every other field is still checked.
+  PACKAGE_FIELDS = %w[name version source].freeze
+
   # Problems with example data that could be real: hostnames, addresses, secrets.
-  def real_data_problems(value, key = nil, out = [])
+  def real_data_problems(value, key = nil, out = [], package: false)
     case value
-    when Hash then value.each { |k, v| real_data_problems(v, k, out) }
-    when Array then value.each { |v| real_data_problems(v, key, out) }
-    when String then string_problems(value, key, out)
+    when Hash then value.each { |k, v| real_data_problems(v, k, out, package: package || k == "packages") }
+    when Array then value.each { |v| real_data_problems(v, key, out, package:) }
+    when String then string_problems(value, key, out) unless package && PACKAGE_FIELDS.include?(key)
     end
     out
   end

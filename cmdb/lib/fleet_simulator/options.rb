@@ -16,7 +16,8 @@ module FleetSimulator
       url: "http://127.0.0.1:3000", hosts: 10, duration: 600, time_scale: 1.0, enroll_via: "token",
       stop: 0, hostile: 0, churn: 0, duplicates: 0, seed_snapshots: 0, probe_interval: 10,
       heartbeat_seconds: 60, inventory_seconds: 900, agent_version: "0.1.0", concurrency: 16,
-      load_check: false, liveness_check: false, output: nil, phase2: false, report_seconds: 21_600, seed_reports: 0
+      load_check: false, liveness_check: false, output: nil, phase2: false, report_seconds: 21_600, seed_reports: 0,
+      ubuntu_share: 0, pro_share: 0
     }.freeze
 
     attr_reader(*DEFAULTS.keys)
@@ -48,6 +49,8 @@ module FleetSimulator
         o.on("--phase2", "Also send configuration and package reports, with the starter CIS rules and simulated advisories (P2-S12)") { explicit[:phase2] = true }
         o.on("--report-seconds N", Integer, "Configuration and package report interval before scaling (default 21600, P2-A01)") { |v| explicit[:report_seconds] = v }
         o.on("--seed-reports N", Integer, "With --phase2, before the run, every host sends N changed configuration and package reports") { |v| explicit[:seed_reports] = v }
+        o.on("--ubuntu-share PERCENT", Integer, "Percentage of hosts that run Ubuntu 26.04 LTS instead of Debian 13 (default 0, UB-SEED)") { |v| explicit[:ubuntu_share] = v }
+        o.on("--pro-share PERCENT", Integer, "Percentage of the Ubuntu hosts with Ubuntu Pro, esm-infra and esm-apps (default 0)") { |v| explicit[:pro_share] = v }
         o.on("--probe-interval TIME", "How often to time the dashboard pages (default 10s)") { |v| explicit[:probe_interval] = duration(v) }
         o.on("--agent-version V", "Agent version the hosts report (default #{DEFAULTS[:agent_version]})") { |v| explicit[:agent_version] = v }
         o.on("--concurrency N", Integer, "Requests in flight at once (default #{DEFAULTS[:concurrency]})") { |v| explicit[:concurrency] = v }
@@ -87,6 +90,8 @@ module FleetSimulator
       raise OptionParser::InvalidArgument, "--concurrency must be at least 1" unless concurrency >= 1
       raise OptionParser::InvalidArgument, "--heartbeat-seconds, --inventory-seconds, and --report-seconds must be positive" unless [ heartbeat_seconds, inventory_seconds, report_seconds ].all?(&:positive?)
       raise OptionParser::InvalidArgument, "--seed-reports needs --phase2" if seed_reports.positive? && !phase2
+      raise OptionParser::InvalidArgument, "--ubuntu-share and --pro-share must be between 0 and 100" unless [ ubuntu_share, pro_share ].all? { |v| v.between?(0, 100) }
+      raise OptionParser::InvalidArgument, "--pro-share needs --ubuntu-share" if pro_share.positive? && ubuntu_share.zero?
       raise OptionParser::InvalidArgument, "--liveness-check needs a --duration of at least 10m" if liveness_check && duration < 600
       behaviours = [ stop, hostile, churn, duplicates ]
       raise OptionParser::InvalidArgument, "behaviour counts cannot be negative" if behaviours.any?(&:negative?) || seed_snapshots.negative? || seed_reports.negative?

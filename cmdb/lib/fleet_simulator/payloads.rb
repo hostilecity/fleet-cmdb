@@ -16,6 +16,7 @@ module FleetSimulator
       @agent_version = agent_version
       @heartbeat = self.class.example("heartbeat.request", "typical")
       @inventory = self.class.example("inventory.request", "full")
+      @ubuntu_os = self.class.example("inventory.request", "ubuntu-26.04").fetch("os")
       @onboarding = self.class.example("onboarding.request", "full")
       @enroll = self.class.example("enroll.request", "full")
       @config = self.class.example("config.request", "typical")
@@ -36,6 +37,7 @@ module FleetSimulator
         "uptime_seconds" => uptime(host, now), "kernel_version" => "6.12.0-sim.#{host.generation}-amd64",
         "network_interfaces" => [ { "name" => "ens18", "primary" => true, "addresses" => [ "#{host.ipv4}/24", "#{host.ipv6}/64" ] } ]
       )
+      report.merge!("os" => @ubuntu_os.dup, "kernel_version" => "7.0.0-#{44 + host.generation}-generic") if host.ubuntu? # UB-SEED
       # Volatile figures move a little on every report, as they do on a real machine.
       report["memory_available_bytes"] = report["memory_total_bytes"] / 2 + rand(1 << 26)
       report["disks"].each { |disk| disk["free_bytes"] = disk["size_bytes"] / 2 + rand(1 << 26) }
@@ -44,17 +46,19 @@ module FleetSimulator
     end
 
     # A configuration report (P2-S12): the documented typical facts. Each config generation flips the SSH root login
-    # setting, so a host that changes writes a new snapshot and moves a CIS result (AC-2.1's shape).
+    # setting, so a host that changes writes a new snapshot and moves a CIS result (AC-2.1's shape). A Ubuntu host adds
+    # its Pro evidence (Phase2::PRO_FACTS or NO_PRO_FACTS), which the server ignores until UB-AGENT-EVIDENCE adds them.
     def config(host, now:)
       report = deep_copy(@config).merge("agent_version" => @agent_version, "report_id" => SecureRandom.uuid, "collected_at" => now.utc.iso8601)
       report["facts"]["sshd.permitrootlogin"] = { "state" => "ok", "value" => host.config_generation.odd? ? "yes" : "no", "reason" => nil }
+      report["facts"].merge!(deep_copy(host.distribution == :ubuntu_pro ? Phase2::PRO_FACTS : Phase2::NO_PRO_FACTS)) if host.ubuntu?
       report
     end
 
     # A package report (P2-S12) of Phase2::PACKAGES packages at the host's package generation.
     def packages(host, now:)
       @packages.merge("agent_version" => @agent_version, "report_id" => SecureRandom.uuid, "collected_at" => now.utc.iso8601,
-                      "packages" => Phase2.packages(host.package_generation))
+                      "packages" => Phase2.packages(host.package_generation, distribution: host.distribution))
     end
 
     # Facts for POST /api/v1/onboarding.
