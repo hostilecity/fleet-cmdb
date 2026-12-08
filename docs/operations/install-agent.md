@@ -11,8 +11,10 @@ The primary path is the dashboard's **Agents > Install an agent** page. It shows
 1. **Install the tools** on the VM, as a user who can use sudo:
 
    ```sh
-   sudo apt-get update && sudo apt-get install -y curl minisign && sudo -k
+   sudo apt-get -o DPkg::Lock::Timeout=600 update && sudo apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign && sudo -k
    ```
+
+   `-o DPkg::Lock::Timeout=600` lets apt wait up to 10 minutes for the package manager's lock. On a fresh VM, the system's own daily apt run (and on Ubuntu unattended-upgrades, which is on by default) may hold it for a few minutes after the first boot. `apt-get update` does not wait for its own lists lock this way on every apt version (apt 2.8 does not); if it says `Could not get lock /var/lib/apt/lists/lock`, wait a minute and run the line again.
 
    `sudo -k` makes sudo forget your password, so a `sudo` hidden in a later pasted command cannot reuse it. Steps 2 and 3 never need root and never ask for a password: if one does, stop, because something in it is not from this guide. It is not a full defence: a hidden command could, for example, define its own `sudo` that catches your password at step 4. Checking what you pasted against this guide is what protects you.
 
@@ -112,7 +114,7 @@ For cloud-init, templates, and scripts, where nobody is at the terminal to appro
 
    On a terminal it asks for the token with the input hidden; a provisioning tool pipes it in instead. The token is never accepted as a command-line value, so it cannot end up in the process list or shell history.
 
-   The **Unattended** tab of the install page has a ready cloud-init snippet. It installs `curl` and `minisign` with cloud-init's `packages`, then runs the same download and check as one `sh -ec` script, so a failed check stops it before the agent runs. It works in `/root`, which only root can write to. Check the template file itself against this guide before you use it: from then on the template, not the server, decides which release (the version is written into the check) and which key a new VM gets. A token works once: a template that clones many VMs needs one pre-registration per VM.
+   The **Unattended** tab of the install page has a ready cloud-init snippet. It installs `curl` and `minisign` with the tools command above (as root, without `sudo`, waiting for apt's lock), then runs the same download and check, all as one `sh -ec` script, so a failed check stops it before the agent runs. It works in `/root`, which only root can write to. Check the template file itself against this guide before you use it: from then on the template, not the server, decides which release (the version is written into the check) and which key a new VM gets. A token works once: a template that clones many VMs needs one pre-registration per VM.
 
 **Check:** as for one VM; the host moves from **Pending** to **Online**.
 

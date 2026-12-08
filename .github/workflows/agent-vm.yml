@@ -41,7 +41,8 @@ on:
         default: groups
         options: [groups, all, install, updates-a, updates-b, packages, recovery]
       distro:
-        # The packages group runs on Debian only until UB-TASKS, so Ubuntu with "packages" runs nothing.
+        # The packages group runs on Debian only until UB-TASKS: Ubuntu with "packages" excludes every job, and
+        # GitHub then refuses the run at startup ("Matrix must define at least one vector").
         description: System, or "both"
         type: choice
         default: both
@@ -60,14 +61,18 @@ env:
   DEBIAN_CLOUD_BASE: https://cloud.debian.org/images/cloud/trixie
   DEBIAN_IMAGE_BUILD: '20261026-2643'
   DEBIAN_IMAGE_SHA512: '3ace18e33bdd036edb49d1f79342bd01d2ab980e35194edb0b410435cd543538d286a0bd13bbb0835f7862306e3d385ce2f6a70d8ecf0bd961111166adbc1b8e'
-  # Ubuntu 26.04 LTS (resolute) server cloud image, pinned to one dated release build. Its SHA-256 is read
-  # from the SHA256SUMS published next to it, which must carry a good signature by Ubuntu's cloud image key
-  # (the fingerprint below, as Ubuntu's "Verify an image checksum" guide gives it). UBUNTU_IMAGE_SHA256, when
-  # set, must also equal the published value; each run prints it.
+  # Ubuntu 26.04 LTS (resolute) server cloud image, pinned to one dated release build and its SHA-256. The
+  # SHA256SUMS published next to it must carry a good signature by Ubuntu's cloud image key, from a key that is
+  # neither revoked nor expired (agent/scripts/verify-signed-sums.sh), and must give the pinned SHA-256. The
+  # key is committed (agent/scripts/ubuntu-cloudimg-signing-key.asc) and checked against the fingerprint below,
+  # as Ubuntu's "Verify an image checksum" guide gives it; no keyserver is asked.
+  # Ubuntu deletes old dated builds from releases/resolute/ after some months, so this leg fails once
+  # release-20261129 is gone. That is expected: empty UBUNTU_IMAGE_BUILD and run the workflow by hand to list the
+  # recent builds, then pin the newest one and the SHA-256 the run prints for it, together.
   UBUNTU_CLOUD_BASE: https://cloud-images.ubuntu.com/releases/resolute
   UBUNTU_IMAGE_BUILD: 'release-20261129'
   UBUNTU_IMAGE_NAME: ubuntu-26.04-server-cloudimg-amd64.img
-  UBUNTU_IMAGE_SHA256: ''
+  UBUNTU_IMAGE_SHA256: '28e6cfe70a195c262710462f8047639f7948b48adcb4a3f1417fe1a53850ab6d'
   UBUNTU_SIGNING_KEY: D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81
 
 jobs:
@@ -230,28 +235,15 @@ jobs:
           mkdir -p "$sums"
           curl -fsSL --retry 3 -o "$sums/SHA256SUMS" "$UBUNTU_CLOUD_BASE/$UBUNTU_IMAGE_BUILD/SHA256SUMS"
           curl -fsSL --retry 3 -o "$sums/SHA256SUMS.gpg" "$UBUNTU_CLOUD_BASE/$UBUNTU_IMAGE_BUILD/SHA256SUMS.gpg"
-          # The signing key, fetched by its fingerprint over HTTPS into a keyring of its own, and checked: the
-          # signature must be a good one by that primary key (VALIDSIG's last field), whatever else the
-          # keyserver returns.
-          export GNUPGHOME="$RUNNER_TEMP/ubuntu-gnupg"
-          mkdir -m 700 "$GNUPGHOME"
-          curl -fsSL --retry 3 -o "$sums/key.asc" "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x$UBUNTU_SIGNING_KEY"
-          gpg --batch --quiet --import "$sums/key.asc"
-          gpg --batch --with-colons --fingerprint "$UBUNTU_SIGNING_KEY" | grep -qx "fpr:::::::::$UBUNTU_SIGNING_KEY:" \
-            || { echo "::error::the keyserver did not return the key $UBUNTU_SIGNING_KEY"; exit 1; }
-          status=$(gpg --batch --status-fd 1 --verify "$sums/SHA256SUMS.gpg" "$sums/SHA256SUMS" 2> "$sums/gpg.log") || true
-          cat "$sums/gpg.log"
-          if ! printf '%s\n' "$status" | awk -v k="$UBUNTU_SIGNING_KEY" '$1 == "[GNUPG:]" && $2 == "VALIDSIG" && $NF == k { found = 1 } END { exit !found }'; then
-            echo "::error::SHA256SUMS of $UBUNTU_IMAGE_BUILD has no good signature by $UBUNTU_SIGNING_KEY"
-            exit 1
-          fi
+          scripts/verify-signed-sums-selftest.sh > /dev/null
+          scripts/verify-signed-sums.sh "$sums/SHA256SUMS" "$sums/SHA256SUMS.gpg" scripts/ubuntu-cloudimg-signing-key.asc "$UBUNTU_SIGNING_KEY"
           published=$(awk -v n="$UBUNTU_IMAGE_NAME" '{ f = $2; sub(/^\*/, "", f) } f == n { print $1 }' "$sums/SHA256SUMS")
           if ! printf '%s' "$published" | grep -qxE '[0-9a-f]{64}'; then
             echo "::error::$UBUNTU_IMAGE_NAME is not in the signed SHA256SUMS of $UBUNTU_IMAGE_BUILD"
             exit 1
           fi
           echo "signed SHA-256 of $UBUNTU_IMAGE_BUILD/$UBUNTU_IMAGE_NAME: $published"
-          if [ -n "$UBUNTU_IMAGE_SHA256" ] && [ "$published" != "$UBUNTU_IMAGE_SHA256" ]; then
+          if [ "$published" != "$UBUNTU_IMAGE_SHA256" ]; then
             echo "::error::the signed SHA-256 of $UBUNTU_IMAGE_NAME differs from the one pinned in agent-vm.yml"
             exit 1
           fi

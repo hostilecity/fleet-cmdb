@@ -107,13 +107,16 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
   def cloud_init_script = cloud_init_argv.last.lines.map(&:chomp)
 
   # Runs the cloud-init script as cloud-init would (its argv, as written on the page), with /root moved to a scratch
-  # directory. Returns whether the downloaded binary ran, and whether the script succeeded.
+  # directory and its first line, the apt-get install of the tools (checked on its own), left out. Returns whether
+  # the downloaded binary ran, and whether the script succeeded.
   def run_cloud_init(web)
     Dir.mktmpdir do |dir|
       root = FileUtils.mkdir_p(File.join(dir, "root")).first
       *shell, script = cloud_init_argv
+      tools = "#{ApplicationController.helpers.install_tools_command(sudo: false)}\n"
+      expect(script).to start_with(tools)
       env = fake_curl(dir, web).merge("MARKER" => File.join(dir, "ran"))
-      _output, status = Open3.capture2e(env, *shell, script.sub("cd /root\n", "cd #{root}\n"))
+      _output, status = Open3.capture2e(env, *shell, script.delete_prefix(tools).sub("cd /root\n", "cd #{root}\n"))
       [ File.exist?(File.join(dir, "ran")), status.success? ]
     end
   end
@@ -132,7 +135,7 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
 
     get "/agents/install"
     expect(page.at_css("#release_version").text).to eq("1.2.0")
-    expect(command("tools_command")).to eq("sudo apt-get update && sudo apt-get install -y curl minisign && sudo -k")
+    expect(command("tools_command")).to eq("sudo apt-get -o DPkg::Lock::Timeout=600 update && sudo apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign && sudo -k")
     expect(command("download_command")).to eq(<<~SH.chomp)
       cd "$(mktemp -d)"
       curl -fL -o fleet-agent #{server}/api/v1/releases/1.2.0/binary
@@ -297,11 +300,11 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
     expect(install_flags.uniq).to contain_exactly("--server", "--token-stdin", "--quiet")
     expect(install_flags - known).to eq([])
     expect(agent_install_source).to include('std::env::var("FLEET_ENROLLMENT_TOKEN")')
-    expect(cloud_init.keys).to eq(%w[package_update packages runcmd])
-    expect(cloud_init.slice("package_update", "packages")).to eq("package_update" => true, "packages" => %w[curl minisign])
-    expect(script.first).to eq("cd /root")
+    expect(cloud_init.keys).to eq(%w[runcmd])
+    # The page's tools command, waiting for dpkg's lock as on one VM (review of #419), then the rest in /root.
+    expect(script.first(2)).to eq([ "apt-get -o DPkg::Lock::Timeout=600 update && apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign", "cd /root" ])
     expect(script.last(2)).to eq([ "chmod +x fleet-agent", "FLEET_ENROLLMENT_TOKEN='<one-time token>' ./fleet-agent install --server #{server} --quiet" ])
-    expect(script[1..-3]).to eq(vm_commands.join("\n").lines.drop(1).map(&:chomp)) # the same download and check as one VM, in /root
+    expect(script[2..-3]).to eq(vm_commands.join("\n").lines.drop(1).map(&:chomp)) # the same download and check as one VM, in /root
     expect(command("cloud_init")).to start_with("#cloud-config\n")
   end
 
@@ -330,7 +333,7 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
       expect([ output, ok ]).to eq([ "#{command('check_output')}\n", true ])
       expected = files.keys.to_h { |what| [ "#{server}/api/v1/releases/1.2.0/#{what}", "fleet-server-ca.pem" ] }
       expect(requests.to_h(&:split)).to eq({ ca_url => "-" }.merge(expected, key_url => "-")) # GitHub is checked against the system store
-      expect(cloud_init_script[1]).to eq("curl -fsSL -o fleet-server-ca.pem #{ca_url}")
+      expect(cloud_init_script[2]).to eq("curl -fsSL -o fleet-server-ca.pem #{ca_url}")
       # The guide shows these commands, with its example server.
       docs = Rails.root.join("../docs/operations/install-agent.md").read
       expect(docs).to include(*download.gsub(server, "https://fleet-vm.example.com").lines.map(&:chomp))
@@ -387,7 +390,7 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
     commands = vm_commands
     post "/hosts", params: { host: { name: "Lab sandbox", hostname: "vm-06.example.lan" } }
     tokens = page.css(".token").map(&:text)
-    expect(tokens).to include("apt-get update && apt-get install -y curl minisign", *commands)
+    expect(tokens).to include("apt-get -o DPkg::Lock::Timeout=600 update && apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign", *commands)
   end
 
   it "links a pre-registered host's token page to this page while no release is imported" do

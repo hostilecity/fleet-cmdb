@@ -15,9 +15,10 @@
 # Both systems run the same scenarios, except the packages group, which runs on Debian only for now: on
 # Ubuntu, needrestart's apt hook runs in Ubuntu's own mode, and the control that stops it is UB-TASKS's
 # (NEEDRESTART_SUSPEND=1), which turns the group on for Ubuntu. Ubuntu also runs scenario 312, the agent
-# under Ubuntu's AppArmor defaults. On Ubuntu the apt timers are switched off after the first boot, and the
-# test waits for apt to be idle, so unattended-upgrades (on by default there) cannot change the packages
-# under a check or hold the dpkg lock the install's apt-get needs.
+# under Ubuntu's AppArmor defaults. On Ubuntu the agent is installed with the apt timers on, as on a real
+# first boot, so the install page's apt-get may wait for unattended-upgrades' lock; only after the install are
+# the timers switched off, and the test waits until nothing holds apt's or dpkg's locks, so unattended-upgrades
+# cannot change the packages under a later check.
 #
 # GROUP picks the scenarios (#288). The groups are independent: each boots its own VM from the image
 # and starts from the same fresh install, so CI runs them side by side, one VM each (agent-vm.yml).
@@ -479,7 +480,7 @@ expect_one_version() {
 # Exactly the text of the dashboard's commands (cmdb/app/helpers/agent_releases_helper.rb), for a server whose
 # certificate authority curl must be given, as with Cloudflare's Origin CA; cmdb/spec/requests/agent_installs_spec.rb
 # fails if they drift apart. INSTALL_TOOLS runs as root, so without sudo.
-INSTALL_TOOLS='apt-get update && apt-get install -y curl minisign'
+INSTALL_TOOLS='apt-get -o DPkg::Lock::Timeout=600 update && apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign'
 # install_commands NAME: the download and check commands for the stub's release NAME (in place of the version in the
 # URLs), checking for release $OLD. The page's first two lines (a new private directory, and the CA certificate from
 # GitHub) are replaced by run_install_commands: the test's CA is a throwaway one, not on GitHub.
@@ -573,15 +574,6 @@ vm 'cloud-init status --wait > /dev/null || true'
 # shellcheck disable=SC2016 # expanded in the guest
 [ "$(vm '. /etc/os-release; echo "$ID $VERSION_ID"')" = "$os_id $os_version_id" ] \
     || fail "the image is not $os: $(vm 'cat /etc/os-release')"
-# apt_idle: no apt run of the system's own (apt-daily, unattended-upgrades) is active.
-apt_idle() {
-    vm_ok '! systemctl is-active --quiet apt-daily.service apt-daily-upgrade.service && ! pgrep -x "apt|apt-get|dpkg|unattended-upgr"'
-}
-if [ "$distro" = ubuntu-26.04 ]; then
-    # Test scaffolding (see the top): unattended-upgrades runs from apt-daily-upgrade.timer on Ubuntu.
-    vm 'systemctl disable --now apt-daily.timer apt-daily-upgrade.timer > /dev/null 2>&1 || true'
-    wait_until "apt to be idle after the first boot" 600 apt_idle
-fi
 # shellcheck disable=SC2016 # expanded in the guest
 echo "vm-test: booted in $((SECONDS - started))s: $(vm '. /etc/os-release; echo "$PRETTY_NAME, $(uname -r)"')"
 
@@ -612,6 +604,46 @@ echo "vm-test: installed; state files: $state_files; empty: $empty_state_files"
 # The units this branch's installer writes, which every build here carries (#232).
 UNIT_DIR=/etc/systemd/system
 units_sum=$(vm "cd $UNIT_DIR && sha256sum fleet-agent.service fleet-agent-rollback.service fleet-agent-recovery.service")
+
+# apt_idle: apt-daily and apt-daily-upgrade (which runs unattended-upgrades) are not running, and nothing holds
+# apt's or dpkg's locks: each is taken and let go at once, with the same fcntl lock apt and dpkg take. Process
+# names are not used: unattended-upgrades.service's idle shutdown helper, which runs all the time, has the same
+# 15-character name as the upgrader (review of #419).
+cat > "$tmp/apt-idle.py" << 'EOF'
+import fcntl, os, sys
+for path in ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/lib/apt/lists/lock", "/var/cache/apt/archives/lock"):
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except FileNotFoundError:
+        continue
+    try:
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print(path, "is held")
+        sys.exit(1)
+    finally:
+        os.close(fd)
+EOF
+apt_idle() {
+    vm_ok '! systemctl is-active --quiet apt-daily.service apt-daily-upgrade.service && python3 /tmp/vm-test-apt-idle.py'
+}
+if [ "$distro" = ubuntu-26.04 ]; then
+    # Test scaffolding (see the top). The install above ran with the apt timers on, as on a real first boot
+    # (baseline B5), its apt-get waiting for dpkg's lock. From here on they are off, and apt must be idle, so
+    # unattended-upgrades cannot change the packages under the dpkg-query check or a later scenario.
+    put "$tmp/apt-idle.py" /tmp/vm-test-apt-idle.py
+    vm 'systemctl disable --now apt-daily.timer apt-daily-upgrade.timer > /dev/null 2>&1 || true'
+    idle_end=$((SECONDS + 600 * slow))
+    until apt_idle; do
+        if ((SECONDS >= idle_end)); then
+            vm "python3 /tmp/vm-test-apt-idle.py; systemctl list-jobs --no-pager; systemctl status --no-pager apt-daily.service apt-daily-upgrade.service | head -n 20
+                ps -eo pid,etimes,comm,args | grep -E 'apt|dpkg|unattended' | grep -v grep" 2>&1 || true
+            fail "gave up after $((600 * slow))s waiting for apt to be idle after the install"
+        fi
+        sleep 2
+    done
+    echo "vm-test: apt is idle and its timers are off, $((SECONDS - started))s after the boot began"
+fi
 
 # --- Scenarios ----------------------------------------------------------------------------------------
 
@@ -1267,7 +1299,12 @@ apparmor_defaults() {
         || fail "the report does not say the scan could not read /proc: $(jq -c .warnings "$stub/packages.json")"
     in_use '.in_use.listening' | jq -e 'index({"package": "fvt-listen-lo", "class": "loopback"})' > /dev/null \
         || fail "the listening services are not reported beside the failed scan: $(in_use .in_use.listening)"
-    echo "the kernel's record: $(vm "journalctl --after-cursor='$cursor' -k --no-pager -o cat | grep 'apparmor=\"DENIED\"' | grep 'fvt-hide-maps' | head -n 3" || true)"
+    # The positive control for the no-denial check above, with the same query: the denial this profile causes must
+    # be in it. It also shows the failure came from AppArmor, not from another EACCES (review of #419).
+    denied=$(vm "journalctl --after-cursor='$cursor' -k --no-pager -o cat | grep 'apparmor=\"DENIED\"' || true")
+    grep 'profile="fvt-hide-maps"' <<< "$denied" | grep -q 'operation="ptrace"' \
+        || fail "the fvt-hide-maps ptrace denial is not in journalctl -k, so AppArmor denials are not visible there and the no-denial check above proves nothing: $(vm 'journalctl -b --no-pager -o cat | grep -m 5 apparmor' 2>&1)"
+    echo "the kernel's record: $(grep 'profile="fvt-hide-maps"' <<< "$denied" | head -n 2)"
 
     apparmor_cleanup
     trap - EXIT
@@ -1520,7 +1557,7 @@ record_header() {
     echo "The units scenario (#232) starts from units older than recovery mode and checks that the confirmed update writes the new version's."
     echo "The limits scenario (#182) checks the installed unit's memory and task limits are applied, and that no scenario in this VM brought the agent to them; it lists the peaks the scenarios measured."
     echo "The recovery mode scenario (#180, ADR 0030) makes a confirmed $FAULTY (the VM fault build) crash-loop and checks that recovery mode installs $FIXED."
-    echo "The inventory scenario (UB-AGENT-INSTALL) compares the inventory report with hostnamectl, os-release, /proc/meminfo, findmnt and df on the VM; the exposure scenario reads systemd-analyze security for the installed units (at most 1.9 for the service, and no more than that for recovery mode)."
+    echo "The inventory scenario (UB-AGENT-INSTALL) compares the inventory report with hostnamectl, os-release, uname, /proc/meminfo and findmnt on the VM; the exposure scenario reads systemd-analyze security for the installed units (at most 1.9 for the service, and no more than that for recovery mode)."
     [ "$distro" != ubuntu-26.04 ] || echo "The AppArmor scenario (UB-AGENT-INSTALL) checks that the agent runs unconfined under Ubuntu's AppArmor defaults with no profile of its own and no denial, that the library scan reads the maps of a listener confined by a profile, and that a scan whose reads a profile denies reports that it failed and why, never a listener that loads nothing."
     echo "The memory-limit scenario (#251) makes a confirmed $FAULTY leak once, so the kernel kills it at MemoryMax, and checks that the restarted agent's heartbeat reports systemd's restart count and how it stopped."
     echo "Each update scenario ends by checking that exactly one working version runs (links, installed versions, the service's binary, one agent process, no supervisor or update record left, an acknowledged heartbeat), that the configuration and credential are unchanged, and that a state record holds exactly what it should: kept after a confirmed update, restored by a rollback."
@@ -1533,7 +1570,7 @@ if in_group install; then
     scenario 290 "First install refuses a tampered binary, another key, and an older release (#181)" install_refusals
     scenario 300 "Package report matches dpkg-query (AC-2.3)" package_report_matches_dpkg
     scenario 309 "What is in use: listening services, the reboot flag, the library scan (VT-APPLICABILITY)" in_use_reported
-    scenario 310 "Inventory matches hostnamectl, os-release, meminfo, findmnt and df (UB-AGENT-INSTALL)" inventory_matches_host
+    scenario 310 "Inventory matches hostnamectl, os-release, uname, meminfo and findmnt (UB-AGENT-INSTALL)" inventory_matches_host
     scenario 311 "systemd-analyze security: service at most 1.9, recovery no higher (UB-AGENT-INSTALL)" sandbox_exposure
     if [ "$distro" = ubuntu-26.04 ]; then
         scenario 312 "Ubuntu's AppArmor defaults: agent unconfined, confined listener scanned, denied scan reported (UB-AGENT-INSTALL)" apparmor_defaults
