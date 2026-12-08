@@ -178,11 +178,15 @@ RSpec.describe "CIS results only for rules that can apply (UB-CIS-SKIP)", :signe
     end
 
     it "derives what the evaluator used to store, on every page and read" do
-      derived = views(fleet)
-      added = old_rows!(now: CisResult.maximum(:evaluated_at)) # as stored by the same run
+      fleet # set up before the clock stops
+      # The clock stops so both reads show the same ages ("seen a minute ago"), however slow the machine.
+      derived, added, stored = freeze_time do
+        before = views(fleet)
+        rows = old_rows!(now: CisResult.maximum(:evaluated_at)) # as stored by the same run
+        [ before, rows, views(fleet) ]
+      end
       # Ubuntu rules on the two Debian hosts, Debian rules on the Ubuntu host, and both on the 26.10 host.
       expect(added).to eq(ubuntu_count * 2 + debian_count + debian_count + ubuntu_count)
-      stored = views(fleet)
       derived.each_key { |key| expect(stored[key]).to eq(derived[key]), key }
       expect(derived["summary debian"]).to include(not_applicable: ubuntu_count - 1, not_evaluated: 1) # the disabled Ubuntu rule
       expect(derived["summary interim"]).to include(not_applicable: debian_count + ubuntu_count - 1, not_evaluated: 1, passed: 0)
