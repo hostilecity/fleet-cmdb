@@ -29,11 +29,16 @@ RSpec.describe "rules rake tasks (P2-S04)" do
     expect(AuditEntry.where(action: Audit::Actions::RULE_CREATED).map { |entry| entry.changeset["source"] }.uniq).to eq([ "rules_import" ]) # P2-D06
   end
 
-  it "disables rules missing from the file only with DISABLE_MISSING=1" do
+  it "disables rules missing from the file only with DISABLE_MISSING=1, within the file's platforms (UB-S20)" do
     run("rules:import", "FILE" => example)
     empty = write({ "format_version" => 1, "rules" => [] }.to_yaml)
     expect(run("rules:import", "FILE" => empty)).to include("Disabled: 0")
-    expect(run("rules:import", "FILE" => empty, "DISABLE_MISSING" => "1")).to include("Disabled: 10: ")
+    # The example has a rule for Ubuntu as well as Debian, so a file that does not say what it covers may not disable.
+    expect { expect { run("rules:import", "FILE" => empty, "DISABLE_MISSING" => "1") }.to output(/was not imported; nothing changed\. 1 problem\(s\):\n  \/: this file does not say which platforms it covers/).to_stderr }
+      .to raise_error(SystemExit)
+    expect(CisRule.enabled.count).to eq(10)
+    debian = write({ "format_version" => 1, "platforms" => [ { "distribution" => "debian", "versions" => [ "13" ] } ], "rules" => [] }.to_yaml)
+    expect(run("rules:import", "FILE" => debian, "DISABLE_MISSING" => "1")).to include("Disabled: 10: ")
     expect(AuditEntry.where(action: Audit::Actions::RULE_DISABLED).map { |entry| entry.changeset["source"] }.uniq).to eq([ "rules_import" ])
   end
 

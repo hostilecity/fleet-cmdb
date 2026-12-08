@@ -59,11 +59,12 @@
 <% else %><p class="muted intro">None.</p><% end %>
 
 <% left = @plan.not_listed.reject(&:disable) %>
+<% outside, left = left.partition(&:outside) %>
 <div class="verdict-group"><h3>Not listed in the file <span class="muted count"><%= @plan.not_listed.size %></span></h3></div>
 <% if @plan.not_listed.empty? %>
   <p class="muted intro" id="import_not_listed">None: the file lists every rule.</p>
 <% elsif @plan.disable_missing %>
-  <p class="muted intro" id="import_not_listed"><%= @plan.not_listed.count(&:disable).positive? ? "The enabled ones are disabled above, because \"Disable rules this file does not list\" was on." : "\"Disable rules this file does not list\" was on." %><% if left.any? %> Already disabled, left as they are: <%= safe_join(left.map { |rule| tag.span(rule.key, class: "mono") }, ", ") %>.<% end %></p>
+  <p class="muted intro" id="import_not_listed"><%= @plan.not_listed.count(&:disable).positive? ? "The enabled ones are disabled above, because \"Disable rules this file does not list\" was on." : "\"Disable rules this file does not list\" was on." %><% if outside.any? %> <span id="import_outside">Outside the platforms this file covers, left enabled: <%= safe_join(outside.map { |rule| tag.span(rule.key, class: "mono") }, ", ") %>.</span><% end %><% if left.any? %> Already disabled, left as they are: <%= safe_join(left.map { |rule| tag.span(rule.key, class: "mono") }, ", ") %>.<% end %></p>
 <% else %>
   <p class="muted intro" id="import_not_listed">These <%= pluralize(left.size, "rule") %> are left as they are, because "Disable rules this file does not list" was off: <%= safe_join(left.map { |rule| tag.span(rule.key, class: "mono") }, ", ") %>. <%= link_to "Start again with the option on", import_rules_path %> to disable them.</p>
 <% end %>

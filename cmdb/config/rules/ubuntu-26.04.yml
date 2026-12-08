@@ -1,0 +1,709 @@
+# Starter CIS-aligned rules for Ubuntu 26.04 LTS (UB-CIS, FR-S.7, FR-2.2, DEC-10, DEC-12, DEC-36).
+#
+# Written in our own words. A reference names a section of the CIS Ubuntu Linux 26.04 LTS Benchmark v1.0.0 as a
+# pointer only: no benchmark text (titles, audit steps, rationale, or remediation) is copied here. Where a rule
+# has no single matching section, the reference names the section it belongs to. Passing these rules is
+# "CIS-aligned", never "CIS compliant".
+#
+# The set follows debian-13.yml rule for rule (same facts and, where the benchmark agrees, the same conditions),
+# with keys prefixed ubuntu-2604-, plus two ufw rules, since the benchmark's firewall section covers ufw only.
+# Every rule maps to a Level 1 Server recommendation except the two marked "Level 2 Server" below, which are kept
+# because debian-13.yml has them too (see docs/operations/cis-rules.md, "Ubuntu 26.04 LTS").
+#
+# Differences from Debian 13 that these rules allow for:
+# - sudo is sudo-rs, which reads /etc/sudoers as classic sudo does, so the sudoers permission rule applies as is.
+# - SSH may be started by ssh.socket, so ssh.service can read disabled while SSH works. No rule here reads the
+#   state of an SSH unit: the sshd.* facts are sshd's effective settings (sshd -T), the same either way.
+# - The host firewall is ufw (firewall.backend).
+#
+# Import:  bin/rails rules:import FILE=config/rules/ubuntu-26.04.yml
+# Guide:   docs/operations/cis-rules.md (adding and tuning rules, platforms and DISABLE_MISSING, and the licensing note)
+# Tests:   spec/rules/ubuntu_2604_rules_spec.rb, with a passing and a failing value per rule in
+#          spec/fixtures/cis_rules/ubuntu-26.04.yml
+#
+# `platforms` says which systems this file covers: an import with DISABLE_MISSING=1 disables only missing rules
+# that apply within them, so it never touches another distribution's rules.
+#
+# Every rule omits `enabled`, so a new rule is enabled and a re-import never undoes a rule an operator disabled.
+format_version: 1
+platforms: [{ distribution: ubuntu, versions: ["26.04"] }]
+rules:
+
+  # SSH server
+
+  - key: ubuntu-2604-ssh-root-login-off
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.22"
+    title: "SSH does not accept logins as root"
+    severity: high
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.permitrootlogin"
+    condition: { eq: "no" }
+    remediation: "Set PermitRootLogin no in /etc/ssh/sshd_config (or a file in sshd_config.d), then reload ssh. Log in as a named user and use sudo."
+
+  - key: ubuntu-2604-ssh-empty-passwords-off
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.21"
+    title: "SSH refuses accounts with an empty password"
+    severity: high
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.permitemptypasswords"
+    condition: { eq: false }
+    remediation: "Set PermitEmptyPasswords no for sshd, then reload ssh."
+
+  - key: ubuntu-2604-ssh-password-login-off
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1"
+    title: "SSH password authentication is off"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.passwordauthentication"
+    condition: { eq: false }
+    remediation: "Install a public key for each user who needs SSH, then set PasswordAuthentication no for sshd and reload ssh. This checks PasswordAuthentication only: also set KbdInteractiveAuthentication no, or PAM can still ask for a password."
+
+  - key: ubuntu-2604-ssh-host-based-auth-off
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.11"
+    title: "SSH does not trust other hosts to vouch for users"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.hostbasedauthentication"
+    condition: { eq: false }
+    remediation: "Set HostbasedAuthentication no for sshd, then reload ssh."
+
+  - key: ubuntu-2604-ssh-ignore-rhosts
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.12"
+    title: "SSH ignores .rhosts and .shosts files"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.ignorerhosts"
+    condition: { eq: true }
+    remediation: "Set IgnoreRhosts yes for sshd, then reload ssh."
+
+  - key: ubuntu-2604-ssh-user-environment-off
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.23"
+    title: "SSH does not let users pass environment settings to the server"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.permituserenvironment"
+    condition: { eq: false }
+    remediation: "Set PermitUserEnvironment no for sshd, then reload ssh."
+
+  - key: ubuntu-2604-ssh-uses-pam
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.24"
+    title: "SSH runs logins through PAM"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.usepam"
+    condition: { eq: true }
+    remediation: "Set UsePAM yes for sshd, then reload ssh, so account and password policy apply to SSH logins."
+
+  - key: ubuntu-2604-ssh-max-auth-tries
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.18"
+    title: "SSH allows at most 4 authentication attempts per connection"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.maxauthtries"
+    condition: { lte: 4 }
+    remediation: "Set MaxAuthTries to 4 or fewer for sshd, then reload ssh."
+
+  - key: ubuntu-2604-ssh-max-sessions
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.19"
+    title: "SSH allows at most 10 sessions per connection"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.maxsessions"
+    condition: { lte: 10 }
+    remediation: "Set MaxSessions to 10 or fewer for sshd, then reload ssh."
+
+  - key: ubuntu-2604-ssh-login-grace-time
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.15"
+    title: "SSH drops unauthenticated connections within a minute"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.logingracetime"
+    condition: { all: [{ gte: 1 }, { lte: 60 }] }
+    remediation: "Set LoginGraceTime to between 1 and 60 seconds for sshd, then reload ssh. 0 means no limit."
+
+  - key: ubuntu-2604-ssh-log-level
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.16"
+    title: "SSH logs at INFO or VERBOSE"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.loglevel"
+    condition: { in: ["INFO", "VERBOSE"] }
+    remediation: "Set LogLevel INFO or VERBOSE for sshd, then reload ssh, so logins are recorded."
+
+  - key: ubuntu-2604-ssh-banner
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.6"
+    title: "SSH shows a banner before login"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.banner"
+    condition: { ne: "none" }
+    remediation: "Point Banner at a file such as /etc/issue.net for sshd, then reload ssh."
+
+  - key: ubuntu-2604-ssh-client-alive-interval
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.8"
+    title: "SSH checks idle clients"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.clientaliveinterval"
+    condition: { gte: 1 }
+    remediation: "Set ClientAliveInterval to a number of seconds above 0 (for example 15) for sshd, then reload ssh."
+
+  - key: ubuntu-2604-ssh-client-alive-count
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.8"
+    title: "SSH disconnects clients that stop answering"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.clientalivecountmax"
+    condition: { gte: 1 }
+    remediation: "Set ClientAliveCountMax above 0 (for example 3) for sshd, then reload ssh."
+
+  - key: ubuntu-2604-ssh-ciphers-strong
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.7"
+    title: "SSH offers no weak ciphers"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.ciphers"
+    condition: { not_in: ["3des-cbc", "aes128-cbc", "aes192-cbc", "aes256-cbc", "blowfish-cbc", "cast128-cbc", "arcfour", "arcfour128", "arcfour256", "rijndael-cbc@lysator.liu.se"] }
+    remediation: "Remove CBC-mode, 3DES, Blowfish, CAST, and RC4 ciphers from Ciphers for sshd, then reload ssh. Ubuntu 26.04's stock list passes."
+
+  - key: ubuntu-2604-ssh-kex-strong
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.13"
+    title: "SSH offers no weak key exchange methods"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.kexalgorithms"
+    condition: { not_in: ["diffie-hellman-group1-sha1", "diffie-hellman-group14-sha1", "diffie-hellman-group-exchange-sha1"] }
+    remediation: "Remove SHA-1 Diffie-Hellman methods from KexAlgorithms for sshd, then reload ssh. Ubuntu 26.04's stock list passes."
+
+  - key: ubuntu-2604-ssh-macs-strong
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.17"
+    title: "SSH offers no weak message authentication codes"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.macs"
+    condition: { not_in: ["hmac-md5", "hmac-md5-96", "hmac-ripemd160", "hmac-sha1-96", "umac-64@openssh.com", "hmac-md5-etm@openssh.com", "hmac-md5-96-etm@openssh.com", "hmac-ripemd160-etm@openssh.com", "hmac-sha1-96-etm@openssh.com", "umac-64-etm@openssh.com", "umac-128-etm@openssh.com"] }
+    remediation: "Remove MD5, RIPEMD-160, truncated SHA-1, and UMAC algorithms from MACs for sshd, then reload ssh. OpenSSH's stock list includes UMAC algorithms, so a host that does not set MACs fails: set it explicitly, for example to hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256."
+
+  - key: ubuntu-2604-ssh-x11-forwarding-off
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.9"
+    title: "SSH does not forward X11"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.x11forwarding"
+    condition: { eq: false }
+    remediation: "Set X11Forwarding no for sshd, then reload ssh. DisableForwarding yes also stops X11 forwarding, but sshd still reports the X11Forwarding setting, which is what this rule reads, so set both."
+
+  - key: ubuntu-2604-ssh-tcp-forwarding-off
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.9"
+    title: "SSH does not forward TCP ports"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "sshd.allowtcpforwarding"
+    condition: { eq: "no" }
+    remediation: "Set AllowTcpForwarding no for sshd, then reload ssh, unless the host is meant to be a jump host. DisableForwarding yes also stops TCP forwarding, but sshd still reports the AllowTcpForwarding setting, which is what this rule reads, so set both."
+
+  - key: ubuntu-2604-sshd-config-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.1"
+    title: "Only root can read or change the SSH server configuration"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/ssh/sshd_config"
+    condition: { all: [{ mode_at_most: "0600" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }
+    remediation: "Run chown root:root /etc/ssh/sshd_config and chmod 0600 /etc/ssh/sshd_config."
+
+
+  # Login and password policy
+
+  - key: ubuntu-2604-password-max-age
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.4.1.1"
+    title: "Passwords expire within a year"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "login_defs.pass_max_days"
+    condition: { all: [{ gte: 1 }, { lte: 365 }] }
+    remediation: "Set PASS_MAX_DAYS to 365 or less in /etc/login.defs. Existing accounts keep their old setting: change them with chage --maxdays."
+
+  # Level 2 Server in the benchmark; kept because debian-13.yml has it.
+  - key: ubuntu-2604-password-min-age
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.4.1.2"
+    title: "Passwords cannot be changed again the same day"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "login_defs.pass_min_days"
+    condition: { gte: 1 }
+    remediation: "Set PASS_MIN_DAYS to 1 or more in /etc/login.defs, and use chage --mindays for existing accounts."
+
+  - key: ubuntu-2604-password-warn-age
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.4.1.3"
+    title: "Users are warned at least a week before a password expires"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "login_defs.pass_warn_age"
+    condition: { gte: 7 }
+    remediation: "Set PASS_WARN_AGE to 7 or more in /etc/login.defs, and use chage --warndays for existing accounts."
+
+  - key: ubuntu-2604-password-hashing
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.4.1.4"
+    title: "login.defs names yescrypt or SHA-512 as the hashing method"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "login_defs.encrypt_method"
+    condition: { in: ["YESCRYPT", "SHA512"] }
+    remediation: "Set ENCRYPT_METHOD YESCRYPT or SHA512 in /etc/login.defs. This setting is what chpasswd and newusers use; passwords changed with passwd are hashed by PAM, so also check that the pam_unix line in /etc/pam.d/common-password says yescrypt or sha512, which this rule does not read."
+
+  - key: ubuntu-2604-inactive-account-lock
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.4.1.5"
+    title: "Accounts lock within 45 days of a password expiring"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "useradd.inactive"
+    condition: { all: [{ gte: 0 }, { lte: 45 }] }
+    remediation: "Run useradd -D -f 45 (or less), and chage --inactive for existing accounts. -1 means never."
+
+  - key: ubuntu-2604-default-umask
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.4.3.3"
+    title: "New files are not writable by the group or readable by others"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "login_defs.umask"
+    condition: { matches: "0?[0-7][2367]7" }
+    remediation: "Set UMASK 027 (or 077) in /etc/login.defs."
+
+  - key: ubuntu-2604-password-min-length
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.3.3.2.2"
+    title: "pwquality's minimum length (minlen) is 14 or more"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "pwquality.minlen"
+    condition: { gte: 14 }
+    remediation: "Set minlen = 14 or more in /etc/security/pwquality.conf (or a file in pwquality.conf.d). A positive dcredit, ucredit, lcredit, or ocredit lets a password with those characters be shorter than minlen: the password-*-credit rules check that none is positive."
+
+  - key: ubuntu-2604-password-digit-credit
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.3.3.2.3"
+    title: "Digits do not shorten the minimum password length"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "pwquality.dcredit"
+    condition: { lte: 0 }
+    remediation: "Set dcredit = 0 (or a negative number, to require digits) in /etc/security/pwquality.conf."
+
+  - key: ubuntu-2604-password-upper-credit
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.3.3.2.3"
+    title: "Upper-case letters do not shorten the minimum password length"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "pwquality.ucredit"
+    condition: { lte: 0 }
+    remediation: "Set ucredit = 0 (or a negative number, to require upper-case letters) in /etc/security/pwquality.conf."
+
+  - key: ubuntu-2604-password-lower-credit
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.3.3.2.3"
+    title: "Lower-case letters do not shorten the minimum password length"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "pwquality.lcredit"
+    condition: { lte: 0 }
+    remediation: "Set lcredit = 0 (or a negative number, to require lower-case letters) in /etc/security/pwquality.conf."
+
+  - key: ubuntu-2604-password-other-credit
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.3.3.2.3"
+    title: "Other characters do not shorten the minimum password length"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "pwquality.ocredit"
+    condition: { lte: 0 }
+    remediation: "Set ocredit = 0 (or a negative number, to require other characters) in /etc/security/pwquality.conf."
+
+  - key: ubuntu-2604-password-complexity
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.3.3.2.3"
+    title: "pwquality requires all four kinds of character (minclass 4)"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "pwquality.minclass"
+    condition: { gte: 4 }
+    remediation: "Set minclass = 4 in /etc/security/pwquality.conf. Requiring each kind with negative credits instead is not read by this rule, which checks minclass only; disable it if you use credits."
+
+  - key: ubuntu-2604-password-repeats
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.3.3.2.4"
+    title: "Passwords repeat a character at most 3 times in a row"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "pwquality.maxrepeat"
+    condition: { all: [{ gte: 1 }, { lte: 3 }] }
+    remediation: "Set maxrepeat = 3 or less (but not 0, which turns the check off) in /etc/security/pwquality.conf."
+
+
+  # Local users
+
+  - key: ubuntu-2604-only-root-uid-0
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.4.2.1"
+    title: "No account other than root has user id 0"
+    severity: critical
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "users.uid0"
+    condition: { eq: ["root"] }
+    remediation: "Give every other account with UID 0 its own id (usermod -u), or remove it."
+
+
+  # Firewall (ufw) and automatic updates
+
+  - key: ubuntu-2604-firewall-enabled
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 4"
+    title: "A host firewall is enabled"
+    severity: high
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "firewall.enabled"
+    condition: { eq: true }
+    remediation: "Allow SSH first (ufw allow OpenSSH), then run ufw enable. Another firewall (nftables, firewalld) also passes this rule, but not the ufw rules below."
+
+  - key: ubuntu-2604-firewall-ufw
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 4.1.1"
+    title: "The firewall the agent finds is ufw"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "firewall.backend"
+    condition: { eq: "ufw" }
+    remediation: "Install ufw (apt install ufw), allow SSH (ufw allow OpenSSH), and run ufw enable. The agent reports the first firewall that is installed and enabled, so an enabled nftables or firewalld service shows instead of ufw: disable it, or disable this rule if that firewall is your choice."
+
+  - key: ubuntu-2604-ufw-service
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 4.1.2"
+    title: "The ufw service is enabled and running"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:ufw.service"
+    condition: { all: [{ field: "active", eq: "active" }, { field: "enabled", eq: "enabled" }] }
+    remediation: "Run systemctl unmask ufw.service, then systemctl enable --now ufw.service. The unit can run while ufw itself is off, so also run ufw enable (allow SSH first); the firewall-enabled rule checks that."
+
+  - key: ubuntu-2604-automatic-updates
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 1.2.2"
+    title: "Security updates install automatically"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "auto_updates.enabled"
+    condition: { eq: true }
+    remediation: "Ubuntu installs and enables unattended-upgrades by default. If it was removed or turned off, install it and run dpkg-reconfigure -plow unattended-upgrades, or apply updates on a schedule some other way and disable this rule."
+
+
+  # File permissions
+
+  - key: ubuntu-2604-passwd-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 7.1.1"
+    title: "/etc/passwd is owned by root and not writable by others"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/passwd"
+    condition: { all: [{ mode_at_most: "0644" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }
+    remediation: "Run chown root:root /etc/passwd and chmod 0644 /etc/passwd."
+
+  - key: ubuntu-2604-passwd-backup-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 7.1.2"
+    title: "/etc/passwd- is owned by root and not writable by others"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/passwd-"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0644" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/passwd- and chmod 0644 /etc/passwd-."
+
+  - key: ubuntu-2604-group-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 7.1.3"
+    title: "/etc/group is owned by root and not writable by others"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/group"
+    condition: { all: [{ mode_at_most: "0644" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }
+    remediation: "Run chown root:root /etc/group and chmod 0644 /etc/group."
+
+  - key: ubuntu-2604-group-backup-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 7.1.4"
+    title: "/etc/group- is owned by root and not writable by others"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/group-"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0644" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/group- and chmod 0644 /etc/group-."
+
+  - key: ubuntu-2604-shadow-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 7.1.5"
+    title: "/etc/shadow is readable only by root and the shadow group"
+    severity: high
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/shadow"
+    condition: { all: [{ mode_at_most: "0640" }, { field: "owner", eq: "root" }, { field: "group", in: ["root", "shadow"] }] }
+    remediation: "Run chown root:shadow /etc/shadow and chmod 0640 /etc/shadow."
+
+  - key: ubuntu-2604-shadow-backup-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 7.1.6"
+    title: "/etc/shadow- is readable only by root and the shadow group"
+    severity: high
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/shadow-"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0640" }, { field: "owner", eq: "root" }, { field: "group", in: ["root", "shadow"] }] }] }
+    remediation: "Run chown root:shadow /etc/shadow- and chmod 0640 /etc/shadow-."
+
+  - key: ubuntu-2604-gshadow-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 7.1.7"
+    title: "/etc/gshadow is readable only by root and the shadow group"
+    severity: high
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/gshadow"
+    condition: { all: [{ mode_at_most: "0640" }, { field: "owner", eq: "root" }, { field: "group", in: ["root", "shadow"] }] }
+    remediation: "Run chown root:shadow /etc/gshadow and chmod 0640 /etc/gshadow."
+
+  - key: ubuntu-2604-gshadow-backup-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 7.1.8"
+    title: "/etc/gshadow- is readable only by root and the shadow group"
+    severity: high
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/gshadow-"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0640" }, { field: "owner", eq: "root" }, { field: "group", in: ["root", "shadow"] }] }] }
+    remediation: "Run chown root:shadow /etc/gshadow- and chmod 0640 /etc/gshadow-."
+
+  - key: ubuntu-2604-sudoers-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.2"
+    title: "/etc/sudoers is read-only and owned by root"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/sudoers"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0440" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/sudoers and chmod 0440 /etc/sudoers. sudo-rs, the default sudo on Ubuntu 26.04, reads this file as classic sudo does. Edit it only with visudo."
+
+  - key: ubuntu-2604-grub-config-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 1.4.2"
+    title: "Only root can read the boot loader configuration"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/boot/grub/grub.cfg"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0600" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /boot/grub/grub.cfg and chmod 0600 /boot/grub/grub.cfg. update-grub may reset it, so check after kernel updates."
+
+  - key: ubuntu-2604-crontab-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.4.1.2"
+    title: "Only root can read or change /etc/crontab"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/crontab"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0600" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/crontab and chmod 0600 /etc/crontab."
+
+  - key: ubuntu-2604-cron-hourly-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.4.1.3"
+    title: "Only root can use /etc/cron.hourly"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/cron.hourly"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0700" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/cron.hourly and chmod 0700 /etc/cron.hourly."
+
+  - key: ubuntu-2604-cron-daily-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.4.1.4"
+    title: "Only root can use /etc/cron.daily"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/cron.daily"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0700" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/cron.daily and chmod 0700 /etc/cron.daily."
+
+  - key: ubuntu-2604-cron-weekly-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.4.1.5"
+    title: "Only root can use /etc/cron.weekly"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/cron.weekly"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0700" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/cron.weekly and chmod 0700 /etc/cron.weekly."
+
+  - key: ubuntu-2604-cron-monthly-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.4.1.6"
+    title: "Only root can use /etc/cron.monthly"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/cron.monthly"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0700" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/cron.monthly and chmod 0700 /etc/cron.monthly."
+
+  - key: ubuntu-2604-cron-d-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.4.1.8"
+    title: "Only root can use /etc/cron.d"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/cron.d"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0700" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/cron.d and chmod 0700 /etc/cron.d."
+
+  - key: ubuntu-2604-motd-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 1.6.6"
+    title: "/etc/motd is owned by root and not writable by others"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/motd"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0644" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/motd and chmod 0644 /etc/motd."
+
+  - key: ubuntu-2604-issue-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 1.6.7"
+    title: "/etc/issue is owned by root and not writable by others"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/issue"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0644" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/issue and chmod 0644 /etc/issue."
+
+  - key: ubuntu-2604-issue-net-access
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 1.6.8"
+    title: "/etc/issue.net is owned by root and not writable by others"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "file:/etc/issue.net"
+    condition: { any: [{ absent: true }, { all: [{ mode_at_most: "0644" }, { field: "owner", eq: "root" }, { field: "group", eq: "root" }] }] }
+    remediation: "Run chown root:root /etc/issue.net and chmod 0644 /etc/issue.net."
+
+
+  # Services that should run
+
+  - key: ubuntu-2604-cron-running
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.4.1.1"
+    title: "The cron daemon is enabled and running"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:cron.service"
+    condition: { all: [{ field: "active", eq: "active" }, { field: "enabled", eq: "enabled" }] }
+    remediation: "Run systemctl enable --now cron."
+
+  # Level 2 Server in the benchmark; kept because debian-13.yml has it.
+  - key: ubuntu-2604-auditd-running
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 6.2.1.2"
+    title: "The audit daemon is enabled and running"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:auditd.service"
+    condition: { all: [{ field: "active", eq: "active" }, { field: "enabled", eq: "enabled" }] }
+    remediation: "Ubuntu does not install auditd by default: run apt install auditd, then systemctl enable --now auditd."
+
+  - key: ubuntu-2604-apparmor-running
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 1.3.1.2"
+    title: "AppArmor is enabled"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:apparmor.service"
+    condition: { all: [{ field: "active", eq: "active" }, { field: "enabled", eq: "enabled" }] }
+    remediation: "Run systemctl enable --now apparmor, and check that the kernel was not booted with apparmor=0."
+
+  - key: ubuntu-2604-journald-running
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 6.1.1.1.1"
+    title: "The systemd journal is running"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:systemd-journald.service"
+    condition: { field: "active", eq: "active" }
+    remediation: "Run systemctl start systemd-journald and find out why it stopped (journalctl -b)."
+
+
+  # Services that should not be in use
+
+  - key: ubuntu-2604-avahi-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.2"
+    title: "Avahi (mDNS) is not running"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:avahi-daemon.service"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Run apt purge avahi-daemon, or systemctl disable --now avahi-daemon.service avahi-daemon.socket if something depends on it."
+
+  - key: ubuntu-2604-cups-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.11"
+    title: "No print server is running"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:cups.service"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Run apt purge cups, or systemctl disable --now cups.service cups.socket."
+
+  - key: ubuntu-2604-snmp-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.15"
+    title: "No SNMP agent is running"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:snmpd.service"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Run apt purge snmpd unless the host is monitored over SNMP; then keep it and disable this rule."
+
+  - key: ubuntu-2604-dhcp-server-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.3"
+    title: "The ISC DHCP server is not running"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:isc-dhcp-server.service"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Run apt purge isc-dhcp-server unless this host serves DHCP; then disable this rule for it. This rule reads the ISC server's unit only: a Kea DHCP server (kea-dhcp4-server and kea-dhcp6-server) is not checked."
+
+  - key: ubuntu-2604-nfs-server-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.9"
+    title: "No NFS server is running"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:nfs-server.service"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Run apt purge nfs-kernel-server unless this host exports file systems; then disable this rule for it."
+
+  - key: ubuntu-2604-rpcbind-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.12"
+    title: "rpcbind is not running"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:rpcbind.service"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Run apt purge rpcbind, or systemctl disable --now rpcbind.service rpcbind.socket if NFS needs it."
+
+  - key: ubuntu-2604-samba-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.14"
+    title: "No Samba file server is running"
+    severity: medium
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:smbd.service"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Run apt purge samba unless this host shares files with Windows clients; then disable this rule for it."
+
+  - key: ubuntu-2604-ftp-server-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.6"
+    title: "No FTP server is running"
+    severity: high
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:vsftpd.service"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Run apt purge vsftpd and use SFTP over SSH instead."
+
+  - key: ubuntu-2604-apache-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.19"
+    title: "Apache is not running"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:apache2.service"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Run apt purge apache2 unless this host is a web server; then disable this rule for it."
+
+  - key: ubuntu-2604-nginx-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.19"
+    title: "nginx is not running"
+    severity: low
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:nginx.service"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Run apt purge nginx unless this host is a web server; then disable this rule for it."
+
+  - key: ubuntu-2604-telnet-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.16"
+    title: "No telnet server is started by a socket unit"
+    severity: critical
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:telnet.socket"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Remove the telnet server package (for example apt purge telnetd inetutils-telnetd) and use SSH. This rule reads telnet.socket only: a telnet server started by inetd is not seen, so check dpkg -l for telnetd too."
+
+  - key: ubuntu-2604-rsh-not-in-use
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1"
+    title: "No rsh server is started by a socket unit"
+    severity: critical
+    applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+    fact: "service:rsh.socket"
+    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
+    remediation: "Remove the rsh server package (rsh-server or rsh-redone-server, whichever is installed) and use SSH. This rule reads rsh.socket only: an rsh server started by inetd is not seen."
