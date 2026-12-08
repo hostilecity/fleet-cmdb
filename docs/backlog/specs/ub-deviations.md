@@ -12,7 +12,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 - the allow-listed vendor repositories (owner decision 7): Docker (`download.docker.com`) and PostgreSQL's PGDG (`apt.postgresql.org`), and nothing else (owner, 2026-12-07, second round on #394), each with its Ubuntu suite;
 - needrestart's expected effective mode, `l` (owner decision 5);
 - the expected kernel metapackage;
-- Pro and Livepatch expected off (or on, if decision 1 is B);
+- Ubuntu Pro optional, ESM only: when `pro.attached` is true, both `esm-infra` and `esm-apps` enabled; Livepatch expected off (ADR 0036 [Amendment 1](../../decisions/0036-ubuntu-2604-lts.md#amendment-1-ubuntu-pro-allowed-esm-only-owner-2026-12-08), owner 2026-12-08; this replaces "Pro and Livepatch expected off");
 - automatic updates on;
 - no snaps.
 
@@ -32,13 +32,13 @@ Both files are checked when the server starts: a malformed file stops it, and so
   - `apt_sources_outside_baseline` (naming the entries; an allow-listed vendor repository is not one);
   - `vendor_packages_untracked` (with the count; not a deviation, a note that these packages are "vendor, not tracked");
   - `needrestart_not_list` (the effective mode is not `l`; `ubuntu_auto` says "services restart automatically after unattended upgrades");
-  - `pro_attached`;
-  - `livepatch_active`;
+  - `pro_services_incomplete` (Pro attached without `esm-infra`, `esm-apps` or both, with the missing services in its facts; Amendment 1, A3 and A4). A Pro-attached host with both services gets no code: Pro is allowed since 2026-12-08, and `pro_attached` is no longer a code (A2);
+  - `livepatch_active` (unchanged: Livepatch stays outside the baseline, since it ships only as a snap and B7 purges snapd; never credited);
   - `auto_updates_off`;
   - `snaps_installed` (with the count);
-  - `baseline_unknown` (a fact unreadable or missing, for example from an older agent).
+  - `baseline_unknown` (a fact unreadable or missing, for example from an older agent, or `pro.attached` true with `pro.services` unreadable; Amendment 1, A5).
 - `kernel_not_matched` comes from UB-KERNEL's evaluation column.
-- **The host page** shows a "Baseline" panel: "Matches the op-works baseline (as of <snapshot time>)" only when every fact was read and none deviates; otherwise each deviation in words, with what it means for the counts. Snaps and outside sources say "packages from these sources are not checked" (ADR 0036, honesty rules 5 and 6).
+- **The host page** shows a "Baseline" panel, with the host's Pro state as information ("Ubuntu Pro: not attached", or "Ubuntu Pro: attached, esm-infra and esm-apps"; not a deviation). It shows "Matches the op-works baseline (as of <snapshot time>)" only when every fact was read and none deviates; otherwise each deviation in words, with what it means for the counts. Snaps and outside sources say "packages from these sources are not checked" (ADR 0036, honesty rules 5 and 6).
 - **The fleet list** gains a "Deviates from the baseline" filter on an indexed summary column, in keyset pages.
 - **The Packages tab** marks each package in `apt.vendor_packages` "vendor, not tracked", on Debian and Ubuntu hosts alike.
 - **On a Debian host** the panel is "Package sources": "Packages come only from Debian's archive and the allow-listed vendor repositories (as of <snapshot time>)" when both facts were read and nothing deviates; otherwise the deviation or the vendor note in words. The fleet list's "Deviates from the baseline" filter includes Debian hosts with `apt_sources_outside_baseline`.
@@ -53,6 +53,7 @@ Both files are checked when the server starts: a malformed file stops it, and so
 
 - Specs:
   - each code for its fixture;
+  - Pro (Amendment 1): a Pro host with both ESM services gets no code; one with only `esm-infra`, only `esm-apps` or neither gets `pro_services_incomplete` naming what is missing; `pro.services` unreadable gives `baseline_unknown`; Livepatch enabled gives `livepatch_active`;
   - a baseline host with every fact read gets none;
   - an unreadable fact gives `baseline_unknown` and no "matches" text;
   - a stale Debian tracker does not mark a Ubuntu host, and the reverse;
@@ -64,4 +65,4 @@ Both files are checked when the server starts: a malformed file stops it, and so
 
 None. The allow-list is decided (owner, 2026-12-07): Docker and PGDG only, any other repository flagged on both distributions.
 
-ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 3 (`livepatch_active` is shown, never credited), 5 (`kernel_track_hwe` is a deviation, not a refusal) and 11 (the baseline is a file in fleet-cmdb), and once-over default 1 (`distribution_not_in_profile`).
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 3 (`livepatch_active` is shown, never credited; still a deviation after Amendment 1), 5 (`kernel_track_hwe` is a deviation, not a refusal) and 11 (the baseline is a file in fleet-cmdb), and once-over default 1 (`distribution_not_in_profile`). Amendment 1 (owner, 2026-12-08) and its conservative defaults A2 (`pro_attached` dropped, not kept as an informational code), A3 (one code naming the missing services in its facts) and A5 (unreadable services are `baseline_unknown`), approved by the owner on 2026-12-08.

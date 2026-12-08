@@ -1,6 +1,6 @@
 # ADR 0036: Ubuntu 26.04 LTS on x86_64 joins the fleet profile, with full feature parity on an op-works baseline
 
-- Status: Accepted by the owner on 2026-12-07. The owner decided that day to support Ubuntu 26.04 LTS, took decisions 1 to 16 below ("Decided by the owner"), approved the 11 defaults under "Decided here" and the plan once-over's, and accepted this ADR.
+- Status: Accepted by the owner on 2026-12-07. The owner decided that day to support Ubuntu 26.04 LTS, took decisions 1 to 16 below ("Decided by the owner"), approved the 11 defaults under "Decided here" and the plan once-over's, and accepted this ADR. **Amended by the owner on 2026-12-08** ([Amendment 1](#amendment-1-ubuntu-pro-allowed-esm-only-owner-2026-12-08)): Ubuntu Pro is allowed, ESM only, which replaces decision 1 and baseline B4.
 - Decision issue: DEC-36
 - Requirements: `FR-S.7` (new), `FR-S.5`, `FR-S.6` (the host and compliance reads gain `distribution`, decision 9), `FR-1.3`, `FR-1.5`, `FR-2.1` to `FR-2.6`, `FR-3.1`, `FR-3.3`, `NFR-1`, `NFR-3`, `AC-4.1` to `AC-4.6` (new)
 - Amends: [ADR 0001](0001-fleet-profile.md) (DEC-01). The fleet profile becomes two distributions on x86_64. Nothing else in ADR 0001 changes: x86_64 only, systemd, dpkg and apt, one static musl binary.
@@ -96,7 +96,7 @@ Everything that depends on the distribution is keyed by an **ecosystem** string,
 | `Ecosystems::TABLE` (`[id, version_id]` to ecosystem) | `["debian", "13"]` to `Debian:13` | `["ubuntu", "26.04"]` to `Ubuntu:26.04:LTS` |
 | `Ecosystems::MANAGERS` | `dpkg` | `dpkg` (the existing comparator; Ubuntu versions are Debian versions) |
 | `Ecosystems::BACKPORTS` | `Debian:14`, `Debian:15` | none (section 5, backports) |
-| `Ecosystems::PROFILES` (new; replaces `backports_into` for `touches`) | `Debian:13` reads `Debian:13`, plus `Debian:14` and `Debian:15` for backports | `Ubuntu:26.04:LTS` and `Ubuntu:26.04:LTS+pro` (below) |
+| `Ecosystems::PROFILES` (new; replaces `backports_into` for `touches`) | `Debian:13` reads `Debian:13`, plus `Debian:14` and `Debian:15` for backports | `Ubuntu:26.04:LTS`, and `Ubuntu:26.04:LTS+pro`, `+pro-infra` and `+pro-apps` (below; Amendment 1) |
 | `config/triage_releases.yml` | `trixie` | `resolute`, under a new `ubuntu:` tracker |
 | `config/triage_applicability.yml` | `Debian` family | `Ubuntu` family (section 6) |
 | `config/signed_sources.yml` | `linux-signed-amd64`, `shim-signed` | `linux-signed` to `linux`, version rule `binary` (from the package facts above); others after UB-SPIKE's listing |
@@ -107,8 +107,9 @@ Everything that depends on the distribution is keyed by an **ecosystem** string,
 | Profile key | Reads these OSV ecosystems | For |
 |---|---|---|
 | `Debian:13` | `Debian:13`; `Debian:14` and `Debian:15` for backports only (ADR 0011) | Every Debian host. Today's behaviour, now written in the table |
-| `Ubuntu:26.04:LTS` | `Ubuntu:26.04:LTS` for verdicts and fixes; `Ubuntu:Pro:26.04:LTS` only for `chunk_matches.pro_fixed_version` and `pro_pocket` | Every Ubuntu host without Pro evidence (decision 1) |
-| `Ubuntu:26.04:LTS+pro` | Both. For each advisory and source, the Pro entry decides where there is one and its pocket's service is enabled on the host; otherwise the standard entry decides | Only a host whose evidence shows Pro attached (UB-PRO). Pro hosts are deviations (decision 1) |
+| `Ubuntu:26.04:LTS` | `Ubuntu:26.04:LTS` for verdicts and fixes; `Ubuntu:Pro:26.04:LTS` only for `chunk_matches.pro_fixed_version` and `pro_pocket` | Every Ubuntu host without Pro evidence, and a Pro-attached host with no ESM service enabled or whose services cannot be read |
+| `Ubuntu:26.04:LTS+pro` | Both. For each advisory and source, the Pro entry decides where there is one and its pocket is `esm-infra` or `esm-apps`; otherwise the standard entry decides | A host whose evidence shows Pro attached with both `esm-infra` and `esm-apps` enabled (UB-PRO). Since Amendment 1 (owner, 2026-12-08) this is the baseline's Pro setup, not a deviation |
+| `Ubuntu:26.04:LTS+pro-infra`, `Ubuntu:26.04:LTS+pro-apps` | Both, as `+pro`, but the Pro entry decides only where its pocket is the one enabled service | A Pro-attached host with only `esm-infra` or only `esm-apps` enabled. It carries `pro_services_incomplete` (Amendment 1), and the missing pocket's fixes stay N3, named |
 
 **One table, `Ecosystems::PROFILES`, used everywhere a profile meets an ecosystem:**
 
@@ -119,7 +120,7 @@ Everything that depends on the distribution is keyed by an **ecosystem** string,
 - **`Advisories::Freshness` and the `advisory_data_stale` caveat**, per profile;
 - **`SignedSources.reported`**, by the profile's family.
 
-A profile is a pure function of advisory data and the package (and, for `+pro`, the pockets the host has enabled, which split it into at most three keys if the spike finds pockets readable: `+pro`, `+pro-infra`, `+pro-apps`). So ADR 0028's rule holds: a chunk's verdicts for a profile are exact for every host on it. A host whose Pro evidence changes changes profile. That is the same path as a host that changes ecosystem: decision 7 of ADR 0028 matches any chunk of its set that has no evaluation for the new profile, and the host's transitions run.
+A profile is a pure function of advisory data and the package (and, for `+pro`, the pockets the host has enabled, which split it into three keys: `+pro`, `+pro-infra`, `+pro-apps`. UB-SPIKE found the pockets readable from the purl's `distro` qualifier on 2026-12-08; see Amendment 1). So ADR 0028's rule holds: a chunk's verdicts for a profile are exact for every host on it. A host whose Pro evidence changes changes profile. That is the same path as a host that changes ecosystem: decision 7 of ADR 0028 matches any chunk of its set that has no evaluation for the new profile, and the host's transitions run.
 
 **Chunks** are unchanged: a chunk's hash covers its entries, not the distribution. Debian and Ubuntu packages share almost no versions (Ubuntu's carry `ubuntu` revisions), so they share few chunks, and a shared chunk simply has one verdict set per profile. **Chunk locks** are keyed `"<profile>:<chunk id>"` (`VulnerabilityMatcher::Chunks::LOCK_NAMESPACE`), so a Ubuntu match never waits on a Debian one.
 
@@ -162,21 +163,21 @@ The rule table of [VT-M1](../backlog/specs/vt-epic.md#vt-m1-the-triage-model) is
 |---|---|---|
 | I1, I2, K1, K2 | `Debian` applicability family | `Ubuntu` family, with kernel companions (section 6) |
 | F1 | the advisory's fix for `Debian:13` | the advisory's fix for the host's profile. On the standard profile a fix under `Ubuntu:Pro:26.04:LTS` only is **not** F1: it is N3 (below) |
-| F2 | tracker resolved, newer than installed, with no fix in the advisory | VEX `released` (or `fixed`) at a version newer than installed, with no fix in the advisory and none that needs Pro on a standard-profile host |
+| F2 | tracker resolved, newer than installed, with no fix in the advisory | VEX `released` (or `fixed`) at a version newer than installed, with no fix in the advisory and none that needs Pro, unless the host's profile took the Pro entry for that advisory (an enabled `esm-infra` or `esm-apps` pocket). So a fix that needs Pro is never F2 on the standard profile, on a host without the service whose pocket carries it, or from a non-ESM pocket on any profile (Amendment 1, review of #416) |
 | I3 | tracker resolved with no version, or `0` | VEX `not-affected` or `DNE` while the advisory still lists the source |
 | I4 | tracker resolved at a version not newer than installed | VEX `released` at a version not newer than installed |
 | I5 | tracker urgency `unimportant`, once KEV data exists | **none.** Ubuntu's `negligible` is "only theoretical in nature" (About CVEs), not "does not affect the binary packages", so it is never Ignorable. It reaches L4 (decided here 2) |
-| N3 | tracker urgency `end-of-life`, or `<removed>` and still installed | VEX `ignored`: "won't be fixed" for the release. VEX does not say why, so the end-of-life cases cannot be told apart from the rest, and all of them are Needs attention (decided here 1). **And** a fix only in Ubuntu Pro on a host without Pro (decision 6) |
+| N3 | tracker urgency `end-of-life`, or `<removed>` and still installed | VEX `ignored`: "won't be fixed" for the release. VEX does not say why, so the end-of-life cases cannot be told apart from the rest, and all of them are Needs attention (decided here 1). **And** a Pro fix the host cannot install: a fix only in Ubuntu Pro on a host without Pro (decision 6), on a host without the ESM service whose pocket carries it, or from a non-ESM pocket on any host (Amendment 1, A1) |
 | N4, L2, L3 | CVSS vector, then the tracker's scope | CVSS vector, then nothing: VEX carries no scope, so with no vector the rules fall to L5, as with no tracker entry |
 | L4 | no-DSA note (none, postponed, ignored) | VEX `deferred`, or priority `negligible` |
 | no tracker rule | tracker undetermined or no entry | VEX `needs-triage`, `needed` or `pending`, or no entry |
 
-**A fix only in Ubuntu Pro** (decisions 1 and 6). On the standard profile, a verdict whose only fix is under `Ubuntu:Pro:26.04:LTS` has no fix through the archive this host uses, and none will come there. That is what Debian's end of life means (VT-M1: "no fix will ever come, which is a reason to act"), so it is **N3, Needs attention**, named: "No security fix for this host without Ubuntu Pro (fixed in X for Ubuntu Pro)."
+**A fix only in Ubuntu Pro** (decisions 1 and 6). On the standard profile, a verdict whose only fix is under `Ubuntu:Pro:26.04:LTS` has no fix through the archive this host uses, and none will come there. That is what Debian's end of life means (VT-M1: "no fix will ever come, which is a reason to act"), so it is **N3, Needs attention**, named: "No security fix for this host without Ubuntu Pro (fixed in X for Ubuntu Pro)." Since Amendment 1 the same holds on a Pro profile for a fix whose pocket's service is not enabled ("No security fix for this host without esm-apps (fixed in X in esm-apps)"), and on every profile for a fix from a non-ESM pocket ("Fixed only outside the ESM services this fleet allows (X)", A1); UB-TRIAGE-RULES words each reason.
 
 - It keeps N3's place in the order: I3 and I4 (Ubuntu says the release is not affected, or the installed version is fixed), O1 (a recorded control), and N1 and N2 (KEV, EPSS) come first.
 - It is never Fix available, never counted as fixable, as a work item or as a quick win, and never hidden.
 - The host tab shows a "Pro-only fix" count beside the buckets.
-- On a Pro profile (UB-PRO), the Pro fix is the host's fix when its pocket's service is enabled, so it is F1.
+- On a Pro profile (UB-PRO), the Pro fix is the host's fix when its pocket's service is enabled and that pocket is `esm-infra` or `esm-apps` (Amendment 1, A1), so it is F1.
 
 **Universe, honestly.** Standard maintenance covers main only; universe gets security maintenance only through ESM. On a host without Pro, Canonical's fixes for universe packages are Pro-only, so their findings land in N3 as above. Universe CVEs with no fix anywhere follow the ordinary rules. The server cannot tell which installed packages came from universe: dpkg does not record the component. So it says so only finding by finding, when Pro has a fix. Data sources and the Baseline panel say plainly: "Universe packages get security fixes only through Ubuntu Pro. On this host, their unfixed flaws appear when Canonical publishes a Pro fix." The baseline (B3) asks op-works to install from main where it can.
 
@@ -236,7 +237,7 @@ op-works builds the hardened Ubuntu image. These are the assumptions this design
 | B1 | Ubuntu 26.04 LTS server, amd64, systemd | DEC-01, DEC-36 | inventory `os`, `architecture` | Install refused; an upgraded host is "not in the fleet profile" |
 | B2 | GA kernel, flavour `generic` (`linux-generic`, or `linux-virtual` if op-works' build uses it; UB-SPIKE records which), no `-hwe-` metapackage | The applicability table knows it; HWE rolls to new series (decided here 5) | `kernel_version`, `kernel.metapackage` | `kernel_track_hwe`, keyed only on a `-hwe-` metapackage; `kernel_not_matched` when the running kernel is unknown |
 | B3 | apt suites `resolute`, `resolute-updates` and `resolute-security`, components `main`, `restricted` and `universe`, from the Ubuntu archive or its mirror. **Plus the named vendor repositories the baseline file allow-lists** for op-works' service roles (decision 7), for example Docker's and PostgreSQL's PGDG. No `-backports`, no `-proposed`, no PPA, and no other repository. op-works installs from main where it can | Ubuntu's data covers Ubuntu's archive only; backports cannot be identified (section 5); universe gets fixes only through Pro (section 5) | `apt.sources`, `apt.vendor_packages` | `apt_sources_outside_baseline` for any other repository, naming the suites and hosts. An allow-listed vendor repository is not a deviation; its packages are shown as "vendor, not tracked" and counted in `vendor_packages_untracked` |
-| B4 | **No Ubuntu Pro, no Livepatch** (decision 1) | Pro's free tier is 5 machines; a token would be a secret in the image pipeline; standard maintenance covers main until May 2031 | `pro.attached`, `livepatch.state` | `pro_attached`, `livepatch_active` (shown; neither changes a bucket until UB-PRO) |
+| B4 | **Ubuntu Pro allowed, ESM only: esm-infra and esm-apps both enabled; no Livepatch** (Amendment 1, owner 2026-12-08; it replaces "No Ubuntu Pro, no Livepatch" of 2026-12-07). Pro is optional: op-works may attach it when it configures a VM, at provision time, never in the image | With both services every Pro fix in an ESM pocket is installable, so the host is matched on `+pro`; a fix from a non-ESM pocket is not, and stays N3 (Amendment 1, A1). Livepatch ships only as a snap, and B7 purges snapd. The token never enters an image or fleet-cmdb (U4) | `pro.attached`, `pro.services`, `livepatch.state` | `pro_services_incomplete` (Pro attached without `esm-infra` or `esm-apps`, naming each missing service); `livepatch_active` (shown, never credited, decided here 3). A host without Pro is not a deviation |
 | B5 | `unattended-upgrades` installed and enabled for `-security`, `Automatic-Reboot` false: Ubuntu's default | Security fixes land within a day without an operator | existing facts `auto_updates.installed`, `auto_updates.enabled` | `auto_updates_off` (and the CIS-aligned rule fails) |
 | B6 | needrestart in list mode: `$nrconf{restart} = 'l'` in `/etc/needrestart/conf.d/` (decision 5) | Otherwise Ubuntu mode restarts, after the next `unattended-upgrades` run (B5, daily), every service still mapping replaced libraries, including those the agent's task left listed, at a time no operator chose. The explicit setting is what LP #2068543's fix honours. It also keeps `services_needing_restart` meaningful, as on Debian | `needrestart.mode` (effective, section 8) | `needrestart_not_list` when the effective mode is anything but `l` (`ubuntu_auto` included) |
 | B7 | No snaps (snapd purged) | Snap packages are invisible to dpkg, so their flaws would go unseen | `snaps.count` | `snaps_installed` with the count |
@@ -251,7 +252,7 @@ op-works builds the hardened Ubuntu image. These are the assumptions this design
 ### 10. Honesty rules
 
 1. **Not in the profile is not "no findings".** An interim or other-LTS Ubuntu host is "not evaluated" with the reason, as today.
-2. **A fix only in Ubuntu Pro is Needs attention (N3), not Fix available**, on a host without Pro evidence, and is not hidden: the reason and a count say a Pro fix exists (decision 6).
+2. **A fix only in Ubuntu Pro is Needs attention (N3), not Fix available**, on a host without Pro evidence or without the ESM service whose pocket carries it (Amendment 1), and is not hidden: the reason and a count say a Pro fix exists (decision 6).
 3. **No Ubuntu triage data** (never imported, turned off, stale) disables the rules that need it (F2, I3, I4, N3, L4), which is more cautious; stale data is still used (ADR 0032 point 4). The tier says "not checked against Ubuntu's triage".
 4. **An unknown kernel gets no kernel rule and a caveat.** `kernel_not_matched` (host scope) on the host tab, the tier and the operator API's compliance read.
 5. **dpkg and the distribution's archive only.** A host with apt sources outside its distribution's allow-list, or with packages from an allow-listed vendor repository, carries `apt_sources_outside_baseline` or `vendor_packages_untracked` beside its counts, on Debian and Ubuntu alike (decision 10); a Ubuntu host with snaps carries `snaps_installed`: "packages from these sources are not checked" or "vendor, not tracked".
@@ -259,7 +260,7 @@ op-works builds the hardened Ubuntu image. These are the assumptions this design
 7. **Livepatch is never credited.** `livepatch_active` is shown; K1 and K2 still ask for the reboot.
 8. **Per-distribution freshness.** Data sources, the Risk page and the operator API's fleet caveats (`advisory_data_stale`, `tracker_data_stale`) are computed from the sources the host's own ecosystem uses, so a stale Debian tracker never marks a Ubuntu host, and the reverse. Fleet totals that mix distributions say how many hosts of each, with each one's data date.
 9. **A refused or oversized record is an error on Data sources**, counted per ecosystem; the host tier says "not fully checked" while the last full import of its ecosystem had any.
-10. **The operator API** gains the host caveat codes above (`kernel_not_matched`, `snaps_installed`, `apt_sources_outside_baseline`, `vendor_packages_untracked`, `pro_attached`, `livepatch_active`, `auto_updates_off`, `needrestart_not_list`, `kernel_track_hwe`, `baseline_unknown`, and `distribution_not_in_profile` from the once-over), and the host and compliance reads gain `distribution` (decision 9, UB-API). ADR 0033 already makes a tool treat an unknown code as "not accepted", so adding codes is safe.
+10. **The operator API** gains the host caveat codes above (`kernel_not_matched`, `snaps_installed`, `apt_sources_outside_baseline`, `vendor_packages_untracked`, `pro_services_incomplete` (Amendment 1; it replaced `pro_attached`, which was never served), `livepatch_active`, `auto_updates_off`, `needrestart_not_list`, `kernel_track_hwe`, `baseline_unknown`, and `distribution_not_in_profile` from the once-over), and the host and compliance reads gain `distribution` (decision 9, UB-API). ADR 0033 already makes a tool treat an unknown code as "not accepted", so adding codes is safe.
 
 ### 11. Threats
 
@@ -267,7 +268,7 @@ The rows are U1 to U11 in [the threat model, section 6.12](phase-3-threat-model.
 
 - A tampered Ubuntu feed is bounded as Debian's (U1), and VEX can move buckets, never states (U2).
 - Decompression bombs are capped (U3).
-- No Pro token is ever in an image or in fleet-cmdb (U4).
+- No Pro token is ever in an image or in fleet-cmdb (U4). Since Amendment 1, op-works attaches Pro at provision time.
 - A wrong kernel classification fails toward "no kernel rule" (U5).
 - A spoofed distribution or Pro claim misleads only about that host (U6, U7).
 - Ubuntu's needrestart must not restart services during the update task: `NEEDRESTART_SUSPEND=1` on the upgrade step plus list mode on the image (U8). With the image off list mode, `unattended-upgrades` restarts services on its own schedule (U9).
@@ -276,7 +277,7 @@ The rows are U1 to U11 in [the threat model, section 6.12](phase-3-threat-model.
 
 ### 12. Scale (a million hosts)
 
-- **Matching** grows with distinct chunks, as ADR 0028 says. A mixed fleet adds Ubuntu's distinct chunks, and the Pro profile at most a second verdict set for chunks Pro hosts use. No per-host matching is added.
+- **Matching** grows with distinct chunks, as ADR 0028 says. A mixed fleet adds Ubuntu's distinct chunks, and the Pro profiles a verdict set for each Pro key the fleet's hosts use, for the chunks those hosts use. Baseline Pro hosts all use `+pro`; `+pro-infra` and `+pro-apps` exist only for deviating hosts (Amendment 1). No per-host matching is added.
 - **Imports** are two feeds under one lock. A Ubuntu import's run follows ADR 0034: only hosts on sets with Ubuntu verdicts that changed. Ubuntu's kernel advisories change often, as Debian's do, and the bound already keeps a text-only change from re-matching anyone.
 - **The triage source** is one document a refresh, staged with `COPY` and replaced per release in one transaction (P2-S16). Its changes feed the daily coalesced re-triage (`TriageSignalChange`, kind `tracker`, now with the tracker name), so a churny day is still one pass.
 - **Pages** keep a fixed number of statements:
@@ -289,12 +290,12 @@ The rows are U1 to U11 in [the threat model, section 6.12](phase-3-threat-model.
 
 No blocking decision remains. Decisions 1 to 4 were the recommended options; 5 to 8 followed the review of PR #378.
 
-1. **Ubuntu Pro:** no Pro on the images (B4). Pro-only fixes are named and counted apart, never Fix available. A host that reports Pro attached is a deviation, matched on a Pro profile once UB-PRO is built. Rejected: Pro on every image (a token in the image pipeline, and the free tier covers 5 machines), and ignoring Pro data (it would hide that a fix exists).
+1. *Replaced on 2026-12-08 by [Amendment 1](#amendment-1-ubuntu-pro-allowed-esm-only-owner-2026-12-08) (Pro allowed, ESM only). The text accepted on 2026-12-07 follows.* **Ubuntu Pro:** no Pro on the images (B4). Pro-only fixes are named and counted apart, never Fix available. A host that reports Pro attached is a deviation, matched on a Pro profile once UB-PRO is built. Rejected: Pro on every image (a token in the image pipeline, and the free tier covers 5 machines), and ignoring Pro data (it would hide that a fix exists).
 2. **Feeds:** OSV plus Ubuntu's VEX data, falling back automatically to OSV alone if UB-SPIKE finds VEX unusable. Rejected: OVAL (a second format and binary-level matching) and the paged Security API.
 3. **Fleet view:** one fleet and one triage view for Debian and Ubuntu, with the distribution shown and filterable and freshness per distribution. The parity table in section 5 must stay complete.
 4. **Egress:** fetch directly; the owner adds `security-metadata.canonical.com` to OPNsense. Its OSV half is superseded by decision 8.
 5. **needrestart:** both controls. The image sets `$nrconf{restart}='l'` (B6); the agent sets `NEEDRESTART_SUSPEND=1` on the upgrade step, and its own `needrestart -b -r l` still runs. A host whose effective mode is not list-only is a deviation (`needrestart_not_list`).
-6. **Pro-only fixes:** on a host without Pro, Needs attention (N3), named as a Pro-only fix.
+6. **Pro-only fixes:** on a host without Pro, Needs attention (N3), named as a Pro-only fix. *Widened by Amendment 1 (2026-12-08): also on a host without the ESM service whose pocket carries the fix, and for a fix from a non-ESM pocket on any host.*
 7. **Repositories (B3):** named vendor repositories (Docker and PostgreSQL PGDG, decision 13) are allow-listed, and their packages are shown as "vendor, not tracked". Any other repository is a deviation.
 8. **OSV source:** both OSV and VEX come from `security-metadata.canonical.com`, so both come from one publisher's snapshot.
 
@@ -316,7 +317,7 @@ Decisions 13 to 16 were taken on PR #394 the same day (second round):
 
 1. **Ubuntu `ignored` is N3 (Needs attention)**, not L4 as Debian's `<ignored>` is: VEX says "won't be fixed" without saying why, and Ubuntu uses it for end-of-life cases as well. If UB-SPIKE finds the reason in VEX, the explicit "minor issue" cases may move to L4 with the owner's OK.
 2. **Ubuntu `negligible` is never Ignorable.** It is L4 (Low risk), reached only after N1, N2 and N4. Debian's I5 has no Ubuntu equivalent.
-3. **Livepatch is not credited; reboots are required.** K1 and K2 are unchanged and `livepatch_active` is shown. Crediting it would need Pro (decision 1), an import of LSN records, which name kernel modules rather than packages, and agent evidence of the applied patch level. Canonical also says Livepatch does not replace kernel updates.
+3. **Livepatch is not credited; reboots are required.** K1 and K2 are unchanged and `livepatch_active` is shown. Crediting it would need Pro (decision 1), an import of LSN records, which name kernel modules rather than packages, and agent evidence of the applied patch level. Canonical also says Livepatch does not replace kernel updates. *Unchanged by Amendment 1 (2026-12-08):* Pro is now allowed, but ESM only; Livepatch stays outside the baseline (it ships only as a snap, and B7 purges snapd), `livepatch_active` stays a deviation, and kernel findings and reboot-needed stay until the new kernel boots.
 4. **`LSN-…` records are skipped and counted**, not imported, and not counted as malformed.
 5. **HWE kernels are a deviation** (`kernel_track_hwe`), not refused. An HWE kernel the tables know is matched normally; one they do not know gets `kernel_not_matched`. A new HWE series is added to the tables as a data change.
 6. **CIS-aligned rules do not wait:** CIS Ubuntu Linux 26.04 LTS v1.0.0 is published. The UB-CIS builder needs a copy of the benchmark for the section references (owner item, met on 2026-12-07).
@@ -356,6 +357,42 @@ The once-over checked every page, API, job, tool and document for what Ubuntu ne
 2. **The Vulnerabilities tab's triage chip follows the host's tracker** (UB-TRACKERS, UB-TRIAGE-SOURCE): Debian hosts keep "Debian: no security update planned"; Ubuntu hosts get "Ubuntu: fix deferred or not planned" (`deferred`, `ignored`). Its words are approved with UB-MOCKUP.
 3. *Withdrawn by the review of #394.* It kept UB-TRIAGE-SOURCE open under option B of decision 2 because that issue also held the per-tracker freshness. That part is now UB-TRACKERS, so under option B UB-TRIAGE-SOURCE is simply closed as not planned.
 4. **The new rule form preselects no distribution** (UB-NEUTRAL); today it preselects Debian 13. The operator picks one, and the preview refuses a rule without one.
+
+## Amendment 1: Ubuntu Pro allowed, ESM only (owner, 2026-12-08)
+
+**The owner's decision (2026-12-08):** "i decided to allow enabling PRO, so we should support that in our agent". The same day the owner added that op-works' Pro VMs are **ESM only, with no Livepatch**: Livepatch ships only as a snap, and the Ubuntu image purges snapd (B7). This replaces decision 1 and baseline B4 as accepted on 2026-12-07. Their earlier text is kept, marked as replaced, so the history stays readable.
+
+Decided by the owner (2026-12-08):
+
+1. **Pro is allowed, ESM only.** op-works may attach Ubuntu Pro when it configures a VM. B4 is now "Ubuntu Pro allowed, ESM only: esm-infra and esm-apps both enabled; no Livepatch." A Pro-attached host with both services matches the baseline, so it is no longer a deviation.
+2. **Both ESM services, or a deviation.** A Pro-attached host matches the baseline only with both `esm-infra` and `esm-apps` enabled. A host with only one of them carries **`pro_services_incomplete`**, and the host page names the missing service. Fixes from the missing service's pocket stay N3, named, as UB-PRO already said ("No security fix for this host without esm-apps", for example).
+3. **Livepatch stays outside the baseline.** `livepatch_active` stays a deviation, as before. Kernel handling is unchanged (decided here 3): Livepatch is never credited, and kernel findings and reboot-needed stay until the new kernel boots. The reason: Livepatch ships only as a snap, and B7 purges snapd. A host with Livepatch therefore also carries `snaps_installed`.
+4. **No token in an image or in fleet-cmdb (U4 holds).** op-works attaches Pro at provision time. The agent's evidence is unchanged: `pro.attached` and `pro.services` come from the Pro client's public status file only, with no network call, and the reader never opens the client's `private/` directory.
+
+**UB-SPIKE's answer on pockets (2026-12-08).** The pockets can be read from the purl's `distro` qualifier. Under `Ubuntu:Pro:26.04:LTS` the archive had 2,487 records (729 with a Pro-only fix) and `distro` values `esm-apps/resolute` 2,526 and `resolute` 12. It had no `esm-infra/resolute` entry yet: main is in standard maintenance until May 2031. Availability read "Available with Ubuntu Pro" 741 times and "Livepatch subscription required" 12 times. Draft PR #407 records the spike's results; this amendment only uses them. So section 3's per-pocket profile keys apply: `+pro` (both services), `+pro-infra` and `+pro-apps` (one service, a deviation).
+
+Decided here (conservative; approved by the owner on 2026-12-08):
+
+- **A1. A Pro entry whose pocket is not an ESM pocket is never the host's fix.** The 12 `distro=resolute` entries, which are probably the 12 needing a Livepatch subscription (not yet confirmed record by record), name no ESM pocket; an entry with no `distro` qualifier is treated the same. On every profile they are kept as a Pro fix the host cannot install: N3, with their own reason ("Fixed only outside the ESM services this fleet allows (X)", UB-TRIAGE-RULES), never F1 and never F2. An ESM-only host cannot install them, and Livepatch is never credited. If #407 confirms they are Livepatch-only kernel fixes, K1 and K2 take kernel packages first, so this reason appears only where no kernel rule applies.
+- **A2. `pro_attached` is dropped, not kept as an "informational" caveat.** Every code in the operator API's compliance read keeps meaning "a reason you must review". An informational code would invite tools to accept a class of codes, which weakens ADR 0033's rule that an unknown code is not accepted. `pro_attached` was never served (UB-DEVIATIONS, #388, is open), so no tool depends on it. The new `pro_services_incomplete` is a host code, and a tool that does not know it refuses the host. `livepatch_active` is unchanged. The Pro state itself (attached, services) is shown in the host page's Baseline panel only. It is not added to the operator API: that would be an additive v1 field, which is the owner's call. **The cost, stated (review of #416):** the operator API then carries no Pro signal at all. A host whose results rest on Pro data, a spoofed Pro claim included, looks to a tool exactly like a host without Pro. That is accepted: op-works knows which VMs it attached, and a false claim is equivalent to a VM lying about its packages (V2, U7).
+- **A3. One code, not one per service.** `pro_services_incomplete` is one code, as `snaps_installed` is. The facts stored with the deviation name the missing service or services, and the host page shows them. The API gives the code only.
+- **A4. Pro attached with no ESM service enabled** is `pro_services_incomplete`, naming both. The host stays on the standard profile, as UB-PRO already said.
+- **A5. Pro attached but `pro.services` unreadable** gives `baseline_unknown`, and the host stays on the standard profile. No Pro fix is credited without evidence of its service (honesty rule 6).
+
+**Open question for the owner (review of #416).** Does the Pro client's public status file still show `esm-infra` and `esm-apps` as enabled after the contract expires? If so, a lapsed host stays on `+pro` while new Pro fixes become uninstallable to it. UB-SPIKE's fixtures should capture an expired contract. If the file carries an expiry date (not a secret, so U4 would hold), the reader could report it and the server treat an expired contract as no ESM service. Until the owner decides, nothing reads an expiry.
+
+### Which issues the amendment affects
+
+| Change | Issues |
+|---|---|
+| B4 replaced: Pro allowed, ESM only, no Livepatch | UB-DEVIATIONS (#388), UB-HANDOFF (#404), UB-ACCEPT (#393), FR-S.7 and AC-4.6 |
+| `pro_services_incomplete` added; `pro_attached` dropped (A2, A3, A4); `livepatch_active` unchanged | UB-DEVIATIONS (#388), UB-MOCKUP (#398), UB-API (#405, which states that Pro is no part of `distribution`) |
+| The evidence that feeds the new code (`pro.services`); no reader change | UB-AGENT-EVIDENCE (#387) |
+| Per-pocket profile keys apply (UB-SPIKE); non-ESM pockets never the fix (A1); unreadable services (A5) | UB-PRO (#389), UB-PROFILE (#380), UB-MATCH (#383) |
+| F2 and N3 for Pro fixes the host cannot install; the reasons for a missing service and a non-ESM pocket | UB-TRIAGE-RULES (#386), UB-PRO (#389) |
+| Livepatch still not credited on Pro hosts | UB-KERNEL (#384) |
+| `--pro-share` seeds hosts with both ESM services | UB-SEED (#401), UB-PRO (#389) |
+| U4 and U7 reworded, with their residuals; no attach-token copy left on the VM | the threat model, section 6.12; UB-HANDOFF (#404) |
 
 ## Alternatives considered
 

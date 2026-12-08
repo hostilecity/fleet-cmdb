@@ -13,7 +13,7 @@ Implementation details for the GitHub issue with this key. The issue states only
   - A new `PROFILES` table (ADR 0036 section 3): profile key to the OSV ecosystems it reads, and the role of each.
     - `Debian:13` reads `Debian:13`, plus `Debian:14` and `Debian:15` for backports, so today's `BACKPORTS` rows are expressed in it.
     - `Ubuntu:26.04:LTS` reads itself, and `Ubuntu:Pro:26.04:LTS` for the Pro fix only.
-    - `Ubuntu:26.04:LTS+pro` is listed but unused until UB-PRO.
+    - `Ubuntu:26.04:LTS+pro`, `+pro-infra` and `+pro-apps` are listed but unused until UB-PRO (UB-SPIKE found the pockets readable on 2026-12-08, so all three apply; ADR 0036 [Amendment 1](../../decisions/0036-ubuntu-2604-lts.md#amendment-1-ubuntu-pro-allowed-esm-only-owner-2026-12-08)).
     - A profile key is never an OSV ecosystem name; the server refuses to boot if one is.
   - Everything that maps a profile to ecosystems reads that table: `VulnerabilityMatcher::Chunks.touches` and `restamp!` (a change in ecosystem E touches the evaluations of every profile that reads E, replacing `backports_into` there), `AdvisoryImport.covering`, `Advisories::Freshness`, `HostComplianceRead`'s `advisory_data_stale`, and `SignedSources.reported`.
   - `imported` is every ecosystem any profile reads.

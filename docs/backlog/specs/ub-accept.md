@@ -17,7 +17,7 @@ On a VM from the op-works Ubuntu 26.04 image, enrolled on the test server:
 | AC-4.3 | Bucket table specs; the running kernel's fix is K1 or K2 with one work item | UB-TRIAGE-RULES and UB-KERNEL specs; host tab |
 | AC-4.4 | The Ubuntu rule file imports and evaluates; Debian hosts show not applicable; `DISABLE_MISSING` scoped | Rules page, Configuration tab |
 | AC-4.5 | On a VM upgraded in place to 26.10, both tasks are refused with `not_in_fleet_profile` while reports go on (owner, 2026-12-07). With needrestart in Ubuntu's default mode: the update task reboots nothing; a service whose package was not upgraded but which uses an upgraded library keeps its PID and is listed; held-back and phased packages are reported; a signed update and a forced rollback | Task output, VM test log |
-| AC-4.6 | A second VM changed to deviate (snap installed, `-proposed` enabled, unattended-upgrades off, needrestart's list mode removed) shows each deviation and the API caveats; a Docker or PGDG package shows "vendor, not tracked" without a deviation; on a Debian host, a package from Debian's allow-listed vendor repository shows "vendor, not tracked" with `vendor_packages_untracked`, and another repository gives `apt_sources_outside_baseline` (owner decision 10) | Host page, compliance read output |
+| AC-4.6 | A second VM changed to deviate (snap installed, `-proposed` enabled, unattended-upgrades off, needrestart's list mode removed) shows each deviation and the API caveats; if op-works attaches Ubuntu Pro, a Pro VM with both ESM services shows no Pro deviation, and with `esm-apps` disabled shows `pro_services_incomplete` naming it (B4 as amended by the owner, 2026-12-08); a Docker or PGDG package shows "vendor, not tracked" without a deviation; on a Debian host, a package from Debian's allow-listed vendor repository shows "vendor, not tracked" with `vendor_packages_untracked`, and another repository gives `apt_sources_outside_baseline` (owner decision 10) | Host page, compliance read output |
 
 Also check (plan once-over, 2026-12-07):
 
@@ -29,7 +29,7 @@ Also check (plan once-over, 2026-12-07):
 
 ## Notes
 
-- The delivery note names each owner decision taken for ADR 0036 (1 to 12, the approved defaults included).
+- The delivery note names each owner decision taken for ADR 0036 (1 to 12, the approved defaults included), and its Amendment 1 (owner, 2026-12-08: Ubuntu Pro allowed, ESM only, replacing decision 1 and B4).
 - UB-PRO is not part of acceptance; if it was built, its specs are named.
 - No 72-hour soak on Ubuntu is part of acceptance: the agent is the same binary, and the owner runs soaks in later stages without blocking acceptance, as for the phases. If the owner wants one, it is a new issue.
 
