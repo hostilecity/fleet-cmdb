@@ -2,9 +2,9 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
 
-Owner decisions 2, 4 and 8 of ADR 0036 (2026-12-07). If UB-SPIKE found that VEX does not reduce to (release, source package, CVE) with a status, Ubuntu runs with no tracker data (option B of decision 2), and the owner is told in UB-SPIKE's PR. **This issue is then not closed** (plan once-over, 2026-12-07): it still delivers the tracker-keyed freshness and display (UB-S14 and UB-S14a) with no Ubuntu importer, so Data sources says "Ubuntu's triage: not available" and the tier says "not checked against Ubuntu's triage" (ADR 0036 section 4 and honesty rule 3), and UB-S12's store changes and UB-S13 are left out. Before, nothing would have shown that state (a default of this once-over, listed in its PR for the owner's OK).
+Owner decisions 2, 4 and 8 of ADR 0036 (2026-12-07). If UB-SPIKE found that VEX does not reduce to (release, source package, CVE) with a status, Ubuntu runs with no tracker data (option B of decision 2), and the owner is told in UB-SPIKE's PR. **This issue is then not closed** (plan once-over, 2026-12-07): it still delivers the tracker-keyed freshness and display (UB-S14 and UB-S14a) with no Ubuntu importer, so Data sources says "Ubuntu's triage: not available" and the tier says "not checked against Ubuntu's triage" (ADR 0036 section 4 and honesty rule 3), and UB-S12's store changes and UB-S13 are left out. Before, nothing would have shown that state (ADR 0036 once-over default 3, decided by the owner 2026-12-07).
 
 ## UB-S12: A tracker-keyed triage store
 
@@ -38,7 +38,7 @@ Owner decisions 2, 4 and 8 of ADR 0036 (2026-12-07). If UB-SPIKE found that VEX 
 - Data sources gains the Ubuntu triage row, with its freshness and malformed counts.
 - **The host tab** (plan once-over, 2026-12-07) (`DebianTriageHelper`, which becomes per tracker; `host_vulnerabilities/show.html.erb`, `package.html.erb`, `_groups.html.erb`):
   - the legend names the host's tracker and source ("Ubuntu: … lines are Ubuntu Security's own status for resolute, from Canonical's VEX data");
-  - the "Debian: no security update planned" chip is shown only on Debian hosts. On a Ubuntu host the same place has "Ubuntu: fix deferred or not planned" (`deferred` and `ignored`), counted the same way (a default of this once-over, approved through UB-D01);
+  - the "Debian: no security update planned" chip is shown only on Debian hosts. On a Ubuntu host the same place has "Ubuntu: fix deferred or not planned" (`deferred` and `ignored`), counted the same way (ADR 0036 once-over default 2, decided by the owner 2026-12-07; its words are approved with UB-D01);
   - the package page's "Debian triage for" line reads "<tracker> triage for <release>";
   - "not available" reasons (`FindingTriage::REASONS`) name the host's tracker and its setting (`FLEET_UBUNTU_TRIAGE_URL`);
   - the CVE link goes to the host's tracker's page (`https://ubuntu.com/security/<CVE>` for Ubuntu), built from a validated CVE id as today.
@@ -76,4 +76,4 @@ Today every freshness reader asks Debian's tracker (`DebianTriage::Freshness`, k
 
 None. The fallback is decided ([owner decision 2](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07): automatic, OSV alone), and so are the source and egress (decisions 4 and 8).
 
-Pending ADR 0036 defaults this issue builds on: none directly (decided here 1 and 2 are applied by UB-TRIAGE-RULES).
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): none directly (decided here 1 and 2 are applied by UB-TRIAGE-RULES).

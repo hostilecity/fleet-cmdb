@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
 
 Added by the plan once-over (2026-12-07, refs #378) for owner decision 3 (2026-12-07): "one fleet and one triage view for Debian and Ubuntu", and the owner's instruction the same day, "I want a unified view regardless of the distro". The once-over searched every view, helper, model and operations document for "Debian", "trixie" and `Debian:13`. Each hit that is about Ubuntu's own data, kernels, triage or tasks is in the acceptance criteria of the issue that changes that behaviour (the table below says which). What is left, text and defaults that say "Debian" where they mean any supported system, is this issue.
 
@@ -13,7 +13,7 @@ The words follow mockup UB-D01 (UB-DASH), which lists each changed text; nothing
 | Place | Today | After |
 |---|---|---|
 | Rules page search placeholder (`rules/index.html.erb`) | "ssh or CIS Debian 13 5.1" | an example that names no distribution, or one of each |
-| New rule form (`RuleForm.blank`, `rules/_form.html.erb`) | platform preselected as `debian` `13`; reference placeholder "CIS Debian Linux 13 v1.0.0 5.1.9" | **no platform preselected**: the operator chooses one from the fleet profile's distributions, and the preview refuses a rule with none, as it refuses other missing fields (default, for the owner's OK in the once-over PR) |
+| New rule form (`RuleForm.blank`, `rules/_form.html.erb`) | platform preselected as `debian` `13`; reference placeholder "CIS Debian Linux 13 v1.0.0 5.1.9" | **no platform preselected**: the operator chooses one from the fleet profile's distributions, and the preview refuses a rule with none, as it refuses other missing fields (decided by the owner 2026-12-07, ADR 0036 once-over default 4) |
 | Configuration tab with no rules (`host_configs/show.html.erb`) | "Import the starter rules with `... FILE=config/rules/debian-13.yml`" | names the file for the host's distribution and release, or both files when the host is not in the profile |
 | Privacy page (`pages/privacy.html.erb`) | "from OSV and the Debian Security Tracker" | every outside source the server is configured to fetch, Canonical's included (UB-OSV and UB-TRIAGE-SOURCE add theirs; this issue makes the list come from one place) |
 | `docs/operations/install-server.md` step 5 | loads `debian-13.yml` | loads both starter files |
@@ -46,4 +46,4 @@ A spec reads the views, the helpers and `config/triage_controls.yml`, and fails 
 
 None.
 
-Pending ADR 0036 defaults this issue builds on: none. The rule form's "no platform preselected" is this once-over's default, listed in its PR for the owner's OK.
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): none. The rule form's "no platform preselected" is ADR 0036's once-over default 4, decided by the owner 2026-12-07.

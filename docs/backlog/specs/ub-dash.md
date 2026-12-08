@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
 
 Owner decision 3 (2026-12-07): one fleet and one triage view, with the distribution shown and filterable.
 
@@ -15,7 +15,7 @@ Static HTML in `docs/mockups/ubuntu/`, reusing the phase mockups' CSS, with no J
 - **The Risk page:** fleet totals with "N Debian, M Ubuntu hosts" and each distribution's data date; the tier qualifiers per distribution; quick wins naming the distribution ("Ubuntu 26.04 LTS", not the raw key).
 - **The Compliance page** (plan once-over, 2026-12-07): the distribution shown under each host's name and a visible "Distribution" filter (today only a hidden parameter reached from Data sources' "Hosts using it" links), and the CIS totals line saying how many hosts of each distribution it counts. The pass rate stays one fleet figure (owner decision 3) over each host's own rules.
 - **Words:** every changed text of the milestone, in one table (UB-NEUTRAL's and each issue's), so the owner approves the words with the layouts.
-- **The host tab:** Ubuntu's status beside a finding, the "Pro-only fix" count and an N3 reason for one, `kernel_not_matched`, and the Baseline panel (UB-DEVIATIONS) with a deviating host (`needrestart_not_list`, `apt_sources_outside_baseline`) and a vendor package marked "vendor, not tracked".
+- **The host tab:** Ubuntu's status beside a finding, the "Pro-only fix" count and an N3 reason for one, `kernel_not_matched`, and the Baseline panel (UB-DEVIATIONS) with a deviating host (`needrestart_not_list`, `apt_sources_outside_baseline`) and a vendor package marked "vendor, not tracked"; and a Debian host's "Package sources" panel with a Docker package from Debian's allow-listed repository (owner decision 10).
 
 ## UB-S21: Build
 
@@ -36,4 +36,4 @@ Static HTML in `docs/mockups/ubuntu/`, reusing the phase mockups' CSS, with no J
 
 - **The owner's approval of mockup UB-D01**, which covers every Ubuntu view of the milestone (AGENTS.md: dashboard work starts from an approved mockup; [owner decision 3](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07)). Nothing else needs an answer.
 
-Pending ADR 0036 defaults this issue builds on: none.
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): none.

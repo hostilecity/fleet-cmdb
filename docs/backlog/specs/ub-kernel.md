@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
 
 ## UB-S10: The `Ubuntu` applicability family
 
@@ -42,4 +42,4 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 - **The owner's OK on the classification table** in the PR: every 26.04 binary built by `linux` and `linux-signed`, as image, companion, no runtime code, or ordinary package, each with its reason, as #270's Debian list had ([ADR 0036 section 6](../../decisions/0036-ubuntu-2604-lts.md#6-kernel)). The issue is not done without it.
 
-Pending ADR 0036 defaults this issue builds on (not blocking): decided here 3 (Livepatch is not credited: K1 and K2 still ask for the reboot) and 5 (an HWE kernel the tables do not know gets `kernel_not_matched`).
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 3 (Livepatch is not credited: K1 and K2 still ask for the reboot) and 5 (an HWE kernel the tables do not know gets `kernel_not_matched`).

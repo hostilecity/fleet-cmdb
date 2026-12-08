@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
 
 Added by the plan once-over (2026-12-07, refs #378). The owner decided that op-works builds the hardened Ubuntu images ("We can be opinionated as we will be building the hardened images in opworks"). The image is op-works' work, tracked in that repository; this issue writes down, in fleet-cmdb, what fleet-cmdb needs from it, so op-works can build to it and UB-ACCEPT can run on it. Documentation only.
 
@@ -20,7 +20,8 @@ It also says:
 - **The agent's opt-in** through the operator API (pre-registration and the token, ADR 0033), as today for Debian.
 - **Egress:** the VM reaches the agent hostname and the Ubuntu archive or mirror only; the fleet-cmdb server, not the VM, reaches `security-metadata.canonical.com` (owner decision 4).
 - **No secrets in the image:** no Pro token (U4), no agent credential.
-- **The baseline file** `cmdb/config/baselines/ubuntu-26.04.yml` is fleet-cmdb's (ADR 0036, decided here 11). A change op-works makes to the image's baseline changes that file in the same release, or every new host shows a deviation. The page names who opens that PR.
+- **Debian images too** (owner decision 10): a Debian VM's package sources are checked against `cmdb/config/baselines/debian-13.yml` (Debian's archive and the vendor repositories allow-listed for Debian), so op-works' Debian image and service roles keep to that list, or their hosts show `apt_sources_outside_baseline`.
+- **The baseline files** `cmdb/config/baselines/ubuntu-26.04.yml` and `debian-13.yml` are fleet-cmdb's (ADR 0036, decided here 11). A change op-works makes to the image's baseline changes that file in the same release, or every new host shows a deviation. The page names who opens that PR.
 - **Checking a new image:** build one VM, enroll it, and read its Baseline panel and its compliance read (`GET /hosts/:id/compliance`): no deviation code, no `baseline_unknown`.
 
 No real hostnames or addresses: `vm-01.example.lan`, `mirror.example.lan`, 192.0.2.0/24.
@@ -33,4 +34,4 @@ No real hostnames or addresses: `vm-01.example.lan`, `mirror.example.lan`, 192.0
 
 None for this document. Whether op-works opens its own issue for the image is the owner's call in that repository.
 
-Pending ADR 0036 defaults this issue builds on (not blocking): decided here 5 (HWE kernels are a deviation) and 11 (the baseline file lives in fleet-cmdb).
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 5 (HWE kernels are a deviation) and 11 (the baseline file lives in fleet-cmdb).

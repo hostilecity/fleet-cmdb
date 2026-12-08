@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 12 and approved its 11 defaults and the plan once-over's 4 on 2026-12-07, so nothing in it awaits the owner's OK.
 
 The build environment that wrote ADR 0036 could not reach `storage.googleapis.com` or `security-metadata.canonical.com`. This issue measures what the ADR could only cite, on a machine that can, and commits small fixtures. It writes no application code. Its PR changes the ADR and the later specs wherever the data says otherwise.
 
@@ -59,6 +59,6 @@ There is no code. `LANG=C.UTF-8 ruby import.rb check` passes, and the fixtures a
 
 ## Open questions
 
-- **Where does the spike run?** The build environment cannot reach `security-metadata.canonical.com` (ADR 0036, "Not verified from here"). It needs a machine on the owner's network once OPNsense allows that host ([owner decision 4](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07)), or another machine the owner names. Nothing else here needs an answer.
+None. **Where it runs** is decided ([owner decision 12](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07): from the fleet-cmdb server or a homelab VM, once OPNsense allows `security-metadata.canonical.com` (decision 4). The build environment cannot reach that host.
 
-Pending ADR 0036 defaults this issue informs (not blocking): decided here 1 (whether VEX gives a reason for `ignored`), 4 (the share of `LSN` records), 7 (whether 26.04 writes the reboot flag), and 10 (no gate: the spike starts at once).
+ADR 0036 defaults this issue informs (decided by the owner 2026-12-07): decided here 1 (whether VEX gives a reason for `ignored`), 4 (the share of `LSN` records), 7 (whether 26.04 writes the reboot flag), and 10 (no gate: the spike starts at once).

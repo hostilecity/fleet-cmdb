@@ -696,9 +696,10 @@
 
 # Ubuntu 26.04 LTS (ADR 0036, DEC-36, FR-S.7), decided by the owner 2026-12-07. No gate. UB-SPIKE first; the
 # server and agent tracks then run side by side and meet at UB-ACCEPT. The owner took ADR 0036's decisions 1 to 8 on
-# 2026-12-07. UB-PRO builds the Pro profile for hosts that report Pro (a deviation) and does not block acceptance.
+# 2026-12-07 (and 9 to 12 on #394). UB-PRO builds the Pro profile for hosts that report Pro (a deviation) and does not block acceptance.
 # The plan once-over (2026-12-07, refs #378) added UB-CVE-IDS, UB-SEED, UB-NEUTRAL and UB-HANDOFF, widened others for
-# owner decision 3 (one fleet view), and gave every issue its decisions and open questions (stub_extras).
+# owner decision 3 (one fleet view), and gave every issue its decisions and open questions (stub_extras). The owner's
+# decisions 9 to 12 on #394 (2026-12-07) added UB-API, put vendor-repository caveats on Debian too, and approved every default.
 - key: UB-SPIKE
   title: "DEC-36: measure Ubuntu's data feeds and record 26.04 packaging fixtures"
   milestone: 6
@@ -711,8 +712,7 @@
     - "Any ADR 0036 assumption the data contradicts is listed in the PR for the owner, with the spec change it implies; option B of decision 2 is named if VEX cannot be reduced."
   blocked_by: []
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md]
-  questions:
-    - "Where does the spike run? The build environment cannot reach security-metadata.canonical.com, so it needs a machine on the owner's network once OPNsense allows that host (ADR 0036 owner decision 4), or another machine the owner names."
+  questions: []
 
 - key: UB-CVE-IDS
   title: "FR-2.4: one CVE id rule for every distribution's advisory ids"
@@ -840,33 +840,34 @@
   questions: []
 
 - key: UB-AGENT-EVIDENCE
-  title: "FR-2.1: report the Ubuntu baseline evidence as config facts"
+  title: "FR-2.1: report the Ubuntu baseline evidence, and package sources on both distributions"
   milestone: 6
   labels: ["area:agent", "area:server", "area:api"]
   covers: [FR-S.7, FR-2.1]
-  goal: "The agent reports Pro, Livepatch, snaps, apt sources, vendor packages, the effective needrestart mode and kernel metapackage facts read-only, and its existing facts are proven on Ubuntu 26.04."
+  goal: "The agent reports Pro, Livepatch, snaps, needrestart and kernel facts on Ubuntu, and apt sources and vendor packages on Debian and Ubuntu (decision 10), read-only, and its existing facts are proven on 26.04."
   done:
     - "Each fact is in the manifest with a schema; the agent reads it with no new privilege and no network call, and reports unreadable with a reason, never a guess (tests over UB-SPIKE fixtures)."
-    - "The Pro reader never opens the client's private/ directory and reports no token field (tests); needrestart's effective mode reads Ubuntu mode; deb822 and one-line apt sources both parse."
+    - "The Pro reader never opens private/ and reports no token field; needrestart reads Ubuntu mode; deb822 and one-line sources parse; both VM legs report a package from a local allow-listed vendor repository (tests)."
     - "Every existing fact reader gives the right values over UB-SPIKE's 26.04 fixtures (sshd, login and PAM policy, users, automatic updates, ufw, systemd units with ssh.socket); the vendor index reader is bounded."
   blocked_by: [UB-AGENT-INSTALL]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md]
   questions:
-    - "Which vendor repositories are on the allow-list? Owner decision 7 names Docker and PostgreSQL PGDG as examples; the manifest's parameters need the exact list (each repository's host and suite) before the vendor-package reader can be finished."
+    - "Which vendor repositories are on the allow-list, for Debian and for Ubuntu? Owner decisions 7 and 10 name Docker and PostgreSQL PGDG as examples; the manifest's parameters need each distribution's exact list (host and suite) before the vendor-package reader can be finished."
 
 - key: UB-DEVIATIONS
-  title: "FR-S.7: show baseline deviations on the host page and in the operator API"
+  title: "FR-S.7: show baseline and package-source deviations on the host page and in the operator API"
   milestone: 6
   labels: ["area:server", "area:dashboard", "area:api"]
   covers: [FR-S.7, FR-S.6, AC-4.6]
-  goal: "The server compares each Ubuntu host's evidence with config/baselines/ubuntu-26.04.yml and shows every deviation, and unknown evidence, on the host page and as operator API caveats."
+  goal: "The server compares each host's evidence with its distribution's baseline file (all of B2 to B7 for Ubuntu, package sources only for Debian) and shows every deviation and unknown evidence on the host page and as API caveats."
   done:
     - "Each deviation code in ADR 0036 appears for its fixture and none for a baseline host; unreadable evidence gives baseline_unknown, never a clean result (specs)."
     - "The compliance read lists the new host caveats in the same number of statements, its contract names each tracker neutrally, and a host outside the fleet profile carries a caveat, never a clean CIS part (specs)."
+    - "A Debian host with a package from Debian's allow-listed vendor repository shows it vendor, not tracked, with vendor_packages_untracked; any other repository gives apt_sources_outside_baseline; no Ubuntu-only code (specs)."
   blocked_by: [UB-AGENT-EVIDENCE, UB-KERNEL]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0033-operator-api.md]
   questions:
-    - "Which vendor repositories are on the allow-list (owner decision 7: for example Docker and PGDG)? The baseline file needs the exact list, each with its host and suite; it is the same answer as UB-AGENT-EVIDENCE's question."
+    - "Which vendor repositories are on the allow-list, for Debian and for Ubuntu (owner decisions 7 and 10: for example Docker and PGDG)? Both baseline files need the exact list, each with its host and suite; it is the same answer as UB-AGENT-EVIDENCE's question."
 
 - key: UB-PRO
   title: "FR-2.4: match hosts with Ubuntu Pro evidence on the Pro profile"
@@ -949,6 +950,20 @@
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0033-operator-api.md]
   questions: []
 
+- key: UB-API
+  title: "FR-S.6: the host's distribution in the operator API's host and compliance reads"
+  milestone: 6
+  labels: ["area:server", "area:api"]
+  covers: [FR-S.7, FR-S.6]
+  goal: "Every operator API host read and the compliance read return the host's distribution (id, version_id, in_fleet_profile), so op-works sees a VM that drifted off its image (owner decision 9)."
+  done:
+    - "GET /hosts/:id, GET /hosts, the pre-register, re-enroll and retire answers and GET /hosts/:id/compliance carry distribution as the v1 schemas describe it, null before the first inventory (request specs)."
+    - "in_fleet_profile is true only for a row of the fleet profile's table (debian 13, ubuntu 26.04) and false for ubuntu 24.04 or 26.10; each read keeps its number of statements (query-count specs)."
+    - "The schemas make distribution required once served, and the contract README and fleet-operations.md say from which release it is present."
+  blocked_by: [UB-PROFILE]
+  decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0033-operator-api.md]
+  questions: []
+
 - key: UB-ACCEPT
   title: "AC-4.1 to AC-4.6: Ubuntu 26.04 LTS acceptance on an op-works image"
   milestone: 6
@@ -958,7 +973,7 @@
   done:
     - "Each AC-4.x passes on a VM built from the op-works Ubuntu 26.04 image, with the evidence named in the delivery note."
     - "A deliberately deviating VM shows each of its deviations, no Debian host's results changed through the milestone, and every fleet page shows both distributions in one view."
-  blocked_by: [UB-TRIAGE-RULES, UB-DEVIATIONS, UB-CIS, UB-TASKS, UB-DASH, UB-NEUTRAL, UB-HANDOFF]
+  blocked_by: [UB-TRIAGE-RULES, UB-DEVIATIONS, UB-CIS, UB-TASKS, UB-DASH, UB-NEUTRAL, UB-HANDOFF, UB-API]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md]
   questions:
     - "When is the op-works Ubuntu 26.04 image available, and on which test server does the owner run acceptance? Acceptance needs both (ADR 0036 section 9 and decided here 11)."
