@@ -53,8 +53,18 @@ module AdvisoryHelpers
     host
   end
 
-  def import_advisories(*records, full: false, origin: "file", source: "test.zip", operator: nil)
-    Advisories::Import.new(origin:, source:, full:, operator:).call(Advisories::Reader.new(osv_directory(*records)))
+  # A file with records of both feeds is refused since UB-OSV, so records of Debian's and Ubuntu's ecosystems are imported
+  # as one file per feed, Debian's first; the last result is returned. feed: the feed to import as (nil: from the records).
+  def import_advisories(*records, full: false, origin: "file", source: "test.zip", operator: nil, feed: nil)
+    groups = records.group_by do |record|
+      ecosystems = record.is_a?(Hash) ? Array(record["affected"]).filter_map { |a| a.dig("package", "ecosystem") if a.is_a?(Hash) && a["package"].is_a?(Hash) } : []
+      ecosystems.filter_map { |e| Advisories::Feeds.feed_of(e) }.first || "debian"
+    end
+    groups = { feed => records } if feed || groups.size < 2
+    groups.sort_by { |key, _| Advisories::Feeds::KEYS.index(key) || 0 }.map do |key, group|
+      Advisories::Import.new(origin:, source:, full:, operator:, feed: (key if feed || groups.size > 1))
+                        .call(Advisories::Reader.new(osv_directory(*group)))
+    end.last
   end
 end
 

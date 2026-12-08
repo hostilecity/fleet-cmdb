@@ -12,7 +12,11 @@ module Advisories
   # read with UPLOAD, much lower, so one upload cannot keep a worker busy for long or hold much memory (review of
   # #129): 256 KiB a document, 200,000 documents, and 512 MiB of JSON in all.
   class Reader
-    Entry = Data.define(:location, :bytes, :problem)
+    # named: for an entry refused before it was parsed (too large), the kept ecosystems whose names appear in the bytes
+    # read, so the import can count it per ecosystem (ADR 0036 honesty rule 9); oversized: refused for its size.
+    Entry = Data.define(:location, :bytes, :problem, :named, :oversized) do
+      def initialize(location:, bytes:, problem:, named: nil, oversized: false) = super
+    end
 
     # record_bytes: the largest document; entries: the most documents; total_bytes: the most JSON read in all.
     Limits = Data.define(:record_bytes, :entries, :total_bytes) do
@@ -31,7 +35,8 @@ module Advisories
 
     # name: what messages call the input (a download's temporary file is better called by the feed's file name).
     # limits: UPLOAD for a dashboard upload; the feed's limits by default.
-    def initialize(path, name: nil, max_archive_bytes: Advisories.config.max_download_bytes, limits: nil)
+    def initialize(path, name: nil, max_archive_bytes: Advisories.config.max_download_bytes, limits: nil, ecosystems: Ecosystems.imported)
+      @needles = ecosystems.to_h { |ecosystem| [ ecosystem, "\"#{ecosystem}\"".b ] }
       @path = Pathname(path)
       @name = name || @path.basename.to_s
       @max_archive_bytes = max_archive_bytes
@@ -60,9 +65,16 @@ module Advisories
     end
 
     def read_file(file, location)
-      return Entry.new(location:, bytes: nil, problem: "is larger than #{@limits.record_words}") if file.size > @limits.record_bytes
+      bytes = file.open("rb") { |io| io.read(@limits.record_bytes + 1) } || "".b
+      return oversized(location, bytes) if bytes.bytesize > @limits.record_bytes
 
-      Entry.new(location:, bytes: file.binread, problem: nil)
+      Entry.new(location:, bytes:, problem: nil)
+    end
+
+    # The bytes read (one past the limit) are searched for the kept ecosystems' names, then dropped.
+    def oversized(location, bytes)
+      named = @needles.filter_map { |ecosystem, needle| ecosystem if bytes.include?(needle) }.sort
+      Entry.new(location:, bytes: nil, problem: "is larger than #{@limits.record_words}", named:, oversized: true)
     end
 
     def each_in_archive
@@ -92,7 +104,7 @@ module Advisories
     def read_entry(entry)
       location = Record.clean_text(entry.name, 256)
       bytes = entry.get_input_stream { |io| io.read(@limits.record_bytes + 1) } || "".b
-      return Entry.new(location:, bytes: nil, problem: "is larger than #{@limits.record_words}") if bytes.bytesize > @limits.record_bytes
+      return oversized(location, bytes) if bytes.bytesize > @limits.record_bytes
 
       Entry.new(location:, bytes:, problem: nil)
     rescue Zip::Error, Zlib::Error

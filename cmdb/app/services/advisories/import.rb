@@ -22,7 +22,17 @@ module Advisories
   #   transaction rolls back, unless allowed_withdrawals (an operator's confirmation) names at least that many
   #   for the ecosystem. The rule is the same for every ecosystem; nothing in it is specific to one.
   # - time_limit bounds how long reading and storing may take once the lock is held, and lock_timeout how long
-  #   to wait for the lock; past the time limit the import is Unreadable and rolls back.
+  #   to wait for the lock; past the time limit the import is Unreadable and rolls back. The Ubuntu feed's imports run
+  #   with 30 minutes (UB-OSV), about 14x the measured first import, so the Debian refresh is never held behind it for long.
+  # - Per feed (UB-OSV, ADR 0036 section 4). An import belongs to one advisory feed (feed: "debian" or "ubuntu") and keeps
+  #   only that feed's ecosystems (Advisories::Feeds), so a Ubuntu archive never changes, sweeps or withdraws a Debian
+  #   advisory, nor the reverse: a stored advisory with packages of another feed's ecosystems is left alone and counted
+  #   (other_feed). An upload (feed: nil) is attributed to the feed of its records' ecosystems; one with records of both
+  #   feeds is Unreadable, so nothing is stored.
+  # - Livepatch notices (LSN-..., decided here 4) are skipped: counted as skipped_lsn when they name a kept ecosystem, never
+  #   as malformed. A refused record (malformed, or oversized: over the reader's bytes or values cap) is also counted per
+  #   kept ecosystem it names (malformed_by_ecosystem), which Data sources shows as an error and the host tier as "not
+  #   fully checked" (honesty rule 9); one that names none is counted in malformed only.
   #
   # The result's changed_packages, { "Debian:13" => ["openssl"] }, names every package an added, changed,
   # or withdrawn advisory affects or affected; VulnerabilityMatchJob re-matches them once the import commits (P2-S11).
@@ -31,7 +41,7 @@ module Advisories
 
     BATCH = 500
     PROBLEM_LIMIT = 100
-    COUNTS = %w[records created updated unchanged older withdrawn absent skipped malformed rejected_urls].freeze
+    COUNTS = %w[records created updated unchanged older withdrawn absent skipped malformed oversized skipped_lsn rejected_urls].freeze
     LOCK_KEY = "advisories.import".freeze
 
     # The queued or importing row this import was to finish has been finished meanwhile (AdvisoryUploadPruneJob
@@ -67,7 +77,7 @@ module Advisories
                         counts: { "would_withdraw" => refusal.withdrawals }, **)
     end
 
-    def self.record_unimported(state:, action:, reason:, counts:, origin: nil, source: nil, operator: nil, full: false, started_at: Time.current, import: nil)
+    def self.record_unimported(state:, action:, reason:, counts:, origin: nil, source: nil, operator: nil, full: false, started_at: Time.current, import: nil, feed: nil)
       AdvisoryImport.transaction do
         outcome = { state:, reason: reason.truncate(512), finished_at: Time.current, counts: }
         if import
@@ -76,10 +86,10 @@ module Advisories
 
           import.update!(outcome)
         else
-          import = AdvisoryImport.create!(origin:, source:, full:, operator:, started_at:, **outcome)
+          import = AdvisoryImport.create!(origin:, source:, full:, operator:, started_at:, feed:, **outcome)
         end
         Audit.record(actor: import.operator || Audit::SYSTEM, action:, target: import,
-                     changes: { "origin" => import.origin, "source" => import.source, "reason" => import.reason, **counts })
+                     changes: { "feed" => import.feed, "origin" => import.origin, "source" => import.source, "reason" => import.reason, **counts }.compact)
         import
       end
     end
@@ -87,9 +97,13 @@ module Advisories
 
     # origin: "feed" or "file". source: the name to show and store (the feed's host and path, or the file
     # name), never a credential. record: a queued or importing AdvisoryImport to finish with the result (an
-    # upload imported in the background, P2-D06); its origin, source, full, and operator are used.
+    # upload imported in the background, P2-D06); its origin, source, full, and operator are used. feed: the advisory
+    # feed ("debian", "ubuntu"), or nil to take it from the records (an upload).
     def initialize(origin: nil, source: nil, full: false, operator: nil, etag: nil, last_modified: nil, record: nil,
-                   allowed_withdrawals: {})
+                   allowed_withdrawals: {}, feed: nil)
+      raise ArgumentError, "unknown advisory feed #{feed.inspect}" unless feed.nil? || Feeds.key?(feed)
+
+      @given_feed = feed&.to_s
       @allowed_withdrawals = allowed_withdrawals.to_h
       @record = record
       @origin = record&.origin || origin
@@ -110,6 +124,9 @@ module Advisories
       @seen = Set.new
       @ecosystems = Set.new
       @ecosystem_records = Hash.new(0)
+      @feed = @given_feed
+      @kept = @feed ? Feeds.ecosystems(@feed) : Ecosystems.imported
+      @needles = @kept.to_h { |ecosystem| [ ecosystem, "\"#{ecosystem}\"".b ] }
 
       AdvisoryImport.transaction do
         connection = AdvisoryImport.connection
@@ -121,23 +138,34 @@ module Advisories
         @current_before = current_by_ecosystem if @full
         @deadline = time_limit && Process.clock_gettime(Process::CLOCK_MONOTONIC) + time_limit
         @time_limit = time_limit
-        reader.each_slice(BATCH) do |entries|
+        # One entry's bytes at a time: an archive's entries may be large (48 MiB for Ubuntu's), so only parsed records
+        # are batched.
+        batch = []
+        reader.each do |entry|
           check_deadline!
-          store(entries.filter_map { |entry| parse(entry) })
+          record = parse(entry)
+          batch << record if record
+          next if batch.size < BATCH
+
+          store(batch)
+          batch = []
         end
+        store(batch) if batch.any?
         check_deadline!
+        reader_stats(reader)
         drop_held!
         sweep_absent if @full && @counts["malformed"].zero?
         first_backports_data! if @full
+        @counts["by_ecosystem"] = @ecosystem_records.sort.to_h if @ecosystem_records.any? # Data sources' "22,057 Ubuntu 26.04 LTS"
         changed = @changed.to_h { |ecosystem, packages| [ ecosystem, packages.sort ] }
         # changed_packages: what re-matching needs to know this import touched, even after its run (ADR 0028 decision 7).
-        outcome = { state: "succeeded", ecosystems: @ecosystems.to_a.sort, counts: @counts, problems: @problems, **@validators, finished_at: Time.current,
+        outcome = { state: "succeeded", feed: @feed, ecosystems: @ecosystems.to_a.sort, counts: @counts, problems: @problems, **@validators, finished_at: Time.current,
                     changed_packages: changed }
         raise Abandoned, "advisory import #{@record.id} was finished meanwhile" if @record && !@record.lock!.in_progress?
 
         import = @record ? @record.tap { |r| r.update!(outcome) } : AdvisoryImport.create!(origin: @origin, source: @source, full: @full, operator: @operator, started_at:, **outcome)
         Audit.record(actor: @operator || Audit::SYSTEM, action: Audit::Actions::ADVISORY_IMPORTED, target: import,
-                     changes: { "origin" => @origin, "source" => @source, "full" => @full, "ecosystems" => import.ecosystems.join(", "), "counts" => @counts })
+                     changes: { "feed" => @feed, "origin" => @origin, "source" => @source, "full" => @full, "ecosystems" => import.ecosystems.join(", "), "counts" => @counts }.compact)
         # Targeted re-matching (P2-S11), after commit; it also evaluates hosts that had no advisory data yet.
         VulnerabilityMatchJob.after_import(changed) if changed.any? || @ecosystems.any?
         # A changed severity queued its hosts' compliance summaries for a recount, after commit (#193, ADR 0026).
@@ -159,7 +187,7 @@ module Advisories
       raise Record::Malformed, entry.problem if entry.problem
 
       begin
-        Record.parse(entry.bytes).tap do |record|
+        Record.parse(entry.bytes, ecosystems: @kept).tap do |record|
           @counts["rejected_urls"] += record.rejected_urls
           if record.skipped_entries.positive?
             @counts["skipped_entries"] = @counts.fetch("skipped_entries", 0) + record.skipped_entries
@@ -169,14 +197,43 @@ module Advisories
         end
       rescue StandardError => e
         # A shape Record did not anticipate must not roll back the whole import (review of #103).
-        raise e if e.is_a?(Record::Malformed)
+        raise e if e.is_a?(Record::Malformed) || e.is_a?(Record::Livepatch)
 
         raise Record::Malformed, "could not be read (#{e.class.name})"
       end
+    rescue Record::Livepatch => e
+      @counts[e.kept ? "skipped_lsn" : "skipped"] += 1
+      nil
     rescue Record::Malformed => e
       @counts["malformed"] += 1
+      @counts["oversized"] += 1 if entry.oversized
+      named = entry.named || (entry.bytes ? @needles.filter_map { |ecosystem, needle| ecosystem if entry.bytes.include?(needle) } : [])
+      if named.any?
+        by = (@counts["malformed_by_ecosystem"] ||= {})
+        named.each { |ecosystem| by[ecosystem] = by.fetch(ecosystem, 0) + 1 }
+      end
       @problems << { "location" => entry.location, "id" => id_of(entry), "problem" => e.message } if @problems.size < PROBLEM_LIMIT
       nil
+    end
+
+    # The members a tar.xz reader skipped (links, devices, unsafe paths, other files), when it skipped any.
+    def reader_stats(reader)
+      return unless reader.respond_to?(:stats)
+
+      reader.stats.each { |key, n| @counts[key] = n if n.positive? }
+    end
+
+    # The feed of a record or stored advisory's ecosystems: true when it is this import's (and, for an upload, makes it
+    # this import's feed), false when another feed's (a feed's import), and Unreadable for an upload with both.
+    def own?(ecosystems)
+      feeds = ecosystems.filter_map { |ecosystem| Feeds.feed_of(ecosystem) }.uniq
+      return true if feeds.empty? || feeds == [ @feed ]
+      return false if @given_feed
+
+      raise Unreadable, "#{@source} has records for both #{Feeds::KEYS.map { |key| Feeds.for(key).name }.to_sentence}; split it into one file per distribution, so nothing was imported" if @feed || feeds.size > 1
+
+      @feed = feeds.first
+      true
     end
 
     # The id of a malformed record, when it has a valid one, so the operator can look it up.
@@ -194,6 +251,12 @@ module Advisories
       @stored_ecosystems = AdvisoryPackage.where(advisory_id: existing.values.map(&:id)).distinct.pluck(:advisory_id, :ecosystem)
                                           .group_by(&:first).transform_values { |rows| rows.map(&:last).sort }
       changes = records.select do |record|
+        stored = existing[record.advisory_id]
+        unless own?(record.package_keys.map(&:first)) && (stored.nil? || own?(@stored_ecosystems.fetch(stored.id, [])))
+          @counts["other_feed"] = @counts.fetch("other_feed", 0) + 1
+          next false
+        end
+
         @seen << record.advisory_id
         record.package_keys.map(&:first).uniq.each do |ecosystem|
           @ecosystems << ecosystem
@@ -342,7 +405,9 @@ module Advisories
       # Only advisories no newer than the newest record here: an older archive, or an older download that
       # imports after a newer one, cannot know about advisories published since, so their absence proves
       # nothing (review of #103).
+      # Never an advisory that also has packages of another feed's ecosystems (UB-OSV): a Ubuntu import sweeps only Ubuntu's.
       stored = Advisory.current.where(id: AdvisoryPackage.where(ecosystem: @ecosystems.to_a).select(:advisory_id))
+                       .where.not(id: AdvisoryPackage.where.not(ecosystem: Feeds.ecosystems(@feed)).select(:advisory_id))
                        .where(modified_at: ..@newest).pluck(:id, :advisory_id)
       absent = stored.reject { |_, advisory_id| @seen.include?(advisory_id) }.map(&:first)
       return if absent.empty?

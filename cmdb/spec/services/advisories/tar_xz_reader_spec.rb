@@ -1,0 +1,133 @@
+require "rails_helper"
+
+# The bounded tar.xz reader (UB-OSV, UB-S06a, ADR 0036 section 4): Canonical's osv-all.tar.xz streamed entry by entry,
+# nothing written to disk, with caps on compressed bytes, every decompressed byte, entries, bytes and JSON values per entry.
+RSpec.describe Advisories::TarXzReader do
+  let(:limits) { described_class::UBUNTU_OSV }
+
+  def reader(path, limits: self.limits, max: 256.megabytes) = described_class.new(path, max_archive_bytes: max, limits:)
+
+  def read(path, **) = reader(path, **).to_a
+
+  let(:record) { { "id" => "USN-1-1", "modified" => "2026-12-01T00:00:00Z" } }
+
+  it "has the caps UB-SPIKE sized: 48 GiB decompressed, 300,000 entries, 48 MiB and 1,000,000 values an entry" do
+    expect(limits).to have_attributes(total_bytes: 48.gigabytes, entries: 300_000, record_bytes: 48.megabytes, values: 1_000_000)
+  end
+
+  it "yields every .json regular file with its bytes, in archive order, ustar prefixes and pax paths included" do
+    path = tar_xz_file(tar_member("osv", type: "5"), tar_member("osv/usn/USN-1-1.json", JSON.generate(record)),
+                       tar_member("UBUNTU-CVE-2026-1.json", "{}", prefix: "osv/cve/2026"),
+                       pax_path("osv/cve/2026/#{'x' * 120}.json"), tar_member("ignored-name", "[]"))
+    entries = read(path)
+    expect(entries.map(&:location)).to eq([ "osv/usn/USN-1-1.json", "osv/cve/2026/UBUNTU-CVE-2026-1.json", "osv/cve/2026/#{'x' * 120}.json" ])
+    expect(entries.map(&:bytes)).to eq([ JSON.generate(record), "{}", "[]" ])
+    expect(entries.map(&:problem)).to all(be_nil)
+  end
+
+  it "takes a GNU long name for the next member" do
+    long = "osv/lsn/#{'y' * 150}.json"
+    entries = read(tar_xz_file(tar_member("././@LongLink", "#{long}\0", type: "L"), tar_member("short.json", "{}")))
+    expect(entries.map(&:location)).to eq([ long ])
+  end
+
+  it "skips and counts links, devices, unsafe paths and other files, never yielding them" do
+    path = tar_xz_file(tar_member("osv/link.json", type: "2"), tar_member("osv/hard.json", type: "1"), tar_member("osv/dev.json", type: "3"),
+                       tar_member("../escape.json", "{}"), tar_member("/etc/abs.json", "{}"), tar_member("osv/../../up.json", "{}"),
+                       pax_path("../../pax.json"), tar_member("innocent.json", "{}"), tar_member("osv/README", "text"),
+                       tar_member("osv/ok.json", "{}"))
+    r = reader(path)
+    expect(r.to_a.map(&:location)).to eq([ "osv/ok.json" ])
+    expect(r.stats).to eq("skipped_links" => 2, "skipped_special" => 1, "skipped_unsafe_paths" => 4, "skipped_other_files" => 1)
+  end
+
+  it "refuses an entry over the bytes cap without holding it, naming the kept ecosystems it mentions, and goes on" do
+    small = limits.with(record_bytes: 1.kilobyte)
+    big = JSON.generate(record.merge("affected" => [ { "package" => { "ecosystem" => "Ubuntu:26.04:LTS", "name" => "linux" } } ], "details" => "z" * 300_000))
+    entries = read(tar_xz_file(tar_member("osv/usn/USN-9-1.json", big), tar_member("osv/ok.json", "{}")), limits: small)
+    expect(entries.first).to have_attributes(bytes: nil, problem: "is larger than 0 MiB", oversized: true, named: [ "Ubuntu:26.04:LTS" ])
+    expect(entries.last).to have_attributes(location: "osv/ok.json", bytes: "{}")
+  end
+
+  it "accepts an entry of exactly the bytes cap, and refuses one byte more" do
+    small = limits.with(record_bytes: 100)
+    entries = read(tar_xz_file(tar_member("osv/a.json", "x" * 100), tar_member("osv/b.json", "x" * 101)), limits: small)
+    expect(entries.map(&:problem)).to eq([ nil, "is larger than 0 MiB" ])
+    expect(entries.first.bytes.bytesize).to eq(100)
+  end
+
+  it "finds an ecosystem's name across the chunks an oversized entry is read in" do
+    small = limits.with(record_bytes: 1.kilobyte)
+    chunk = Advisories::Xz::CHUNK * 16
+    padded = ("z" * (chunk - 10)) + "\"Ubuntu:Pro:26.04:LTS\"" + ("z" * 100)
+    expect(read(tar_xz_file(tar_member("osv/a.json", padded)), limits: small).sole.named).to eq([ "Ubuntu:Pro:26.04:LTS" ])
+  end
+
+  it "refuses an entry with more JSON values than the cap, estimated before parsing, like an oversized one" do
+    few = limits.with(values: 3)
+    entries = read(tar_xz_file(tar_member("osv/a.json", "[{},1]"), tar_member("osv/b.json", "[{},{},{}]"), tar_member("osv/c.json", "[[\"Ubuntu:26.04:LTS\"],{},{}]")), limits: few)
+    expect(entries.map(&:problem)).to eq([ nil, "has more than 3 JSON values", "has more than 3 JSON values" ]) # a.json has exactly 3
+    expect(entries.last).to have_attributes(oversized: true, named: [ "Ubuntu:26.04:LTS" ])
+  end
+
+  it "refuses an archive larger than the download limit before decompressing anything" do
+    path = tar_xz_file(tar_member("osv/a.json", "{}"))
+    expect { read(path, max: path.size - 1) }.to raise_error(Advisories::Unreadable, "osv-all.tar.xz is larger than 0 MiB")
+  end
+
+  # A decompression bomb: a few KiB of xz that decompress to more than the cap. Every byte xz writes counts, headers,
+  # padding and skipped members included, so neither one huge member nor many skipped ones get past it.
+  it "refuses a decompression bomb, counting every byte xz writes, skipped members' too" do
+    bomb = tar_xz_file(tar_member("osv/zeros.bin", "\0" * 3.megabytes))
+    expect(bomb.size).to be < 4.kilobytes
+    cap = limits.with(total_bytes: 2.megabytes)
+    expect { read(bomb, limits: cap) }.to raise_error(Advisories::Unreadable, "osv-all.tar.xz decompresses to more than 0 GiB")
+    many = tar_xz_file(*Array.new(5000) { |i| tar_member("osv/link#{i}.json", type: "2") })
+    expect { read(many, limits: cap) }.to raise_error(Advisories::Unreadable, /decompresses to more than/)
+    expect(read(many, limits: limits)).to be_empty # the same archive under the real cap
+  end
+
+  it "counts every member, skipped ones included, against the entries cap" do
+    path = tar_xz_file(tar_member("osv", type: "5"), tar_member("osv/l.json", type: "2"), tar_member("osv/a.json", "{}"))
+    expect { read(path, limits: limits.with(entries: 2)) }.to raise_error(Advisories::Unreadable, "osv-all.tar.xz has more than 2 entries")
+    expect(read(path, limits: limits.with(entries: 3)).size).to eq(1)
+  end
+
+  it "refuses what is not a readable xz stream or tar archive" do
+    expect { read(tar_xz_file(compressed: "\xFD7zXZ\x00garbage".b)) }.to raise_error(Advisories::Unreadable, /osv-all.tar.xz (is corrupt|is not in the xz format|uses unsupported)/)
+    truncated = xz(tar_member("osv/a.json", "{}" * 2000) + tar_end)
+    expect { read(tar_xz_file(compressed: truncated[0, truncated.bytesize / 2])) }.to raise_error(Advisories::Unreadable, /osv-all.tar.xz is (truncated|corrupt)/)
+    expect { read(tar_xz_file(tar_member("osv/a.json", "{}", checksum: 1))) }.to raise_error(Advisories::Unreadable, "osv-all.tar.xz is not a readable tar archive")
+    bad_size = tar_member("osv/a.json", "{}").tap { |h| h[124, 12] = "zzzzzzzzzzz\0" }
+    expect { read(tar_xz_file(compressed: xz(bad_size))) }.to raise_error(Advisories::Unreadable, "osv-all.tar.xz is not a readable tar archive")
+    expect { read(tar_xz_file(compressed: xz(tar_member("osv/a.json", "{}" * 600)[0, 700]))) }.to raise_error(Advisories::Unreadable, "osv-all.tar.xz ends inside a tar member")
+    expect { read(tar_xz_file(compressed: xz("x" * 100))) }.to raise_error(Advisories::Unreadable, "osv-all.tar.xz ends inside a tar header")
+    expect { reader(Pathname("/nonexistent/osv-all.tar.xz")).to_a }.to raise_error(Advisories::Unreadable, "osv-all.tar.xz is not a file")
+  end
+
+  it "refuses oversized or repeated tar metadata headers" do
+    huge = tar_member("PaxHeader", "x" * (65.kilobytes), type: "x")
+    expect { read(tar_xz_file(huge, tar_member("a.json", "{}"))) }.to raise_error(Advisories::Unreadable, /metadata header that is too large or repeated/)
+    run = Array.new(3) { pax_path("osv/a.json") }
+    expect { read(tar_xz_file(*run, tar_member("a.json", "{}"))) }.to raise_error(Advisories::Unreadable, /metadata header that is too large or repeated/)
+  end
+
+  it "reads a size in base-256, as GNU tar writes one past 8 GiB" do
+    member = tar_member("osv/a.json", "{}")
+    member[124, 12] = [ 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2 ].pack("C*")
+    member[148, 8] = format("%06o\0 ", (member[0, 148] + (" " * 8) + member[156, 356]).sum(0))
+    expect(read(tar_xz_file(member)).sole.bytes).to eq("{}")
+  end
+
+  it "stops at the end-of-archive marker, and accepts an archive that ends without one" do
+    expect(read(tar_xz_file(compressed: xz(tar_member("a.json", "{}") + tar_end + "trailing junk"))).size).to eq(1)
+    expect(read(tar_xz_file(compressed: xz(tar_member("a.json", "{}")))).size).to eq(1)
+  end
+
+  it "enumerates lazily and tells an xz file by its magic bytes" do
+    path = tar_xz_file(tar_member("a.json", "{}"))
+    expect(reader(path).each).to be_a(Enumerator)
+    expect(described_class.xz?(path)).to be(true)
+    expect(described_class.xz?(AdvisoryHelpers::OSV_FIXTURES.join("DSA-9001-1.json"))).to be(false)
+  end
+end

@@ -12,6 +12,20 @@ module Advisories
   class Record
     class Malformed < StandardError; end
 
+    # A Livepatch notice (LSN-..., ADR 0036 decided here 4): never imported, and never counted as malformed, since its
+    # entries name kernel sources with a module pattern rather than a fix any package installs. kept: whether it names
+    # an ecosystem the import keeps (counted as skipped_lsn), or only other releases (counted as skipped).
+    class Livepatch < StandardError
+      attr_reader :kept
+
+      def initialize(kept)
+        @kept = kept
+        super("is a Livepatch notice")
+      end
+    end
+
+    LIVEPATCH = /\ALSN-/
+
     Package = Data.define(:ecosystem, :package, :ranges, :fixed_version)
 
     ID = /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/
@@ -30,17 +44,24 @@ module Advisories
     attr_reader :advisory_id, :summary, :aliases, :severity, :severity_raw, :reference_url, :rejected_urls,
                 :published_at, :modified_at, :withdrawn_at, :packages, :cvss, :skipped_entries, :skipped_by_ecosystem
 
-    # Parses the bytes of one JSON document.
-    def self.parse(bytes)
+    # Parses the bytes of one JSON document. ecosystems: the ecosystems to keep (an import's feed's, UB-OSV), every
+    # ecosystem some profile reads by default.
+    def self.parse(bytes, ecosystems: Ecosystems.imported)
       text = bytes.dup.force_encoding(Encoding::UTF_8)
       raise Malformed, "is not valid UTF-8" unless text.valid_encoding?
 
       data = JSON.parse(text)
       raise Malformed, "is not a JSON object" unless data.is_a?(Hash)
+      raise Livepatch, names?(data, ecosystems) if data["id"].is_a?(String) && data["id"].match?(LIVEPATCH)
 
-      new(data)
+      new(data, ecosystems:)
     rescue JSON::ParserError
       raise Malformed, "is not valid JSON"
+    end
+
+    # Whether a parsed document has an affected entry for one of the ecosystems, read leniently.
+    def self.names?(data, ecosystems)
+      Array(data["affected"]).any? { |entry| entry.is_a?(Hash) && entry["package"].is_a?(Hash) && ecosystems.include?(entry["package"]["ecosystem"]) }
     end
 
     # Control characters removed, white space squashed, at most limit characters; nil when nothing is left.
@@ -53,7 +74,8 @@ module Advisories
     # The id from a parsed document, if it has a valid one, for reporting a malformed record.
     def self.id_of(data) = data.is_a?(Hash) && data["id"].is_a?(String) && data["id"].match?(ID) ? data["id"] : nil
 
-    def initialize(data)
+    def initialize(data, ecosystems: Ecosystems.imported)
+      @kept = ecosystems
       @advisory_id = data["id"]
       raise Malformed, "has no valid id" unless @advisory_id.is_a?(String) && @advisory_id.match?(ID)
 
@@ -100,7 +122,7 @@ module Advisories
         raise Malformed, "has affected[#{i}] that is not an object" unless entry.is_a?(Hash)
 
         ecosystem = entry.dig("package", "ecosystem") if entry["package"].is_a?(Hash)
-        next unless Ecosystems.imported?(ecosystem)
+        next unless @kept.include?(ecosystem)
 
         entry = entry.merge("index" => i)
         next entry if Ecosystems.supported?(ecosystem) || valid_entry?(entry)

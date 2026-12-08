@@ -417,11 +417,11 @@ RSpec.describe "Matching backports (#274)" do # rubocop:disable RSpec/DescribeCl
     end
 
     it "is written again for an advisory stored before Debian:14 was kept, and only it counts as changed" do
-      allow(Ecosystems).to receive(:imported?).and_wrap_original { |original, ecosystem| ecosystem == "Debian:13" && original.call(ecosystem) }
+      allow(Ecosystems).to receive(:imported).and_wrap_original { |original| original.call - %w[Debian:14] }
       import_advisories(cve_64253)
       expect(AdvisoryPackage.pluck(:ecosystem)).to eq([ "Debian:13" ])
 
-      allow(Ecosystems).to receive(:imported?).and_call_original
+      allow(Ecosystems).to receive(:imported).and_call_original
       result = import_advisories(cve_64253)
       expect(result.import.counts).to include("updated" => 1, "unchanged" => 0)
       expect(result.changed_packages).to eq("Debian:14" => [ "linux" ])

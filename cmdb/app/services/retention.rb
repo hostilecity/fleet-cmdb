@@ -15,7 +15,8 @@
 #   transaction.
 # - The newest row of the whole table survives for the tables registered with `keep_newest`, whatever its age:
 #   the last advisory refresh attempt holds the cool-down (P2-S15), which can be longer than the window (review
-#   of #125).
+#   of #125). keep_newest names a column to keep the newest row per value of it instead: the cool-down is per feed
+#   (UB-OSV), so pruning never shortens Ubuntu's because Debian's attempt is newer.
 # - Advisory and triage import records, and the current triage entries, are not history: freshness is read from the
 #   imports, so they are kept however old (P2-D06, P2-S16), and the entries are replaced only by an import.
 # - Audit entries are never pruned (FR-S.3). They are not registered here, the partition code never detaches or drops
@@ -42,7 +43,8 @@ module Retention
     attr_reader :targets
 
     # Adds a table to prune. `time_column` is the row's age (received_at, occurred_at); `keep_newest_per_host`
-    # needs a host_id column and an index on (host_id, time_column); `keep_newest` keeps the table's newest row;
+    # needs a host_id column and an index on (host_id, time_column); `keep_newest` keeps the table's newest row (true), or
+    # the newest per value of the column it names;
     # `only` (a where condition, or a lambda of the cutoff that returns one) limits pruning to the rows that are history,
     # such as resolved findings; `max_age`
     # prunes the table sooner than the retention window; `partitioned` says the table is in Partitions::TABLES (with
@@ -126,7 +128,9 @@ module Retention
       scope = scope.where("#{table}.#{column} < ?", cutoff)
       scope = scope.where(target.only.respond_to?(:call) ? target.only.call(cutoff) : target.only) if target.only
       if target.keep_newest
-        scope = scope.where("EXISTS (SELECT 1 FROM #{table} newer WHERE (newer.#{column}, newer.id) > (#{table}.#{column}, #{table}.id))")
+        key = target.keep_newest == true ? nil : target.model.connection.quote_column_name(target.keep_newest)
+        same = key ? "newer.#{key} = #{table}.#{key} AND " : ""
+        scope = scope.where("EXISTS (SELECT 1 FROM #{table} newer WHERE #{same}(newer.#{column}, newer.id) > (#{table}.#{column}, #{table}.id))")
       end
       return scope unless target.keep_newest_per_host
 
@@ -209,7 +213,7 @@ module Retention
   register ReportRequest, time_column: :requested_at
   # When each advisory feed refresh started (P2-S15): only the newest matters, for the cool-down, and it is kept
   # however old, since the cool-down has no upper bound (review of #125).
-  register AdvisoryRefreshAttempt, time_column: :started_at, keep_newest: true
+  register AdvisoryRefreshAttempt, time_column: :started_at, keep_newest: :feed
   # Resolved vulnerability findings (P2-S12), by when they were resolved. Open and reopened findings are current state
   # and never pruned. If the same package and advisory match again after a resolved finding was pruned, the matcher
   # opens a new finding rather than reopening the old one. #320: findings of removed packages have their own period

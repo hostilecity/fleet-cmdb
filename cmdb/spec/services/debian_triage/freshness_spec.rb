@@ -15,7 +15,7 @@ RSpec.describe DebianTriage::Freshness do
     expect(debian.map(&:stale)).to all(be(false))
     # A Debian import never freshens Ubuntu's triage (UB-TRACKERS, honesty rule 8).
     expect(described_class.statuses.last).to have_attributes(tracker: "ubuntu", release: "resolute", updated_at: nil, stale: true)
-    expect(Advisories::Freshness.statuses.sole).to be_never # OSV's freshness is its own
+    expect(Advisories::Freshness.statuses.first).to be_never # OSV's freshness is its own
     travel 49.hours do
       expect(described_class.statuses.map(&:stale)).to all(be(true))
     end

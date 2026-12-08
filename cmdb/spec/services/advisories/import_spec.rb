@@ -194,9 +194,9 @@ RSpec.describe Advisories::Import do
     end
 
     it "count for freshness, and partial imports do not" do
-      expect(Advisories::Freshness.statuses.sole).to be_never
+      expect(Advisories::Freshness.statuses.first).to be_never
       import_advisories(osv_record(id: "DSA-1-1"), full: true)
-      expect(Advisories::Freshness.statuses.sole).to have_attributes(ecosystem: "Debian:13", updated_at: AdvisoryImport.last.finished_at, stale: false)
+      expect(Advisories::Freshness.statuses.first).to have_attributes(ecosystem: "Debian:13", updated_at: AdvisoryImport.last.finished_at, stale: false)
     end
   end
 
