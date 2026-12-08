@@ -1738,37 +1738,133 @@ fn preflight_not_root_not_x86_64_or_no_systemd() {
     }
 }
 
+/// The Ubuntu 26.04 LTS `os-release` UB-SPIKE captured (`tests/fixtures/ubuntu/collect/etc/os-release`).
+const UBUNTU_2604_OS_RELEASE: &str =
+    include_str!("../../tests/fixtures/ubuntu/collect/etc/os-release");
+
 #[test]
-fn preflight_not_debian_13() {
+fn preflight_refuses_every_system_outside_the_fleet_profile_and_changes_nothing() {
+    // DEC-01 as amended by DEC-36: Debian 13 or Ubuntu 26.04 LTS, `VERSION_ID` compared exactly.
+    let profile = "fleet-agent supports Debian 13 and Ubuntu 26.04 LTS on x86_64 (DEC-01, DEC-36)";
+    let cases: [(&str, &str); 8] = [
+        (
+            "PRETTY_NAME=\"Ubuntu 26.10\"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"26.10\"\n",
+            "this VM runs Ubuntu 26.10, not Debian 13 or Ubuntu 26.04 LTS",
+        ),
+        (
+            "PRETTY_NAME=\"Ubuntu 24.04.3 LTS\"\nID=ubuntu\nVERSION_ID=\"24.04\"\n",
+            "this VM runs Ubuntu 24.04.3 LTS, not Debian 13 or Ubuntu 26.04 LTS",
+        ),
+        (
+            "PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nID=debian\nVERSION_ID=\"12\"\n",
+            "this VM runs Debian GNU/Linux 12 (bookworm), not Debian 13 or Ubuntu 26.04 LTS",
+        ),
+        // No PRETTY_NAME: what was found is still named.
+        (
+            "ID=debian\nVERSION_ID=\"12\"\n",
+            "this VM runs debian 12, not",
+        ),
+        // A missing VERSION_ID (Debian testing and sid have none) is never taken for a release.
+        (
+            "PRETTY_NAME=\"Debian GNU/Linux forky/sid\"\nID=debian\n",
+            "this VM runs Debian GNU/Linux forky/sid, not",
+        ),
+        (
+            "PRETTY_NAME=\"Ubuntu\"\nID=ubuntu\n",
+            "this VM runs Ubuntu, not",
+        ),
+        // Compared as text, never as numbers or prefixes.
+        (
+            "PRETTY_NAME=\"Ubuntu 26.04.1 LTS\"\nID=ubuntu\nVERSION_ID=\"26.04.1\"\n",
+            "this VM runs Ubuntu 26.04.1 LTS, not",
+        ),
+        // A derivative that names Ubuntu only in ID_LIKE is not Ubuntu.
+        (
+            "PRETTY_NAME=\"Linux Mint 23\"\nID=linuxmint\nID_LIKE=\"ubuntu debian\"\nVERSION_ID=\"26.04\"\n",
+            "this VM runs Linux Mint 23, not",
+        ),
+    ];
     let fx = Fixture::new();
-    fs::write(
-        fx.dir.path("root/etc/os-release"),
-        "PRETTY_NAME=\"Ubuntu 24.04 LTS\"\nID=ubuntu\nVERSION_ID=\"24.04\"\n",
-    )
-    .unwrap();
-    let outcome = fx.install(&InstallOptions::default(), Mode::Human);
-    assert_preflight(
-        &outcome,
-        &[
-            "this VM runs Ubuntu 24.04 LTS, not Debian 13",
-            "Debian 13 on x86_64 only (DEC-01)",
-        ],
-    );
-    fs::write(
-        fx.dir.path("root/etc/os-release"),
-        "ID=debian\nVERSION_ID=\"12\"\n",
-    )
-    .unwrap();
-    assert_preflight(
-        &fx.install(&InstallOptions::default(), Mode::Human),
-        &["not Debian 13"],
-    );
+    for (os_release, found) in cases {
+        fs::write(fx.dir.path("root/etc/os-release"), os_release).unwrap();
+        let outcome = fx.install(&InstallOptions::default(), Mode::Human);
+        assert_preflight(&outcome, &[found, profile]);
+        assert_untouched(&fx);
+    }
     fs::remove_file(fx.dir.path("root/etc/os-release")).unwrap();
     assert_preflight(
         &fx.install(&InstallOptions::default(), Mode::Human),
-        &["cannot read /etc/os-release"],
+        &["cannot read /etc/os-release", profile],
     );
     assert_untouched(&fx);
+}
+
+#[test]
+fn preflight_refuses_ubuntu_2604_on_another_architecture() {
+    let mut fx = Fixture::new();
+    fs::write(fx.dir.path("root/etc/os-release"), UBUNTU_2604_OS_RELEASE).unwrap();
+    fx.machine = "aarch64".into();
+    assert_preflight(
+        &fx.install(&InstallOptions::default(), Mode::Human),
+        &["architecture is aarch64, not x86_64", "(DEC-01, DEC-36)"],
+    );
+    assert_untouched(&fx);
+}
+
+#[test]
+fn the_fleet_profile_is_exactly_debian_13_and_ubuntu_2604() {
+    assert_eq!(
+        preflight::SUPPORTED_SYSTEMS,
+        [("debian", "13"), ("ubuntu", "26.04")]
+    );
+    for (id, version) in [("debian", "13"), ("ubuntu", "26.04")] {
+        assert!(preflight::is_supported(id, version), "{id} {version}");
+    }
+    for (id, version) in [
+        ("ubuntu", "26.10"),
+        ("ubuntu", "24.04"),
+        ("ubuntu", "28.04"),
+        ("ubuntu", "26.04.1"),
+        ("ubuntu", " 26.04"),
+        ("ubuntu", ""),
+        ("Ubuntu", "26.04"),
+        ("debian", "12"),
+        ("debian", "13.1"),
+        ("debian", "26.04"),
+        ("ubuntu", "13"),
+        ("", ""),
+    ] {
+        assert!(!preflight::is_supported(id, version), "{id:?} {version:?}");
+    }
+}
+
+#[test]
+fn ubuntu_2604_installs_end_to_end_and_the_summary_names_it() {
+    let fx = Fixture::new();
+    fs::write(fx.dir.path("root/etc/os-release"), UBUNTU_2604_OS_RELEASE).unwrap();
+    let server = fx.server(vec![
+        probe(),
+        onboarding_started(),
+        approved(CREDENTIAL),
+        heartbeat_ok(),
+    ]);
+    let outcome = fx.install(&options(&server), Mode::Human);
+    server.finish();
+    outcome.ok();
+    assert!(
+        outcome
+            .out
+            .contains("This VM: Ubuntu 26.04.1 LTS, x86_64, systemd, running as root."),
+        "{}",
+        outcome.out
+    );
+    assert!(
+        outcome
+            .out
+            .contains("Done. fleet-agent is installed, enrolled, and running."),
+        "{}",
+        outcome.out
+    );
 }
 
 #[test]

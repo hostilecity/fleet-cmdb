@@ -1,18 +1,24 @@
-# Agent update failure tests on disposable Debian 13 VMs (P1-AGENT-UPDATE, P1-A12, ADR 0018).
-# Boots Debian's official genericcloud image under QEMU (KVM when the runner allows it, TCG otherwise),
-# installs the agent with the real installer, and kills the update supervisor and restarts the VM in
-# the middle of updates (agent/scripts/vm-test.sh); runs the apply_package_updates task for real
-# against a local repository of test packages (P3-AGENT-UPDATES), and makes a confirmed agent crash-loop
-# into recovery mode (#180, ADR 0030).
+# Agent update failure tests on disposable Debian 13 and Ubuntu 26.04 LTS VMs (P1-AGENT-UPDATE, P1-A12,
+# ADR 0018, UB-AGENT-INSTALL). Boots each system's official cloud image under QEMU (KVM when the runner
+# allows it, TCG otherwise), installs the agent with the install page's commands and the real installer,
+# and kills the update supervisor and restarts the VM in the middle of updates (agent/scripts/vm-test.sh);
+# runs the apply_package_updates task for real against a local repository of test packages
+# (P3-AGENT-UPDATES; on Debian only until UB-TASKS), and makes a confirmed agent crash-loop into recovery
+# mode (#180, ADR 0030).
 #
 # The scenarios run in independent groups, each on a VM of its own, side by side (#288): see the GROUP
-# list in vm-test.sh. Each group builds only the agent versions it needs, into agent/target, which
-# Swatinem/rust-cache keeps, so only the agent itself is compiled again. The job "Update failure tests
-# on a Debian 13 VM" waits for every group, fails if any did, and gathers their results: the
-# "vm-test-results" artifact (JUnit and Markdown per group) and the job summary.
+# list in vm-test.sh. Each (system, group) pair is one job. Each group builds only the agent versions it
+# needs, into agent/target, which Swatinem/rust-cache keeps, so only the agent itself is compiled again.
+# The job "Update failure tests on Debian 13 and Ubuntu 26.04 VMs" waits for every job, fails if any did,
+# and gathers their results: the "vm-test-results" artifact (JUnit and Markdown per system and group) and
+# the job summary.
+#
+# Every job runs on a GitHub-hosted runner, never a self-hosted one: the repository is public and this
+# workflow runs pull request code, which must never reach a runner on the owner's LAN (UB-AGENT-INSTALL).
 #
 # Separate from Agent CI because it takes several minutes; it runs on every change to agent/ and by
-# hand (workflow_dispatch, which can pick one group, or "all" in one VM). Release keys here are throwaway, generated in the job; none is committed.
+# hand (workflow_dispatch, which can pick one system, one group, or "all" in one VM). Release keys here
+# are throwaway, generated in the job; none is committed.
 name: Agent VM tests
 
 on:
@@ -34,6 +40,12 @@ on:
         type: choice
         default: groups
         options: [groups, all, install, updates-a, updates-b, packages, recovery]
+      distro:
+        # The packages group runs on Debian only until UB-TASKS, so Ubuntu with "packages" runs nothing.
+        description: System, or "both"
+        type: choice
+        default: both
+        options: [both, debian-13, ubuntu-26.04]
 
 permissions:
   contents: read
@@ -48,18 +60,33 @@ env:
   DEBIAN_CLOUD_BASE: https://cloud.debian.org/images/cloud/trixie
   DEBIAN_IMAGE_BUILD: '20261026-2643'
   DEBIAN_IMAGE_SHA512: '3ace18e33bdd036edb49d1f79342bd01d2ab980e35194edb0b410435cd543538d286a0bd13bbb0835f7862306e3d385ce2f6a70d8ecf0bd961111166adbc1b8e'
+  # Ubuntu 26.04 LTS (resolute) server cloud image, pinned to one dated release build. Its SHA-256 is read
+  # from the SHA256SUMS published next to it, which must carry a good signature by Ubuntu's cloud image key
+  # (the fingerprint below, as Ubuntu's "Verify an image checksum" guide gives it). UBUNTU_IMAGE_SHA256, when
+  # set, must also equal the published value; each run prints it.
+  UBUNTU_CLOUD_BASE: https://cloud-images.ubuntu.com/releases/resolute
+  UBUNTU_IMAGE_BUILD: 'release-20261129'
+  UBUNTU_IMAGE_NAME: ubuntu-26.04-server-cloudimg-amd64.img
+  UBUNTU_IMAGE_SHA256: ''
+  UBUNTU_SIGNING_KEY: D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81
 
 jobs:
   vm:
-    name: VM tests (${{ matrix.group }})
+    name: VM tests (${{ matrix.distro }}, ${{ matrix.group }})
+    # GitHub-hosted, never self-hosted (see the top).
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.group == 'all' && 75 || 45 }}
     strategy:
       fail-fast: false
       matrix:
-        # One group by hand (workflow_dispatch), otherwise all five. The builds each needs are in the
-        # build step below.
+        # One system and one group by hand (workflow_dispatch), otherwise both systems and all five groups.
+        # The builds each group needs are in the build step below.
+        distro: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.distro != 'both') && format('["{0}"]', inputs.distro) || '["debian-13", "ubuntu-26.04"]') }}
         group: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.group != 'groups') && format('["{0}"]', inputs.group) || '["install", "updates-a", "updates-b", "packages", "recovery"]') }}
+        exclude:
+          # apply_package_updates on Ubuntu needs UB-TASKS's control over needrestart's apt hook.
+          - distro: ubuntu-26.04
+            group: packages
     defaults:
       run:
         working-directory: agent
@@ -142,8 +169,9 @@ jobs:
           fi
           ls -l "$dir"
 
-      - name: Find the image and its published checksum
-        id: image
+      - name: Find the Debian image and its published checksum
+        if: matrix.distro == 'debian-13'
+        id: debian
         run: |
           set -eu
           if [ -z "$DEBIAN_IMAGE_BUILD" ]; then
@@ -166,16 +194,18 @@ jobs:
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "sha512=$published" >> "$GITHUB_OUTPUT"
 
-      - name: Restore the image from the cache
+      - name: Restore the Debian image from the cache
+        if: matrix.distro == 'debian-13'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/debian-image
-          key: debian13-genericcloud-${{ steps.image.outputs.sha512 }}
+          key: debian13-genericcloud-${{ steps.debian.outputs.sha512 }}
 
-      - name: Download and verify the image
+      - name: Download and verify the Debian image
+        if: matrix.distro == 'debian-13'
         env:
-          NAME: ${{ steps.image.outputs.name }}
-          SHA512: ${{ steps.image.outputs.sha512 }}
+          NAME: ${{ steps.debian.outputs.name }}
+          SHA512: ${{ steps.debian.outputs.sha512 }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/debian-image"
@@ -184,12 +214,78 @@ jobs:
             curl -fsSL --retry 3 -o "$image" "$DEBIAN_CLOUD_BASE/$DEBIAN_IMAGE_BUILD/$NAME"
           fi
           echo "$SHA512  $image" | sha512sum -c -
+          echo "VM_IMAGE=$image" >> "$GITHUB_ENV"
+
+      - name: Find the Ubuntu image and check the signature of its published checksums
+        if: matrix.distro == 'ubuntu-26.04'
+        id: ubuntu
+        run: |
+          set -eu
+          if [ -z "$UBUNTU_IMAGE_BUILD" ]; then
+            echo "UBUNTU_IMAGE_BUILD is not pinned. Recent builds:"
+            curl -fsSL "$UBUNTU_CLOUD_BASE/" | grep -oE 'href="release-[0-9]{8}(\.[0-9]+)?/"' | sed 's/href="//; s/\/"//' | sort | tail -n 5
+            exit 1
+          fi
+          sums="$RUNNER_TEMP/ubuntu-sums"
+          mkdir -p "$sums"
+          curl -fsSL --retry 3 -o "$sums/SHA256SUMS" "$UBUNTU_CLOUD_BASE/$UBUNTU_IMAGE_BUILD/SHA256SUMS"
+          curl -fsSL --retry 3 -o "$sums/SHA256SUMS.gpg" "$UBUNTU_CLOUD_BASE/$UBUNTU_IMAGE_BUILD/SHA256SUMS.gpg"
+          # The signing key, fetched by its fingerprint over HTTPS into a keyring of its own, and checked: the
+          # signature must be a good one by that primary key (VALIDSIG's last field), whatever else the
+          # keyserver returns.
+          export GNUPGHOME="$RUNNER_TEMP/ubuntu-gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          curl -fsSL --retry 3 -o "$sums/key.asc" "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x$UBUNTU_SIGNING_KEY"
+          gpg --batch --quiet --import "$sums/key.asc"
+          gpg --batch --with-colons --fingerprint "$UBUNTU_SIGNING_KEY" | grep -qx "fpr:::::::::$UBUNTU_SIGNING_KEY:" \
+            || { echo "::error::the keyserver did not return the key $UBUNTU_SIGNING_KEY"; exit 1; }
+          status=$(gpg --batch --status-fd 1 --verify "$sums/SHA256SUMS.gpg" "$sums/SHA256SUMS" 2> "$sums/gpg.log") || true
+          cat "$sums/gpg.log"
+          if ! printf '%s\n' "$status" | awk -v k="$UBUNTU_SIGNING_KEY" '$1 == "[GNUPG:]" && $2 == "VALIDSIG" && $NF == k { found = 1 } END { exit !found }'; then
+            echo "::error::SHA256SUMS of $UBUNTU_IMAGE_BUILD has no good signature by $UBUNTU_SIGNING_KEY"
+            exit 1
+          fi
+          published=$(awk -v n="$UBUNTU_IMAGE_NAME" '{ f = $2; sub(/^\*/, "", f) } f == n { print $1 }' "$sums/SHA256SUMS")
+          if ! printf '%s' "$published" | grep -qxE '[0-9a-f]{64}'; then
+            echo "::error::$UBUNTU_IMAGE_NAME is not in the signed SHA256SUMS of $UBUNTU_IMAGE_BUILD"
+            exit 1
+          fi
+          echo "signed SHA-256 of $UBUNTU_IMAGE_BUILD/$UBUNTU_IMAGE_NAME: $published"
+          if [ -n "$UBUNTU_IMAGE_SHA256" ] && [ "$published" != "$UBUNTU_IMAGE_SHA256" ]; then
+            echo "::error::the signed SHA-256 of $UBUNTU_IMAGE_NAME differs from the one pinned in agent-vm.yml"
+            exit 1
+          fi
+          echo "sha256=$published" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Ubuntu image from the cache
+        if: matrix.distro == 'ubuntu-26.04'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/ubuntu-image
+          key: ubuntu2604-server-cloudimg-${{ steps.ubuntu.outputs.sha256 }}
+
+      - name: Download and verify the Ubuntu image
+        if: matrix.distro == 'ubuntu-26.04'
+        env:
+          SHA256: ${{ steps.ubuntu.outputs.sha256 }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/ubuntu-image"
+          image="$RUNNER_TEMP/ubuntu-image/$UBUNTU_IMAGE_NAME"
+          if [ ! -s "$image" ]; then
+            curl -fsSL --retry 3 -o "$image" "$UBUNTU_CLOUD_BASE/$UBUNTU_IMAGE_BUILD/$UBUNTU_IMAGE_NAME"
+          fi
+          echo "$SHA256  $image" | sha256sum -c -
+          # Ubuntu's .img is a qcow2 image, which vm-test.sh uses as the backing file of the VM's disk.
+          format=$(qemu-img info --output=json "$image" | jq -r .format)
+          [ "$format" = qcow2 ] || { echo "::error::$UBUNTU_IMAGE_NAME is $format, not qcow2"; exit 1; }
+          echo "VM_IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Run the scenarios of the group
         env:
-          NAME: ${{ steps.image.outputs.name }}
           GROUP: ${{ matrix.group }}
-        run: scripts/vm-test.sh "$RUNNER_TEMP/vm-test" "$RUNNER_TEMP/debian-image/$NAME" "$RUNNER_TEMP/vm-test-results" "$GROUP"
+          DISTRO: ${{ matrix.distro }}
+        run: scripts/vm-test.sh "$RUNNER_TEMP/vm-test" "$VM_IMAGE" "$RUNNER_TEMP/vm-test-results" "$GROUP" "$DISTRO"
 
       - name: Job summary
         if: always()
@@ -199,14 +295,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: vm-test-results-${{ matrix.group }}
+          name: vm-test-results-${{ matrix.distro }}-${{ matrix.group }}
           path: ${{ runner.temp }}/vm-test-results
           if-no-files-found: warn
           retention-days: 90
 
   results:
     # The check that stands for all the groups: green only when every group passed.
-    name: Update failure tests on a Debian 13 VM
+    name: Update failure tests on Debian 13 and Ubuntu 26.04 VMs
     needs: vm
     if: always()
     runs-on: ubuntu-24.04

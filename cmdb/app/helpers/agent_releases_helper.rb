@@ -11,7 +11,8 @@ module AgentReleasesHelper
   INSTALL_KEY_FILE = "fleet-release-key.pub".freeze
   # The file the download command writes the server's certificate authority to, when curl needs it (ADR 0024).
   INSTALL_CA_FILE = "fleet-server-ca.pem".freeze
-  # The Debian packages the commands use (both are in Debian and most other distributions).
+  # The packages the commands use: both are in Debian 13, and in Ubuntu 26.04 LTS (curl in main, minisign in
+  # universe, UB-SPIKE 2026-12-08).
   INSTALL_PACKAGES = %w[curl minisign].freeze
   # Shown where a pre-registered host's token goes. Not a valid token, so a command copied without
   # replacing it fails on the VM before contacting the server.

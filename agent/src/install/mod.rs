@@ -3,10 +3,10 @@
 //! `sudo fleet-agent install --server https://agent.example.lan` runs four steps, each printing what it
 //! did and, on failure, what happened and what to do next:
 //!
-//! 1. **Preflight** ([`preflight`]): root, Debian 13 on x86_64 (DEC-01), systemd, every existing path the
-//!    installer would touch is safe (no symlinks, owned by root, not writable by others), and the
-//!    server is the agent API and has a certificate this VM trusts. Nothing is changed before this
-//!    passes.
+//! 1. **Preflight** ([`preflight`]): root, Debian 13 or Ubuntu 26.04 LTS on x86_64 (DEC-01, DEC-36),
+//!    systemd, every existing path the installer would touch is safe (no symlinks, owned by root, not
+//!    writable by others), and the server is the agent API and has a certificate this VM trusts.
+//!    Nothing is changed before this passes.
 //! 2. **Install the binary** ([`layout`]) into the side-by-side layout (P1-PACKAGING, ADR 0018) and write
 //!    the systemd unit built into the binary.
 //! 3. **Enroll** ([`enroll`]): by onboarding (the default; an operator approves the request in the

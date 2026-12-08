@@ -5,7 +5,7 @@ require "open3"
 # copied, check the release signature with the repository's public key from GitHub (never anything this server
 # says), and use the real `fleet-agent install` interface (agent/src/install). The commands run here with the real
 # minisign and sha256sum, and a stand-in curl that serves what the app serves on the agent hostname and what GitHub
-# would serve for the key. agent/scripts/vm-test.sh runs the same commands on a Debian 13 VM.
+# would serve for the key. agent/scripts/vm-test.sh runs the same commands on Debian 13 and Ubuntu 26.04 LTS VMs.
 RSpec.describe "Agent install page", :signed_in, type: :request do
   let(:agent_install_source) { Rails.root.join("../agent/src/install/mod.rs").read }
   let(:key_url) { "https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/agent-v1.2.0/agent/release-keys/current.pub" }
@@ -336,7 +336,7 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
       expect(docs).to include(*download.gsub(server, "https://fleet-vm.example.com").lines.map(&:chomp))
     end
 
-    it "is what agent/scripts/vm-test.sh runs on a Debian 13 VM, word for word" do
+    it "is what agent/scripts/vm-test.sh runs on its Debian 13 and Ubuntu 26.04 LTS VMs, word for word" do
       import_release(signed_release(version: "1.2.0"), operator:)
       get "/agents/install"
       vm_test = Rails.root.join("../agent/scripts/vm-test.sh").read
@@ -350,6 +350,19 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
       expect(expanded).to eq([ *command("download_command").lines.last(3).map(&:chomp), command("check_command") ].join("\n") + "\n")
       expect(vm_test).to include(%(scenario 290 "First install refuses a tampered binary, another key, and an older release (#181)" install_refusals))
     end
+  end
+
+  it "names the systems the installer accepts, as its preflight names them, and where minisign comes from on Ubuntu (UB-AGENT-INSTALL)" do
+    import_release(signed_release(version: "1.2.0"), operator:)
+    get "/agents/install"
+    preflight = Rails.root.join("../agent/src/install/preflight.rs").read
+    expect(preflight).to include(%(SUPPORTED_NAMES: &str = "Debian 13 or Ubuntu 26.04 LTS";))
+    expect(preflight).to include(%(&[("debian", "13"), ("ubuntu", "26.04")]))
+    expect(page.at_css(".page-head p").text).to include("Needs Debian 13 or Ubuntu 26.04 LTS on x86_64 with systemd, root,")
+    expect(command("tools_ubuntu")).to include("On Ubuntu 26.04 LTS, curl comes from main and minisign from universe",
+      "get security fixes only through Ubuntu Pro")
+    docs = Rails.root.join("../docs/operations/install-agent.md").read
+    expect(docs).to include("Debian 13 or Ubuntu 26.04 LTS", "minisign from universe")
   end
 
   it "shows what the installer prints for approval, as the installer prints it (agent/src/install/ui.rs)" do

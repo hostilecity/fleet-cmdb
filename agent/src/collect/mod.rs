@@ -1,7 +1,8 @@
 //! Read-only collectors for host facts (FR-1.3).
 //!
-//! Gathers system, disk, and network facts for Debian 13 on x86_64 (DEC-01) and classes them as stable
-//! or volatile (DEC-07). Collectors only read; they never change the host and never run a command.
+//! Gathers system, disk, and network facts for Debian 13 and Ubuntu 26.04 LTS on x86_64 (DEC-01, DEC-36)
+//! and classes them as stable or volatile (DEC-07). Collectors only read; they never change the host and
+//! never run a command.
 //! Phase 2 adds configuration facts and dpkg packages.
 //!
 //! # How a collection runs
@@ -50,7 +51,7 @@
 //! | `machine_id` | `/etc/machine-id` |
 //! | `disks` | `/proc/self/mounts` and `statvfs(3)`; see [`disk`] for which mounts count |
 //! | `network_interfaces` | `getifaddrs(3)`, `/proc/net/route`, `/proc/net/ipv6_route`; see [`network`] |
-//! | `reboot_required`, `reboot_required_packages` | `/run/reboot-required` and `/run/reboot-required.pkgs` (Debian's flag, FR-2.6): `true` when the flag exists, **`null`, never `false`, when it does not** (Debian's kernel packages do not reliably create it) |
+//! | `reboot_required`, `reboot_required_packages` | `/run/reboot-required` and `/run/reboot-required.pkgs` (the flag Debian and Ubuntu packages write, FR-2.6): `true` when the flag exists, **`null`, never `false`, when it does not** (Debian's kernel packages do not reliably create it, and ADR 0036 keeps the same rule on Ubuntu) |
 //! | `kernel_build` | `/proc/sys/kernel/version` (#163) |
 
 mod disk;

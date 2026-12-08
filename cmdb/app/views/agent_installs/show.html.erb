@@ -4,7 +4,7 @@
   <div class="page-head"><div><h1>Install an agent</h1></div></div>
   <div class="sheet empty" id="no_release"><p><strong>No release to install yet.</strong></p><p>Import a signed release on the <%= link_to "Agents", agents_path %> page first. This page then shows the exact commands for it.</p></div>
 <% else %>
-  <div class="page-head"><div><h1>Install an agent</h1><p>Release <strong class="mono" id="release_version"><%= @release.version %></strong><%= " (a pre-release)" if @release.prerelease? %>, signature verified. Needs Debian 13 on x86_64 with systemd, root, and HTTPS access to <span class="mono"><%= agent_host %></span> and to GitHub (<span class="mono">raw.githubusercontent.com</span>).</p></div></div>
+  <div class="page-head"><div><h1>Install an agent</h1><p>Release <strong class="mono" id="release_version"><%= @release.version %></strong><%= " (a pre-release)" if @release.prerelease? %>, signature verified. Needs Debian 13 or Ubuntu 26.04 LTS on x86_64 with systemd, root, and HTTPS access to <span class="mono"><%= agent_host %></span> and to GitHub (<span class="mono">raw.githubusercontent.com</span>).</p></div></div>
   <nav class="tabs" aria-label="Install method"><a href="#one" aria-selected="true">One VM, approved here</a><a href="#unattended" aria-selected="false">Unattended</a></nav>
   <% if @keys_unlike_repository.any? %>
     <div class="notice error" role="alert" id="release_key_warning"><strong>This server's release <%= "key".pluralize(@keys_unlike_repository.size) %> <%= @keys_unlike_repository.map { |role| "FLEET_RELEASE_KEY_#{role.upcase}" }.to_sentence %> <%= @keys_unlike_repository.one? ? "differs" : "differ" %> from the repository's.</strong>
@@ -15,6 +15,7 @@
     <ol class="steps">
       <li><h3>Install the tools</h3><p>On the VM, as a user who can use sudo:</p>
         <div class="token" id="tools_command"><%= install_tools_command %></div>
+        <p class="muted" id="tools_ubuntu">On Ubuntu 26.04 LTS, curl comes from main and minisign from universe, which Ubuntu enables by default and the op-works baseline keeps. Universe packages get security fixes only through Ubuntu Pro, and the agent never needs minisign again once it is installed (its updates check signatures themselves), so you may remove it afterwards.</p>
         <p class="muted"><code>sudo -k</code> makes sudo forget your password, so a hidden command cannot reuse it. The next two steps never need root and never ask for a password: if one does, stop. It does not protect against everything a hidden command could do; checking what you pasted against the guide does.</p></li>
       <li><h3>Download the agent</h3><p>Into a new private directory: the agent, its signed manifest, and the signature, from <span class="mono"><%= agent_host %></span>:</p>
         <div class="token" id="download_command"><%= install_download_command(@release) %></div></li>
