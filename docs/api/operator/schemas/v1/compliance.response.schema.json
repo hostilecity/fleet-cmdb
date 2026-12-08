@@ -373,6 +373,41 @@
           }
         }
       }
+    },
+    "distribution": {
+      "description": "The host's distribution as its latest inventory reports it (os-release `ID` and `VERSION_ID`, self-reported, threat model U6), and whether that pair is in the fleet profile (DEC-01, DEC-36): Debian 13 or Ubuntu 26.04 LTS. null before the host's first inventory. Owner decision 9 of DEC-36 (2026-12-07); served once UB-API is built, so a v1 client must accept its absence until then.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version_id",
+        "in_fleet_profile"
+      ],
+      "properties": {
+        "id": {
+          "description": "os-release `ID`, for example `debian` or `ubuntu`; null when the host did not report it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "version_id": {
+          "description": "os-release `VERSION_ID`, for example `13` or `26.04`; null when the host did not report it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "in_fleet_profile": {
+          "description": "Whether `id` and `version_id` are exactly a row of the fleet profile's table. false means the host is not evaluated for vulnerabilities, whatever its counts elsewhere say.",
+          "type": "boolean"
+        }
+      }
     }
   }
 }

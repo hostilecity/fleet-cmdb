@@ -11,6 +11,11 @@
     "tags": [
       "web"
     ],
-    "managed": true
+    "managed": true,
+    "distribution": {
+      "id": "ubuntu",
+      "version_id": "26.04",
+      "in_fleet_profile": true
+    }
   }
 }

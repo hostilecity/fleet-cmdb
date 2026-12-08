@@ -4,7 +4,7 @@ Source for the GitHub issues that track the Fleet CMDB build, designed to be che
 
 | Path | Purpose |
 |---|---|
-| `issues.yml` | The 76 issues: key, title, milestone, labels, covered requirement IDs, one-sentence goal, 2 or 3 acceptance criteria, blockers |
+| `issues.yml` | The issues: key, title, milestone, labels, covered requirement IDs, one-sentence goal, 2 or 3 acceptance criteria, blockers, and for milestones with `stub_extras` their decisions and open questions |
 | `specs/<key>.md` | One file per issue with the implementation details (scope, constraints, edge cases, test notes). This is what agents read |
 | `config.yml` | Labels, milestones, and phase gates |
 | `import.rb` | Validates the sources and creates the GitHub issues |
@@ -28,6 +28,8 @@ Decisions are not issues: all are decided and recorded as ADRs in `docs/decision
 **Blocked by:** #12, #7
 ```
 
+Issues of a milestone with `stub_extras: true` in `config.yml` (Ubuntu 26.04 LTS) also carry **Decisions:** (links to the ADRs) and **Open questions** (only the questions that must be answered to finish the issue, or "none.").
+
 Nothing else is copied into GitHub, so there is nothing to keep in sync: change the spec file and the issue stays correct. If an issue and its spec ever disagree, the spec wins. Agents follow `AGENTS.md`: read the spec, work from the issue, and reference it in pull requests.
 
 ## Issues by milestone
@@ -36,11 +38,11 @@ Nothing else is copied into GitHub, so there is nothing to keep in sync: change 
 |---|---|
 | Phase 0 — Scaffolding | 3: agent crate and CI, server CI, API contract workspace |
 | Phase 1 — CMDB & inventory | 21: server (hosts, access, API/enrollment, onboarding, heartbeat, inventory, operability, releases, rollouts), dashboard (3: fleet, actions, audit log), agent (core, install, collectors, reporting, packaging, updater), deployment, verification, acceptance |
-| Phase 2 — Config, CIS & vulnerabilities | 13 |
+| Phase 2 — Config, CIS & vulnerabilities | 14: the 13 of the phase, plus `DEB-CIS-WORDING` (2026-12-07, from #395: precise wording for five Debian rules) |
 | Phase 3 — Remote tasks | 12 |
 | Operator API | 3: service credentials, hosts, compliance, built in that order (ADR 0033); accepted by the owner 2026-12-04; not gated (built right after #343), not gating Phase 3 |
 | Vulnerability triage | 9: an epic and 8 slices (VT-EPIC), approved by the owner 2026-11-19; gated by `P2-ACCEPT`, not gating Phase 3 |
-| Ubuntu 26.04 LTS | 15: `UB-SPIKE` to `UB-ACCEPT` (ADR 0036, DEC-36, FR-S.7), decided by the owner 2026-12-07, design proposed; not gated, not gating Phase 3. `UB-PRO` builds the Pro profile for hosts that report Pro (owner decision 1) and does not block acceptance |
+| Ubuntu 26.04 LTS | 24: `UB-SPIKE` to `UB-ACCEPT` (ADR 0036, DEC-36, FR-S.7), decided by the owner 2026-12-07, design accepted; not gated, not gating Phase 3. `UB-PRO` builds the Pro profile for hosts that report Pro (owner decision 1) and does not block acceptance. The plan once-over (2026-12-07) added `UB-CVE-IDS`, `UB-SEED`, `UB-NEUTRAL` and `UB-HANDOFF`, the owner's decision 9 on it added `UB-API`, its review split out `UB-MOCKUP`, `UB-FACTS` and `UB-TRACKERS`, and the review of #395 added `UB-CIS-SKIP`; these issues also list their decisions and open questions (`stub_extras`) |
 
 The Phase 2 and Phase 3 counts were corrected to what `import.rb check` prints (13 and 12) in the vulnerability triage PR (#265).
 
@@ -60,7 +62,7 @@ ruby docs/backlog/import.rb plan     # list the issues and a sample body; offlin
 ruby docs/backlog/import.rb apply    # create on GitHub in the current repo; no prompt
 ```
 
-`apply` always targets the current project's repository (as resolved by `gh`). Options: `--skip-links` (no blocked-by relationships), `--refresh` (rewrite title and body of existing issues from the sources).
+`apply` always targets the current project's repository (as resolved by `gh`). Options: `--skip-links` (no blocked-by relationships), `--refresh` (rewrite title and body of existing issues from the sources), `--milestone M` (create, refresh and link only the issues of milestone M, by its index in `config.yml` or its exact title; `check` validates it and `plan` lists only those issues). Use `apply --refresh --milestone "Ubuntu 26.04 LTS"` to rewrite only that milestone's stubs: closed issues of earlier milestones whose specs moved on are left as they were. `--refresh` does not change labels.
 
 What `check` validates: `issues.yml` parses; keys are unique; milestones and labels exist; every `covers` ID exists in the requirements; each issue has a one-sentence goal ending in a period and 2 or 3 acceptance criteria; every spec file exists, starts with its key, and has no unresolved placeholders; every relative link in a spec resolves; no orphan specs; no dependency cycles or blockers in a later milestone; every FR/NFR/AC covered; every DEC has an ADR.
 

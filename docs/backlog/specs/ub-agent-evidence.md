@@ -1,12 +1,12 @@
-# UB-AGENT-EVIDENCE: Report the Ubuntu baseline evidence as config facts
+# UB-AGENT-EVIDENCE: Report the Ubuntu baseline evidence, and package sources on both distributions
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design accepted** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
 ## UB-A04: Facts
 
-These are added to `cmdb/config/fact_manifest.yml` with schemas. The agent reads each read-only, with no new privilege, no network call and no change to the unit's sandbox (exposure stays at most 1.9). A fact the agent cannot read is reported as unreadable with a reason (FR-2.1). On Debian, the Ubuntu-only facts are `not_applicable`.
+These are added to `cmdb/config/fact_manifest.yml` with schemas. The agent reads each read-only, with no new privilege, no network call and no change to the unit's sandbox (exposure stays at most 1.9). A fact the agent cannot read is reported as unreadable with a reason (FR-2.1). **`apt.sources` and `apt.vendor_packages` are reported on Debian hosts too** ([owner decision 10](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07: vendor-repository caveats fire on both distributions, "for example when Docker is present or installed from a vendor repository"). On Debian, the other facts (Pro, Livepatch, snaps, needrestart's mode, the kernel metapackage) are `not_applicable`; snap caveats stay Ubuntu-only.
 
 | Fact | Type | Source (confirmed by UB-SPIKE) |
 |---|---|---|
@@ -16,11 +16,28 @@ These are added to `cmdb/config/fact_manifest.yml` with schemas. The agent reads
 | `snaps.count` | integer | snapd's state on disk; 0 when snapd is absent |
 | `apt.sources` | list of strings (`<host> <suite> <components>`) | `/etc/apt/sources.list` and `/etc/apt/sources.list.d/` (one-line and deb822 `.sources`), enabled entries only; at most 64 |
 | `needrestart.mode` | string (`a`, `i`, `l`, `ubuntu_auto`, `absent`) | The **effective** mode: the explicit `$nrconf{restart}` from `/etc/needrestart/needrestart.conf`, then `conf.d/*.conf` in needrestart's reading order, the last set winning; otherwise `ubuntu_auto` when `/etc/apt/apt.conf.d/99needrestart` passes `-m u`; otherwise upstream's `i`. A file that cannot be parsed is unreadable, never a guess |
-| `apt.vendor_packages` | list of strings (`<name> <arch> <version> <repository>`), at most 512, with a count | Installed packages whose exact version is offered by a repository the baseline allow-lists (the list comes from the manifest's parameters, never a free path from the server), read from that repository's own index files under `/var/lib/apt/lists/`, streamed. Only allow-listed repositories' files are read |
+| `apt.vendor_packages` | list of strings (`<name> <arch> <version> <repository>`), at most 512, with a count | Installed packages whose exact version is offered by a repository the host's distribution's baseline file allow-lists: Docker (`download.docker.com`) and PostgreSQL's PGDG (`apt.postgresql.org`), and nothing else (owner, 2026-12-07) (Debian's in `debian-13.yml`, Ubuntu's in `ubuntu-26.04.yml`, UB-DEVIATIONS; Docker and PGDG publish separate repositories per distribution). The lists come from the manifest's parameters, keyed by distribution, never a free path from the server, read from that repository's own index files under `/var/lib/apt/lists/`, streamed. Only allow-listed repositories' files are read |
 | `kernel.metapackage` | list of strings | The installed flavour metapackages (`linux-generic`, `linux-generic-hwe-26.04`), from the package listing the agent already has |
 
 - **No token, account, contract or machine id** is read or reported from the Pro client. If its status file carries them, the reader extracts only the fields above and drops the rest before anything leaves the parser (threat model U4).
 - Hosts and suites in `apt.sources` are the VM's own configuration. They are stored and shown like other config facts, escaped (NFR-1).
+
+## UB-A04a: The existing facts on the Ubuntu VM leg
+
+Proving the existing fact readers over 26.04 fixtures is [UB-FACTS](ub-facts.md) (split out by the review of #394, so UB-CIS can depend on it alone). This issue adds the live check: the Ubuntu VM leg (UB-AGENT-INSTALL) sends a config report and checks that every manifest fact, the new ones included, is read or `not_applicable`; a fact left `unreadable` on 26.04 is listed in the PR with its reason, never hidden.
+
+## UB-A04c: Package sources on Debian (owner decision 10, 2026-12-07)
+
+- The same readers run on Debian 13: `apt.sources` reads trixie's deb822 `debian.sources` and any one-line or deb822 files, and `apt.vendor_packages` reads only the index files of the repositories Debian's allow-list names.
+- **Fixtures:** this issue commits Debian 13 ones beside the existing ones in `agent/tests/fixtures/facts/debian13/`: the stock `debian.sources`, a Docker repository for Debian in deb822 form, a disabled entry, and a trimmed copy of that repository's index file. No real hostnames: `deb.example.lan`, `vendor.example.lan`.
+- **Both VM legs** (Debian's and Ubuntu's, `agent-vm.yml`) serve a small local "vendor" repository from the runner, allow-listed through the test server's manifest parameters, install one package from it, and check that the config report lists the repository in `apt.sources` and the package in `apt.vendor_packages`, and that a second local repository not on the list appears in `apt.sources` only.
+- The facts' `applies_to` in the manifest names both distributions for these two facts, and Ubuntu only for the rest.
+
+## UB-A04b: Bounds, display and growth (plan once-over, 2026-12-07)
+
+- **The vendor index reader** opens only the index files of allow-listed repositories, by a name built from the manifest's parameters (host, suite, component, architecture), never a path or glob from the server; it streams each file, stops at a size cap per file (sized from UB-SPIKE, with headroom), skips lines over 64 KiB, and reports `unreadable` with the reason when a cap is reached (threat model U10).
+- **The Configuration tab** groups the new facts under an area of their own instead of "Other" (`ConfigArea`): "Package sources" for `apt.*` on both distributions, and "Ubuntu baseline" for the rest, following the approved mockups (UB-MOCKUP).
+- **Growth.** `apt.vendor_packages` changes when a vendor package is upgraded, and each change is a config snapshot (DEC-07). The PR gives the snapshot's size with 512 entries and the expected changes a month for a host with Docker's repository, and `docs/operations/agent-config-facts.md` documents the new facts.
 
 ## Test notes
 
@@ -28,3 +45,9 @@ These are added to `cmdb/config/fact_manifest.yml` with schemas. The agent reads
 - A test that the Pro reader's output holds no field other than the two above, for a fixture that has a token-like field, **and** a test that it never opens anything under `private/` (a fixture tree where opening it fails the test).
 - One needrestart fixture per effective mode (UB-SPIKE).
 - Manifest specs on the server.
+
+## Open questions
+
+None. The allow-list is decided (owner, 2026-12-07, second round on #394): Docker (`download.docker.com`) and PostgreSQL PGDG (`apt.postgresql.org`) only, on both distributions.
+
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 3 (Livepatch is reported, never credited) and 5 (`kernel.metapackage` is what `kernel_track_hwe` reads).

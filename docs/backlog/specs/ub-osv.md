@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design accepted** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
 ## UB-S06: Feeds
 
@@ -16,17 +16,26 @@ Implementation details for the GitHub issue with this key. The issue states only
 - **Held back, per feed.** `Advisories::Freshness.held_refresh` and its confirmation flow (`counts ? 'confirmed_at'`) are scoped by `feed`. Today a refused import is hidden once *any* feed refresh succeeds, so a Debian success would hide a refused, possibly truncated, Ubuntu archive.
 - **One publisher, two files.** Each Ubuntu import records its file's `Last-Modified`. Data sources warns when the Ubuntu OSV and VEX files are more than 24 hours apart, since I3 and I4 compare them.
 
+- **Retention of refresh attempts, per feed** (plan once-over, 2026-12-07). `Retention` keeps only the newest `AdvisoryRefreshAttempt` (`keep_newest: true`), since it holds the manual refresh's cooldown. With a cooldown per feed it keeps the newest **per feed**, so pruning never shortens Ubuntu's cooldown because Debian's attempt is newer.
+- **Audit** (plan once-over, 2026-12-07). The advisory audit entries (`advisory.imported`, `import_failed`, `import_held_back`, `refresh_requested`, `refresh_refused`, `withdrawals_confirmed`) carry `feed` in their changes, and the audit log's words name it ("Ubuntu advisory data imported"). No new action name, so the audit guard's constraint is unchanged.
+- **The manual refresh** (plan once-over, 2026-12-07; review of #394) is per feed. Debian's keeps chaining Debian's tracker refresh (owner decision T2 on #134); the Ubuntu feed's chains nothing but KEV and EPSS until UB-TRIAGE-SOURCE chains Ubuntu's triage the same way, and its confirmation and flash name only what it refreshes: Data sources has one refresh per feed, its confirmation page names the feed and its URL, and each has its own cooldown (above). The held-back confirmation acts on its own feed only.
+- **Uploads** (plan once-over, 2026-12-07). The upload form stays as it is (OSV JSON, or a zip of it, for small files). An uploaded file's import is attributed to the feed of its records' ecosystems; a file with records of both feeds' ecosystems is refused with the reason, and a `tar.xz` file is refused with a pointer to the offline import (`advisories:import FEED=ubuntu FILE=…`). The hint under the form names both distributions.
+- **`bin/rails advisories:status`** prints each feed's freshness and last import.
+- **The privacy page** names Canonical's `security-metadata.canonical.com` among the outside sources (UB-NEUTRAL makes that list come from one place).
+- **The views** on Data sources (per-feed rows, refresh, held-back notice, the error for refused records) follow the approved mockups (UB-MOCKUP, which blocks this issue) (plan once-over, 2026-12-07).
+
 ## UB-S06a: The bounded `tar.xz` reader
 
 - Shared by both Ubuntu feeds (UB-TRIAGE-SOURCE reuses it): a liblzma binding chosen here, named in the PR with its maintenance state, and covered by `bundler-audit`.
 - Caps on compressed bytes (the download limit), decompressed bytes, entries and bytes per entry, sized from UB-SPIKE with at least 3x headroom. Archives over a limit store nothing and fail with the limit's name.
 - Entries are streamed into the parser and never written to a path taken from the archive; links, devices and absolute or `..` paths are skipped and counted.
+- **Building it** (plan once-over, 2026-12-07). If the binding has a native extension, `cmdb/Dockerfile`'s build stage installs the library's headers (`liblzma-dev`) and the final stage keeps only the runtime library; `server-ci.yml` and `deploy-ci.yml` build and test with it, so the deployed image is proven to load it. The PR names the binding, its maintenance state and its licence.
 
 ## UB-S07: Records
 
 - Kept ecosystems: `Ubuntu:26.04:LTS` and `Ubuntu:Pro:26.04:LTS` (`Ecosystems.imported`).
 - `UBUNTU-CVE-…` and `USN-…` records are imported. `LSN-…` records are skipped and counted under `skipped_lsn`, never as malformed (ADR 0036, decided here 4).
-- **CVE ids:** one helper, used by the import (`Advisories::Import#cves`), the triage (`VulnerabilityTriage::Base.cve_ids`) and decisions (`FindingDecisions.signals`), removes a distribution prefix from a table (`DEBIAN-`, `UBUNTU-`) from the id **and every alias**. A USN whose `upstream` is `UBUNTU-CVE-2026-5704` joins `CVE-2026-5704`.
+- **CVE ids** come from UB-CVE-IDS's rule, which every site uses before this issue lands: a USN whose `upstream` is `UBUNTU-CVE-2026-5704` joins `CVE-2026-5704` in the import's CVE changes, KEV, EPSS, the triage store and decisions. This issue adds a spec over UB-SPIKE's real USN fixture.
 - **Severity:** CVSS v3 first (ADR 0011), else the `Ubuntu` priority entry (`negligible` normalised to `low`), with the raw value kept. CVSS v4 is not parsed (VT-M2).
 - **Withdrawal guard:** already per ecosystem. A full Ubuntu import never sweeps a Debian ecosystem (spec).
 - **Oversized or malformed records** are counted per ecosystem. When the last full import of an ecosystem had any, Data sources shows an error ("N records could not be read; findings may be missing"), and the host tier qualifier says "not fully checked" (ADR 0036, honesty rule 9).
@@ -40,3 +49,9 @@ Implementation details for the GitHub issue with this key. The issue states only
 - A Ubuntu archive with few records for `Ubuntu:26.04:LTS` is refused by the guard.
 - A Debian import after a Ubuntu one leaves Ubuntu's advisories and stamps alone.
 - Import the real archive (from UB-SPIKE) once, and put its time and peak memory in the PR.
+
+## Open questions
+
+None. The feed's URL is settled by [owner decision 8](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07) and its egress by decision 4.
+
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 4 (`LSN` records skipped and counted) and 9 (USN records imported).

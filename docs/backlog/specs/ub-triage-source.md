@@ -2,9 +2,9 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design accepted** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
-Blocking decisions 2 and 4 of ADR 0036. If UB-SPIKE found that VEX does not reduce to (release, source package, CVE) with a status, this issue is closed as not needed, and Ubuntu runs with no tracker data (option B). The owner is told in UB-SPIKE's PR.
+Owner decisions 2, 4 and 8 of ADR 0036 (2026-12-07). This issue is the **importer** of Ubuntu's VEX data, and the display of what it imports. The per-tracker freshness and words that every page needs whatever the data are [UB-TRACKERS](ub-trackers.md) (split out by the review of #394), so if UB-SPIKE finds that VEX does not reduce to (release, source package, CVE) with a status (option B of decision 2), **this issue is closed as not planned**: Ubuntu then runs with no tracker data, and UB-TRACKERS already shows "Ubuntu's triage: not available". The owner is told in UB-SPIKE's PR.
 
 ## UB-S12: A tracker-keyed triage store
 
@@ -23,19 +23,33 @@ Blocking decisions 2 and 4 of ADR 0036. If UB-SPIKE found that VEX does not redu
 
 ## UB-S13: The refresh
 
-- `FLEET_UBUNTU_TRIAGE_URL`, default `https://security-metadata.canonical.com/vex/vex-all.tar.xz`. It **ships empty until the owner adds the destination to the server's egress** (ADR 0036, decision 4), and Data sources then says "Ubuntu's triage: not imported".
+- `FLEET_UBUNTU_TRIAGE_URL`, default `https://security-metadata.canonical.com/vex/vex-all.tar.xz` (ADR 0036 section 4; owner decisions 4 and 8: fetch directly, from the same publisher as the OSV feed). It **ships set**, as the Ubuntu OSV feed does: until the owner's OPNsense alias allows the host, the refresh fails visibly on the failed-jobs page and Data sources, never silently. Empty turns it off, and Data sources then says "Ubuntu's triage: turned off on this server". (The first draft of this spec shipped it empty, which ADR 0036 section 4 and decision 4 do not say; corrected (plan once-over, 2026-12-07).)
   - `FLEET_UBUNTU_TRIAGE_MAX_DOWNLOAD_MB` is sized from UB-SPIKE.
   - No redirect to another host is followed (`Advisories::Feed` with `redirect_hosts: []`).
 - It runs every 6 hours, 15 minutes after the Ubuntu advisory refresh, from the same publisher (owner decision 8), with a conditional request, freshness on `FLEET_ADVISORY_MAX_AGE_HOURS`, audit, failures on the failed-jobs page, and `bin/rails advisories:triage_import TRACKER=ubuntu FILE=...` offline.
 - **Decompression** uses UB-OSV's bounded `tar.xz` reader (UB-S06a), with caps of its own sized from UB-SPIKE.
 - The document is staged with `COPY` and each release replaced in one transaction (P2-S16). The changes per import are counted (added, changed what the rules read) and handed to the daily coalesced re-triage as `TriageSignalChange` kind `tracker` with the tracker's name.
 
+## UB-S13: The refresh
+
+- `FLEET_UBUNTU_TRIAGE_URL`, default `https://security-metadata.canonical.com/vex/vex-all.tar.xz` (ADR 0036 section 4; owner decisions 4 and 8: fetch directly, from the same publisher as the OSV feed). It **ships set**, as the Ubuntu OSV feed does: until the owner's OPNsense alias allows the host, the refresh fails visibly on the failed-jobs page and Data sources, never silently. Empty turns it off, and Data sources then says "Ubuntu's triage: turned off on this server". (The first draft of this spec shipped it empty, which ADR 0036 section 4 and decision 4 do not say; corrected (plan once-over, 2026-12-07).)
+  - `FLEET_UBUNTU_TRIAGE_MAX_DOWNLOAD_MB` is sized from UB-SPIKE.
+  - No redirect to another host is followed (`Advisories::Feed` with `redirect_hosts: []`).
+- It runs every 6 hours, 15 minutes after the Ubuntu advisory refresh, from the same publisher (owner decision 8), with a conditional request, freshness on `FLEET_ADVISORY_MAX_AGE_HOURS`, audit, failures on the failed-jobs page, and `bin/rails advisories:triage_import TRACKER=ubuntu FILE=...` offline.
+- **Decompression** uses UB-OSV's bounded `tar.xz` reader (UB-S06a), with caps of its own sized from UB-SPIKE.
+- The document is staged with `COPY` and each release replaced in one transaction (P2-S16). The changes per import are counted (added, changed what the rules read) and handed to the daily coalesced re-triage as `TriageSignalChange` kind `tracker` with the tracker's name.
+- **The manual refresh** (review of #394; mirrors owner decision T2 on #134, conservatively). Debian's "Refresh now" refreshes OSV and then Debian's tracker under one cooldown, and the tracker has no button of its own. The same holds per feed: once this issue is built, the Ubuntu feed's "Refresh now" (UB-OSV) enqueues the Ubuntu advisory refresh with the Ubuntu triage refresh chained after it, whatever its outcome, unless `FLEET_UBUNTU_TRIAGE_URL` is empty; one `advisory.refresh_requested` entry names both sources and the feed; the confirmation page and the flash say "Ubuntu's triage is refreshed right after it". Ubuntu's triage gets no button of its own. A Debian refresh never chains Ubuntu's triage, nor the reverse. KEV and EPSS are chained from either feed's refresh, as today (their conditional requests make a second run cheap). Before this issue, the Ubuntu refresh's confirmation names no triage.
+
 ## UB-S14: Display
 
-- Ubuntu's status, priority and Pro note are shown beside each Ubuntu finding, on the host tab and the package page, in words ("Ubuntu: deferred", "Ubuntu priority: low", "Fix needs Ubuntu Pro").
-- With no data, they say "Ubuntu's triage is not available"; with stale data, "out of date since …".
+- Ubuntu's status, priority and Pro note are shown beside each Ubuntu finding, on the host tab and the package page, in words ("Ubuntu: deferred", "Ubuntu priority: low", "Fix needs Ubuntu Pro"), through UB-TRACKERS' per-tracker helper.
+- Stale data says "out of date since …" (UB-TRACKERS draws the qualifier).
 - It never changes a finding's state, severity or counts (ADR 0022 item 3).
-- Data sources gains the Ubuntu triage row, with its freshness and malformed counts.
+- Data sources' Ubuntu triage panel (UB-TRACKERS) gains the import's counts: entries per release, malformed, held back.
+- **The Ubuntu chip.** On a Ubuntu host the place of Debian's "no security update planned" chip has "Ubuntu: fix deferred or not planned" (`deferred` and `ignored`), counted and filtering as Debian's does (ADR 0036 once-over default 2, decided by the owner 2026-12-07; words in UB-MOCKUP).
+- The CVE link goes to `https://ubuntu.com/security/<CVE>` for Ubuntu, built from a validated CVE id as today.
+- **The views** follow the approved mockups (UB-MOCKUP).
+- **Docs:** `docs/operations/health-and-jobs.md`'s "Ubuntu triage" section (UB-TRACKERS writes it) gains the source, schedule, held back and offline import; `configuration.md` gains `FLEET_UBUNTU_TRIAGE_URL` and `FLEET_UBUNTU_TRIAGE_MAX_DOWNLOAD_MB` and the outbound host.
 
 ## Test notes
 
@@ -45,5 +59,12 @@ Blocking decisions 2 and 4 of ADR 0036. If UB-SPIKE found that VEX does not redu
   - a truncated document held back by the guard;
   - a decompression bomb fixture (small compressed, over the decompressed cap) refused with nothing stored;
   - a redirect to another host refused;
-  - Debian's tracker import is unchanged.
+  - Debian's tracker import is unchanged;
+  - the manual refresh: a Ubuntu refresh chains Ubuntu's triage only, a Debian refresh Debian's only, with the audit entry and the words above; with `FLEET_UBUNTU_TRIAGE_URL` empty, nothing is chained.
 - The real archive's import time and peak memory are in the PR.
+
+## Open questions
+
+None. The fallback is decided ([owner decision 2](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07): automatic, OSV alone), and so are the source and egress (decisions 4 and 8).
+
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): once-over default 2 (the Ubuntu chip). Decided here 1 and 2 are applied by UB-TRIAGE-RULES.

@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design accepted** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
 The build environment that wrote ADR 0036 could not reach `storage.googleapis.com` or `security-metadata.canonical.com`. This issue measures what the ADR could only cite, on a machine that can, and commits small fixtures. It writes no application code. Its PR changes the ADR and the later specs wherever the data says otherwise.
 
@@ -40,6 +40,8 @@ Commit under `cmdb/spec/fixtures/ubuntu/` and `agent/tests/fixtures/ubuntu/`. Tr
   - the snap list, empty and not;
   - apt sources in deb822 and one-line form, with a vendor repository (Docker or PGDG) and a trimmed copy of that repository's index file under `/var/lib/apt/lists/`;
   - needrestart, one fixture per effective mode: stock 26.04 (restart key commented out, `99needrestart` with `-m u`, so `ubuntu_auto`), `$nrconf{restart}='l'` in `conf.d`, `a` in `needrestart.conf` overridden by `l` in `conf.d`, the hook without `-m u` (upstream `i`), and needrestart absent.
+- **The existing config facts' sources** on a stock 26.04 server, so UB-AGENT-EVIDENCE can prove the readers that already exist (plan once-over, 2026-12-07): `sshd -T` (stock, with SSH started by `ssh.socket` if 26.04 does that), `/etc/login.defs`, `/etc/pam.d/common-password` and `pwquality.conf`, `/etc/passwd` and `/etc/group`, `apt-config dump` with unattended-upgrades on and off, `systemctl show` and `is-enabled` output for `ssh.service` and `ssh.socket`, `ufw`'s state files and `nft list ruleset` with ufw on, and the permissions of `/etc/sudoers` under `sudo-rs`.
+- **Version strings** for UB-PROFILE's dpkg corpus: a few dozen real 26.04 versions with `ubuntu` revisions, `~26.04.1`-style updates, `+esm` or `~esm` ESM builds (from the OSV data), and the signed kernel's, each pair's order as 26.04's `dpkg --compare-versions` gives it.
 - **apt output** for UB-TASKS: a captured 26.04 `apt-get upgrade` with a phased package (the "deferred due to phasing" block, which has no `Inst` line), and the simulation's output for the same state.
 
 ## UB-S03: Confirmations to record
@@ -49,7 +51,14 @@ Commit under `cmdb/spec/fixtures/ubuntu/` and `agent/tests/fixtures/ubuntu/`. Tr
 - Whether 26.04 starts SSH from a socket unit, for UB-TASKS.
 - Whether Ubuntu's VM image writes `/var/run/reboot-required` after a kernel, libc and dbus upgrade. This only informs decided-here 7 of ADR 0036; nothing changes now.
 - The Pro client's public status source that needs no network call, and the private paths the reader must never open, for UB-AGENT-EVIDENCE.
+- Whether `curl` and `minisign`, which the agent's install commands use, are in main or universe on 26.04, for UB-AGENT-INSTALL and UB-HANDOFF (universe packages get security fixes only through Pro, ADR 0036 section 5) (plan once-over, 2026-12-07).
 
 ## Test notes
 
 There is no code. `LANG=C.UTF-8 ruby import.rb check` passes, and the fixtures are referenced by the later specs.
+
+## Open questions
+
+None. **Where it runs** is decided ([owner decision 12](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07): from the fleet-cmdb server or a homelab VM, once OPNsense allows `security-metadata.canonical.com` (decision 4). The build environment cannot reach that host.
+
+ADR 0036 defaults this issue informs (decided by the owner 2026-12-07): decided here 1 (whether VEX gives a reason for `ignored`), 4 (the share of `LSN` records), 7 (whether 26.04 writes the reboot flag), and 10 (no gate: the spike starts at once).

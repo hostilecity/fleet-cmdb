@@ -2,7 +2,9 @@
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml).
 
-**Decided by the owner 2026-12-07; design proposed** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 8 on 2026-12-07; its 11 conservative defaults still await the owner's OK, and a change to one changes this spec in the same PR as the code.
+**Decided by the owner 2026-12-07; design accepted** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36-proposed)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
+
+**Order** (owner, 2026-12-07, second round on #394): #395 may go ahead of #380 (UB-PROFILE) and #381 (UB-AGENT-INSTALL). It reads the facts UB-FACTS proves on 26.04 (review of #394). The cost #395's review measured, storing a `not_applicable` result for every host and rule of the other distribution, is fixed by [UB-CIS-SKIP](ub-cis-skip.md), which follows this issue and blocks UB-ACCEPT. The imprecise Debian wording #395's builder found is [DEB-CIS-WORDING](deb-cis-wording.md).
 
 ## UB-S19: The rule file
 
@@ -32,3 +34,11 @@ Implementation details for the GitHub issue with this key. The issue states only
 - Rule specs for the Ubuntu file.
 - Specs that importing either file with `DISABLE_MISSING=1` disables none of the other's rules; that a file without `platforms` is refused for `DISABLE_MISSING` once both exist; and that a rule with an every-release entry is never disabled.
 - A Debian host gets `not_applicable` for every Ubuntu rule, and the reverse, and its pass rate is unchanged.
+
+## Open questions
+
+- **May #395 merge ahead of [UB-FACTS](ub-facts.md)?** The owner let #395 (this issue's PR) go ahead of its blockers #380 (UB-PROFILE) and #381 (UB-AGENT-INSTALL) on 2026-12-07. The review of #394 then made UB-FACTS, which proves on 26.04 the fact readers these rules read, a blocker of this issue. Recommended: build and review #395 now, and merge it after UB-FACTS, so no rule is merged against a reader that may read 26.04 wrongly.
+
+The owner item of ADR 0036's decided here 6 (a copy of the benchmark for the section references) is met: the owner supplied CIS Ubuntu Linux 26.04 LTS v1.0.0 to the builder on 2026-12-07, outside the repository, under its terms.
+
+ADR 0036 defaults this issue builds on (decided by the owner 2026-12-07): decided here 6 (the CIS-aligned rules do not wait).
