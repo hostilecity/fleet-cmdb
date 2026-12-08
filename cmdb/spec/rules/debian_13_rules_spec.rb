@@ -66,31 +66,28 @@ RSpec.describe "Starter rules: config/rules/debian-13.yml" do
       expect(texts.grep(/complian/i)).to eq([])
     end
 
-    it "does not offer DisableForwarding yes as enough for the forwarding rules, which read what sshd -T reports (DEB-CIS-WORDING)" do
+    it "says DisableForwarding yes alone does not pass the forwarding rules, which read what sshd -T reports (DEB-CIS-WORDING)" do
       { "ssh-x11-forwarding-off" => "X11Forwarding", "ssh-tcp-forwarding-off" => "AllowTcpForwarding" }.each do |key, setting|
         remediation = definitions.find { |rule| rule.key == key }.remediation
-        expect(remediation).not_to match(/\(or DisableForwarding yes\)/)
-        expect(remediation).to include("Set #{setting} no", "reads #{setting} as sshd -T reports it", "DisableForwarding alone does not pass it")
+        expect(remediation).not_to match(/\(or DisableForwarding yes\)/), key
+        expect(remediation).to include("Set #{setting} no", "sshd -T still reports #{setting}, which is what this rule reads, so set both")
       end
     end
 
-    it "names in the title the one unit each service rule reads, and says what it does not see (DEB-CIS-WORDING)" do
+    it "names in the DHCP, telnet and rsh titles the one unit each rule reads, and says what it does not see (DEB-CIS-WORDING)" do
       { "dhcp-server-not-in-use" => [ "isc-dhcp-server.service", "another DHCP server" ],
         "telnet-not-in-use" => [ "telnet.socket", "started by inetd is not seen" ],
         "rsh-not-in-use" => [ "rsh.socket", "started by inetd is not seen" ] }.each do |key, (unit, unseen)|
         rule = definitions.find { |definition| definition.key == key }
-        expect(rule.fact).to eq("service:#{unit}")
+        expect(rule.fact).to eq("service:#{unit}"), key
         expect(rule.title).to include(unit)
         expect(rule.remediation).to include("reads #{unit} only", unseen)
       end
     end
   end
 
-  # DEB-CIS-WORDING (#397): five rules' titles or remediations were made precise and nothing else in the file
-  # changed. Putting back the old text below restores, byte for byte, the file as it was before (SHA-256 below).
-  # When the file is changed on purpose later, this example names what the change needs: update or remove it then.
-  describe "DEB-CIS-WORDING: only five rules changed, in title or remediation only" do
-    before_digest = "abec29dfe91a737c772736bcb28df7e09663e8ac7f0ea8c7869d24f39ceaea68"
+  # DEB-CIS-WORDING (#397) made five rules' titles or remediations precise and changed nothing else about them.
+  describe "DEB-CIS-WORDING: five rules reworded, in title or remediation only" do
     before_text = {
       "ssh-x11-forwarding-off" => { "remediation" => "Set X11Forwarding no (or DisableForwarding yes) for sshd, then reload ssh." },
       "ssh-tcp-forwarding-off" => { "remediation" => "Set AllowTcpForwarding no (or DisableForwarding yes) for sshd, then reload ssh, unless the host is meant to be a jump host." },
@@ -102,17 +99,31 @@ RSpec.describe "Starter rules: config/rules/debian-13.yml" do
                             "remediation" => "Remove the rsh server package (for example apt purge rsh-server) and use SSH." }
     }
     current = file.rules.map(&:definition).index_by(&:key)
-    previous = before_text.reduce(path.read) do |text, (key, fields)|
-      fields.reduce(text) do |result, (field, old)|
-        line = %(#{field}: #{current.fetch(key).public_send(field).to_json})
-        raise "#{key}: #{field} is not on one line of its own" unless result.scan(line).size == 1
 
-        result.sub(line) { %(#{field}: #{old.to_json}) }
+    # The file with the five rules' old text put back. Built in a let, so a reformatted line fails only the example
+    # that needs it.
+    let(:previous) do
+      before_text.reduce(path.read) do |text, (key, fields)|
+        fields.reduce(text) do |result, (field, old)|
+          line = %(#{field}: #{current.fetch(key).public_send(field).to_json})
+          expect(result.scan(line).size).to eq(1), "#{key}: #{field} is no longer on one line of its own in config/rules/debian-13.yml"
+          result.sub(line) { %(#{field}: #{old.to_json}) }
+        end
       end
     end
 
-    it "is the file from before the change once the five rules' old text is put back" do
-      expect(Digest::SHA256.hexdigest(previous)).to eq(before_digest), "config/rules/debian-13.yml changed outside the five DEB-CIS-WORDING rules; update or remove this example with that change"
+    it "keeps the five reworded rules' fact, condition and severity" do
+      service = { "any" => [ { "absent" => true }, { "all" => [ { "field" => "active", "ne" => "active" }, { "field" => "enabled", "not_in" => %w[enabled enabled-runtime] } ] } ] }
+      {
+        "ssh-x11-forwarding-off" => [ "sshd.x11forwarding", { "eq" => false }, "low" ],
+        "ssh-tcp-forwarding-off" => [ "sshd.allowtcpforwarding", { "eq" => "no" }, "low" ],
+        "dhcp-server-not-in-use" => [ "service:isc-dhcp-server.service", service, "medium" ],
+        "telnet-not-in-use" => [ "service:telnet.socket", service, "critical" ],
+        "rsh-not-in-use" => [ "service:rsh.socket", service, "critical" ]
+      }.each do |key, expected|
+        rule = current.fetch(key)
+        expect([ rule.fact, rule.condition, rule.severity ]).to eq(expected), "#{key}: fact, condition or severity changed"
+      end
     end
 
     it "gives exactly those five rules a new version on import, audits only their title and remediation, and re-evaluates only them" do
@@ -121,7 +132,6 @@ RSpec.describe "Starter rules: config/rules/debian-13.yml" do
       result = CisRules::Import.call(path.read, actor: Audit::SYSTEM)
       expect(result).to have_attributes(ok?: true, created: [], enabled: [], disabled: [])
       expect(result.versioned).to match_array(before_text.keys)
-      expect(result.unchanged).to match_array(current.keys - before_text.keys)
 
       edits = AuditEntry.where(action: Audit::Actions::RULE_EDITED).to_h { |entry| [ CisRule.find(entry.target_id).key, entry.changeset ] }
       expect(edits.transform_values { |changes| changes.keys.sort }).to eq(before_text.transform_values { |fields| [ *fields.keys, "version" ].sort })

@@ -176,7 +176,7 @@ rules:
     applies_to: [{ distribution: debian, versions: ["13"] }]
     fact: "sshd.x11forwarding"
     condition: { eq: false }
-    remediation: "Set X11Forwarding no for sshd, then reload ssh. This rule reads X11Forwarding as sshd -T reports it, and DisableForwarding yes does not change that value, so DisableForwarding alone does not pass it."
+    remediation: "Set X11Forwarding no for sshd, then reload ssh. DisableForwarding yes also stops X11 forwarding, but sshd -T still reports X11Forwarding, which is what this rule reads, so set both."
 
   - key: ssh-tcp-forwarding-off
     reference: "CIS Debian Linux 13 v1.0.0 5.1"
@@ -185,7 +185,7 @@ rules:
     applies_to: [{ distribution: debian, versions: ["13"] }]
     fact: "sshd.allowtcpforwarding"
     condition: { eq: "no" }
-    remediation: "Set AllowTcpForwarding no for sshd, then reload ssh, unless the host is meant to be a jump host. This rule reads AllowTcpForwarding as sshd -T reports it, and DisableForwarding yes does not change that value, so DisableForwarding alone does not pass it."
+    remediation: "Set AllowTcpForwarding no for sshd, then reload ssh, unless the host is meant to be a jump host. DisableForwarding yes also stops TCP forwarding, but sshd -T still reports AllowTcpForwarding, which is what this rule reads, so set both."
 
   - key: sshd-config-access
     reference: "CIS Debian Linux 13 v1.0.0 5.1.1"
