@@ -138,6 +138,7 @@ module CisRules
       return unless data.is_a?(Hash) && data["rules"].is_a?(Array)
 
       seen = {}
+      platforms = data["platforms"] if covering?(data["platforms"])
       data["rules"].each_with_index do |rule, index|
         next unless CisRules.rule_schemer.valid?(rule) # its problems are listed above; checking the rest would only add noise
 
@@ -147,12 +148,22 @@ module CisRules
         else
           seen[rule["key"]] = index
         end
+        # A file's platforms must cover its own rules, or a copied header would let DISABLE_MISSING disable another
+        # platform's rules while the file adds its own (review of #395). Checked whatever the import's options.
+        if platforms && !Scope.within?(rule["applies_to"], platforms)
+          problem("/platforms", "does not cover #{rule['key']} (#{pointer}): every rule in the file must apply within the file's platforms")
+        end
         fact = @manifest.fact(rule["fact"])
         next problem("#{pointer}/fact", "#{rule['fact']} is not in the fact manifest") unless fact
 
         Condition.problems(rule["condition"], fact, "#{pointer}/condition").each { |at, message| problem(at, message) }
         @rules << Rule.new(definition: Definition.from_h(rule), enabled: rule["enabled"])
       end
+    end
+
+    # Whether the platforms are well formed enough to check rules against (the schema lists their problems otherwise).
+    def covering?(platforms)
+      platforms.is_a?(Array) && platforms.all? { |platform| platform.is_a?(Hash) && platform["distribution"].is_a?(String) && platform["versions"].is_a?(Array) }
     end
 
     def problem(pointer, message)

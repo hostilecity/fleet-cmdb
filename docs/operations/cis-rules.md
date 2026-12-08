@@ -15,7 +15,7 @@ There is one file per distribution and release, and each carries `platforms` (se
 
 Each rule applies to its own release only, so a Debian host shows every Ubuntu rule as not applicable, and the reverse; not applicable rules are left out of the pass rate, which therefore does not change when the other file is imported.
 
-`debian-13.yml`'s 71 rules for Debian 13 (DEC-01) They cover the fact areas in the fact manifest:
+`debian-13.yml`'s 71 rules for Debian 13 (DEC-01). They cover the fact areas in the fact manifest:
 
 - **SSH server**: root login, empty and password logins, host-based trust, `.rhosts`, user environment, PAM, attempt and session limits, login grace time, log level, banner, keep-alives, weak ciphers, key exchange methods, and MACs, forwarding, and access to `sshd_config`.
 - **Login and password policy**: password age limits and warning, the hashing method in `login.defs`, locking inactive accounts, default umask, and `pwquality` length, credits, character classes, and repeats.
@@ -24,13 +24,21 @@ Each rule applies to its own release only, so a Debian host shows every Ubuntu r
 - **File permissions**: `passwd`, `group`, `shadow`, and `gshadow` and their backups, `sudoers`, `grub.cfg`, `crontab` and the cron directories, and the login banners.
 - **Services**: cron, auditd, AppArmor, and the journal run; mDNS, printing, SNMP, DHCP, NFS, rpcbind, Samba, FTP, web servers, telnet, and rsh do not.
 
-Import them on a running server (import the Ubuntu file once the fleet has Ubuntu hosts; until then it only adds not applicable results, and it has a cost: every host stores a result for every rule, applicable or not, so the 73 Ubuntu rules roughly double each host's evaluation time and its `cis_results` rows, measured in #390's PR):
+Import them on a running server (import the Ubuntu file once the fleet has Ubuntu hosts; until then it only adds not applicable results, at a cost described below):
 
 ```sh
 bin/rails rules:import FILE=config/rules/debian-13.yml
 bin/rails rules:import FILE=config/rules/ubuntu-26.04.yml
 bin/rails rules:list
 ```
+
+**What importing the other distribution's file costs.** The evaluator stores a result for every host and rule, applicable or not, so importing `ubuntu-26.04.yml` on a Debian fleet changes no pass rate but:
+
+- adds 73 not applicable results per host: on each Debian host's Configuration tab and in its summary total, and as `cis_results` rows (about 190 bytes each);
+- writes, during the import's re-evaluation, one `cis_result_changes` row per host and rule (no result to `not_applicable`), all in that day's partition, kept until retention drops it;
+- about doubles a full evaluation's time, because the work per host grows with every rule and each chunk takes fewer hosts (`CisEvaluation` sizes chunks by 1,000 evaluations: 14 hosts with 71 rules, 6 with 144).
+
+The figures for 5,000 hosts are in #390's PR (UB-CIS). A follow-up issue in the Ubuntu 26.04 LTS milestone, which blocks UB-ACCEPT, is to skip rules that cannot apply to a host's platform.
 
 Or, in the dashboard, open **Rules**, then **Import rules file**: the file is checked as a whole and previewed (what it would add, change, enable or disable, leave unchanged, and the rules it does not list) before anything is written. The server keeps the uploaded file for 15 minutes so **Apply import** applies exactly what was previewed; if any rule changed in the meantime, nothing is applied and the file is previewed again.
 
@@ -54,9 +62,16 @@ Two areas have no rule yet, because a rule inspects one fact and these need two:
 - **Forwarding.** The benchmark asks for `DisableForwarding yes`, which the manifest does not report. The X11 and TCP forwarding rules read `X11Forwarding` and `AllowTcpForwarding`, which `sshd -T` reports as set even when `DisableForwarding` is on, so the remediation says to set both.
 - **sudo-rs**, the default `sudo`, reads `/etc/sudoers` as classic sudo does, so the sudoers permission rule applies as it is.
 - **SSH socket activation.** `ssh.service` can read `disabled` while `ssh.socket` starts SSH. No rule reads an SSH unit's state; the `sshd.*` facts are sshd's effective settings, the same either way.
-- **Wording that names a unit.** The DHCP, telnet, and rsh rules say exactly what they read (the ISC server's unit, `telnet.socket`, `rsh.socket`), because a Kea server or a server started by inetd is not seen.
+- **Wording that names a unit.** The DHCP, telnet, and rsh rules say exactly what they read (the ISC server's unit, `telnet.socket`, `rsh.socket`), because a Kea server or a server started by inetd is not seen. The DHCP and telnet rules therefore cite section 2.1, not the recommendations for Kea and telnetd, whose checks they do not make.
+- **Password complexity.** `ubuntu-2604-password-complexity` requires `minclass` 4, as the Debian set does. The benchmark leaves the number of character classes to site policy, so this rule is stricter than it.
 
-**Profile.** The rules follow the benchmark's Level 1 Server profile, except two that come from Level 2 Server: `ubuntu-2604-auditd-running` and `ubuntu-2604-password-min-age`. They are kept because `debian-13.yml` has the same rules; disable them for a strict Level 1 Server set. The file marks them with a comment.
+**Profile.** 64 of the 73 rules map to a Level 1 Server recommendation, the two ufw rules among them. The other nine are marked with a comment in the file:
+
+- **Level 2 Server:** `ubuntu-2604-auditd-running` and `ubuntu-2604-password-min-age`.
+- **Ours, beyond the benchmark:** `ubuntu-2604-ssh-password-login-off`, `ubuntu-2604-firewall-enabled`, `ubuntu-2604-automatic-updates`, `ubuntu-2604-sudoers-access`, and `ubuntu-2604-rsh-not-in-use`. No recommendation makes these checks, so each cites the section it belongs to (5.1, 4, 1.2.2, 5.2, 2.1). They are our requirements, not CIS's.
+- **Partial:** `ubuntu-2604-dhcp-server-not-in-use` and `ubuntu-2604-telnet-not-in-use`, which cite 2.1 (above).
+
+The Level 2 and our own rules are kept because `debian-13.yml` has the same rules. Disable them for a set limited to the benchmark's Level 1 Server recommendations.
 
 **Not yet covered.** Recommendations that need a fact the manifest does not have are listed in the pull request that added the file (#390's), as candidates for new facts ([config-facts.md](config-facts.md)).
 
@@ -88,7 +103,9 @@ A rule file's `platforms` header says which systems it covers ([format](../api/r
 
 - importing `ubuntu-26.04.yml` this way never disables a Debian rule, and importing `debian-13.yml` never disables an Ubuntu one;
 - a rule whose `applies_to` has an entry with no `versions` ("every release"), or names another distribution, is never disabled by such an import; the preview lists it as outside the file's platforms, left enabled;
-- a file without `platforms` keeps the old behaviour (every missing rule) while all stored rules and the file name one distribution. Once there are rules for more than one, that import is refused, with the reason in the preview, and nothing is written. Add `platforms` to your copy, or import it without `DISABLE_MISSING`.
+- a file's own rules must all lie within its `platforms`, or the file is refused as a whole (a problem at `/platforms`), whatever the option: a header copied from another file must not let it disable that file's rules;
+- with `debian-13.yml`'s header, `DISABLE_MISSING=1` no longer disables your own Debian rules that apply to every release or to another release (Debian 12): they are outside its platforms and are left enabled. Disable them by hand, or import a file whose `platforms` covers them;
+- a file without `platforms` keeps the old behaviour (every missing rule) while all stored rules and the file name one distribution. That includes disabling across releases of that distribution, since only scoped files are limited to their releases. Once there are rules for more than one, that import is refused, with the reason in the preview, and nothing is written. Add `platforms` to your copy, or import it without `DISABLE_MISSING`.
 
 ## Licensing (DEC-10)
 
