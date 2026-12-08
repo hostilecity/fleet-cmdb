@@ -34,4 +34,26 @@ namespace :rules do
     result = CisEvaluation::StaleRows.run!(after: ENV.fetch("AFTER", "0").to_i)
     puts "Deleted #{result.deleted} stale results in #{result.batches} batches#{"; #{result.skipped} busy hosts skipped, run again" if result.skipped.positive?}."
   end
+
+  # UB-CIS-COUNTS (#415, docs/operations/cis-rules.md): the rules list's per-rule fleet counts.
+  desc "Count again every rule's fleet counts from the CIS results (after a restore or bulk load with triggers off)"
+  task rebuild_counts: :environment do
+    result = CisRuleCounts.rebuild!
+    puts "Counted the CIS results of #{result.hosts} hosts in #{result.batches} batches#{"; busy hosts left, run rules:backfill_counts" unless result.done}."
+  end
+
+  desc "Finish counting the hosts the upgrade's backfill has not reached yet"
+  task backfill_counts: :environment do
+    result = CisRuleCounts.backfill!
+    puts result.done ? "Every host is counted (#{result.hosts} now)." : "Counted #{result.hosts} hosts; busy hosts left, run it again."
+  end
+
+  desc "Compare the rules list's fleet counts with a count from the CIS results (reads every result)"
+  task check_counts: :environment do
+    differences = CisRuleCounts.differences
+    abort "The counts are being backfilled; the rules list counts from the CIS results until it ends." if differences.nil?
+    abort "#{differences.size} counts differ ([rule, version, result, os, version, reported] => [kept, counted]); run rules:rebuild_counts:\n  " \
+          "#{differences.first(20).map { |key, values| "#{key.inspect} => #{values.inspect}" }.join("\n  ")}" if differences.any?
+    puts "The fleet counts match the CIS results."
+  end
 end

@@ -71,6 +71,28 @@ RSpec.describe "rules rake tasks (P2-S04)" do
     expect(CisResult.count).to eq(0)
   end
 
+  it "checks, rebuilds and finishes the rules list's fleet counts (UB-CIS-COUNTS)" do
+    allow(CisEvaluationJob).to receive(:perform_later)
+    define_cis_rules(cis_rule_hash)
+    host = enrolled_host.first
+    record_inventory(host)
+    record_config(host)
+    CisEvaluation.evaluate!([ host.id ])
+    expect(run("rules:check_counts")).to eq("The fleet counts match the CIS results.\n")
+    CisRuleCounts.fold!
+    ApplicationRecord.connection.execute("UPDATE cis_rule_fleet_counts SET hosts = hosts + 1 WHERE result = 'pass'")
+    expect { expect { run("rules:check_counts") }.to output(/1 counts differ .*"pass".* => \[2, 1\]; run rules:rebuild_counts/m).to_stderr }.to raise_error(SystemExit)
+    expect(run("rules:rebuild_counts")).to eq("Counted the CIS results of 1 hosts in 1 batches.\n")
+    expect(run("rules:check_counts")).to eq("The fleet counts match the CIS results.\n")
+    expect(run("rules:backfill_counts")).to eq("Every host is counted (0 now).\n")
+
+    allow(CisRuleCounts).to receive(:differences).and_return(nil)
+    expect { expect { run("rules:check_counts") }.to output(/being backfilled/).to_stderr }.to raise_error(SystemExit)
+    allow(CisRuleCounts).to receive(:backfill!).and_return(CisRuleCounts::Backfill.new(hosts: 2, batches: 1, last_host_id: 9, done: false))
+    expect(run("rules:backfill_counts")).to eq("Counted 2 hosts; busy hosts left, run it again.\n")
+    expect(run("rules:rebuild_counts")).to eq("Counted the CIS results of 2 hosts in 1 batches; busy hosts left, run rules:backfill_counts.\n")
+  end
+
   it "says when there are no rules" do
     expect(run("rules:list")).to include("No rules.")
   end

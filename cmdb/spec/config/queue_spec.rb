@@ -5,7 +5,7 @@ require "rails_helper"
 # evaluation batches are on the evaluation queue, with a worker of their own, so they never hold the default threads.
 RSpec.describe "config/queue.yml" do
   let(:realtime_jobs) do
-    [ LivenessEvaluationJob, TaskLeaseJob, TaskExpiryJob, RolloutTimeoutJob, ReportRequestExpiryJob, LiveRefreshJob, LiveRefreshSweepJob ]
+    [ LivenessEvaluationJob, TaskLeaseJob, TaskExpiryJob, RolloutTimeoutJob, ReportRequestExpiryJob, LiveRefreshJob, LiveRefreshSweepJob, CisRuleCountsFoldJob ]
   end
 
   def workers(env: "production")
@@ -16,7 +16,7 @@ RSpec.describe "config/queue.yml" do
     Rails.root.glob("app/jobs/*_job.rb").map { |path| path.basename(".rb").to_s.camelize.constantize } - [ ApplicationJob ]
   end
 
-  let(:evaluation_jobs) { [ EvaluationRunJob, EvaluationBatchJob, CisStaleResultsPruneJob ] } # CisStaleResultsPruneJob: #406, after an upgrade
+  let(:evaluation_jobs) { [ EvaluationRunJob, EvaluationBatchJob, CisStaleResultsPruneJob, CisRuleCountsBackfillJob ] } # #406 and #415, after an upgrade
 
   it "runs a worker for the realtime queue only, one for the default queue (taking realtime jobs too), and one for evaluation, in every environment" do
     %w[development test production].each do |env|
@@ -50,7 +50,8 @@ RSpec.describe "config/queue.yml" do
     recurring = YAML.load_file(Rails.root.join("config/recurring.yml"))
     every_minute = recurring.values.flat_map(&:values).select { |task| task["schedule"] == "every minute" }
                             .map { |task| task.fetch("class").constantize }.uniq
-    expect(every_minute).to contain_exactly(LivenessEvaluationJob, TaskLeaseJob, TaskExpiryJob, RolloutTimeoutJob, ReportRequestExpiryJob, LiveRefreshSweepJob)
+    expect(every_minute).to contain_exactly(LivenessEvaluationJob, TaskLeaseJob, TaskExpiryJob, RolloutTimeoutJob, ReportRequestExpiryJob, LiveRefreshSweepJob,
+                                            CisRuleCountsFoldJob)
     expect(recurring.values.flat_map(&:values).pluck("queue").compact).to be_empty # the job class decides its queue
 
     realtime_jobs.each { |job| expect(job.new.queue_name).to eq("realtime"), job.name }
