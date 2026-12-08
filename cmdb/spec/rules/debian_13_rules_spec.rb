@@ -65,6 +65,71 @@ RSpec.describe "Starter rules: config/rules/debian-13.yml" do
       texts = definitions.flat_map { |rule| [ rule.title, rule.remediation ] }
       expect(texts.grep(/complian/i)).to eq([])
     end
+
+    it "does not offer DisableForwarding yes as enough for the forwarding rules, which read what sshd -T reports (DEB-CIS-WORDING)" do
+      { "ssh-x11-forwarding-off" => "X11Forwarding", "ssh-tcp-forwarding-off" => "AllowTcpForwarding" }.each do |key, setting|
+        remediation = definitions.find { |rule| rule.key == key }.remediation
+        expect(remediation).not_to match(/\(or DisableForwarding yes\)/)
+        expect(remediation).to include("Set #{setting} no", "reads #{setting} as sshd -T reports it", "DisableForwarding alone does not pass it")
+      end
+    end
+
+    it "names in the title the one unit each service rule reads, and says what it does not see (DEB-CIS-WORDING)" do
+      { "dhcp-server-not-in-use" => [ "isc-dhcp-server.service", "another DHCP server" ],
+        "telnet-not-in-use" => [ "telnet.socket", "started by inetd is not seen" ],
+        "rsh-not-in-use" => [ "rsh.socket", "started by inetd is not seen" ] }.each do |key, (unit, unseen)|
+        rule = definitions.find { |definition| definition.key == key }
+        expect(rule.fact).to eq("service:#{unit}")
+        expect(rule.title).to include(unit)
+        expect(rule.remediation).to include("reads #{unit} only", unseen)
+      end
+    end
+  end
+
+  # DEB-CIS-WORDING (#397): five rules' titles or remediations were made precise and nothing else in the file
+  # changed. Putting back the old text below restores, byte for byte, the file as it was before (SHA-256 below).
+  # When the file is changed on purpose later, this example names what the change needs: update or remove it then.
+  describe "DEB-CIS-WORDING: only five rules changed, in title or remediation only" do
+    before_digest = "abec29dfe91a737c772736bcb28df7e09663e8ac7f0ea8c7869d24f39ceaea68"
+    before_text = {
+      "ssh-x11-forwarding-off" => { "remediation" => "Set X11Forwarding no (or DisableForwarding yes) for sshd, then reload ssh." },
+      "ssh-tcp-forwarding-off" => { "remediation" => "Set AllowTcpForwarding no (or DisableForwarding yes) for sshd, then reload ssh, unless the host is meant to be a jump host." },
+      "dhcp-server-not-in-use" => { "title" => "No DHCP server is running",
+                                    "remediation" => "Run apt purge isc-dhcp-server unless this host serves DHCP; then disable this rule for it." },
+      "telnet-not-in-use" => { "title" => "No telnet server is running",
+                               "remediation" => "Remove the telnet server package (for example apt purge inetutils-telnetd telnetd) and use SSH." },
+      "rsh-not-in-use" => { "title" => "No rsh server is running",
+                            "remediation" => "Remove the rsh server package (for example apt purge rsh-server) and use SSH." }
+    }
+    current = file.rules.map(&:definition).index_by(&:key)
+    previous = before_text.reduce(path.read) do |text, (key, fields)|
+      fields.reduce(text) do |result, (field, old)|
+        line = %(#{field}: #{current.fetch(key).public_send(field).to_json})
+        raise "#{key}: #{field} is not on one line of its own" unless result.scan(line).size == 1
+
+        result.sub(line) { %(#{field}: #{old.to_json}) }
+      end
+    end
+
+    it "is the file from before the change once the five rules' old text is put back" do
+      expect(Digest::SHA256.hexdigest(previous)).to eq(before_digest), "config/rules/debian-13.yml changed outside the five DEB-CIS-WORDING rules; update or remove this example with that change"
+    end
+
+    it "gives exactly those five rules a new version on import, audits only their title and remediation, and re-evaluates only them" do
+      expect(CisRules::Import.call(previous, actor: Audit::SYSTEM)).to have_attributes(ok?: true)
+      EvaluationRun.delete_all
+      result = CisRules::Import.call(path.read, actor: Audit::SYSTEM)
+      expect(result).to have_attributes(ok?: true, created: [], enabled: [], disabled: [])
+      expect(result.versioned).to match_array(before_text.keys)
+      expect(result.unchanged).to match_array(current.keys - before_text.keys)
+
+      edits = AuditEntry.where(action: Audit::Actions::RULE_EDITED).to_h { |entry| [ CisRule.find(entry.target_id).key, entry.changeset ] }
+      expect(edits.transform_values { |changes| changes.keys.sort }).to eq(before_text.transform_values { |fields| [ *fields.keys, "version" ].sort })
+      before_text.each do |key, fields|
+        expect(edits[key]).to eq(fields.to_h { |field, old| [ field, [ old, current[key].public_send(field) ] ] }.merge("version" => [ 1, 2 ]))
+      end
+      expect(EvaluationRun.sole.scope["rule_ids"]).to match_array(CisRule.where(key: before_text.keys).ids)
+    end
   end
 end
 

@@ -176,7 +176,7 @@ rules:
     applies_to: [{ distribution: debian, versions: ["13"] }]
     fact: "sshd.x11forwarding"
     condition: { eq: false }
-    remediation: "Set X11Forwarding no (or DisableForwarding yes) for sshd, then reload ssh."
+    remediation: "Set X11Forwarding no for sshd, then reload ssh. This rule reads X11Forwarding as sshd -T reports it, and DisableForwarding yes does not change that value, so DisableForwarding alone does not pass it."
 
   - key: ssh-tcp-forwarding-off
     reference: "CIS Debian Linux 13 v1.0.0 5.1"
@@ -185,7 +185,7 @@ rules:
     applies_to: [{ distribution: debian, versions: ["13"] }]
     fact: "sshd.allowtcpforwarding"
     condition: { eq: "no" }
-    remediation: "Set AllowTcpForwarding no (or DisableForwarding yes) for sshd, then reload ssh, unless the host is meant to be a jump host."
+    remediation: "Set AllowTcpForwarding no for sshd, then reload ssh, unless the host is meant to be a jump host. This rule reads AllowTcpForwarding as sshd -T reports it, and DisableForwarding yes does not change that value, so DisableForwarding alone does not pass it."
 
   - key: sshd-config-access
     reference: "CIS Debian Linux 13 v1.0.0 5.1.1"
@@ -594,12 +594,12 @@ rules:
 
   - key: dhcp-server-not-in-use
     reference: "CIS Debian Linux 13 v1.0.0 2.1"
-    title: "No DHCP server is running"
+    title: "The ISC DHCP server (isc-dhcp-server.service) is not running"
     severity: medium
     applies_to: [{ distribution: debian, versions: ["13"] }]
     fact: "service:isc-dhcp-server.service"
     condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
-    remediation: "Run apt purge isc-dhcp-server unless this host serves DHCP; then disable this rule for it."
+    remediation: "Run apt purge isc-dhcp-server unless this host serves DHCP; then disable this rule for it. This rule reads isc-dhcp-server.service only: another DHCP server, such as Kea or dnsmasq, is not seen."
 
   - key: nfs-server-not-in-use
     reference: "CIS Debian Linux 13 v1.0.0 2.1"
@@ -657,18 +657,18 @@ rules:
 
   - key: telnet-not-in-use
     reference: "CIS Debian Linux 13 v1.0.0 2.1"
-    title: "No telnet server is running"
+    title: "No telnet server is started by telnet.socket"
     severity: critical
     applies_to: [{ distribution: debian, versions: ["13"] }]
     fact: "service:telnet.socket"
     condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
-    remediation: "Remove the telnet server package (for example apt purge inetutils-telnetd telnetd) and use SSH."
+    remediation: "Remove the telnet server package (for example apt purge inetutils-telnetd telnetd) and use SSH. This rule reads telnet.socket only: a telnet server started by inetd is not seen, so check dpkg -l for those packages too."
 
   - key: rsh-not-in-use
     reference: "CIS Debian Linux 13 v1.0.0 2.1"
-    title: "No rsh server is running"
+    title: "No rsh server is started by rsh.socket"
     severity: critical
     applies_to: [{ distribution: debian, versions: ["13"] }]
     fact: "service:rsh.socket"
     condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
-    remediation: "Remove the rsh server package (for example apt purge rsh-server) and use SSH."
+    remediation: "Remove the rsh server package (for example apt purge rsh-server) and use SSH. This rule reads rsh.socket only: an rsh server started by inetd is not seen, so check dpkg -l for it too."
