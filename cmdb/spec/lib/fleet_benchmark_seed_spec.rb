@@ -37,8 +37,52 @@ RSpec.describe FleetBenchmark::Seed do
     expect(FleetBenchmark.shares).to eq(ubuntu_share: 0, pro_share: 0)
   end
 
+  it "keeps each host's package set and findings as before without a share (content digest, with variants)" do
+    seed(package_variants: 3)
+    # md5 over every host's name, package set hash and findings (advisory, package), as ub-profile's seed gave them.
+    digest = ApplicationRecord.connection.select_value(<<~SQL)
+      SELECT md5(string_agg(h.name || ':' || encode(ps.content_hash, 'hex') || ':' ||
+                 coalesce((SELECT string_agg(a.advisory_id || '/' || f.package, ',' ORDER BY a.advisory_id, f.package)
+                           FROM vulnerability_findings f JOIN advisories a ON a.id = f.advisory_id WHERE f.host_id = h.id), ''), ';' ORDER BY h.name))
+      FROM hosts h JOIN host_package_sets hps ON hps.host_id = h.id JOIN package_sets ps ON ps.id = hps.package_set_id
+    SQL
+    expect(digest).to eq("06202c9d08a30e6498160846a3b07b4c")
+  end
+
+  # With the Pro facts in the manifest (as UB-AGENT-EVIDENCE will add them), the stored facts tell a Pro host from a
+  # plain Ubuntu one, so a host copied from the wrong template fails here (review of #422).
+  it "copies every Pro host from the Pro template and every plain Ubuntu host from the Ubuntu one" do
+    data = YAML.safe_load_file(ConfigManifest::PATH)
+    data["facts"] += [ { "key" => "pro.attached", "type" => "boolean", "since" => 1, "description" => "Pro attached.", "example" => false },
+                       { "key" => "pro.services", "type" => "string_list", "since" => 1, "description" => "Pro services.", "max_items" => 8, "example" => [] } ]
+    file = Rails.root.join("tmp/ub-seed-manifest-#{SecureRandom.hex(4)}.yml")
+    file.write(YAML.dump(data))
+    allow(ConfigManifest).to receive(:current).and_return(ConfigManifest.load(file))
+    seed(hosts: 20, package_hosts: 4, ubuntu_share: 50, pro_share: 40)
+    seen = Host.where("name LIKE 'bench-%'").map do |host|
+      distribution = FleetSimulator::Phase2.distribution(host.name.delete_prefix("bench-").to_i, ubuntu_share: 50, pro_share: 40)
+      facts = HostConfig.find_by!(host_id: host.id).facts
+      stored = facts.dig("pro.attached", "value")
+      expect([ host.name, stored ]).to eq([ host.name, { debian: nil, ubuntu: false, ubuntu_pro: true }.fetch(distribution) ])
+      expect(facts.dig("pro.services", "value")).to eq(%w[esm-apps esm-infra]) if distribution == :ubuntu_pro
+      snapshots = ConfigSnapshot.where(host_id: host.id).map { |s| s.facts.dig("pro.attached", "value") }.uniq
+      expect([ host.name, snapshots ]).to eq([ host.name, [ stored ] ])
+      distribution
+    end
+    expect(seen.tally).to eq(debian: 11, ubuntu: 6, ubuntu_pro: 4)
+  ensure
+    FileUtils.rm_f(file) if file
+  end
+
+  it "upgrades a Ubuntu variant's packages as Ubuntu rebuilds, a Debian one's as before" do
+    expect(described_class.upgraded("3.5.5-1ubuntu3.8", :ubuntu)).to eq("3.5.5-1ubuntu3.9")
+    expect(described_class.upgraded("1.4-1ubuntu0.1", :ubuntu)).to eq("1.4-1ubuntu0.2")
+    expect(described_class.upgraded("7.0.0-44.44", :ubuntu)).to eq("7.0.0-44.44build1")
+    expect(described_class.upgraded("2.0-1", :debian)).to eq("2.0-1+b1")
+  end
+
   it "seeds half the hosts as Ubuntu 26.04 from their own template, with their own advisories, packages and CIS results" do
-    seed(ubuntu_share: 50, pro_share: 50)
+    seed(ubuntu_share: 50, pro_share: 50, package_variants: 3)
     hosts = Host.where("name LIKE 'bench-%'").order(:name).to_a
     expect(hosts.size).to eq(11) # host 0, the Debian template, then 10
     expect(FleetBenchmark.shares).to eq(ubuntu_share: 50, pro_share: 50)
@@ -62,6 +106,9 @@ RSpec.describe FleetBenchmark::Seed do
     expect(names).to include("linux-image-7.0.0-44-generic", "linux-modules-7.0.0-44-generic", "base-files", "simpkg-0000")
     expect(PackageStore.packages(ubuntu_set).find { |p| p.name == "simpkg-0000" }.version).to eq("1.4-1ubuntu0.1")
     expect(Host.where(name: "bench-0000000").pick(:tags)).to eq(%w[benchmark ubuntu-share-50 pro-share-50])
+    ubuntu_sets = HostPackageSet.where(host_id: hosts.select { |h| expected[h.name] != :debian }.map(&:id)).distinct.pluck(:package_set_id)
+    expect(ubuntu_sets.size).to be > 1
+    expect(ubuntu_sets.flat_map { |id| PackageStore.packages(id).map(&:version) }.grep(/\+b1\z/)).to eq([])
   end
 
   it "adds Ubuntu benchmark advisories under the same CVE ids, and refuses shares out of range" do

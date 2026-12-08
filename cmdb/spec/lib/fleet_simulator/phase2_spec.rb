@@ -54,7 +54,7 @@ RSpec.describe "fleet simulator, Phase 2 (P2-S12)" do
       expect((1..6).map { |i| phase2.distribution(i, ubuntu_share: 50) }).to eq(%i[debian ubuntu debian ubuntu debian ubuntu])
     end
 
-    it "gives a Ubuntu host the real 26.04 listing, the signed kernel and the simulated packages with Ubuntu versions" do
+    it "gives a Ubuntu host the container-only 26.04 listing, the signed kernel and the simulated packages with Ubuntu versions" do
       packages = phase2.packages(2, distribution: :ubuntu)
       expect(packages.size).to eq(930)
       expect(packages.find { |p| p["name"] == "linux-image-7.0.0-44-generic" }).to include("source" => "linux-signed", "version" => "7.0.0-44.44")
@@ -112,6 +112,11 @@ RSpec.describe "fleet simulator, Phase 2 (P2-S12)" do
       expect(payloads.config(hosts[3], now:).dig("facts", "pro.services", "value")).to eq(%w[esm-apps esm-infra])
       expect(payloads.config(hosts[0], now:)["facts"]).not_to have_key("pro.attached")
       expect(payloads.packages(hosts[1], now:)["packages"].size).to eq(930)
+      # A stable change keeps the kernel its packages list (review of #422) and resizes the memory instead.
+      before = payloads.inventory(hosts[1], now:, change_stable: false)
+      changed = payloads.inventory(hosts[1], now:, change_stable: true)
+      expect(changed["kernel_version"]).to eq(before["kernel_version"])
+      expect(changed["memory_total_bytes"] - before["memory_total_bytes"]).to eq(1 << 30)
     end
 
     it "checks the shares" do

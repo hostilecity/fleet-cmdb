@@ -133,7 +133,19 @@ module FleetBenchmark
       line += "; its Pro facts were #{ignored.any? ? 'ignored, as the server does not know them yet (UB-AGENT-EVIDENCE)' : 'stored'}"
       line += "; no Ubuntu CIS rules yet (UB-CIS), so every result is not_applicable" unless CisResult.where(host_id: id).where.not(result: "not_applicable").exists?
       line += "; not on a +pro profile yet (UB-PRO)" if distribution == :ubuntu_pro && !profile.include?("+pro")
-      line
+      line + pro_only_caveat(id)
+    end
+
+    # ADR 0036: a fix only in Ubuntu Pro is Needs attention (N3) on a host that cannot install it. Until UB-TRIAGE-RULES and
+    # UB-PRO, the triage puts these findings in a safer bucket, so the seed says which, and no measurement quotes it.
+    def pro_only_caveat(id)
+      pro_only = VulnerabilityFinding.where(host_id: id, advisory_id: Advisory.where("advisory_id LIKE 'SIMU-PRO-%'").select(:id)).where.not(state: "resolved")
+      names = VulnerabilityTriage::BUCKETS.invert
+      safer = pro_only.where("bucket IS DISTINCT FROM ?", VulnerabilityTriage::BUCKETS.fetch("attention")).group(:bucket).count
+      return "" if safer.empty?
+
+      triaged = safer.sort_by { |bucket, _| bucket.to_i }.map { |bucket, n| "#{n} #{VulnerabilityTriage::BUCKET_NAMES.fetch(names[bucket], 'untriaged')}" }.join(", ")
+      "; its Pro-only findings are triaged #{triaged}, not Needs attention (N3, ADR 0036), until UB-TRIAGE-RULES and UB-PRO"
     end
 
     def template_ids = @templates.values.join(",")
@@ -268,16 +280,25 @@ module FleetBenchmark
     def variant_sets
       random = Random.new(196)
       @templates.slice(:debian, :ubuntu, :ubuntu_pro).to_a.uniq { |distribution, _| distribution == :debian }.to_h do |distribution, id|
-        [ distribution == :debian ? :debian : :ubuntu, variants_of(HostPackageSet.find_by!(host_id: id).package_set_id, random) ]
+        family = distribution == :debian ? :debian : :ubuntu
+        [ family, variants_of(HostPackageSet.find_by!(host_id: id).package_set_id, random, family) ]
       end.tap { |sets| log "#{sets.values.sum(&:size)} package sets: #{PackageChunk.count} chunks, #{PackageChunkEntry.count} chunk entries" }
     end
 
-    def variants_of(template, random)
+    # An upgraded package's version: Debian's binNMU suffix (+b1), as before UB-SEED; on Ubuntu, a rebuild as Ubuntu numbers
+    # one, its ubuntu revision bumped (1.4-1ubuntu0.1 -> 1.4-1ubuntu0.2) or, without one, "build1" appended.
+    def self.upgraded(version, family)
+      return "#{version}+b1" if family == :debian
+
+      version.match?(/ubuntu[0-9.]*[0-9]\z/) ? version.sub(/(\d+)\z/) { (Regexp.last_match(1).to_i + 1).to_s } : "#{version}build1"
+    end
+
+    def variants_of(template, random, family)
       base = PackageStore.packages(template)
       sources = base.map { |p| p.source || p.name }.uniq.sort
       variants = Array.new(@o[:package_variants] - 1) do
         upgraded = sources.sample(random.rand(1..12), random:).to_set
-        list = base.map { |p| upgraded.include?(p.source || p.name) ? p.with(version: "#{p.version}+b1") : p }
+        list = base.map { |p| upgraded.include?(p.source || p.name) ? p.with(version: self.class.upgraded(p.version, family)) : p }
         list += Array.new(random.rand(0..2)) { AgentApi::PackageReport::Package.new("bench-tool-#{random.rand(20)}", "amd64", "1.0-1", nil) }
         PackageStore.store!(list.uniq(&:key))
       end

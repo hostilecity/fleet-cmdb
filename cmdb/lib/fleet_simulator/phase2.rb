@@ -14,9 +14,10 @@ module FleetSimulator
   # only on simulated hosts, so they can never match a real host.
   #
   # Ubuntu 26.04 LTS hosts (UB-SEED, ADR 0036): a share of the hosts can run Ubuntu instead. They report Ubuntu's
-  # os-release and kernel (docs/api/examples' ubuntu-26.04 inventory), and their packages are the real 26.04 listing
-  # UB-SPIKE captured (the ubuntu-26.04 package example: 128 packages with ubuntu revisions, plus the linux-signed
-  # kernel image and its linux modules companion) followed by the same simulated packages with Ubuntu version strings
+  # os-release and kernel (docs/api/examples' ubuntu-26.04 inventory), and their packages are the minimal 26.04 container
+  # listing UB-SPIKE captured, container-only (from the UB-SPIKE container run: 128 packages with ubuntu revisions, no
+  # systemd, openssh or apparmor), plus a kernel pair from the archive (the linux-signed image and its linux modules
+  # companion), in the ubuntu-26.04 package example, followed by the same simulated packages with Ubuntu version strings
   # (UBUNTU_VERSIONS), so a Ubuntu host has the same 450 simulated findings as a Debian one, from its own ecosystem's
   # records (SIMU-...), and 30 more from PRO_SOURCES sources whose only fix is in Ubuntu Pro's ESM pocket (SIMU-PRO-...). The
   # simulated advisories name only simsrc-... sources, never a real package, for the reason above. A Pro host
@@ -71,7 +72,7 @@ module FleetSimulator
     end
 
     # The packages of a host at generation: [{ name, version, architecture, source }], as dpkg reports them. A Ubuntu
-    # host (distribution :ubuntu or :ubuntu_pro) has the real 26.04 listing first, then the simulated packages.
+    # host (distribution :ubuntu or :ubuntu_pro) has the container-only 26.04 listing first, then the simulated packages.
     def self.packages(generation, distribution: :debian)
       upgraded = [ generation * UPGRADE_STEP, VULNERABLE_SOURCES ].min
       ubuntu = distribution != :debian
@@ -84,7 +85,8 @@ module FleetSimulator
       ubuntu ? ubuntu_listing + simulated : simulated
     end
 
-    # UB-SPIKE's 26.04 listing, from the shared contract example (validated by the contract specs).
+    # UB-SPIKE's container-only 26.04 listing and the kernel pair, from the shared contract example (validated by the
+    # contract specs). A server VM has several hundred packages more, until a VM listing replaces it.
     def self.ubuntu_listing = Payloads.example("packages.request", "ubuntu-26.04").fetch("packages")
 
     def self.pro_source?(source) = source >= VULNERABLE_SOURCES && source < VULNERABLE_SOURCES + PRO_SOURCES
