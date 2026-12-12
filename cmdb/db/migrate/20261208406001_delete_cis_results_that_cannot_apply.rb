@@ -20,7 +20,7 @@ class DeleteCisResultsThatCannotApply < ActiveRecord::Migration[8.1]
   LOCK_TIMEOUT = "2s".freeze
   STALE = <<~SQL.squish.freeze
     r.result IN ('not_applicable', 'not_evaluated')
-    AND jsonb_typeof(i.stable -> 'os' -> 'id') = 'string' AND (i.stable -> 'os' ->> 'id') ~ '[^[:space:]]'
+    AND jsonb_typeof(i.stable -> 'os' -> 'id') = 'string' AND (i.stable -> 'os' ->> 'id') ~ '[^\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]'
     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v.applies_to) p
                      WHERE p ->> 'distribution' = i.stable -> 'os' ->> 'id'
                        AND (p -> 'versions' IS NULL OR p -> 'versions' @> jsonb_build_array(i.stable -> 'os' -> 'version_id')))

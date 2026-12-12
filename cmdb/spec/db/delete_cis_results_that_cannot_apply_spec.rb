@@ -52,7 +52,9 @@ RSpec.describe DeleteCisResultsThatCannotApply do
   end
 
   it "keeps the rows of a host whose os id is missing or only white space, as the evaluator does (os unknown)" do
-    [ { "pretty_name" => "Something" }, { "id" => " \t", "version_id" => "26.04" } ].each do |os|
+    # A no-break space is blank to Ruby but not to PostgreSQL's [:space:] (found in #424): PRESENT_SQL lists Ruby's.
+    [ { "pretty_name" => "Something" }, { "id" => " \t", "version_id" => "26.04" }, { "id" => "\u00a0", "version_id" => "26.04" },
+      { "id" => "\u00a0\u2007\u3000\u0085", "version_id" => "26.04" } ].each do |os|
       unknown = host
       unknown.inventory.update_columns(stable: unknown.inventory.stable.merge("os" => os))
       kept = store(unknown, ubuntu_rule, "not_evaluated")

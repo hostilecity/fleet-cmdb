@@ -24,11 +24,11 @@ module CisEvaluation
     Result = Data.define(:deleted, :batches, :skipped, :last_host_id, :done)
 
     # The row's rule, as its current version says, cannot apply to the host's os: the os is known (an id that is a string
-    # with something other than white space in it, as CisRules::Evaluator.os_known? says with present?) and no applies_to entry names its id with its version_id
+    # that is not blank in Ruby's sense, as CisRules::Evaluator.os_known? says with present?: PRESENT_SQL) and no applies_to entry names its id with its version_id
     # (or with no versions), as CisRules::Evaluator.applies? matches.
     STALE = <<~SQL.squish.freeze
       r.result IN ('not_applicable', 'not_evaluated')
-      AND jsonb_typeof(i.stable -> 'os' -> 'id') = 'string' AND (i.stable -> 'os' ->> 'id') ~ '[^[:space:]]'
+      AND jsonb_typeof(i.stable -> 'os' -> 'id') = 'string' AND (i.stable -> 'os' ->> 'id') ~ '#{CisRules::Evaluator::PRESENT_SQL}'
       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v.applies_to) p
                        WHERE p ->> 'distribution' = i.stable -> 'os' ->> 'id'
                          AND (p -> 'versions' IS NULL OR p -> 'versions' @> jsonb_build_array(i.stable -> 'os' -> 'version_id')))

@@ -187,6 +187,23 @@ RSpec.describe CisRules::Evaluator do
     expect(described_class.call(CisRuleVersion.sole, { "sshd.permitrootlogin" => ok("no") }, DEBIAN13).result).to eq("pass")
   end
 
+  # The SQL readers (CisEvaluation::StaleRows, CisPlatformCounts, and 20261208406001's copy) must call the same ids
+  # unknown as os_known? does. PostgreSQL's [:space:] missed a no-break space (found in #424): checked here on every
+  # code point, so the SQL's blank characters are exactly Ruby's.
+  it "has PRESENT_SQL call blank exactly the characters present? calls blank" do
+    sql_blank = ActiveRecord::Base.connection.select_values(<<~SQL.squish)
+      SELECT i FROM generate_series(1, 1114111) i
+       WHERE i NOT BETWEEN 55296 AND 57343 AND chr(i) !~ '#{described_class::PRESENT_SQL}' ORDER BY i
+    SQL
+    ruby_blank = (1..0x10FFFF).reject { |i| i.between?(0xD800, 0xDFFF) }.select { |i| i.chr(Encoding::UTF_8).blank? }
+    expect(sql_blank).to eq(ruby_blank)
+    expect(ruby_blank).to include(0x00A0, 0x3000)
+    expect(ruby_blank).not_to include(0x200B, 0x180E, 0xFEFF)
+    os = ->(id) { described_class.os_known?("id" => id) }
+    expect([ " ", "\t\n\v\f\r \u0085        　" ].map(&os)).to eq([ false, false ])
+    expect([ "​", "debian x", " debian " ].map(&os)).to eq([ true, true, true ])
+  end
+
   # No code evaluation of any kind (DEC-12, P2-S05): rule data is only ever compared, never run or used to pick a
   # method. Checked on the code's tokens, so words in strings and comments do not count.
   it "has no eval, dynamic dispatch, or shell in the rule code" do
