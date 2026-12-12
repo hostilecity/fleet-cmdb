@@ -1,5 +1,10 @@
 {
   "host_id": 1201,
+  "distribution": {
+    "id": "debian",
+    "version_id": "13",
+    "in_fleet_profile": true
+  },
   "cis": {
     "evaluated": true,
     "passed": 58,

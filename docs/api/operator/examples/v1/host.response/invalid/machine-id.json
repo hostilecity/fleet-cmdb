@@ -12,6 +12,11 @@
       "web"
     ],
     "managed": true,
+    "distribution": {
+      "id": "debian",
+      "version_id": "13",
+      "in_fleet_profile": true
+    },
     "machine_id": "0123456789abcdef0123456789abcdef"
   }
 }

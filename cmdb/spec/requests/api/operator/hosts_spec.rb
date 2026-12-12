@@ -69,7 +69,8 @@ RSpec.describe "Operator API hosts", type: :request do
         expect_contract("host-token.response")
         host = Host.find(json.dig("host", "id"))
         expect(json["host"]).to eq("id" => host.id, "name" => "vm-01", "hostname" => "vm-01.example.lan", "enrollment_state" => "pending", "liveness" => nil,
-                                   "agent_version" => nil, "first_seen_at" => nil, "last_seen_at" => nil, "tags" => %w[web lab], "managed" => true)
+                                   "agent_version" => nil, "first_seen_at" => nil, "last_seen_at" => nil, "tags" => %w[web lab], "managed" => true,
+                                   "distribution" => nil)
         expect(json["enrollment_token"]["expires_at"]).to eq(Rails.configuration.x.enrollment.token_ttl.from_now.utc.iso8601)
         expect(host).to have_attributes(created_by_service_credential_id: console.record.id, created_by_lineage_id: console.record.lineage_id,
                                         description: "Built by the console", notes: "Image 2026-12-01")
