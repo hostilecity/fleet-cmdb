@@ -81,26 +81,80 @@ RSpec.describe "Distribution-neutral words (UB-NEUTRAL)", type: :request do
           .to eq("The benchmark, its version and a section number, such as CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.9. A section number only, never benchmark text.")
       end
 
-      it "refuses a rule with no distribution in the preview, and says why" do
-        before = [ CisRule.count, CisRuleVersion.count, AuditEntry.count ]
-        post "/rules/preview", params: { rule: { "key" => "ssh-ignore-rhosts", "title" => "SSH ignores per-user trust files", "reference" => "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.9",
-                                                 "severity" => "medium", "platforms" => { "0" => { "distribution" => "", "versions" => "" } }, "fact" => "sshd.permitrootlogin",
-                                                 "operator" => "eq", "expected" => "no", "remediation" => "Set it.", "enabled" => "1" } }
+      def no_platform_fields(**overrides)
+        { "key" => "ssh-ignore-rhosts", "title" => "SSH ignores per-user trust files", "reference" => "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.9", "severity" => "medium",
+          "platforms" => { "0" => { "distribution" => "", "versions" => "" } }, "fact" => "sshd.permitrootlogin", "operator" => "eq", "expected" => "no",
+          "remediation" => "Set it.", "enabled" => "1" }.merge(overrides)
+      end
+
+      # What a preview of exactly these fields would sign, so a refusal is the rule's, not a missing preview's.
+      def signed(fields, rule: nil)
+        form = RuleForm.new(attributes: fields, rule:)
+        form.valid?
+        { rule: fields, base_version_id: rule&.current_version_id, preview_signature: RulePreviewSignature.generate(form.rule_hash, base_version_id: rule&.current_version_id, operator:) }.compact
+      end
+
+      def tables = [ CisRule.count, CisRuleVersion.count, AuditEntry.count ]
+
+      # The refused form as rule-form.html draws it ("Previewed with no distribution").
+      def expect_refused_form(verb)
         expect(response).to have_http_status(:unprocessable_content)
-        expect(page.at_css("#rule_problems strong").text).to eq("The rule was not added. 1 problem:")
+        expect(page.at_css("#rule_problems strong").text).to eq("The rule was not #{verb}. 1 problem:")
         expect(page.css("#rule_problems li").map { |li| li.text.squish }).to eq([ "Applies to: choose a distribution. A rule with none applies to no host." ])
-        expect(page.at_css("#rule_problems li a")["href"]).to eq("#rule_applies_to")
+        expect(page.at_css("#rule_problems li a")["href"]).to eq("#rule_platforms_0_distribution")
         expect(page.at_css("#rule_applies_to_error").text).to eq("Choose a distribution. A rule with none applies to no host.")
         expect(page.at_css("#rule_applies_to")["class"]).to eq("invalid")
         expect(page.at_css("#rule_applies_to")["aria-describedby"]).to eq("rule_applies_to_error rule_applies_to_hint")
-        expect(page.at_css("#rule_applies_to_hint").text).to start_with("The fleet profile's distributions are debian 13 and ubuntu 26.04. Releases")
-        expect([ CisRule.count, CisRuleVersion.count, AuditEntry.count ]).to eq(before)
+        input = page.at_css("#rule_platforms_0_distribution")
+        expect(input["aria-invalid"]).to eq("true")
+        expect(input["aria-describedby"]).to eq("rule_applies_to_error rule_applies_to_hint")
+        expect(input.parent["class"]).to eq("field invalid")
+        expect(page.at_css("#rule_platforms_0_versions")["aria-invalid"]).to be_nil
+        expect(page.at_css("#rule_platforms_0_versions").parent["class"]).to eq("field")
       end
 
-      it "keeps the other Applies to problems' words, and the hint's first sentence with them" do
+      it "refuses a rule with no distribution in the preview, and says why, as rule-form.html draws it" do
+        before = tables
+        post "/rules/preview", params: { rule: no_platform_fields }
+        expect_refused_form("added")
+        expect(page.at_css("#rule_applies_to_hint").text).to eq("The fleet profile's distributions are debian 13 and ubuntu 26.04.")
+        expect(tables).to eq(before)
+      end
+
+      it "refuses it on save too, with a valid preview signature, and writes nothing" do
+        before = tables
+        post "/rules", params: signed(no_platform_fields)
+        expect_refused_form("added")
+        expect(tables).to eq(before)
+
+        post "/rules", params: signed(no_platform_fields.except("platforms"))
+        expect_refused_form("added")
+        expect(tables).to eq(before)
+      end
+
+      it "refuses an edit that clears every distribution, keeping the edit form's hint as today's" do
+        define_cis_rules(cis_rule_hash)
+        rule = CisRule.find_by!(key: "ssh-root-login-off")
+        get "/rules/#{rule.id}/edit"
+        expect(page.at_css("#rule_applies_to_hint").text)
+          .to eq("Releases are comma separated; leave them empty for every release. To add another distribution, fill in the empty row; an empty row is left out.")
+        expect(page.at_css("#rule_reference_hint").text).to eq("A section number only, never benchmark text.")
+
+        before = tables
+        fields = RuleForm.for_rule(rule).to_params.merge("platforms" => { "0" => { "distribution" => "", "versions" => "" } })
+        patch "/rules/#{rule.id}", params: signed(fields, rule:)
+        expect_refused_form("saved")
+        expect(page.at_css("#rule_applies_to_hint").text).to start_with("Releases are comma separated;")
+        expect(tables).to eq(before)
+        expect(rule.reload.current_version.version).to eq(1)
+      end
+
+      it "keeps the other Applies to problems' words, and the hint, with them" do
         post "/rules/preview", params: { rule: { "key" => "x", "platforms" => { "0" => { "distribution" => "Debian!", "versions" => "" } } } }
         expect(page.at_css("#rule_applies_to_error").text).not_to include("Choose a distribution")
         expect(page.at_css("#rule_applies_to_hint").text).to start_with("Choose at least one. ")
+        expect(page.at_css("#rule_platforms_0_distribution")["aria-invalid"]).to be_nil
+        expect(page.css("#rule_problems li a").map { |link| link["href"] }).to include("#rule_applies_to")
       end
     end
   end
@@ -109,8 +163,17 @@ RSpec.describe "Distribution-neutral words (UB-NEUTRAL)", type: :request do
     it "names every source the server is configured to download, from one list" do
       get privacy_path
       expect(page.at_css("article.privacy").text.squish)
-        .to include("The server downloads public security information (from OSV, the Debian Security Tracker, CISA's Known Exploited Vulnerabilities catalog, " \
-                    "and FIRST's EPSS scores) and agent updates (from GitHub). Nothing about you is sent to them.")
+        .to include("The server downloads public security information (from OSV, the Debian Security Tracker, GitHub for CISA's Known Exploited " \
+                    "Vulnerabilities catalog, and Empirical Security for FIRST's EPSS scores) and agent updates (from GitHub). Nothing about you is sent to them.")
+      expect(page.at_css("article.privacy .muted").text).to eq("Last updated 12 December 2026")
+    end
+
+    it "names the host it downloads KEV and EPSS from, as configured" do
+      allow(Rails.configuration.x.signals).to receive_messages(kev_url: "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+                                                               epss_url: "https://mirror.example.lan/epss_scores-current.csv.gz")
+      get privacy_path
+      expect(page.at_css("article.privacy").text.squish)
+        .to include("CISA for CISA's Known Exploited Vulnerabilities catalog, and mirror.example.lan for FIRST's EPSS scores)")
     end
 
     it "leaves out a source whose download is turned off, and says only agent updates when every one is" do

@@ -39,8 +39,12 @@ class CisRule < ApplicationRecord
   end
 
   # Creates the rule, or a new version of it when the definition differs from its current one. Returns
-  # :created, :versioned, or :unchanged. Must run inside a transaction. source: one of SOURCES, or nil.
+  # :created, :versioned, or :unchanged. Must run inside a transaction. source: one of SOURCES, or nil. A definition
+  # that applies to no distribution is refused before anything is written: a rule with none applies to no host
+  # (UB-NEUTRAL; every caller runs the rule file schema's check first, so this is defence in depth, review of #432).
   def self.define!(definition, actor:, enabled: true, source: nil)
+    raise ArgumentError, "#{definition.key} applies to no distribution; a rule needs at least one" if Array(definition.applies_to).empty?
+
     rule = lock.find_by(key: definition.key)
     return rule.revise!(definition, actor:, source:) if rule
 

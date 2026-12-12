@@ -143,7 +143,7 @@ module RulesHelper
     end
 
     pointer = safe_join([ tag.code(problem.pointer), " " ]) if problem.deep?
-    tag.li(safe_join([ link_to(RuleForm::FIELD_LABELS.fetch(problem.field), "#rule_#{problem.field}"), ": ", pointer, problem.message ].compact))
+    tag.li(safe_join([ link_to(RuleForm::FIELD_LABELS.fetch(problem.field), "##{problem.anchor}"), ": ", pointer, problem.message ].compact))
   end
 
   # A field's problems beside it, each with its pointer when it says more than the field.

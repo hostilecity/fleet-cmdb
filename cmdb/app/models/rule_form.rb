@@ -30,10 +30,11 @@ class RuleForm
   # mockup docs/mockups/ubuntu/rule-form.html, UB-NEUTRAL).
   NO_PLATFORM = "choose a distribution. A rule with none applies to no host."
 
-  # One problem: the field it belongs to, the JSON Pointer into the rule, the message, and the words beside the field
-  # (the message, unless they differ).
-  Problem = Data.define(:field, :pointer, :message, :beside) do
-    def initialize(field:, pointer:, message:, beside: nil) = super(field:, pointer:, message:, beside: beside || message)
+  # One problem: the field it belongs to, the JSON Pointer into the rule, the message, the words beside the field (the
+  # message, unless they differ), and the id of the input the problem list links to (the field's, unless another is
+  # where the fix is typed: the first Distribution input for a rule with none, as rule-form.html links it).
+  Problem = Data.define(:field, :pointer, :message, :beside, :anchor) do
+    def initialize(field:, pointer:, message:, beside: nil, anchor: nil) = super(field:, pointer:, message:, beside: beside || message, anchor: anchor || "rule_#{field}")
 
     # Whether the pointer says more than the field it is shown beside (/condition/all/0, not just /reference).
     def deep? = pointer != "/#{field}"
@@ -249,7 +250,7 @@ class RuleForm
     field = problem.pointer.split("/")[1].to_s
     field = "base" unless FIELD_LABELS.key?(field)
     message = problem.message.gsub(%r{ at `/rules/0[^`]*`}, "")
-    return Problem.new(field:, pointer: problem.pointer, message: NO_PLATFORM, beside: NO_PLATFORM.upcase_first) if problem.pointer == "/applies_to" && message == "array size is less than: 1"
+    return Problem.new(field:, pointer: problem.pointer, message: NO_PLATFORM, beside: NO_PLATFORM.upcase_first, anchor: "rule_platforms_0_distribution") if problem.pointer == "/applies_to" && message == "array size is less than: 1"
 
     message = "is required" if message.match?(/\A(string length|array size) is less than: 1\z/)
     Problem.new(field:, pointer: problem.pointer, message:)

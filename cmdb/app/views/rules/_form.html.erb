@@ -45,12 +45,16 @@
     <% rows = form.platforms.size < RuleForm::MAX_PLATFORMS ? form.platforms + [ RuleForm::Platform.new(distribution: "", versions: "") ] : form.platforms %>
     <% rows.each_with_index do |platform, index| %>
       <% another = index.positive? && index == form.platforms.size %>
+      <% missing = index.zero? && form.no_platform? %><%# rule-form.html: the Distribution input to fill in is marked, and the problem links to it %>
       <div class="row">
-        <div class="field"><label for="rule_platforms_<%= index %>_distribution"><%= another ? "Another distribution (optional)" : "Distribution" %></label><%= text_field_tag "rule[platforms][#{index}][distribution]", platform.distribution, id: "rule_platforms_#{index}_distribution", class: "mono", maxlength: 64, autocomplete: "off" %></div>
+        <div class="<%= missing ? "field invalid" : "field" %>"><label for="rule_platforms_<%= index %>_distribution"><%= another ? "Another distribution (optional)" : "Distribution" %></label><%= text_field_tag "rule[platforms][#{index}][distribution]", platform.distribution, id: "rule_platforms_#{index}_distribution", class: "mono", maxlength: 64, autocomplete: "off",
+                       "aria-invalid": (missing || nil), "aria-describedby": ("rule_applies_to_error rule_applies_to_hint" if missing) %></div>
         <div class="field"><label for="rule_platforms_<%= index %>_versions">Releases</label><%= text_field_tag "rule[platforms][#{index}][versions]", platform.versions, id: "rule_platforms_#{index}_versions", class: "mono", autocomplete: "off", "aria-describedby": "rule_applies_to_hint" %></div>
       </div>
     <% end %>
-    <p class="hint" id="rule_applies_to_hint"><%= "Choose at least one. " unless form.no_platform? %>The fleet profile's distributions are <%= fleet_profile_platforms %>. Releases are comma separated; leave them empty for every release. To add another distribution, fill in the empty row; an empty row is left out.</p>
+    <%# The add form's hint, and the refused form's, as rule-form.html draws them (UB-NEUTRAL); the edit form's is today's, which no mockup redraws. %>
+    <% releases = "Releases are comma separated; leave them empty for every release. To add another distribution, fill in the empty row; an empty row is left out." %>
+    <p class="hint" id="rule_applies_to_hint"><% if form.new_rule? && form.no_platform? %>The fleet profile's distributions are <%= fleet_profile_platforms %>.<% elsif form.new_rule? %>Choose at least one. The fleet profile's distributions are <%= fleet_profile_platforms %>. <%= releases %><% else %><%= releases %><% end %></p>
     <%= rule_field_errors(form, "applies_to") %>
   </fieldset>
   <div class="<%= problem_field.("fact") %>">
