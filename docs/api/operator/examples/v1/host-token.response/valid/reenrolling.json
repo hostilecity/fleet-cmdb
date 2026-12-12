@@ -11,7 +11,12 @@
     "tags": [
       "web"
     ],
-    "managed": true
+    "managed": true,
+    "distribution": {
+      "id": "debian",
+      "version_id": "13",
+      "in_fleet_profile": true
+    }
   },
   "enrollment_token": {
     "token": "EXAMPLE-enrollment-token-not-a-real-one-0001",

@@ -1,5 +1,6 @@
 {
   "host_id": 1202,
+  "distribution": null,
   "cis": {
     "evaluated": false,
     "passed": null,
@@ -14,6 +15,10 @@
     "caveats": [
       {
         "code": "not_evaluated",
+        "scope": "host"
+      },
+      {
+        "code": "distribution_not_in_profile",
         "scope": "host"
       }
     ]
@@ -30,6 +35,10 @@
     "caveats": [
       {
         "code": "not_evaluated",
+        "scope": "host"
+      },
+      {
+        "code": "distribution_not_in_profile",
         "scope": "host"
       }
     ]

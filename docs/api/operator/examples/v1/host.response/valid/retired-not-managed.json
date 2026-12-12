@@ -9,6 +9,11 @@
     "first_seen_at": "2026-11-02T08:00:00Z",
     "last_seen_at": "2026-11-20T17:12:00Z",
     "tags": [],
-    "managed": false
+    "managed": false,
+    "distribution": {
+      "id": "debian",
+      "version_id": "13",
+      "in_fleet_profile": true
+    }
   }
 }
