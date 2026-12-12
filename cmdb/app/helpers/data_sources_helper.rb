@@ -54,7 +54,8 @@ module DataSourcesHelper
   def refused_records_notice(ecosystem, refused, import)
     return nil unless refused.to_i.positive? && import
 
-    names = import.problems.filter_map { |p| p["id"] || File.basename(p["location"].to_s, ".json").presence }.first(2)
+    own = import.problems.select { |p| Array(p["ecosystems"]).include?(ecosystem) } # only records naming this ecosystem (review of #423)
+    names = own.filter_map { |p| p["id"] || File.basename(p["location"].to_s, ".json").presence }.first(2)
     more = refused - names.size
     listed = names.any? ? " (#{[ *names, ("#{more} more" if more.positive?) ].compact.to_sentence})" : ""
     [ "#{pluralize(number_with_delimiter(refused), "#{Ecosystems.display_name(ecosystem) || ecosystem} record")} could not be read; findings may be missing.",

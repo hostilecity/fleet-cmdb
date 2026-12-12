@@ -51,7 +51,8 @@ module ExposureHelper
   end
 
   # The fleet list's Exposure cell: tier, points, how many findings need attention.
-  # sources: { signals: [KEV and EPSS statuses], trackers: [DebianTriage::Freshness::Status of every tracker and release] }.
+  # sources: { signals: [KEV and EPSS statuses], trackers: [DebianTriage::Freshness::Status of every tracker and release],
+  # advisories: [Advisories::Freshness statuses] }.
   def fleet_exposure_cell(host, row, sources:, badges:, package_interval:)
     return tag.span("Not tracked", class: "muted") unless row
     return tag.span(safe_join([ "Not evaluated", tag.span(": #{vuln_reason_line(row).downcase_first}", class: "visually-hidden") ]), class: "not-eval") unless row.vulns_evaluated?
@@ -238,7 +239,12 @@ module ExposureHelper
   private
 
   # A fleet row's qualifiers: KEV and EPSS, and its release's tracker data.
-  def row_qualifiers(row, sources) = VulnerabilityExposure.qualifiers(signals: sources[:signals], tracker: row_tracker(row, sources))
+  # And "not fully checked" while its release had records refused (ADR 0036 honesty rule 9; sources[:advisories], the
+  # page's Advisories::Freshness statuses, read once).
+  def row_qualifiers(row, sources)
+    refused = Advisories::Freshness.refused_qualifier(Advisories::Freshness.for_profile(Array(sources[:advisories]), row.vuln_ecosystem))
+    [ *VulnerabilityExposure.qualifiers(signals: sources[:signals], tracker: row_tracker(row, sources)), refused ].compact
+  end
 
   # The triage status of a fleet row's own tracker and release (UB-TRACKERS; never imported when the statuses have none
   # for it), or nil when its profile has no tracker release to read.

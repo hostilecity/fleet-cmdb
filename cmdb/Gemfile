@@ -13,11 +13,6 @@ gem "json_schemer"
 # Reads OSV advisory archives (all.zip) for import, entry by entry with size limits (P2-VULNS, DEC-11)
 gem "rubyzip", "~> 3.7", require: "zip"
 
-# Reads Canonical's Ubuntu advisory archive (osv-all.tar.xz) through the system's liblzma (UB-OSV, ADR 0036):
-# app/services/advisories/xz.rb binds lzma_stream_decoder and lzma_code with Fiddle, Ruby's own FFI. Named here since
-# Fiddle leaves Ruby's default gems in 3.5, so bundler-audit covers it.
-gem "fiddle", "~> 1.1"
-
 # Operator sign-in with Google OAuth, POST-only request phase with CSRF protection (P1-ACCESS, DEC-06)
 gem "omniauth", "~> 2.1"
 gem "omniauth-google-oauth2", "~> 1.2"

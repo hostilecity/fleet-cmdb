@@ -1,109 +1,133 @@
-require "fiddle"
-require "fiddle/import"
-
 module Advisories
-  # A minimal binding to the system's liblzma (xz-utils' liblzma.so.5), through Fiddle, for the bounded tar.xz reader
-  # (UB-S06a, ADR 0036 section 4): the stream decoder only, three functions. Chosen over the ruby-xz gem (1.0.3, last
-  # released 2022-03), whose StreamReader raised LZMA_BUF_ERROR 627 MB into Canonical's archive of 2026-12-08: it calls
-  # lzma_code again with no input and a full output buffer. No native extension: the server image needs only the
-  # runtime library (liblzma5), which Debian's base image already has, and the fiddle gem (Ruby's own) in the Gemfile.
+  # xz decompression for the bounded tar.xz reader (UB-S06a, ADR 0036 section 4): the system's `xz -dc` (xz-utils, which
+  # Debian's security updates patch with liblzma itself) in a child process, its stdout streamed to the reader. It
+  # replaced a Fiddle binding to liblzma on the review of #423 (owner item 1, decided conservatively): a fault in the
+  # decoder is then a child's non-zero exit, never memory corruption inside the job worker, and the decoder's memory
+  # leaves the Ruby heap.
   #
-  # Decoder.new(io).read(n) returns at most n decompressed bytes, or nil at the end of the stream. Each lzma_code call
-  # writes at most CHUNK bytes, so memory is bounded by n plus CHUNK however well the input compresses (a decompression
-  # bomb), and the decoder's own memory by MEMORY_LIMIT (xz's dictionary; xz -9 needs 65 MiB). Concatenated streams are
-  # read as one, as xz -dc does. A truncated or corrupt stream raises Corrupt.
+  # - The child gets no shell, a fixed PATH and no other environment, the archive on stdin (so no file name reaches its
+  #   messages), `--memlimit-decompress=256MiB`, one thread, an address-space limit and, when the import has a time
+  #   limit, a CPU-time limit of the same length (setrlimit, through Process.spawn).
+  # - read(n) returns at most n decompressed bytes, or nil once xz has exited and every byte was returned. At end of
+  #   output it waits for xz and refuses (Corrupt) a non-zero exit, a death by signal, or anything on stderr: so the
+  #   stream's integrity check, index and footer are verified, and a truncated stream, a bad check, garbage after the
+  #   stream or a truncated second stream are refused. The caller counts the bytes against its own caps.
+  # - close kills the child's process group unless it has exited, and always reaps it. Callers must close (TarXzReader
+  #   does, in ensure), including after a cap, the time limit or a refusal.
   module Xz
     class Corrupt < StandardError; end
 
-    CHUNK = 64.kilobytes
+    # The deadline passed while waiting for xz's output (a stalled or very slow child).
+    class TimedOut < StandardError; end
+
+    COMMAND = "xz".freeze
+    ENVIRONMENT = { "PATH" => "/usr/bin:/bin", "LC_ALL" => "C" }.freeze
     MEMORY_LIMIT = 256.megabytes
-    OK = 0
-    STREAM_END = 1
-    RUN = 0
-    FINISH = 3
-    CONCATENATED = 0x08
-    ERRORS = { 5 => "needs more memory than liblzma could allocate", 6 => "needs more memory than the 256 MiB decoder limit",
-               7 => "is not in the xz format", 8 => "uses unsupported xz options", 9 => "is corrupt", 10 => "is truncated" }.freeze
+    # The child's address space: the decoder's 256 MiB plus xz's own mappings and buffers.
+    ADDRESS_LIMIT = 768.megabytes
+    CHUNK = 64.kilobytes
+    STDERR_LIMIT = 4.kilobytes
+    # xz's messages (LC_ALL=C) in the reader's words; anything else is quoted, cleaned and cut short.
+    MESSAGES = { "Unexpected end of input" => "is truncated", "Compressed data is corrupt" => "is corrupt",
+                 "File format not recognized" => "is not in the xz format", "Memory usage limit reached" => "needs more memory than the %d MiB decoder limit",
+                 "Unsupported options" => "uses unsupported xz options" }.freeze
 
-    # liblzma's C interface (lzma/base.h, lzma/container.h); its lzma_stream is laid out the same on every 64-bit build.
-    module Lib
-      extend Fiddle::Importer
-
-      dlload "liblzma.so.5"
-      Stream = struct([ "void* next_in", "size_t avail_in", "uint64_t total_in", "void* next_out", "size_t avail_out", "uint64_t total_out",
-                        "void* allocator", "void* internal", "void* reserved_ptr1", "void* reserved_ptr2", "void* reserved_ptr3",
-                        "void* reserved_ptr4", "uint64_t seek_pos", "uint64_t reserved_int2", "size_t reserved_int3",
-                        "size_t reserved_int4", "int reserved_enum1", "int reserved_enum2" ])
-      extern "int lzma_stream_decoder(void*, uint64_t, uint32_t)"
-      extern "int lzma_code(void*, int)"
-      extern "void lzma_end(void*)"
-      extern "const char* lzma_version_string()"
-    end
-
-    module_function
-
-    # The library's version, for advisories:status and the image's smoke check.
-    def version = Lib.lzma_version_string.to_s
-
-    # Decompresses an IO of xz data. Call close when done (read_all and Advisories::TarXzReader do).
+    # Decompresses the xz file at path in a child process. cpu_seconds: the child's CPU-time limit, or nil. deadline: a
+    # CLOCK_MONOTONIC time past which a read waiting for output raises TimedOut, or nil.
     class Decoder
-      def initialize(io)
-        @io = io
-        @stream = Lib::Stream.malloc(Fiddle::RUBY_FREE)
-        Fiddle::Pointer.new(@stream.to_ptr.to_i)[0, Lib::Stream.size] = "\0" * Lib::Stream.size # LZMA_STREAM_INIT
-        @in = Fiddle::Pointer.malloc(CHUNK, Fiddle::RUBY_FREE)
-        @out = Fiddle::Pointer.malloc(CHUNK, Fiddle::RUBY_FREE)
-        @buffer = String.new(encoding: Encoding::BINARY)
-        @finished = false
-        check(Lib.lzma_stream_decoder(@stream, MEMORY_LIMIT, CONCATENATED))
-        @open = true
+      def initialize(path, cpu_seconds: nil, deadline: nil)
+        @deadline = deadline
+        @out, out_writer = IO.pipe
+        @err, err_writer = IO.pipe
+        limits = { rlimit_as: ADDRESS_LIMIT }
+        limits[:rlimit_cpu] = Integer(cpu_seconds).clamp(1, nil) if cpu_seconds
+        @pid = Process.spawn(ENVIRONMENT, COMMAND, "--decompress", "--stdout", "--threads=1", "--memlimit-decompress=#{MEMORY_LIMIT / 1.megabyte}MiB",
+                             in: [ path.to_s, File::RDONLY ], out: out_writer, err: err_writer, unsetenv_others: true, pgroup: true, close_others: true, **limits)
+        @out.binmode
+        @stderr = "".b
+        @stderr_reader = Thread.new { read_stderr }
+      rescue SystemCallError => e
+        close_pipes
+        raise Corrupt, "could not be decompressed: xz could not be started (#{e.class.name.demodulize})"
+      ensure
+        out_writer&.close
+        err_writer&.close
       end
 
-      # At most length bytes, or nil once the stream has ended and every byte was returned.
+      # At most length bytes, or nil once xz has exited cleanly and every byte was returned.
       def read(length)
-        fill(length)
-        return nil if @buffer.empty? && @finished
+        return nil if @status
 
-        @buffer.slice!(0, length)
+        data = "".b
+        while data.bytesize < length
+          begin
+            data << @out.read_nonblock(length - data.bytesize)
+          rescue IO::WaitReadable
+            wait_for_output
+          rescue EOFError
+            break
+          end
+        end
+        return data unless data.empty?
+
+        finish!
+        nil
+      end
+
+      # Waits for xz and raises Corrupt unless it exited 0 with nothing on stderr. Idempotent.
+      def finish!
+        return if @status
+
+        @out.close
+        _, @status = Process.wait2(@pid)
+        @stderr_reader.join
+        reason = failure
+        raise Corrupt, reason if reason
       end
 
       def close
-        Lib.lzma_end(@stream) if @open
-        @open = false
+        unless @status
+          begin
+            Process.kill("KILL", -@pid)
+          rescue Errno::ESRCH
+            nil # it had exited already
+          end
+          @out.close unless @out.closed?
+          Process.wait(@pid)
+          @status = $?
+        end
+        @stderr_reader&.join
+        close_pipes
       end
 
       private
 
-      def fill(length)
-        while @buffer.bytesize < length && !@finished
-          if @stream.avail_in.zero? && !@eof
-            chunk = @io.read(CHUNK)
-            if chunk.nil? || chunk.empty?
-              @eof = true
-            else
-              @in[0, chunk.bytesize] = chunk
-              @stream.next_in = @in
-              @stream.avail_in = chunk.bytesize
-            end
-          end
-          code(@eof && @stream.avail_in.zero? ? FINISH : RUN)
+      # Waits until xz writes, or raises TimedOut once the deadline has passed.
+      def wait_for_output
+        return @out.wait_readable unless @deadline
+
+        left = @deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise TimedOut, "xz's output did not come within the time limit" unless left.positive? && @out.wait_readable(left)
+      end
+
+      # Runs until xz's stderr closes, which close and finish! wait for (join) before closing the pipe.
+      def read_stderr
+        while (chunk = @err.read(1024))
+          @stderr << chunk if @stderr.bytesize < STDERR_LIMIT
         end
       end
 
-      def code(action)
-        @stream.next_out = @out
-        @stream.avail_out = CHUNK
-        result = Lib.lzma_code(@stream, action)
-        produced = CHUNK - @stream.avail_out
-        @buffer << @out[0, produced] if produced.positive?
-        if result == STREAM_END then @finished = true
-        elsif result != OK then check(result)
-        elsif action == FINISH && produced.zero? then raise Corrupt, ERRORS.fetch(10) # liblzma would answer BUF_ERROR next
-        end
-      end
+      def close_pipes = [ @out, @err ].each { |io| io.close if io && !io.closed? }
 
-      def check(result)
-        raise Corrupt, ERRORS.fetch(result, "could not be decompressed (liblzma error #{result})") unless result == OK
+      # The reason to refuse the stream, or nil when xz succeeded.
+      def failure
+        message = @stderr.force_encoding(Encoding::UTF_8).scrub("?").lines.first.to_s.sub(/\Axz: \(stdin\): /, "").strip
+        known = MESSAGES.find { |text, _| message.start_with?(text) }&.last&.then { |words| words.sub("%d", (MEMORY_LIMIT / 1.megabyte).to_s) }
+        said = known || (message.empty? ? nil : "could not be decompressed (xz: #{Record.clean_text(message, 160)})")
+        if @status.signaled? then "could not be decompressed (xz was stopped by signal #{Signal.signame(@status.termsig)})"
+        elsif !@status.success? then said || "could not be decompressed (xz exited with status #{@status.exitstatus})"
+        elsif !@stderr.empty? then said
+        end
       end
     end
   end

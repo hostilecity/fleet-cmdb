@@ -25,11 +25,12 @@ module Advisories
     # One Status per profile a host's os maps to (Ecosystems.supported, ADR 0036 section 3), for its verdicts ecosystem,
     # in two queries. A profile is listed when its feed is one this server has a refresh for (FEEDS, a constant), or once
     # any import has had data for it.
-    def statuses(now: Time.current, max_age: Advisories.config.max_age)
+    # refused: false skips the refused counts (they read 0), for a read that does not show them (the operator API's).
+    def statuses(now: Time.current, max_age: Advisories.config.max_age, refused: true)
       updated = AdvisoryImport.succeeded
                               .from("advisory_imports, unnest(advisory_imports.ecosystems) AS ecosystem")
                               .group("ecosystem").pluck(Arel.sql("ecosystem"), Arel.sql("MAX(finished_at) FILTER (WHERE advisory_imports.full)")).to_h
-      refused = refused_counts
+      refused = refused ? refused_counts : {}
       Ecosystems.supported.filter_map do |profile|
         ecosystem = Ecosystems.primary(profile)
         next unless FEEDS.include?(Ecosystems.feed(profile)) || updated.key?(ecosystem)
@@ -40,13 +41,31 @@ module Advisories
       end
     end
 
-    # { feed => { ecosystem => refused records } } from each feed's last successful full import, in one query. Read from
-    # the feed's import, not from the ecosystems an import stored, so an ecosystem every record of which was refused still
-    # counts. A "not modified" refresh never follows one that refused records (the refresh then downloads in full).
+    # { feed => { ecosystem => refused records } }, only the ecosystems with any, from the last successful full import of
+    # each ecosystem (honesty rule 9): the newest full import that stored data for it or refused a record naming it, in
+    # one query. So a full import with nothing for an ecosystem (an empty archive, a few records uploaded with FULL=1)
+    # leaves its count as it was (review of #423). A "not modified" refresh is not an import of anything; it never
+    # follows one that refused records anyway, since the refresh then downloads in full.
     def refused_counts
-      AdvisoryImport.succeeded.where(full: true).where.not(feed: nil).where.not("counts ? 'not_modified'")
-                    .select("DISTINCT ON (feed) feed, counts").order(:feed, finished_at: :desc, id: :desc)
-                    .to_h { |import| [ import.feed, import.counts["malformed_by_ecosystem"].to_h ] }
+      ecosystems = Feeds::KEYS.flat_map { |key| Feeds.ecosystems(key) }
+      sql = AdvisoryImport.sanitize_sql_array([ <<~SQL.squish, ecosystems ])
+        SELECT DISTINCT ON (e.ecosystem) e.ecosystem, (i.counts -> 'malformed_by_ecosystem' ->> e.ecosystem)::integer
+        FROM advisory_imports i CROSS JOIN unnest(ARRAY[?]::varchar[]) AS e(ecosystem)
+        WHERE i.state = 'succeeded' AND i.full AND i.feed IS NOT NULL AND NOT jsonb_exists(i.counts, 'not_modified')
+          AND (e.ecosystem = ANY (i.ecosystems) OR jsonb_exists(i.counts -> 'malformed_by_ecosystem', e.ecosystem))
+        ORDER BY e.ecosystem, i.finished_at DESC, i.id DESC
+      SQL
+      AdvisoryImport.connection.select_rows(sql).each_with_object({}) do |(ecosystem, refused), all|
+        (all[Feeds.feed_of(ecosystem)] ||= {})[ecosystem] = refused if refused.to_i.positive?
+      end
+    end
+
+    # The tier's qualifier while a status's ecosystem had records refused (honesty rule 9): "not fully checked (12
+    # Ubuntu 26.04 LTS (resolute) records could not be read)", or nil. The host summary and the fleet list's tier cells.
+    def refused_qualifier(status)
+      return nil unless status&.refused.to_i.positive?
+
+      "not fully checked (#{status.refused} #{Ecosystems.display_name(status.ecosystem)} #{'record'.pluralize(status.refused)} could not be read)"
     end
 
     # The status that holds for a profile (its verdicts ecosystem's: "Ubuntu:26.04:LTS+pro" reads Ubuntu:26.04:LTS's), or
