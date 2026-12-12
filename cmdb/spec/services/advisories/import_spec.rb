@@ -17,7 +17,7 @@ RSpec.describe Advisories::Import do
       .to contain_exactly([ "Debian:13", "openssl", "3.5.1-1+deb13u1" ], [ "Debian:13", "curl", "8.14.1-2" ])
     expect(result.import).to have_attributes(state: "succeeded", origin: "file", source: "osv", full: false, ecosystems: [ "Debian:13" ],
                                              counts: include("records" => 4, "created" => 2, "skipped" => 1, "malformed" => 1, "rejected_urls" => 2),
-                                             problems: [ { "location" => "malformed.json", "id" => nil, "problem" => "is not valid JSON" } ])
+                                             problems: [ { "location" => "malformed.json", "id" => nil, "problem" => "is not valid JSON", "ecosystems" => [ "Debian:13" ] } ])
     expect(result.changed_packages).to eq("Debian:13" => %w[curl openssl])
   end
 
@@ -117,9 +117,9 @@ RSpec.describe Advisories::Import do
     expect(Advisory.pluck(:advisory_id)).to eq([ "DSA-1-1" ])
     expect(result.import.counts).to include("created" => 1, "malformed" => 3)
     expect(result.import.problems).to contain_exactly(
-      { "location" => "DSA-2-1.json", "id" => "DSA-2-1", "problem" => "has affected[0] with an invalid package name" },
+      { "location" => "DSA-2-1.json", "id" => "DSA-2-1", "problem" => "has affected[0] with an invalid package name", "ecosystems" => [ "Debian:13" ] },
       { "location" => "record-2.json", "id" => nil, "problem" => "is not valid JSON" },
-      { "location" => "DSA-3-1.json", "id" => "DSA-3-1", "problem" => "has a modified time that is not RFC 3339" }
+      { "location" => "DSA-3-1.json", "id" => "DSA-3-1", "problem" => "has a modified time that is not RFC 3339", "ecosystems" => [ "Debian:13" ] }
     )
   end
 
@@ -128,7 +128,7 @@ RSpec.describe Advisories::Import do
     allow(Advisories::Severity).to receive(:of).with(hash_including("id" => "DSA-2-1"), anything).and_raise(NoMethodError, "undefined method")
     result = import_advisories(osv_record(id: "DSA-1-1"), osv_record(id: "DSA-2-1"))
     expect(Advisory.pluck(:advisory_id)).to eq([ "DSA-1-1" ])
-    expect(result.import.problems).to eq([ { "location" => "DSA-2-1.json", "id" => "DSA-2-1", "problem" => "could not be read (NoMethodError)" } ])
+    expect(result.import.problems).to eq([ { "location" => "DSA-2-1.json", "id" => "DSA-2-1", "problem" => "could not be read (NoMethodError)", "ecosystems" => [ "Debian:13" ] } ])
   end
 
   it "imports records whose free-form severity fields have unexpected shapes, with an unknown severity (review of #103)" do
@@ -194,9 +194,9 @@ RSpec.describe Advisories::Import do
     end
 
     it "count for freshness, and partial imports do not" do
-      expect(Advisories::Freshness.statuses.sole).to be_never
+      expect(Advisories::Freshness.statuses.first).to be_never
       import_advisories(osv_record(id: "DSA-1-1"), full: true)
-      expect(Advisories::Freshness.statuses.sole).to have_attributes(ecosystem: "Debian:13", updated_at: AdvisoryImport.last.finished_at, stale: false)
+      expect(Advisories::Freshness.statuses.first).to have_attributes(ecosystem: "Debian:13", updated_at: AdvisoryImport.last.finished_at, stale: false)
     end
   end
 

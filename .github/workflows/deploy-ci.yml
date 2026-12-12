@@ -242,6 +242,15 @@ jobs:
           deploy_dir="$RUNNER_TEMP/deploy"
           XDG_RUNTIME_DIR="/run/user/$(id -u)" && export XDG_RUNTIME_DIR
 
+          echo "== the image runs xz for the Ubuntu advisory reader (UB-OSV): decompress a small xz stream through the app's decoder"
+          expect "xz decodes in the image" "fleet-cmdb" "$(docker exec fleet-cmdb bin/rails runner '
+            Tempfile.create("sample") do |f|
+              f.binmode; f.write("/Td6WFoAAATm1rRGAgAhARwAAAAQz1jMAQAJZmxlZXQtY21kYgAAAJmaibxOPCzdAAEiChUa4WcftvN9AQAAAAAEWVo=".unpack1("m")); f.flush
+              d = Advisories::Xz::Decoder.new(f.path, cpu_seconds: 10)
+              out = d.read(64); d.read(64); d.close
+              print out
+            end')"
+
           echo "== data for the drill: an operator (an audit entry), a host, and an uploaded release with its binary"
           docker exec fleet-cmdb bin/rails operators:allow EMAIL=operator@example.com
           docker exec fleet-cmdb bin/rails hosts:create DISPLAY_NAME="Deploy CI" VM_HOSTNAME=vm-01.example.lan > /dev/null

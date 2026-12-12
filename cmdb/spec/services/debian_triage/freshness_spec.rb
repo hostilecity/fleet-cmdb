@@ -10,7 +10,7 @@ RSpec.describe DebianTriage::Freshness do
     expect(described_class.statuses.map { |s| [ s.release, s.never?, s.stale ] }).to eq(%w[bookworm forky sid trixie].map { |r| [ r, true, true ] })
     import_triage(curl(10))
     expect(described_class.statuses.map(&:stale)).to all(be(false))
-    expect(Advisories::Freshness.statuses.sole).to be_never # OSV's freshness is its own
+    expect(Advisories::Freshness.statuses.first).to be_never # OSV's freshness is its own
     travel 49.hours do
       expect(described_class.statuses.map(&:stale)).to all(be(true))
     end

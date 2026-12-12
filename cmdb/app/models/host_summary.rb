@@ -28,7 +28,28 @@ class HostSummary
 
   # What qualifies the tier and points (VulnerabilityExposure.qualifiers): KEV's and EPSS's freshness and the tracker
   # data of the release the host was evaluated for, as on the fleet list; read when the tile is drawn (two queries).
-  def qualifiers = @qualifiers ||= VulnerabilityExposure.qualifiers(signals: Signals::Freshness.statuses(now:), tracker: tracker_status)
+  # ADR 0036 honesty rule 9 (UB-OSV): "not fully checked" while the last full import of the host's ecosystem refused
+  # records naming it: from advisory_statuses when the page has read them (the Vulnerabilities tab), else one query.
+  def qualifiers
+    @qualifiers ||= [ *VulnerabilityExposure.qualifiers(signals: Signals::Freshness.statuses(now:), tracker: tracker_status), refused_qualifier ].compact
+  end
+
+  # Advisories::Freshness statuses the page read already, so the tile does not read the refused counts again.
+  attr_writer :advisory_statuses
+
+  # "not fully checked (12 Ubuntu 26.04 LTS (resolute) records could not be read)", or nil.
+  def refused_qualifier
+    profile = vulnerability_evaluation&.ecosystem
+    ecosystem = profile && Ecosystems.primary(profile)
+    return nil unless ecosystem
+
+    status = if @advisory_statuses then Advisories::Freshness.for_profile(@advisory_statuses, profile)
+    else
+      refused = Advisories::Freshness.refused_counts.dig(Ecosystems.feed(profile), ecosystem).to_i
+      Advisories::Freshness::Status.new(ecosystem:, updated_at: nil, stale: true, refused:)
+    end
+    Advisories::Freshness.refused_qualifier(status)
+  end
 
   # The tracker data of the release the host was evaluated for, or nil when the release has none to read (one query):
   # it qualifies the work too, and withholds the run while stale (re-check of #305, S2).

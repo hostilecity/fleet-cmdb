@@ -11,15 +11,32 @@ class AdvisoryDataSources
   # A release kept only to match a fleet ecosystem's backports (#274, #304): into, the fleet's ecosystem; status, its
   # Backports::Status (freshness, completeness, and whether full imports arrive without it).
   Backports = Data.define(:into, :status, :name, :current, :withdrawn)
-  # source: host and path, or nil when no feed is configured. schedule: the refresh interval in seconds, or nil
-  # when this environment does not schedule it.
-  FeedInfo = Data.define(:source, :schedule, :attempts, :max_age, :token)
+  # An ecosystem read beside a profile's verdicts (the Ubuntu Pro fixes, ADR 0036 Amendment 1): its rows share the
+  # profile's import and freshness. into: the profile's verdicts ecosystem.
+  Companion = Data.define(:ecosystem, :into, :status, :name, :current, :withdrawn)
+  # One panel per advisory feed (UB-OSV). info: Advisories::Feeds::Info. source: host and path, or nil when the feed is
+  # turned off. schedule: the refresh interval in seconds, or nil when this environment does not schedule it. offset:
+  # minutes after the hour its schedule runs. refresh_at: when its "Refresh now" can next be used (nil: now).
+  # last_full: its last successful full import, not a "not modified" one. failed: refreshes failed since its last success.
+  FeedInfo = Data.define(:info, :source, :schedule, :attempts, :max_age, :token, :refresh_at, :last_attempt, :last_full, :failed) do
+    def key = info.key
+  end
 
   def initialize(now: Time.current)
     @now = now
   end
 
   def statuses = @statuses ||= Advisories::Freshness.statuses(now: @now)
+
+  # The ecosystems read beside a profile's verdicts in the pro_fix role (Ubuntu:Pro:26.04:LTS), once each.
+  def companions
+    statuses.flat_map do |status|
+      Ecosystems.reads(status.ecosystem).filter_map do |e, role|
+        Companion.new(ecosystem: e, into: status.ecosystem, status:, name: Ecosystems.display_name(e), current: counts.fetch([ e, true ], 0),
+                      withdrawn: counts.fetch([ e, false ], 0)) if role == "pro_fix"
+      end
+    end
+  end
 
   def ecosystems
     hosts = Ecosystems.host_counts
@@ -40,35 +57,64 @@ class AdvisoryDataSources
     end
   end
 
+  # { feed => { ecosystem => records refused } } of each feed's last full import (Advisories::Freshness.refused_counts).
+  def refused = @refused ||= Advisories::Freshness.refused_counts
+
   # { [ecosystem, current?] => advisories }, one query for every ecosystem.
   def counts = @counts ||= AdvisoryPackage.joins(:advisory).group(:ecosystem, Arel.sql("advisories.withdrawn_at IS NULL")).distinct.count(:advisory_id)
 
-  def feed
-    config = Advisories.config
-    FeedInfo.new(source: config.feed_url && Advisories::Feed.new.source, schedule: self.class.schedule_interval,
-                 attempts: ApplicationJob::ATTEMPTS, max_age: config.max_age, token: config.feed_token.present?)
+  # One publisher, two files (UB-OSV, ADR 0036 section 4): I3 and I4 compare Canonical's OSV and VEX files, so Data
+  # sources warns when the last Ubuntu advisory import's file and the last Ubuntu triage import's file are more than
+  # FILES_APART apart, by their Last-Modified. Nil when either date is unknown (no Ubuntu triage is imported before
+  # UB-TRIAGE-SOURCE) or they are close; else [advisory file time, triage file time].
+  FILES_APART = 24.hours
+
+  def ubuntu_files_apart
+    osv = http_time(feeds.find { |feed| feed.key == "ubuntu" }&.last_full&.last_modified)
+    vex = http_time(TriageImport.stored.where(tracker: "ubuntu").where.not(last_modified: nil).order(finished_at: :desc, id: :desc).pick(:last_modified))
+    [ osv, vex ] if osv && vex && (osv - vex).abs > FILES_APART
   end
 
-  def feed_configured? = !Advisories.config.feed_url.nil?
+  # Every feed's panel, Debian's first.
+  def feeds = @feeds ||= Advisories::Feeds::KEYS.map { |key| feed(key) }
 
-  # When "Refresh now" can next be used, or nil when it can now.
-  def refresh_allowed_at = feed_configured? ? Advisories::ManualRefresh.next_allowed_at(now: @now) : nil
+  def feed(key = "debian")
+    info = Advisories::Feeds.for(key)
+    FeedInfo.new(info:, source: info.source, schedule: self.class.schedule_interval(info.recurring), attempts: ApplicationJob::ATTEMPTS,
+                 max_age: Advisories.config.max_age, token: info.token.present?,
+                 refresh_at: info.configured? ? Advisories::ManualRefresh.next_allowed_at(feed: key, now: @now) : nil,
+                 last_attempt: Advisories::ManualRefresh.last_attempt(feed: key),
+                 last_full: AdvisoryImport.succeeded.of_feed(key).where(full: true).where.not("counts ? 'not_modified'").order(finished_at: :desc, id: :desc).first,
+                 failed: failed_refreshes(key))
+  end
 
-  def last_attempt = Advisories::ManualRefresh.last_attempt
+  def feed_configured?(key = "debian") = Advisories::Feeds.for(key).configured?
+
+  # When a feed's "Refresh now" can next be used, or nil when it can now.
+  def refresh_allowed_at(key = "debian") = feed_configured?(key) ? Advisories::ManualRefresh.next_allowed_at(feed: key, now: @now) : nil
 
   # Imports in progress first (no finished_at yet), then the newest.
   def imports = AdvisoryImport.includes(:operator).order(Arel.sql("finished_at DESC NULLS FIRST"), id: :desc).limit(RECENT_IMPORTS).to_a
 
-  # How many feed refreshes in a row have failed since the last one that succeeded, for the stale notice.
-  def failed_refreshes
-    last_success = AdvisoryImport.succeeded.where(origin: "feed").maximum(:finished_at)
-    scope = AdvisoryImport.where(origin: "feed", state: "failed")
+  # How many refreshes of a feed in a row have failed since its last one that succeeded, for the stale notice.
+  def failed_refreshes(key = "debian")
+    last_success = AdvisoryImport.succeeded.where(origin: "feed", feed: key).maximum(:finished_at)
+    scope = AdvisoryImport.where(origin: "feed", feed: key, state: "failed")
     (last_success ? scope.where(AdvisoryImport.arel_table[:finished_at].gt(last_success)) : scope).count
   end
 
-  # Seconds between two runs of the scheduled refresh in config/recurring.yml for this environment, or nil.
-  def self.schedule_interval
-    schedule = YAML.safe_load_file(Rails.root.join("config/recurring.yml")).dig(Rails.env, "advisory_feed_refresh", "schedule")
+  # { feed => failed refreshes }, for the freshness notice.
+  def failed_by_feed = feeds.to_h { |feed| [ feed.key, feed.failed ] }
+
+  def http_time(value)
+    value && Time.httpdate(value)
+  rescue ArgumentError
+    nil
+  end
+
+  # Seconds between two runs of a scheduled refresh in config/recurring.yml for this environment, or nil.
+  def self.schedule_interval(entry = "advisory_feed_refresh")
+    schedule = YAML.safe_load_file(Rails.root.join("config/recurring.yml")).dig(Rails.env, entry, "schedule")
     cron = schedule && (Fugit.parse_cron(schedule) || Fugit.parse_nat(schedule))
     return nil unless cron
 

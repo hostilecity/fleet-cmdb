@@ -211,42 +211,45 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
       travel_to(now) do
         after = run
         before = run(DEBIAN_ONLY)
-        expect(after.except(:imported)).to eq(before.except(:imported)) # imported adds the two Ubuntu ecosystems, nothing else
+        # UB-OSV lists Ubuntu's feed unconditionally (review of #420): a Debian-only fleet's pages also say Ubuntu's data was
+        # never refreshed, and freshness and Data sources gain its row. Findings, evaluations and Debian's rows are unchanged.
+        same = %i[imported pages freshness sources]
+        expect(after.except(*same)).to eq(before.except(*same))
         expect(after[:imported]).to eq(BEFORE[:imported] + %w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS])
+        expect(after[:freshness]).to eq(before[:freshness] + [ [ "Ubuntu:26.04:LTS", false, true ] ])
+        expect(after[:sources]).to eq(before[:sources] + [ [ "Ubuntu:26.04:LTS", "Ubuntu 26.04 LTS (resolute)", 0, 0, 0 ] ])
         expect(before.except(:pages)).to eq(BEFORE)
-        expect(after[:pages].join).not_to include("Ubuntu:26.04:LTS", "resolute")
+        expect(Nokogiri::HTML(after[:pages].first).text.squish).to include("Ubuntu:26.04:LTS advisory data has never been updated")
       end
     end
   end
 
-  # UB-OSV adds "ubuntu" to Advisories::Freshness::FEEDS as a constant (review of #420); this pins what that gives, so its
-  # PR only removes the stub. A fleet with a Ubuntu host and no Ubuntu data then says so on every page that shows freshness,
-  # whether or not a feed URL is configured.
+  # UB-OSV added "ubuntu" to Advisories::Freshness::FEEDS as a constant (review of #420), so this runs without a stub. A
+  # fleet with a Ubuntu host and no Ubuntu data says so on every page that shows freshness, whether or not Ubuntu's feed
+  # URL is configured (since UB-OSV the URL that decides is Ubuntu's own, FLEET_UBUNTU_ADVISORY_FEED_URL).
   describe "once Ubuntu has a feed (UB-OSV)", :signed_in, type: :request do
-    before { stub_const("Advisories::Freshness::FEEDS", %w[debian ubuntu]) }
-
     it "shows Ubuntu:26.04:LTS as never refreshed in the banner and on Data sources, with or without a feed URL" do
       ubuntu_host
       without_jobs { import_advisories(osv_record(id: "DSA-7-1"), full: true) } # Debian's data is current
       expect(Ecosystems.check!).to be(true)
-      saved = Advisories.config.feed_url
-      { "https://feeds.example.lan/osv/all.zip" => "Ubuntu:26.04:LTS advisory data has never been updated from the feed or a full import",
-        nil => "Ubuntu:26.04:LTS has never been updated from a full import" }.each do |url, notice|
-        Advisories.config.feed_url = url
+      saved = Advisories.config.ubuntu_feed_url
+      { "https://feeds.example.lan/osv/osv-all.tar.xz" => [ "#advisory_freshness", "Ubuntu:26.04:LTS advisory data has never been updated from the feed or a full import" ],
+        nil => [ "#advisory_freshness", "Ubuntu:26.04:LTS has never been updated from a full import" ] }.each do |url, (css, notice)|
+        Advisories.config.ubuntu_feed_url = url
         get "/"
-        expect(page.at_css("#advisory_freshness").text.squish).to include(notice)
+        expect(page.at_css(css).text.squish).to include(notice)
         get "/data-sources"
         row = page.css("#ecosystems tbody tr").find { |tr| tr.text.include?("Ubuntu:26.04:LTS") }
         expect(row.text.squish).to include("Ubuntu 26.04 LTS (resolute)", "Never", "1 host")
       end
     ensure
-      Advisories.config.feed_url = saved
+      Advisories.config.ubuntu_feed_url = saved
     end
   end
 
   describe "advisory freshness" do
     it "lists Ubuntu once data was imported for it, as Debian's always, and goes stale like any" do
-      expect(Advisories::Freshness.statuses(now:).map(&:ecosystem)).to eq([ "Debian:13" ]) # no Ubuntu feed until UB-OSV
+      expect(Advisories::Freshness.statuses(now:).map(&:ecosystem)).to eq([ "Debian:13", "Ubuntu:26.04:LTS" ]) # Ubuntu's feed is listed (UB-OSV)
       at = now - 1.hour
       AdvisoryImport.create!(origin: "file", source: "ubuntu.zip", full: false, state: "succeeded", ecosystems: [ "Ubuntu:26.04:LTS" ], started_at: at, finished_at: at)
       statuses = Advisories::Freshness.statuses(now:)

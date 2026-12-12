@@ -20,10 +20,25 @@ RSpec.describe "advisories rake tasks" do
 
   it "imports a directory, printing the counts and each malformed record, audited with the system actor" do
     output = run("advisories:import", "FILE" => AdvisoryHelpers::OSV_FIXTURES.to_s)
-    expect(output).to include("osv: 4 records, 2 added, 0 updated, 0 unchanged, 0 older than stored, 1 for other ecosystems, 0 withdrawn, 1 malformed.",
+    expect(output).to include("osv: 4 records, 2 added, 0 updated, 0 unchanged, 0 older than stored, 1 for other ecosystems, 0 withdrawn, 1 malformed (0 oversized).",
                               "2 reference URLs were not http or https and were dropped.", "  malformed: malformed.json is not valid JSON")
     expect(AdvisoryImport.sole).to have_attributes(origin: "file", full: false)
     expect(AuditEntry.sole).to have_attributes(action: "advisory.imported", actor_type: "system")
+  end
+
+  # UB-OSV: Canonical's tar.xz archive offline, read by the bounded reader, keeping only the Ubuntu feed's ecosystems.
+  it "imports a tar.xz archive with FEED=ubuntu, and refuses an unknown FEED" do
+    allow(VulnerabilityMatchJob).to receive(:after_import)
+    path = ubuntu_archive("osv/usn/USN-8477-1.json" => ubuntu_fixture("USN-8477-1"), "osv/lsn/LSN-0122-1.json" => ubuntu_fixture("LSN-0122-1"),
+                          "osv/usn/DSA-1-1.json" => osv_record(id: "DSA-1-1"))
+    output = run("advisories:import", "FEED" => "ubuntu", "FILE" => path.to_s, "FULL" => "1")
+    expect(output).to include("osv-all.tar.xz: 3 records, 1 added", "1 for other ecosystems", "0 malformed (0 oversized)", "1 Livepatch notices skipped")
+    expect(AdvisoryImport.sole).to have_attributes(feed: "ubuntu", full: true, ecosystems: [ "Ubuntu:26.04:LTS" ])
+    expect(Advisory.pluck(:advisory_id)).to eq([ "USN-8477-1" ])
+    expect { expect { run("advisories:import", "FEED" => "suse", "FILE" => path.to_s) }.to output(/FEED must be one of debian, ubuntu/).to_stderr }.to raise_error(SystemExit)
+    broken = tar_xz_file(compressed: "\xFD7zXZ\x00junk".b)
+    expect { expect { run("advisories:import", "FEED" => "ubuntu", "FILE" => broken.to_s) }.to output(/Nothing imported: osv-all.tar.xz/).to_stderr }.to raise_error(SystemExit)
+    expect(AdvisoryImport.order(:id).last).to have_attributes(feed: "ubuntu", state: "failed")
   end
 
   it "marks a complete archive as full with FULL=1, and lists a malformed record's id" do
@@ -111,7 +126,7 @@ RSpec.describe "advisories rake tasks" do
       expect(AdvisoryImport.sole).to have_attributes(state: "failed", origin: "feed", reason: "the advisory feed at advisories.example.org answered HTTP 404")
       expect(AuditEntry.sole.action).to eq("advisory.import_failed")
       Advisories.config.feed_url = nil
-      expect(run("advisories:refresh")).to include("No feed is configured")
+      expect(run("advisories:refresh")).to include("The Debian advisory feed is not configured (FLEET_ADVISORY_FEED_URL is empty)")
     end
 
     it "is not held back by a manual refresh's cool-down, and starts one itself (P2-S15)" do
@@ -128,19 +143,29 @@ RSpec.describe "advisories rake tasks" do
 
   it "shows each ecosystem's freshness and the last import, then each release's Debian triage (P2-S16)" do
     never = %w[bookworm forky sid trixie].map { |r| "Debian triage, #{r}: never imported (older than 48 hours), 0 entries\n" }.join
-    expect(run("advisories:status")).to eq("Debian:13: never refreshed (older than 48 hours), 0 advisories\n#{never}")
+    debian = Advisories::Feeds.for("debian").source
+    ubuntu = Advisories::Feeds.for("ubuntu").source
+    expect(run("advisories:status")).to eq("Debian:13: never refreshed (older than 48 hours), 0 advisories\n" \
+                                           "Ubuntu:26.04:LTS: never refreshed (older than 48 hours), 0 advisories\n" \
+                                           "Debian feed, from #{debian}: never imported\nUbuntu feed, from #{ubuntu}: never imported\n#{never}")
     travel_to(Time.utc(2026, 11, 6, 12)) do
       import_advisories(osv_record(id: "DSA-1-1"), full: true, source: "all.zip")
       import_triage(tracker_document("curl" => { "CVE-2026-0001" => { "trixie" => tracker_release } }))
     end
     travel_to(Time.utc(2026, 11, 6, 13)) do
       Advisories::Import.record_failure(origin: "feed", source: "example.org/all.zip", reason: "the advisory feed at example.org answered HTTP 500")
+      saved = Advisories.config.ubuntu_feed_url
+      Advisories.config.ubuntu_feed_url = nil
       expect(run("advisories:status")).to eq("Debian:13: last updated 2026-11-06T12:00:00Z, 1 advisories\n" \
-                                              "Last import: failed 2026-11-06T13:00:00Z from example.org/all.zip: the advisory feed at example.org answered HTTP 500\n" \
+                                              "Ubuntu:26.04:LTS: never refreshed (older than 48 hours), 0 advisories\n" \
+                                              "Debian feed, from #{debian}: last import failed 2026-11-06T13:00:00Z from example.org/all.zip: the advisory feed at example.org answered HTTP 500\n" \
+                                              "Ubuntu feed, turned off (FLEET_UBUNTU_ADVISORY_FEED_URL is empty): never imported\n" \
                                               "Debian triage, bookworm: last updated 2026-11-06T12:00:00Z, 0 entries\n" \
                                               "Debian triage, forky: last updated 2026-11-06T12:00:00Z, 0 entries\n" \
                                               "Debian triage, sid: last updated 2026-11-06T12:00:00Z, 0 entries\n" \
                                               "Debian triage, trixie: last updated 2026-11-06T12:00:00Z, 1 entries\n")
+    ensure
+      Advisories.config.ubuntu_feed_url = saved
     end
   end
 

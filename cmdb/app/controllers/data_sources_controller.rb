@@ -17,7 +17,8 @@ class DataSourcesController < ApplicationController
   # The multipart framing and the form's other fields around the file.
   MAX_BODY_BYTES = MAX_UPLOAD_BYTES + 64.kilobytes
   EXTENSIONS = %w[.json .zip].freeze
-  NOT_CONFIGURED = "No advisory feed is configured on the server (FLEET_ADVISORY_FEED_URL), so there is nothing to refresh. Upload a file instead.".freeze
+  # A full tar.xz archive (Canonical's osv-all.tar.xz, about 67 MB) is imported on the server, never uploaded (UB-OSV).
+  TAR_XZ = /\.(tar\.xz|txz|xz)\z/i
 
   # Before sign-in and CSRF checks, which would parse the multipart body.
   prepend_before_action :limit_upload_size, only: :upload
@@ -26,34 +27,36 @@ class DataSourcesController < ApplicationController
     load_page
   end
 
-  # GET /data-sources/refresh: the confirmation. While the cool-down runs the page's button is disabled, so this
-  # only sends the operator back to it.
+  # GET /data-sources/refresh?feed=ubuntu: the confirmation, naming the feed and its URL (UB-OSV; Debian's without a
+  # feed). While the feed's cool-down runs its button is disabled, so this only sends the operator back to it.
   def confirm_refresh
+    @feed = requested_feed
     sources = AdvisoryDataSources.new
-    return redirect_to(data_sources_path, alert: NOT_CONFIGURED) unless sources.feed_configured?
-    return redirect_to(data_sources_path(anchor: "feed")) if sources.refresh_allowed_at
+    return redirect_to(data_sources_path, alert: not_configured(@feed)) unless @feed.configured?
+    return redirect_to(data_sources_path(anchor: helpers.feed_anchor(@feed.key))) if sources.refresh_allowed_at(@feed.key)
 
-    @source = sources.feed.source
-    @triage = !DebianTriage.config.tracker_url.nil?
+    @source = @feed.source
+    @triage = Advisories::ManualRefresh.chains_triage?(@feed.key)
     @signals = [ Signals::KEV, Signals::EPSS ].any? { |signal| Signals.url_for(signal) }
   end
 
   # POST /data-sources/refresh. The server decides: a second refresh within the cool-down is refused here, with
   # the time it is next allowed, even if the page that sent it was drawn before the first.
   def refresh
-    result = Advisories::ManualRefresh.request!(actor: current_operator)
+    feed = requested_feed
+    result = Advisories::ManualRefresh.request!(actor: current_operator, feed: feed.key)
     if result.accepted?
-      redirect_to data_sources_path(anchor: "feed"),
-                  notice: "Refresh started. The download and import can take several minutes; the result appears under Recent imports." \
+      redirect_to data_sources_path(anchor: helpers.feed_anchor(feed.key)),
+                  notice: "#{feed.name} advisory refresh started. The download and import can take several minutes; the result appears under Recent imports." \
                           "#{" Debian's triage is refreshed right after it." if result.triage}" \
                           "#{' The exploitation signals (CISA KEV, FIRST EPSS) are refreshed after it too.' if result.signals}"
     else
-      redirect_to data_sources_path(anchor: "feed"),
-                  alert: "Refresh refused: a refresh started less than #{helpers.cooldown_words} ago. " \
+      redirect_to data_sources_path(anchor: helpers.feed_anchor(feed.key)),
+                  alert: "Refresh refused: a #{feed.name} advisory refresh started less than #{helpers.cooldown_words} ago. " \
                          "It is available again at #{helpers.utc_clock(result.next_allowed_at)}."
     end
   rescue Advisories::ManualRefresh::NotConfigured
-    redirect_to data_sources_path, alert: NOT_CONFIGURED
+    redirect_to data_sources_path, alert: not_configured(feed)
   end
 
   # POST /data-sources/upload: store an OSV .json file or a .zip archive of them, queue its import, and show its
@@ -63,6 +66,9 @@ class DataSourcesController < ApplicationController
     return refuse("Choose an advisory file to upload.") unless file.is_a?(ActionDispatch::Http::UploadedFile)
 
     @name = upload_name(file)
+    if @name.match?(TAR_XZ)
+      return refuse("A tar.xz archive, such as Canonical's osv-all.tar.xz, is imported on the server: bin/rails advisories:import FEED=ubuntu FILE=#{@name}, or through the scheduled Ubuntu feed.")
+    end
     return refuse("Upload an OSV .json file or a .zip archive of them.") unless EXTENSIONS.include?(File.extname(@name).downcase)
     return refuse("The file is larger than #{MAX_UPLOAD_BYTES / 1.megabyte} MiB. Import a larger archive on the server with bin/rails advisories:import.") if file.size > MAX_UPLOAD_BYTES
 
@@ -114,11 +120,10 @@ class DataSourcesController < ApplicationController
     @sources = AdvisoryDataSources.new
     @statuses = @sources.statuses
     @ecosystems = @sources.ecosystems
-    @feed = @sources.feed
-    @refresh_at = @sources.refresh_allowed_at
-    @last_attempt = @sources.last_attempt
+    @companions = @sources.companions # ADR 0036 Amendment 1: the Ubuntu Pro fixes, read with Ubuntu 26.04 LTS
+    @feeds = @sources.feeds # UB-OSV: one panel per feed
     @imports = @sources.imports
-    @failed_refreshes = @sources.failed_refreshes
+    @failed_refreshes = @sources.failed_by_feed
     @tracker = TriageDataSources.new
     @signals = SignalDataSources.new # VT-D03 (#257): the KEV and EPSS panels
     @matching = EvaluationRun.shown_for_advisories # #197: progress of re-matching after an import
@@ -144,16 +149,21 @@ class DataSourcesController < ApplicationController
   end
 
   # Whether the refusal can still be confirmed: an upload's file is still stored, or a feed refusal was not
-  # confirmed yet and a feed is configured.
+  # confirmed yet and its own feed is configured.
   def confirmable?(import)
     if import.origin == "feed"
-      !import.counts["confirmed_at"] && sources_feed_configured?
+      !import.counts["confirmed_at"] && Advisories::Feeds.for(import.feed || "debian").configured?
     else
       AdvisoryUpload.where(advisory_import_id: import.id).where("expires_at > ?", Time.current).exists?
     end
   end
 
-  def sources_feed_configured? = !Advisories.config.feed_url.nil?
+  # The feed a refresh request names (params[:feed]); Debian's when it names none or an unknown one.
+  def requested_feed = Advisories::Feeds.for(Advisories::Feeds.key?(params[:feed]) ? params[:feed] : "debian")
+
+  def not_configured(feed)
+    "The #{feed.name} advisory feed is not configured on the server (#{feed.setting} is empty), so there is nothing to refresh. Upload a file instead."
+  end
 
   def confirm_feed_withdrawals(refused)
     attempt = Advisories::ManualRefresh.confirm_withdrawals!(actor: current_operator, refused:)
@@ -162,7 +172,7 @@ class DataSourcesController < ApplicationController
     redirect_to data_sources_path(anchor: "imps"),
                 notice: "Refresh started with the confirmed withdrawals. The download and import can take several minutes; the result appears under Recent imports."
   rescue Advisories::ManualRefresh::NotConfigured
-    redirect_to data_sources_path, alert: NOT_CONFIGURED
+    redirect_to data_sources_path, alert: not_configured(Advisories::Feeds.for(refused.feed || "debian"))
   end
 
   # The confirmed import, queued with its file moved to it from the refused one; nil when the file is gone.

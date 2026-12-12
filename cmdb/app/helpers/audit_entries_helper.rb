@@ -193,6 +193,16 @@ module AuditEntriesHelper
 
   def audit_label(action) = AUDIT_LABELS.fetch(action) { action.to_s.tr("._", "  ").capitalize }
 
+  # An entry's label, naming the advisory feed when the entry records one (UB-OSV): "Ubuntu advisory data imported",
+  # "Debian advisory refresh started". Entries from before the feeds (no "feed") keep the plain label.
+  def audit_entry_label(entry)
+    feed = Array(entry.changeset["feed"]).last if entry.action.to_s.start_with?("advisory.") && entry.changeset.is_a?(Hash)
+    return audit_label(entry.action) unless Advisories::Feeds.key?(feed)
+
+    name = Advisories::Feeds.for(feed).name
+    entry.action == Audit::Actions::ADVISORY_IMPORTED ? "#{name} advisory data imported" : "#{name} #{audit_label(entry.action).sub(/\AAdvisory/, 'advisory')}"
+  end
+
   def audit_action_options(selected)
     rank = ->(list, key) { [ list.index(key) || list.size, key ] }
     actions = Audit::Actions::ALL.sort_by { |action| rank.(AUDIT_LABELS.keys, action) }

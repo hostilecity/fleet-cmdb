@@ -11,13 +11,15 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
 
   around do |example|
     config = Advisories.config
-    saved = config.to_h.slice(:feed_url, :feed_token, :refresh_cooldown)
+    saved = config.to_h.slice(:feed_url, :feed_token, :refresh_cooldown, :ubuntu_feed_url)
     config.feed_url = DATA_SOURCES_FEED
     config.feed_token = nil
     config.refresh_cooldown = 300.seconds
+    # UB-OSV: the Ubuntu feed is turned off unless an example turns it on, so these Debian examples read as before.
+    config.ubuntu_feed_url = nil
     example.run
   ensure
-    config.feed_url, config.feed_token, config.refresh_cooldown = saved.values_at(:feed_url, :feed_token, :refresh_cooldown)
+    config.feed_url, config.feed_token, config.refresh_cooldown, config.ubuntu_feed_url = saved.values_at(:feed_url, :feed_token, :refresh_cooldown, :ubuntu_feed_url)
   end
 
   def refreshed(at:, full: true, state: "succeeded", ecosystems: [ "Debian:13" ], origin: "feed", **attributes)
@@ -120,7 +122,8 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
                                 counts: { "records" => 312, "created" => 9, "updated" => 41, "unchanged" => 260, "malformed" => 2 })
       get "/data-sources"
       rows = page.css("#imports tbody tr").map { |row| row.css("td").map { |cell| cell.text.squish } }
-      expect(rows.map { |row| row[1..] }).to eq([
+      expect(rows.map { |row| row[1] }).to eq([ "—", "Debian", "Debian", "Debian" ]) # UB-OSV: the upload's feed is set by its import
+      expect(rows.map { |row| row[2..] }).to eq([
         [ "File upload", "advisories-Debian-13.zip", "Succeeded", "312 records read: 310 imported, 2 malformed and skipped", "Example Operator" ],
         [ "Feed refresh", "feeds.example.lan/osv/Debian/all.zip", "Succeeded", "38,412 records read: 6 new, 22 changed, 1 withdrawn", "Example Operator" ],
         [ "Feed refresh", "feeds.example.lan/osv/Debian/all.zip", "Succeeded", "Not modified since the last download; nothing imported", "System" ],
@@ -146,6 +149,7 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
     notice = page.at_css("#advisory_freshness")
     expect(notice["class"]).to eq("notice")
     expect(notice["role"]).to eq("alert")
+    expect(page.at_css("#advisory_freshness_off").text.squish).to include("Automatic advisory refresh is off for Ubuntu.") # its own feed's state
     expect(notice.text.squish).to eq("Vulnerability data is out of date. Debian:13 advisory data was last updated 3 days ago (#{last.finished_at.utc.strftime('%Y-%m-%d %H:%M UTC')}), " \
                                      "so findings may be missing. The last 3 refreshes failed; see the imports below, or the failed jobs page.")
     expect(notice.at_css("a")["href"]).to eq("/jobs/failed")
@@ -171,10 +175,10 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
       freeze_time do
         post "/data-sources/refresh"
         expect(response).to redirect_to("/data-sources#feed")
-        expect(flash[:notice]).to start_with("Refresh started.")
+        expect(flash[:notice]).to start_with("Debian advisory refresh started.")
         attempt = AdvisoryRefreshAttempt.sole
-        expect(attempt).to have_attributes(kind: "manual", operator:)
-        expect(AdvisoryFeedRefreshJob).to have_been_enqueued.once.with(attempt_id: attempt.id, triage: true, signals: true)
+        expect(attempt).to have_attributes(kind: "manual", operator:, feed: "debian")
+        expect(AdvisoryFeedRefreshJob).to have_been_enqueued.once.with(attempt_id: attempt.id, feed: "debian", triage: true, signals: true)
         expect(AuditEntry.where(action: "advisory.refresh_requested").sole).to have_attributes(actor_type: "operator", actor_id: operator.id)
 
         travel 1.minute
@@ -190,12 +194,12 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
         post "/data-sources/refresh"
         expect(response).to redirect_to("/data-sources#feed")
         follow_redirect!
-        expect(page.at_css(".flash").text.squish).to eq("Refresh refused: a refresh started less than 5 minutes ago. It is available again at #{(attempt.started_at + 5.minutes).utc.strftime('%H:%M:%S UTC')}.")
+        expect(page.at_css(".flash").text.squish).to eq("Refresh refused: a Debian advisory refresh started less than 5 minutes ago. It is available again at #{(attempt.started_at + 5.minutes).utc.strftime('%H:%M:%S UTC')}.")
         expect(AdvisoryRefreshAttempt.count).to eq(1)
         expect(refresh_jobs.size).to eq(1)
         refused = AuditEntry.where(action: "advisory.refresh_refused").sole
         expect(refused).to have_attributes(actor_type: "operator", actor_id: operator.id)
-        expect(refused.changeset).to eq("next_allowed_at" => (attempt.started_at + 5.minutes).utc.iso8601)
+        expect(refused.changeset).to eq("feed" => "debian", "next_allowed_at" => (attempt.started_at + 5.minutes).utc.iso8601)
 
         get "/data-sources/refresh"
         expect(response).to redirect_to("/data-sources#feed")
@@ -217,7 +221,7 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
     it "is not offered when no feed is configured, and the server refuses it, recording nothing" do
       Advisories.config.feed_url = nil
       get "/data-sources"
-      expect(page.at_css("#feed_off").text.squish).to include("Automatic advisory refresh is off.", "only when you upload a file")
+      expect(page.at_css("#feed_off").text.squish).to include("Automatic Debian advisory refresh is off.", "FLEET_ADVISORY_FEED_URL is empty", "only when a file is imported or uploaded")
       expect(page.at_css("#refresh")).to be_nil
       expect(page.at_css("#advisory_freshness")["class"]).to eq("notice info")
 
@@ -225,7 +229,7 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
       expect(response).to redirect_to("/data-sources")
       post "/data-sources/refresh"
       expect(response).to redirect_to("/data-sources")
-      expect(flash[:alert]).to start_with("No advisory feed is configured on the server")
+      expect(flash[:alert]).to start_with("The Debian advisory feed is not configured on the server")
       expect(AdvisoryRefreshAttempt.count).to eq(0)
       expect(AuditEntry.where("action LIKE 'advisory.refresh%'")).to be_empty
     end
@@ -265,7 +269,7 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
       expect(outcome["data-controller"]).to eq("refresh-after")
       expect(outcome["data-refresh-after-seconds-value"]).to eq(DataSourcesController::PROGRESS_REFRESH_SECONDS.to_s)
       get "/data-sources"
-      expect(page.at_css("#imports tbody tr").css("td").map { |cell| cell.text.squish }[1..]).to eq([ "File upload", "all.zip", "Queued", "Waiting to be imported", "Example Operator" ])
+      expect(page.at_css("#imports tbody tr").css("td").map { |cell| cell.text.squish }[1..]).to eq([ "—", "File upload", "all.zip", "Queued", "Waiting to be imported", "Example Operator" ])
 
       import.update!(state: "importing")
       get "/data-sources/imports/#{import.id}"
@@ -546,7 +550,7 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
       expect(facts(page.at_css("dl.facts"))).to include("New" => "1", "Other ecosystems" => "1 (nothing for the fleet's ecosystems)",
                                                         "Repeated in the file" => "1 (an advisory listed more than once; its newest version was used)", "Malformed" => "1")
       get "/data-sources"
-      expect(page.at_css("#imports tbody tr td:nth-child(5)").text.squish).to eq("4 records read: 1 imported, 1 malformed and skipped")
+      expect(page.at_css("#imports tbody tr td:nth-child(6)").text.squish).to eq("4 records read: 1 imported, 1 malformed and skipped")
     end
 
     it "does not promise that no findings change when no package's advisories changed" do
@@ -571,7 +575,7 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
       [ "/data-sources", "/" ].each do |path|
         get path
         held = page.at_css("#advisory_held")
-        expect(held.text.squish).to include("The last advisory refresh was held back.", "It would have marked 4 of 5 Debian:13 advisories withdrawn", "may be going stale")
+        expect(held.text.squish).to include("The last Debian advisory refresh was held back.", "It would have marked 4 of 5 Debian:13 advisories withdrawn", "may be going stale")
         expect(held.at_css("a")["href"]).to eq("/data-sources/imports/#{refused.id}")
         expect(page.at_css("#failed_jobs_banner")).to be_nil
       end
@@ -591,10 +595,10 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
       post "/data-sources/imports/#{refused.id}/confirm-withdrawals", params: { confirm: "1", withdrawals: { "Debian:13" => "4" } }
       expect(response).to redirect_to("/data-sources#imps")
       attempt = AdvisoryRefreshAttempt.sole
-      expect(attempt).to have_attributes(kind: "manual", operator:)
-      expect(AdvisoryFeedRefreshJob).to have_been_enqueued.once.with(attempt_id: attempt.id, allowed_withdrawals: { "Debian:13" => 4 })
+      expect(attempt).to have_attributes(kind: "manual", operator:, feed: "debian")
+      expect(AdvisoryFeedRefreshJob).to have_been_enqueued.once.with(attempt_id: attempt.id, feed: "debian", allowed_withdrawals: { "Debian:13" => 4 })
       expect(AuditEntry.where(action: "advisory.withdrawals_confirmed").sole)
-        .to have_attributes(actor_id: operator.id, target_id: refused.id, changeset: { "source" => refused.source, "refused_import_id" => refused.id, "withdrawals" => { "Debian:13" => 4 } })
+        .to have_attributes(actor_id: operator.id, target_id: refused.id, changeset: { "feed" => "debian", "source" => refused.source, "refused_import_id" => refused.id, "withdrawals" => { "Debian:13" => 4 } })
       expect(refused.reload.counts["confirmed_at"]).to be_present
       get "/"
       expect(page.at_css("#advisory_held")).to be_nil
@@ -622,7 +626,7 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
       expect(page.at_css("##{ActionView::RecordIdentifier.dom_id(refused)} .lamp").text).to eq("Held back")
 
       get "/audit"
-      expect(page.text).to include("Advisory import held back (would withdraw too many)")
+      expect(page.text).to include("Debian advisory import held back (would withdraw too many)")
       expect(AuditEntry.where(action: "advisory.import_failed")).to be_empty
     end
 
@@ -631,7 +635,7 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
       get "/data-sources/imports/#{refused.id}"
       expect(page.at_css("form#confirm_withdrawals")).to be_nil
       post "/data-sources/imports/#{refused.id}/confirm-withdrawals", params: { confirm: "1", withdrawals: { "Debian:13" => "4" } }
-      expect(flash[:alert]).to start_with("No advisory feed is configured")
+      expect(flash[:alert]).to start_with("The Debian advisory feed is not configured")
       expect(AdvisoryRefreshAttempt.count).to eq(0)
     end
   end

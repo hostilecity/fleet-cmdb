@@ -214,6 +214,7 @@ Vulnerability advisories (FR-2.4, DEC-11, P2-S10, P2-S13) are OSV records for th
     - **`bin/rails advisories:import FULL=1` and `advisories:refresh`:** a refusal prints the counts and the exact allowance, and the task is run again with `ALLOW_WITHDRAWALS=<ecosystem>:<count>[,...]` (for example `ALLOW_WITHDRAWALS=Debian:13:41`; the count follows the last colon).
     - **Upload:** the result page offers the same confirmation, and the file is kept an hour for it.
   - **Audit:** every import is audited (`advisory.imported`, `advisory.import_failed`) with the operator or the system as actor, the source, and the counts.
+- **Two feeds** (UB-OSV, ADR 0036 section 4; `Advisories::Feeds`). Debian's OSV archive (`FLEET_ADVISORY_FEED_URL`) and Canonical's Ubuntu archive (`FLEET_UBUNTU_ADVISORY_FEED_URL`, `osv-all.tar.xz`). `advisory_imports.feed` and `advisory_refresh_attempts.feed` say which; imports, the conditional request, freshness, failure counts, the held-back notice and its confirmation, the manual refresh's cool-down, retention of attempts and the audit entries are all per feed. An import keeps only its feed's ecosystems (`Ubuntu:26.04:LTS` and `Ubuntu:Pro:26.04:LTS` for Ubuntu), never changes or sweeps another feed's advisory (`other_feed` counts a record that would), skips `LSN-…` Livepatch notices (`skipped_lsn`), and counts a refused record per ecosystem it names (`malformed_by_ecosystem`, an error on Data sources and "not fully checked" on the host's tier). Ubuntu's archive is read by the bounded `Advisories::TarXzReader` (the system's `xz -dc` in a child process, `Advisories::Xz`, read to the end so the stream's integrity is verified), with the caps in `docs/operations/configuration.md`, stored in batches bounded by records and range events, and imported within 30 minutes. An upload is attributed to its records' feed; one with records of both is refused, and a `tar.xz` upload is refused with a pointer to the offline import.
 - **Storage.** `advisories` holds each advisory at its newest version. `advisory_packages` holds one row per advisory, ecosystem, and source package, with the OSV `ECOSYSTEM` ranges' events, indexed by ecosystem and package for matching. `advisory_imports` records every import, which is how freshness is known.
 - **Scheduled refresh.** `AdvisoryFeedRefreshJob` runs every 6 hours in production (`config/recurring.yml`).
   - It downloads `FLEET_ADVISORY_FEED_URL` over HTTPS with the certificate verified, within 15 minutes for the whole exchange, and imports it as a full data set. The request is conditional (`If-None-Match`, `If-Modified-Since`) unless the last download had malformed records.
@@ -238,9 +239,10 @@ Vulnerability advisories (FR-2.4, DEC-11, P2-S10, P2-S13) are OSV records for th
 
 ```sh
 bin/rails advisories:import FILE=path/to/all.zip FULL=1   # a complete archive, for a server without internet access
+bin/rails advisories:import FEED=ubuntu FILE=osv-all.tar.xz FULL=1  # Canonical's Ubuntu archive (UB-OSV)
 bin/rails advisories:import FILE=path/to/DSA-5800-1.json  # one advisory (or a directory of them)
-bin/rails advisories:refresh                              # run the scheduled refresh now
-bin/rails advisories:status                               # freshness per ecosystem and the last import
+bin/rails advisories:refresh [FEED=ubuntu]                # run a feed's scheduled refresh now (Debian's by default)
+bin/rails advisories:status                               # freshness per ecosystem and each feed's last import
 ```
 
 The settings (the feed, its token, the download limit, the staleness warning, the withdrawal guard, and the refresh cool-down) are in [docs/operations/configuration.md](../docs/operations/configuration.md#advisory-data).
