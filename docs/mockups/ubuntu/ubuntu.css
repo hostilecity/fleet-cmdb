@@ -1,0 +1,58 @@
+/* Ubuntu 26.04 LTS mockups (UB-D01, #398). Loaded after ../phase-1/mockup.css, ../phase-2/phase2.css and
+   ../vuln-triage/triage.css, which supply the palette, top bar, tables, lamps, chips, buckets, reasons, triage lines,
+   notices and review notes. This file adds only what the Ubuntu screens need. Static: no JavaScript, no inline styles,
+   no external requests. */
+
+/* A host's distribution, under its name or in its own cell: a word, never a logo or a colour. */
+.dist { display: block; font-size: 0.875rem; color: var(--ink); }
+.dist.off { color: #7a5410; }
+.dist .why { display: inline; font-size: 0.8125rem; }
+
+/* "(Pro)" where a fix differs on a Pro host: a quiet word after the version or the distribution. */
+.pro-mark { font-size: 0.8125rem; font-weight: 700; color: var(--petrol-dark); white-space: nowrap; }
+
+/* The Pro-only fix count beside the buckets: a line under the strip, not a fifth card (owner to confirm). */
+.pro-line { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: baseline; margin: -0.25rem 0 1rem; padding: 0.5rem 0.75rem; background: var(--sheet); border: 1px solid var(--rule); border-left: 4px solid #b42318; border-radius: 0 4px 4px 0; font-size: 0.9375rem; }
+.pro-line strong { white-space: nowrap; }
+
+/* Baseline and Package sources panels */
+.baseline h2, .baseline h3 { margin: 0 0 0.25rem; font-size: 1rem; }
+.baseline + .baseline { margin-top: 0.75rem; }
+.baseline .pro-state { margin: 0.25rem 0 0.5rem; font-size: 0.9375rem; }
+.baseline .matches { display: inline-flex; gap: 0.4375rem; align-items: baseline; margin: 0.25rem 0 0; }
+.baseline .matches::before { content: "\2713"; content: "\2713" / ""; color: var(--lamp-online); font-weight: 700; }
+.dev-list { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.dev-list li { margin: 0 0 0.625rem; padding: 0.125rem 0 0.125rem 0.75rem; border-left: 3px solid #b7791f; font-size: 0.9375rem; }
+.dev-list li.note-only { border-left-color: var(--rule); }
+.dev-list li.unknown { border-left: 3px dotted var(--lamp-off); }
+.dev-list .what { display: block; font-weight: 700; }
+.dev-list .means { display: block; font-size: 0.875rem; color: var(--ink-soft); }
+.dev-list .code { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-soft); }
+.dev-list .entries { margin: 0.125rem 0 0; padding-left: 1rem; font-family: var(--mono); font-size: 0.8125rem; }
+.panel-head { display: flex; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; align-items: baseline; }
+.panel-head .muted { font-size: 0.875rem; }
+
+/* "vendor, not tracked" beside a package: a dashed tag, since it is a note about scope, not a result */
+.vendor { display: inline-block; font-size: 0.75rem; font-weight: 700; padding: 0 0.375rem; border: 1px dashed #55625f; border-radius: 3px; color: #3c4744; background: var(--panel); white-space: nowrap; margin-left: 0.25rem; }
+
+/* Per-distribution totals on the Risk page and the CIS totals line */
+table.by-dist td.num, table.by-dist th.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.by-dist tfoot td, table.by-dist tfoot th { font-weight: 700; border-top: 2px solid var(--rule); }
+
+/* Side-by-side comparisons */
+.pair-head { margin: 0 0 0.5rem; font-size: 0.9375rem; color: var(--ink-soft); font-weight: 700; }
+.cols-2.pair { margin-bottom: 1.25rem; }
+
+/* The words table */
+table.words td { font-size: 0.875rem; }
+table.words td:first-child { min-width: 11rem; }
+table.words q { font-style: normal; }
+.words-key { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-soft); display: block; }
+
+/* State headings on the states pages */
+.state-block { margin: 0 0 2rem; }
+.state-block > h2 { border-top: 1px solid var(--rule); padding-top: 1rem; }
+
+@media (max-width: 52rem) {
+  .pro-line { margin-top: 0; }
+}

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baseline and Package sources panels · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html" aria-current="page">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). The host page's <strong>Baseline</strong> panel (Ubuntu hosts) and <strong>Package sources</strong> panel (Debian hosts), from UB-DEVIATIONS, in every state, Debian on the left and Ubuntu on the right. Each panel sits on the host's Overview, in the right-hand column above the agent panel (in context: <a href="edge-overview.html">edge-overview.html</a>). The Pro state is information, never a deviation ("Ubuntu Pro: not attached", "Ubuntu Pro: attached, esm-infra and esm-apps"; Amendment 1). Every deviation says in words what it means for the counts; a code is shown small after it for anyone reading the operator API. "Matches" is shown only when every fact was read and none deviates (honesty rule 6).</p>
+<div class="page-head"><div><h1>Baseline and Package sources panels</h1><p>Each row is one host state. Hosts are in the <a href="fleet.html">example fleet</a>.</p></div></div>
+
+<h2 id="matches">Matches</h2>
+<div class="cols-2 pair">
+  <div><p class="pair-head">Debian 13: Web A (vm-02)</p><div class="sheet baseline" aria-labelledby="d-match-h" id="d-match">
+  <div class="panel-head"><h3 id="d-match-h" class="mt0">Package sources</h3><span class="muted"></span></div>
+  <p class="matches">Packages come only from Debian's archive and the allow-listed vendor repositories (as of 2026-12-08 11:58 UTC).</p>
+</div></div>
+  <div><p class="pair-head">Ubuntu 26.04 LTS: App server (vm-21), no Pro</p><div class="sheet baseline" aria-labelledby="u-match-h" id="u-match">
+  <div class="panel-head"><h3 id="u-match-h" class="mt0">Baseline</h3><span class="muted"></span></div>
+  <p class="pro-state">Ubuntu Pro: not attached.</p>
+  <p class="matches">Matches the op-works baseline (as of 2026-12-08 11:58 UTC).</p>
+</div></div>
+</div>
+<div class="cols-2 pair">
+  <div><p class="pair-head">Debian 13: Build runner (vm-03), Docker from Debian's allow-listed repository</p><div class="sheet baseline" aria-labelledby="d-vendor-h" id="d-vendor">
+  <div class="panel-head"><h3 id="d-vendor-h" class="mt0">Package sources</h3><span class="muted"></span></div>
+  <p class="matches">Packages come only from Debian's archive and the allow-listed vendor repositories (as of 2026-12-08 11:58 UTC).</p><ul class="dev-list"><li class="note-only"><span class="what">4 packages from allow-listed vendor repositories: vendor, not tracked.</span><span class="means">Docker (download.docker.com): docker-ce, docker-ce-cli, containerd.io. PostgreSQL PGDG (apt.postgresql.org): libpq5. Their findings may be missing or wrong: the distribution's data does not describe these builds. This is a note, not a deviation.</span> <span class="code">vendor_packages_untracked</span></li></ul>
+</div></div>
+  <div><p class="pair-head">Ubuntu 26.04 LTS: Reports (vm-22), Pro with both ESM services</p><div class="sheet baseline" aria-labelledby="u-pro-h" id="u-pro">
+  <div class="panel-head"><h3 id="u-pro-h" class="mt0">Baseline</h3><span class="muted"></span></div>
+  <p class="pro-state">Ubuntu Pro: attached, esm-infra and esm-apps. Contract expiry is not checked yet.</p>
+  <p class="matches">Matches the op-works baseline (as of 2026-12-08 11:58 UTC).</p>
+</div></div>
+</div>
+
+<h2 id="deviates">Deviates</h2>
+<div class="cols-2 pair">
+  <div><p class="pair-head">Debian 13: Git mirror (vm-08), a repository outside the allow-list</p><div class="sheet baseline" aria-labelledby="d-outside-h" id="d-outside">
+  <div class="panel-head"><h3 id="d-outside-h" class="mt0">Package sources</h3><span class="muted">As of the config snapshot of 2026-12-08 11:58 UTC</span></div>
+  <ul class="dev-list"><li class=""><span class="what">Package sources outside the baseline (1 entry).</span><ul class="entries"><li>packages.example.lan stable main</li></ul><span class="means">Packages from these sources are not checked: Debian's data covers only Debian's archive.</span> <span class="code">apt_sources_outside_baseline</span></li></ul>
+</div></div>
+  <div><p class="pair-head">Ubuntu 26.04 LTS: Edge proxy (vm-24), the stock image's sources and needrestart</p><div class="sheet baseline" aria-labelledby="u-deviates-h" id="u-deviates">
+  <div class="panel-head"><h3 id="u-deviates-h" class="mt0">Baseline</h3><span class="muted">As of the config snapshot of 2026-12-08 11:58 UTC</span></div>
+  <p class="pro-state">Ubuntu Pro: not attached.</p>
+  <ul class="dev-list"><li class=""><span class="what">Package sources outside the baseline (2 entries).</span><ul class="entries"><li>mirror.example.lan resolute-backports main restricted universe multiverse</li><li>mirror.example.lan resolute multiverse</li></ul><span class="means">Packages from these sources are not checked: Ubuntu's data covers only its archive's own pockets, and backports cannot be told apart by version.</span> <span class="code">apt_sources_outside_baseline</span></li><li class=""><span class="what">needrestart is not in list mode (effective mode: ubuntu_auto).</span><span class="means">Services restart automatically after unattended upgrades, at a time no operator chose, including those the update task left listed.</span> <span class="code">needrestart_not_list</span></li><li class="note-only"><span class="what">2 packages from allow-listed vendor repositories: vendor, not tracked.</span><span class="means">Docker (download.docker.com): docker-ce, containerd.io. Their findings may be missing or wrong: the distribution's data does not describe these builds. This is a note, not a deviation.</span> <span class="code">vendor_packages_untracked</span></li></ul>
+</div></div>
+</div>
+<div class="cols-2 pair">
+  <div><p class="pair-head">Debian 13: none of these codes</p><p class="muted">Debian hosts have one baseline item, their package sources (owner decision 10). Pro, Livepatch, snaps, needrestart, automatic updates and the kernel track are never given to a Debian host.</p></div>
+  <div><p class="pair-head">Ubuntu 26.04 LTS: Queue (vm-23), Pro without esm-apps</p><div class="sheet baseline" aria-labelledby="u-incomplete-h" id="u-incomplete">
+  <div class="panel-head"><h3 id="u-incomplete-h" class="mt0">Baseline</h3><span class="muted">As of the config snapshot of 2026-12-08 11:58 UTC</span></div>
+  <p class="pro-state">Ubuntu Pro: attached, esm-infra only. Contract expiry is not checked yet.</p>
+  <ul class="dev-list"><li class=""><span class="what">Ubuntu Pro is attached without esm-apps.</span><span class="means">Fixes from esm-apps cannot be installed on this host, so their findings stay in Needs attention (5 now). Enable esm-apps to install these fixes.</span> <span class="code">pro_services_incomplete</span></li></ul>
+</div></div>
+</div>
+<div class="cols-2 pair">
+  <div></div>
+  <div><p class="pair-head">Ubuntu 26.04 LTS: Analytics (vm-27), Pro with both services and Livepatch</p><div class="sheet baseline" aria-labelledby="u-livepatch-h" id="u-livepatch">
+  <div class="panel-head"><h3 id="u-livepatch-h" class="mt0">Baseline</h3><span class="muted">As of the config snapshot of 2026-12-08 11:58 UTC</span></div>
+  <p class="pro-state">Ubuntu Pro: attached, esm-infra and esm-apps. Contract expiry is not checked yet.</p>
+  <ul class="dev-list"><li class=""><span class="what">Livepatch is on (state: applied).</span><span class="means">Livepatch is not credited: kernel findings and the reboot stay until the new kernel boots. It is outside the baseline (op-works' Pro VMs are ESM only).</span> <span class="code">livepatch_active</span></li><li class=""><span class="what">4 snaps installed.</span><span class="means">Packages from these sources are not checked: snaps are outside dpkg. Livepatch ships as a snap, so a host with Livepatch also has snaps.</span> <span class="code">snaps_installed</span></li></ul>
+</div></div>
+</div>
+<div class="cols-2 pair">
+  <div><p class="note">Approved by the owner on 2026-12-08 (#418, question 3): an expired contract is no ESM service. Drawn as it will read once UB-SPIKE's VM capture (#407) confirms that the public status file carries the expiry date; until then every Pro line says "Contract expiry is not checked yet". <code>pro_contract_expired</code> is the code proposed on #418.</p></div>
+  <div><p class="pair-head">Ubuntu 26.04 LTS: a Pro host whose contract expired</p><div class="sheet baseline" aria-labelledby="u-expired-h" id="u-expired">
+  <div class="panel-head"><h3 id="u-expired-h" class="mt0">Baseline</h3><span class="muted">As of the config report of 2026-12-08 11:58 UTC</span></div>
+  <p class="pro-state">Ubuntu Pro: attached, esm-infra and esm-apps listed; contract expired 2026-11-30.</p>
+  <ul class="dev-list"><li class=""><span class="what">The Ubuntu Pro contract expired on 2026-11-30.</span><span class="means">An expired contract counts as no ESM service: Pro fixes can no longer be installed, so this host is matched as a host without Ubuntu Pro and their findings are in Needs attention (5 now). Renew the contract to install them.</span> <span class="code">pro_contract_expired</span></li></ul>
+</div></div>
+</div>
+<div class="cols-2 pair">
+  <div></div>
+  <div><p class="pair-head">Ubuntu 26.04 LTS: Lab kernel (vm-25), HWE kernel</p><div class="sheet baseline" aria-labelledby="u-hwe-h" id="u-hwe">
+  <div class="panel-head"><h3 id="u-hwe-h" class="mt0">Baseline</h3><span class="muted">As of the config snapshot of 2026-12-08 11:58 UTC</span></div>
+  <p class="pro-state">Ubuntu Pro: not attached.</p>
+  <ul class="dev-list"><li class=""><span class="what">The kernel follows the HWE track (linux-generic-hwe-26.04).</span><span class="means">HWE kernels move to a new series during the release; a series this server does not know gets no kernel rule.</span> <span class="code">kernel_track_hwe</span></li><li class=""><span class="what">Running kernel not recognised (7.1.0-9-generic).</span><span class="means">This host runs a kernel this server does not recognise; its kernel findings may be incomplete.</span> <span class="code">kernel_not_matched</span></li><li class=""><span class="what">Automatic security updates are off.</span><span class="means">Security fixes no longer land within a day without an operator (the CIS-aligned check fails too).</span> <span class="code">auto_updates_off</span></li></ul>
+</div></div>
+</div>
+
+<h2 id="unknown">Not known</h2>
+<div class="cols-2 pair">
+  <div><p class="pair-head">Debian 13: an agent that does not report package sources</p><div class="sheet baseline" aria-labelledby="d-unknown-h" id="d-unknown">
+  <div class="panel-head"><h3 id="d-unknown-h" class="mt0">Package sources</h3><span class="muted">As of the config snapshot of 2026-12-08 11:58 UTC</span></div>
+  <ul class="dev-list"><li class="unknown"><span class="what">Not known: apt.sources and apt.vendor_packages were not reported.</span><span class="means">The agent (0.5.2) is older than the version that reports them. Update the agent; until then package sources are not checked.</span> <span class="code">baseline_unknown</span></li></ul>
+</div></div>
+  <div><p class="pair-head">Ubuntu 26.04 LTS: Old agent (vm-26)</p><div class="sheet baseline" aria-labelledby="u-unknown-h" id="u-unknown">
+  <div class="panel-head"><h3 id="u-unknown-h" class="mt0">Baseline</h3><span class="muted">As of the config snapshot of 2026-12-08 11:58 UTC</span></div>
+  <p class="pro-state">Ubuntu Pro: not known.</p>
+  <ul class="dev-list"><li class="unknown"><span class="what">Not known: 6 facts were not reported.</span><span class="means">The agent (0.5.2) is older than the version that reports pro.attached, pro.services, livepatch.state, snaps.count, needrestart.mode and kernel.metapackage. Update the agent; until then the baseline is not checked.</span> <span class="code">baseline_unknown</span></li></ul>
+</div></div>
+</div>
+<div class="cols-2 pair">
+  <div><p class="pair-head">No config report yet: Debian 13, then Ubuntu 26.04 LTS</p><div class="sheet baseline"><div class="panel-head"><h3 id="none-d-h" class="mt0">Package sources</h3></div><p class="unavailable">Not checked yet: the agent has sent no config report.</p></div><div class="sheet baseline"><div class="panel-head"><h3 id="none-u-h" class="mt0">Baseline</h3></div><p class="unavailable">Not checked yet: the agent has sent no config report.</p></div></div>
+  <div><p class="pair-head">Ubuntu 26.04 LTS: Pro attached, services unreadable</p><div class="sheet baseline" aria-labelledby="u-prounknown-h" id="u-prounknown">
+  <div class="panel-head"><h3 id="u-prounknown-h" class="mt0">Baseline</h3><span class="muted">As of the config snapshot of 2026-12-08 11:58 UTC</span></div>
+  <p class="pro-state">Ubuntu Pro: attached; services not known.</p>
+  <ul class="dev-list"><li class="unknown"><span class="what">Not known: pro.services could not be read.</span><span class="means">The agent reported: the Pro client's status file could not be parsed. Pro is attached, so no Pro fix is credited on this host until its services can be read.</span> <span class="code">baseline_unknown</span></li></ul>
+</div></div>
+</div>
+<div class="cols-2 pair">
+  <div><p class="pair-head">Debian 14, upgraded in place</p><div class="sheet baseline"><div class="panel-head"><h3 id="d14-h" class="mt0">Package sources</h3></div><ul class="dev-list"><li class=""><span class="what">Debian 14: not in the fleet profile.</span><span class="means">No baseline applies. Findings from before the upgrade are kept and no longer re-checked, and the agent refuses update and restart tasks.</span> <span class="code">distribution_not_in_profile</span></li></ul></div></div>
+  <div><p class="pair-head">Ubuntu 26.10: Sandbox (vm-30)</p><div class="sheet baseline"><div class="panel-head"><h3 id="u2610-h" class="mt0">Baseline</h3></div><ul class="dev-list"><li class=""><span class="what">Ubuntu 26.10: not in the fleet profile.</span><span class="means">No baseline applies. Findings from before the upgrade are kept and no longer re-checked, and the agent refuses update and restart tasks.</span> <span class="code">distribution_not_in_profile</span></li></ul></div></div>
+</div>
+<p class="note">The panel is a fixed read of the host's summary row (UB-DEVIATIONS: the codes and their facts are a column there), so it costs no statement of its own. It is not a CIS-aligned check and changes no pass rate. "vendor, not tracked" is a note under "Matches", not a deviation: the vendor repositories are allow-listed (owner decisions 7 and 13: Docker and PostgreSQL PGDG only). Snaps are Ubuntu-only (decision 10). <code>kernel_not_matched</code> comes from UB-KERNEL's evaluation, so it can appear without <code>kernel_track_hwe</code> (a cloud flavour, say). The off-profile row is drawn in the panel because a host upgraded in place keeps reporting; its code is the operator API's (once-over default 1).</p>
+</main>
+</body>
+</html>

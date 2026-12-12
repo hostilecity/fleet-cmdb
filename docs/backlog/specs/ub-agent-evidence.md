@@ -12,6 +12,7 @@ These are added to `cmdb/config/fact_manifest.yml` with schemas. The agent reads
 |---|---|---|
 | `pro.attached` | boolean | The Pro client's public status file only, read without a network call. The reader opens only the paths UB-SPIKE names; it never opens anything under the client's `private/` directory (which holds the machine token) |
 | `pro.services` | list of strings | The same file: the enabled services' names only (`esm-infra`, `esm-apps`, `livepatch`) |
+| `pro.contract_expires` | date (UTC), or `not_present` | The same public status file, **if it carries the contract's expiry date** (owner, 2026-12-08, on #418): the date only. Never anything under `private/`. A file without the field reports `not_present`; a field that cannot be parsed is unreadable with the reason. Which field it is, and whether it is there after expiry, is confirmed by UB-SPIKE's VM capture of an expired contract (#407) |
 | `livepatch.state` | string (`absent`, `disabled`, `enabled`, `applied`) | The Livepatch client's local state |
 | `snaps.count` | integer | snapd's state on disk; 0 when snapd is absent |
 | `apt.sources` | list of strings (`<host> <suite> <components>`) | `/etc/apt/sources.list` and `/etc/apt/sources.list.d/` (one-line and deb822 `.sources`), enabled entries only; at most 64 |
@@ -20,7 +21,7 @@ These are added to `cmdb/config/fact_manifest.yml` with schemas. The agent reads
 | `kernel.metapackage` | list of strings | The installed flavour metapackages (`linux-generic`, `linux-generic-hwe-26.04`), from the package listing the agent already has |
 
 - **Pro is allowed on op-works VMs since 2026-12-08, ESM only** (ADR 0036 [Amendment 1](../../decisions/0036-ubuntu-2604-lts.md#amendment-1-ubuntu-pro-allowed-esm-only-owner-2026-12-08)): op-works attaches it at provision time, and the token never enters the image or fleet-cmdb (U4). The facts and the reader do not change: `pro.services` is what UB-DEVIATIONS reads for `pro_services_incomplete` (both `esm-infra` and `esm-apps` expected), and `livepatch.state` stays the evidence for `livepatch_active`, still a deviation.
-- **No token, account, contract or machine id** is read or reported from the Pro client. If its status file carries them, the reader extracts only the fields above and drops the rest before anything leaves the parser (threat model U4).
+- **No token, account, contract id or machine id** is read or reported from the Pro client: of the contract, only its expiry date (owner, 2026-12-08). If its status file carries the others, the reader extracts only the fields above and drops the rest before anything leaves the parser (threat model U4).
 - Hosts and suites in `apt.sources` are the VM's own configuration. They are stored and shown like other config facts, escaped (NFR-1).
 
 ## UB-A04a: The existing facts on the Ubuntu VM leg
@@ -37,19 +38,21 @@ Proving the existing fact readers over 26.04 fixtures is [UB-FACTS](ub-facts.md)
 ## UB-A04b: Bounds, display and growth (plan once-over, 2026-12-07)
 
 - **The vendor index reader** opens only the index files of allow-listed repositories, by a name built from the manifest's parameters (host, suite, component, architecture), never a path or glob from the server; it streams each file, stops at a size cap per file (sized from UB-SPIKE, with headroom), skips lines over 64 KiB, and reports `unreadable` with the reason when a cap is reached (threat model U10).
+- **Facts for other systems are hidden by default** (owner, 2026-12-08, on #418, question 2; it amends P2-D02's default fact view). A fact the manifest applies only to other distributions than the host's (on a Debian host, the six "Ubuntu baseline" facts, `not_applicable`) is left out of the default view, as #412 leaves out rules for other systems, with "N facts for other systems are not listed here: they do not apply to this host's operating system. Show the N facts for other systems" (`?other_facts=1`) and "Hide the facts for other systems". Unreadable, unsupported and missing facts are never hidden. Approved mockup `app-config.html#debian_excerpt`.
 - **The Configuration tab** groups the new facts under an area of their own instead of "Other" (`ConfigArea`): "Package sources" for `apt.*` on both distributions, and "Ubuntu baseline" for the rest, following the approved mockups (UB-MOCKUP).
 - **Growth.** `apt.vendor_packages` changes when a vendor package is upgraded, and each change is a config snapshot (DEC-07). The PR gives the snapshot's size with 512 entries and the expected changes a month for a host with Docker's repository, and `docs/operations/agent-config-facts.md` documents the new facts.
 
 ## Test notes
 
 - Agent tests over UB-SPIKE's fixtures for each fact, attached and detached, present and absent, unreadable, and a deb822 file with a disabled entry. For `pro.services`: both ESM services, one of them, and none (Amendment 1).
-- A test that the Pro reader's output holds no field other than the two above, for a fixture that has a token-like field, **and** a test that it never opens anything under `private/` (a fixture tree where opening it fails the test).
+- `pro.contract_expires`: a fixture with the date, one without the field (`not_present`), and one with a malformed date (unreadable).
+- A test that the Pro reader's output holds no field other than the three Pro fields above, for a fixture that has a token-like field, **and** a test that it never opens anything under `private/` (a fixture tree where opening it fails the test).
 - One needrestart fixture per effective mode (UB-SPIKE).
 - Manifest specs on the server.
 
 ## Open questions
 
-- **Expired contracts** (for the owner, review of #416; UB-PRO's open question): what the public status file shows for an expired contract. UB-SPIKE's Pro fixtures should include one. An expiry date is not a secret, so reading it would keep U4, but nothing reads it until the owner decides.
+None open. Expired contracts were decided by the owner on 2026-12-08 (on #418): `pro.contract_expires` above, confirmed by UB-SPIKE's VM capture (#407).
 
 Otherwise none. The allow-list is decided (owner, 2026-12-07, second round on #394): Docker (`download.docker.com`) and PostgreSQL PGDG (`apt.postgresql.org`) only, on both distributions.
 

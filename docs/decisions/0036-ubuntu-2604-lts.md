@@ -260,7 +260,7 @@ op-works builds the hardened Ubuntu image. These are the assumptions this design
 7. **Livepatch is never credited.** `livepatch_active` is shown; K1 and K2 still ask for the reboot.
 8. **Per-distribution freshness.** Data sources, the Risk page and the operator API's fleet caveats (`advisory_data_stale`, `tracker_data_stale`) are computed from the sources the host's own ecosystem uses, so a stale Debian tracker never marks a Ubuntu host, and the reverse. Fleet totals that mix distributions say how many hosts of each, with each one's data date.
 9. **A refused or oversized record is an error on Data sources**, counted per ecosystem; the host tier says "not fully checked" while the last full import of its ecosystem had any.
-10. **The operator API** gains the host caveat codes above (`kernel_not_matched`, `snaps_installed`, `apt_sources_outside_baseline`, `vendor_packages_untracked`, `pro_services_incomplete` (Amendment 1; it replaced `pro_attached`, which was never served), `livepatch_active`, `auto_updates_off`, `needrestart_not_list`, `kernel_track_hwe`, `baseline_unknown`, and `distribution_not_in_profile` from the once-over), and the host and compliance reads gain `distribution` (decision 9, UB-API). ADR 0033 already makes a tool treat an unknown code as "not accepted", so adding codes is safe.
+10. **The operator API** gains the host caveat codes above (`kernel_not_matched`, `snaps_installed`, `apt_sources_outside_baseline`, `vendor_packages_untracked`, `pro_services_incomplete` (Amendment 1; it replaced `pro_attached`, which was never served), `pro_contract_expired` (Amendment 1, owner 2026-12-08 on #418), `livepatch_active`, `auto_updates_off`, `needrestart_not_list`, `kernel_track_hwe`, `baseline_unknown`, and `distribution_not_in_profile` from the once-over), and the host and compliance reads gain `distribution` (decision 9, UB-API). ADR 0033 already makes a tool treat an unknown code as "not accepted", so adding codes is safe.
 
 ### 11. Threats
 
@@ -379,7 +379,13 @@ Decided here (conservative; approved by the owner on 2026-12-08):
 - **A4. Pro attached with no ESM service enabled** is `pro_services_incomplete`, naming both. The host stays on the standard profile, as UB-PRO already said.
 - **A5. Pro attached but `pro.services` unreadable** gives `baseline_unknown`, and the host stays on the standard profile. No Pro fix is credited without evidence of its service (honesty rule 6).
 
-**Open question for the owner (review of #416).** Does the Pro client's public status file still show `esm-infra` and `esm-apps` as enabled after the contract expires? If so, a lapsed host stays on `+pro` while new Pro fixes become uninstallable to it. UB-SPIKE's fixtures should capture an expired contract. If the file carries an expiry date (not a secret, so U4 would hold), the reader could report it and the server treat an expired contract as no ESM service. Until the owner decides, nothing reads an expiry.
+**Expired contracts (decided by the owner on 2026-12-08, on #418; the open question of the review of #416, closed).** An expired Pro contract is treated as **no ESM service**:
+
+- If the Pro client's public status file carries the contract's expiry date, the agent reports it as `pro.contract_expires` (a date, not a secret, so U4 holds; it never opens `private/`). A date in the past means the host has no ESM service: it is matched on the standard profile `Ubuntu:26.04:LTS`, so its Pro fixes return to N3 ("No security fix for this host without Ubuntu Pro"), whatever `pro.services` still lists.
+- The host gets the host code **`pro_contract_expired`** (proposed on #418 as the better-named code the owner asked for; it says why, where `pro_services_incomplete` would say a service is missing that the file still lists as enabled). It follows A2 and A3: a reason a tool must review, one code, with the expiry date in its facts.
+- The date is compared with the server's clock each time the host's baseline is evaluated, on every config report, not only on a changed snapshot, so a lapse is seen within one config report interval (6 hours by default) without a new fact.
+- A status file with no expiry date, or one the reader cannot parse, changes nothing above: the services decide, and the Pro state line says "Contract expiry is not checked" (`baseline_unknown` only when the date is present but unreadable, as A5).
+- What the public status file shows for an expired contract, and whether it carries the date, is confirmed on UB-SPIKE's VM checklist (an expired-contract capture, asked on #407). Until then, every Pro state line says "Contract expiry is not checked yet".
 
 ### Which issues the amendment affects
 
@@ -387,6 +393,7 @@ Decided here (conservative; approved by the owner on 2026-12-08):
 |---|---|
 | B4 replaced: Pro allowed, ESM only, no Livepatch | UB-DEVIATIONS (#388), UB-HANDOFF (#404), UB-ACCEPT (#393), FR-S.7 and AC-4.6 |
 | `pro_services_incomplete` added; `pro_attached` dropped (A2, A3, A4); `livepatch_active` unchanged | UB-DEVIATIONS (#388), UB-MOCKUP (#398), UB-API (#405, which states that Pro is no part of `distribution`) |
+| Expired contracts count as no ESM service; `pro_contract_expired`; `pro.contract_expires` read when present (owner, 2026-12-08, on #418) | UB-AGENT-EVIDENCE (#387), UB-DEVIATIONS (#388), UB-PRO (#389), UB-SPIKE's VM checklist (#407) |
 | The evidence that feeds the new code (`pro.services`); no reader change | UB-AGENT-EVIDENCE (#387) |
 | Per-pocket profile keys apply (UB-SPIKE); non-ESM pockets never the fix (A1); unreadable services (A5) | UB-PRO (#389), UB-PROFILE (#380), UB-MATCH (#383) |
 | F2 and N3 for Pro fixes the host cannot install; the reasons for a missing service and a non-ESM pocket | UB-TRIAGE-RULES (#386), UB-PRO (#389) |

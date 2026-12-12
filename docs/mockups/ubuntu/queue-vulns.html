@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Queue: vulnerabilities (Pro without esm-apps) · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html" aria-current="page">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). A <strong>Pro host with only esm-infra</strong>: it carries <code>pro_services_incomplete</code>, naming the missing service (Amendment 1, A3), and is matched on <span class="mono">+pro-infra</span>. A fix from the missing service's pocket stays <strong>Needs attention (N3)</strong> and is named after that service (UB-TRIAGE-RULES). Only the parts that differ from <a href="app-vulns.html">app-vulns.html</a> are drawn.</p>
+<div class="host-head">
+  <div>
+    <h1>Queue</h1>
+    <div class="sub"><span class="mono">vm-23.example.lan</span><span class="lamp online">Online</span><span>Last seen 6 seconds ago</span><span>Ubuntu 26.04 LTS</span><span><span class="tag">infra</span></span></div>
+  </div>
+  <div class="actions"><a class="btn" href="../phase-3/create-type.html">Run a task on this host</a><a class="btn quiet" href="../phase-1/host-edit.html">Edit</a></div>
+</div>
+<nav class="tabs" aria-label="Host sections"><a href="baseline-panels.html#u-incomplete">Overview</a><a href="app-config.html">Configuration</a><a href="../phase-2/host-packages.html">Packages <span class="count">962</span></a><a href="queue-vulns.html" aria-current="page">Vulnerabilities <span class="count">9 to act on</span></a><a href="../phase-3/host-tasks.html">Tasks</a></nav>
+<p class="freshness" id="advisory_freshness"><span>Advisory data: Ubuntu 26.04 LTS 3 hours ago.</span> <span>Ubuntu's triage for resolute: 3 hours ago.</span> <span>Known exploited (CISA KEV): 5 hours ago.</span> <span>Exploit prediction (FIRST EPSS): scores of 2026-12-08.</span> <a href="data-sources.html#ubuntu_triage">Data sources</a></p>
+<div class="notice" role="status" id="baseline_pointer"><strong>Ubuntu Pro is attached without esm-apps.</strong>
+  <p>Fixes from esm-apps cannot be installed on this host, so their findings stay in Needs attention. Enable esm-apps to install these fixes. <a href="baseline-panels.html#u-incomplete">See the baseline</a>.</p></div>
+<h2 class="mt0" id="buckets_heading">3,520 open findings, by what you can do about them</h2>
+<div class="bucket-strip" role="group" aria-labelledby="buckets_heading">
+  <a class="fix" href="#fix"><span class="bk fix">Fix available</span><span class="count">2</span><span class="what">2 package upgrades</span><span class="act">Upgrade</span></a>
+  <a class="attn" href="#attn"><span class="bk attn">Needs attention</span><span class="count">7</span><span class="what">3 advisories, no fix for this host yet</span><span class="act">3 need a decision</span></a>
+  <a class="low" href="#low"><span class="bk low">Low risk</span><span class="count">1,301</span><span class="what">no fix; local only, needs a login or a user's action, low severity or minor, nothing known, or under a recorded control</span><span class="act">Watch</span></a>
+  <a class="ign" href="#ign"><span class="bk ign">Ignorable</span><span class="count">2,210</span><span class="what">does not apply here</span><span class="act">Nothing to do</span></a>
+</div>
+<p class="pro-line" id="pro_fix_count"><strong>Pro-only fix: 5</strong> <span>5 of the 7 Needs attention findings have a security fix in esm-apps, which this host does not have enabled. They are counted in Needs attention, never as fixable.</span> <a href="queue-vulns.html?rule=pro_only#attn">Show them</a></p>
+<details class="bucket" id="attn" open>
+  <summary><h2><span class="bk attn">Needs attention</span></h2><span class="muted">7 findings, 3 advisories</span></summary>
+  <div class="inner">
+  <div class="table-wrap"><table><caption class="visually-hidden">Needs attention, by advisory</caption><thead><tr><th scope="col">Advisory and packages</th><th scope="col">Severity</th><th scope="col">Signals</th><th scope="col">Why this bucket</th><th scope="col">Decision</th></tr></thead>
+  <tbody>
+  <tr><td><a href="https://security.example.lan/notices/USN-9386-1" rel="noopener noreferrer">USN-9386-1</a><span class="state-note">node-postcss vulnerabilities. <span class="mono">node-postcss</span> <span class="mono">8.5.8+~cs9.3.30-1</span></span><span class="triage"><span class="who">Ubuntu:</span> released for Ubuntu Pro (esm-apps) in <span class="mono">8.5.8+~cs9.3.30-1ubuntu0.1~esm1</span> · priority medium<span class="why">Fix needs Ubuntu Pro.</span></span></td><td><span class="sev medium">Medium</span></td><td><span class="sig vec">Network, a user must open a file<span class="vecraw">AV:N/PR:N/UI:R</span></span></td><td><span class="reason attn">No security fix for this host without esm-apps (fixed in <span class="mono">8.5.8+~cs9.3.30-1ubuntu0.1~esm1</span> in esm-apps).<span class="rule-id">N3</span></span></td><td><a href="../vuln-triage/override.html">Record a decision&hellip;</a></td></tr>
+  <tr><td colspan="5" class="muted">2 more advisories.</td></tr>
+  </tbody></table></div>
+  <div class="controls" aria-labelledby="ctl-q"><h3 id="ctl-q">Suggested compensating controls</h3>
+    <ul><li><strong>Fix in an ESM service this host lacks</strong> (esm-apps): enable esm-apps, which op-works' baseline expects with Pro, or remove the package.</li></ul>
+    <p class="src">From <span class="mono">config/triage_controls.yml</span>, the variant for a missing ESM service.</p></div>
+  </div>
+</details>
+<p class="note">The notice above the buckets appears only for a deviation that changes or qualifies this tab's counts, and links to the Baseline panel, which has every deviation. It changes them: <code>pro_services_incomplete</code>, and <code>baseline_unknown</code> with Pro attached and <code>pro.services</code> unreadable (A5: no Pro fix is credited). It qualifies them ("findings may be missing"): <code>kernel_not_matched</code>, <code>apt_sources_outside_baseline</code>, <code>snaps_installed</code>. On <span class="mono">+pro-apps</span> (esm-apps only) the words name esm-infra instead; with no ESM service enabled the host stays on the standard profile and reads as <a href="app-vulns.html">app-vulns.html</a> does ("without Ubuntu Pro"), with the panel naming both services (A4).</p>
+</main>
+</body>
+</html>

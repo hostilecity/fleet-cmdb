@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build runner: packages with vendor packages · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html" aria-current="page">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). The Packages tab of a <strong>Debian host with Docker</strong> from Debian's allow-listed vendor repository (owner decision 10). Each package in <span class="mono">apt.vendor_packages</span> is marked <strong>vendor, not tracked</strong>, on Debian and Ubuntu hosts alike (UB-DEVIATIONS). The list is today's.</p>
+<div class="host-head">
+  <div>
+    <h1>Build runner</h1>
+    <div class="sub"><span class="mono">vm-03.example.lan</span><span class="lamp stale">Stale</span><span>Last seen 4 minutes ago</span><span>Debian 13</span><span><span class="tag">ci</span></span></div>
+  </div>
+  <div class="actions"><a class="btn" href="../phase-3/create-type.html">Run a task on this host</a><a class="btn quiet" href="../phase-1/host-edit.html">Edit</a></div>
+</div>
+<nav class="tabs" aria-label="Host sections"><a href="baseline-panels.html#d-vendor">Overview</a><a href="../phase-2/host-config.html">Configuration</a><a href="build-packages.html" aria-current="page">Packages <span class="count">1,402</span></a><a href="../vuln-triage/host-vulns.html">Vulnerabilities <span class="count">88 to act on</span></a><a href="../phase-3/host-tasks.html">Tasks</a></nav>
+<section aria-labelledby="current" id="current_section">
+  <h2 id="current">Installed packages</h2>
+  <p class="muted">1,402 packages from <strong>dpkg</strong>. The list is the package manager's own, with no packages added or left out. Source package is shown where the manager records one.</p>
+  <p id="vendor_note">4 packages come from allow-listed vendor repositories (Docker, PostgreSQL PGDG) and are marked <span class="vendor">vendor, not tracked</span>. They are matched like any package, but the distribution's data does not describe these builds, so their findings may be missing or wrong. <a href="baseline-panels.html#d-vendor">Package sources</a></p>
+  <form class="filters" role="search" action="build-packages.html" method="get">
+    <label>Search name or source package<input type="search" name="q" placeholder="curl or util-linux" maxlength="100"></label>
+    <label>Architecture<select name="arch"><option>All architectures</option><option>amd64</option><option>all</option></select></label>
+    <label>With findings<select name="findings"><option>Any package</option><option>Open findings only</option></select></label>
+    <button class="btn quiet" type="submit">Apply</button>
+  </form>
+  <div class="table-wrap"><table id="package_list"><caption class="visually-hidden">Installed packages, sorted by name (example rows)</caption>
+    <thead><tr><th scope="col" aria-sort="ascending"><a href="#">Package</a></th><th scope="col" aria-sort="none"><a href="#">Version</a></th><th scope="col">Architecture</th><th scope="col" aria-sort="none"><a href="#">Source package</a></th><th scope="col">Manager</th><th scope="col">Open findings</th></tr></thead>
+    <tbody>
+      <tr><td><span class="mono">containerd.io</span><span class="vendor">vendor, not tracked</span></td><td><span class="mono">2.2.1-1~debian.13~trixie</span></td><td><span class="mono">amd64</span></td><td><span class="muted">—</span></td><td>dpkg</td><td><span class="muted">None found</span><span class="state-note">may be incomplete</span></td></tr>
+      <tr><td><span class="mono">docker-ce</span><span class="vendor">vendor, not tracked</span></td><td><span class="mono">5:29.1.2-1~debian.13~trixie</span></td><td><span class="mono">amd64</span></td><td><span class="muted">—</span></td><td>dpkg</td><td><span class="muted">None found</span><span class="state-note">may be incomplete</span></td></tr>
+      <tr><td><span class="mono">docker-ce-cli</span><span class="vendor">vendor, not tracked</span></td><td><span class="mono">5:29.1.2-1~debian.13~trixie</span></td><td><span class="mono">amd64</span></td><td><span class="muted">—</span></td><td>dpkg</td><td><span class="muted">None found</span><span class="state-note">may be incomplete</span></td></tr>
+      <tr><td><span class="mono">libpq5</span><span class="vendor">vendor, not tracked</span></td><td><span class="mono">17.6-1.pgdg13+1</span></td><td><span class="mono">amd64</span></td><td><span class="mono">postgresql-17</span></td><td>dpkg</td><td><a href="../vuln-triage/host-vulns.html">2 open</a><span class="state-note">may be incomplete</span></td></tr>
+      <tr><td><span class="mono">python3-docker</span></td><td><span class="mono">7.1.0-2</span></td><td><span class="mono">all</span></td><td><span class="mono">python-docker</span></td><td>dpkg</td><td><span class="muted">—</span></td></tr>
+    </tbody>
+  </table></div>
+  <nav class="pager" aria-label="Package pages"><span>5 example rows of 1,402 packages</span><span><span class="off" aria-disabled="true">Previous</span> · Page 1 of 15 · <a href="build-packages.html?page=2" rel="next">Next</a></span></nav>
+</section>
+<p class="note">A vendor package is matched as usual (ADR 0036 section 5: a mapping only adds findings), so its "Open findings" shows the count like any package's, with <strong>may be incomplete</strong> under it: <span class="mono">libpq5</span> from PGDG shares its source name, <span class="mono">postgresql-17</span>, with the distribution's, so its 2 open findings are counted here and on the Vulnerabilities tab alike. With none, it reads "None found", never "—", so a vendor package never looks checked and clean. (Changed from "Not checked" by the review of #418.) <span class="mono">python3-docker</span> is Debian's own package, from Debian's archive, so it is matched as usual and is not marked. The mark comes from the host's latest config snapshot (<span class="mono">apt.vendor_packages</span>: a package whose exact version an allow-listed repository offers), not from the version string. A package from a repository outside the allow-list is not marked here; the host carries <code>apt_sources_outside_baseline</code> instead (<a href="baseline-panels.html#d-outside">Git mirror</a>). On a Ubuntu host the mark and the line read the same (<a href="baseline-panels.html#u-deviates">Edge proxy</a>).</p>
+</main>
+</body>
+</html>

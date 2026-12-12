@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reports: vulnerabilities (Ubuntu Pro) · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html" aria-current="page">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). A <strong>Pro host that matches the baseline</strong>: Ubuntu Pro attached with both <strong>esm-infra and esm-apps</strong>, no Livepatch (ADR 0036 Amendment 1, owner 2026-12-08). It is matched on the <span class="mono">+pro</span> profile (UB-PRO), so the <span class="mono">node-postcss</span> fix from esm-apps is <strong>Fix available</strong>, and the page adds <strong>(Pro)</strong> where the fix differs from a host without Pro. Its distribution still reads "Ubuntu 26.04 LTS". Only the parts that differ from <a href="app-vulns.html">app-vulns.html</a> are drawn.</p>
+<div class="host-head">
+  <div>
+    <h1>Reports</h1>
+    <div class="sub"><span class="mono">vm-22.example.lan</span><span class="lamp online">Online</span><span>Last seen 3 seconds ago</span><span>Ubuntu 26.04 LTS</span><span><span class="tag">web</span></span></div>
+  </div>
+  <div class="actions"><a class="btn" href="../phase-3/create-type.html">Run a task on this host</a><a class="btn quiet" href="../phase-1/host-edit.html">Edit</a></div>
+</div>
+<nav class="tabs" aria-label="Host sections"><a href="baseline-panels.html#u-pro">Overview</a><a href="app-config.html">Configuration</a><a href="../phase-2/host-packages.html">Packages <span class="count">1,104</span></a><a href="reports-vulns.html" aria-current="page">Vulnerabilities <span class="count">33 to act on</span></a><a href="../phase-3/host-tasks.html">Tasks</a></nav>
+<p class="freshness" id="advisory_freshness"><span>Advisory data: Ubuntu 26.04 LTS 3 hours ago.</span> <span>Ubuntu's triage for resolute: 3 hours ago.</span> <span>Known exploited (CISA KEV): 5 hours ago.</span> <span>Exploit prediction (FIRST EPSS): scores of 2026-12-08.</span> <a href="data-sources.html#ubuntu_triage">Data sources</a></p>
+<p class="muted" id="pro_state">Ubuntu Pro: attached, esm-infra and esm-apps. Fixes from both ESM services count as this host's fixes. Contract expiry is not checked yet. <a href="baseline-panels.html#u-pro">Baseline</a></p>
+<h2 class="mt0" id="buckets_heading">3,867 open findings, by what you can do about them</h2>
+<div class="bucket-strip" role="group" aria-labelledby="buckets_heading">
+  <a class="fix" href="#fix"><span class="bk fix">Fix available</span><span class="count">29</span><span class="what">5 package upgrades</span><span class="act">Upgrade</span></a>
+  <a class="attn" href="#attn"><span class="bk attn">Needs attention</span><span class="count">4</span><span class="what">2 advisories, no fix yet</span><span class="act">2 need a decision</span></a>
+  <a class="low" href="#low"><span class="bk low">Low risk</span><span class="count">1,394</span><span class="what">no fix; local only, needs a login or a user's action, low severity or minor, nothing known, or under a recorded control</span><span class="act">Watch</span></a>
+  <a class="ign" href="#ign"><span class="bk ign">Ignorable</span><span class="count">2,440</span><span class="what">does not apply here</span><span class="act">Nothing to do</span></a>
+</div>
+<details class="bucket" id="fix" open>
+  <summary><h2><span class="bk fix">Fix available</span></h2><span class="muted">29 findings · 5 package upgrades</span></summary>
+  <div class="inner">
+  <div class="table-wrap"><table><caption class="visually-hidden">Fix available, by package</caption><thead><tr><th scope="col">Package</th><th scope="col">Advisories</th><th scope="col">Severity</th><th scope="col">Action</th></tr></thead>
+  <tbody>
+  <tr class="pkg-group"><th scope="row"><a class="mono" href="app-vuln-package.html">node-postcss:all</a> <span class="state-note"><span class="muted">installed</span> <span class="mono">8.5.8+~cs9.3.30-1</span></span></th><td>3 advisories <span class="state-note">3 findings</span></td><td><span class="sev medium">Medium</span></td><td>Upgrade to <span class="mono">8.5.8+~cs9.3.30-1ubuntu0.1~esm1</span> <span class="pro-mark">(Pro)</span></td></tr>
+  <tr class="advisories"><td colspan="4"><details class="advisories" open><summary>Hide the advisories<span class="visually-hidden"> for node-postcss</span></summary>
+  <table class="nested-findings"><caption class="visually-hidden">Advisories for node-postcss</caption><thead><tr><th scope="col">Advisory</th><th scope="col">Severity</th><th scope="col">Fixed in</th><th scope="col">Why this bucket</th></tr></thead><tbody>
+  <tr><td><a href="https://security.example.lan/notices/USN-9386-1" rel="noopener noreferrer">USN-9386-1</a><span class="state-note">node-postcss vulnerabilities (for CVE-2023-44270 and 2 more).</span><span class="triage"><span class="who">Ubuntu:</span> released for Ubuntu Pro (esm-apps) in <span class="mono">8.5.8+~cs9.3.30-1ubuntu0.1~esm1</span> · priority medium</span></td><td><span class="sev medium">Medium</span></td><td class="mono">8.5.8+~cs9.3.30-1ubuntu0.1~esm1 <span class="pro-mark">(Pro)</span></td><td><span class="reason fix">Ubuntu fixed it for 26.04 in Ubuntu Pro (esm-apps) in <span class="mono">8.5.8+~cs9.3.30-1ubuntu0.1~esm1</span>; this host has esm-apps and <span class="mono">8.5.8+~cs9.3.30-1</span>.<span class="rule-id">F1</span></span></td></tr>
+  <tr><td colspan="4" class="muted">2 more advisory rows.</td></tr>
+  </tbody></table></details></td></tr>
+  </tbody>
+  <tbody>
+  <tr class="pkg-group"><th scope="row"><a class="mono" href="app-vuln-package.html">tar:amd64</a> <span class="state-note"><span class="muted">installed</span> <span class="mono">1.35+dfsg-4</span></span></th><td>1 advisory</td><td><span class="sev medium">Medium</span></td><td>Upgrade to <span class="mono">1.35+dfsg-4ubuntu0.1</span></td></tr>
+  <tr class="advisories"><td colspan="4"><details class="advisories"><summary>Show the advisory<span class="visually-hidden"> for tar</span></summary><p class="muted">As on <a href="app-vulns.html#fix">app-vulns.html</a>: a standard fix needs no "(Pro)".</p></details></td></tr>
+  </tbody>
+  </table></div>
+  <p class="state-note">"(Pro)" marks a fix that comes from an ESM pocket, so the operator knows the upgrade needs this host's Pro attachment to stay in place. A standard fix carries no mark. The update task installs Pro fixes like any other: the host's apt sources include the ESM pockets once Pro is attached.</p>
+  </div>
+</details>
+<p class="note">No "Pro-only fix" line here: on <span class="mono">+pro</span> it counts only findings whose Pro fix is in a pocket that is not an ESM service (A1), and this host has none. UB-SPIKE found such entries only in Livepatch notices (LSN), which are skipped (decided here 4), so with today's data the line does not appear on a host with both services; it can if Canonical publishes such a fix outside an LSN record. "Contract expiry is not checked yet" stays on the Pro state line until the owner decides ADR 0036 Amendment 1's open question on expired contracts. Its words are in the <a href="words.html">words table</a>. Livepatch is not credited on any host (decided here 3); a Pro host with Livepatch is <a href="baseline-panels.html#u-livepatch">Analytics</a>.</p>
+</main>
+</body>
+</html>

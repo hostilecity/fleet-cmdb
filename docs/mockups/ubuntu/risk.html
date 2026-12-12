@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Risk with distributions · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html" aria-current="page">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). The Risk page as built today (VT-RISK-PAGE), with UB-DASH's changes: the fleet totals say <strong>how many hosts of each distribution</strong> they count, each distribution's <strong>data date</strong>, the tier qualifiers <strong>per distribution</strong>, and quick wins that name the distribution ("Ubuntu 26.04 LTS", not the raw key). The Risk page has <strong>no distribution filter</strong> (spec: no issue builds one); the fleet list has it. The charts, ranks, habits and decisions panels are today's and are trimmed here.</p>
+<div class="page-head"><div><h1>Risk</h1>
+  <p>Open vulnerability findings on the 13 active hosts (5 Debian 13, 7 Ubuntu 26.04 LTS, 1 not in the fleet profile), by what can be done about them. 12 of 13 evaluated now; <a href="fleet.html?vulns=not_evaluated">1 not evaluated</a>.</p></div>
+  <div class="actions"><a class="btn quiet" href="data-sources.html">Data sources</a></div></div>
+<p class="muted" id="advisory_freshness">Advisory data last updated: Debian 13 3 hours ago, Ubuntu 26.04 LTS 3 hours ago. <span id="triage_freshness">Debian's triage for trixie: 3 hours ago. Ubuntu's triage for resolute: 3 hours ago.</span> <span id="signal_freshness">Known exploited (CISA KEV): 5 hours ago. Exploit prediction (FIRST EPSS): scores of 2026-12-08.</span></p>
+<h2 class="mt0" id="fleet_buckets_h">67,272 open findings on 13 active hosts</h2>
+<div class="bucket-strip" role="group" aria-labelledby="fleet_buckets_h" id="fleet_buckets">
+  <a class="fix" href="#quick"><span class="bk fix">Fix available</span><span class="count">1,702</span><span class="what">on 12 hosts · 97 work items on 12 scored hosts</span><span class="act">See quick wins</span></a>
+  <a class="attn" href="#decisions"><span class="bk attn">Needs attention</span><span class="count">50</span><span class="what">on 7 hosts · 1 host with a known exploited advisory</span><span class="act">14 decisions due</span></a>
+  <a class="low" href="fleet.html?vulns=low_risk"><span class="bk low">Low risk</span><span class="count">24,520</span><span class="what">on 13 hosts · no fix, and no sign of exploitation or exposure</span><span class="act">Watch</span></a>
+  <a class="ign" href="fleet.html?vulns=ignorable"><span class="bk ign">Ignorable</span><span class="count">41,000</span><span class="what">on 13 hosts · 21,410 on kernels not running</span><span class="act">Reboot, then tidy up</span></a>
+</div>
+<section aria-labelledby="by_dist_h" id="by_distribution">
+  <h2 class="section" id="by_dist_h">By distribution</h2>
+  <div class="table-wrap"><table class="by-dist"><caption class="visually-hidden">Open findings and data dates per distribution</caption>
+    <thead><tr><th scope="col">Distribution</th><th scope="col" class="num">Active hosts</th><th scope="col" class="num">Evaluated</th><th scope="col" class="num">Fix available</th><th scope="col" class="num">Needs attention</th><th scope="col" class="num">Low risk</th><th scope="col" class="num">Ignorable</th><th scope="col">Data</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><a href="fleet.html?distribution=debian-13">Debian 13</a></th><td class="num">5</td><td class="num">5</td><td class="num">1,050</td><td class="num">22</td><td class="num">14,210</td><td class="num">23,500</td><td>Advisories 3 hours ago (OSV, Debian)<span class="state-note">Triage: Debian's tracker for trixie, 3 hours ago</span></td></tr>
+      <tr><th scope="row"><a href="fleet.html?distribution=ubuntu-26.04">Ubuntu 26.04 LTS</a></th><td class="num">7</td><td class="num">7</td><td class="num">640</td><td class="num">28</td><td class="num">9,120</td><td class="num">15,300</td><td>Advisories 3 hours ago (Canonical OSV)<span class="state-note">Triage: Ubuntu's VEX data for resolute, 3 hours ago</span></td></tr>
+      <tr><th scope="row"><a href="fleet.html?distribution=not_in_profile">Not in the fleet profile</a></th><td class="num">1</td><td class="num">0</td><td class="num">12</td><td class="num">0</td><td class="num">1,190</td><td class="num">2,200</td><td><span class="not-eval">Not evaluated</span><span class="reason-line">Ubuntu 26.10 is not in the fleet profile. Findings kept from its last evaluation as Ubuntu 26.04 LTS (2026-11-30), not re-checked</span></td></tr>
+    </tbody>
+    <tfoot><tr><th scope="row">All</th><td class="num">13</td><td class="num">12</td><td class="num">1,702</td><td class="num">50</td><td class="num">24,520</td><td class="num">41,000</td><td></td></tr></tfoot>
+  </table></div>
+  <p class="state-note">Sums of each host's precomputed bucket counts, grouped by the summary's distribution in the same statement as the strip above (UB-DASH). A Pro host is counted under Ubuntu 26.04 LTS. Each distribution's data date is the newest successful import of the sources its own hosts use, so a stale Debian tracker never marks Ubuntu's row, and the reverse (honesty rule 8). Ubuntu's Pro-only fixes are counted in Needs attention, never in Fix available. A host not evaluated now, such as one outside the fleet profile, adds the findings kept from its last evaluation, as today; they are not re-checked.</p>
+</section>
+<p id="fleet_tiers"><strong>Hosts per tier:</strong> <span class="nowrap"><a href="fleet.html?vulns=known_exploited">Known exploited</a> 1</span> · <span class="nowrap">Exposed, no fix 6</span> · <span class="nowrap">Fixes waiting 2</span> · <span class="nowrap">Low 3</span> · <span class="nowrap">None 0</span> <span class="muted">(12 of 13 active hosts scored; 1 not evaluated, with no tier)</span>
+  <span class="state-note" id="tier_qualifiers">Tiers and points: kernel findings may be incomplete on 1 Ubuntu 26.04 LTS host (kernel not recognised). A tier is never shown lower for that.</span></p>
+<p class="note">Tier qualifiers name the distribution whose data they are about. With today's data none applies to a whole distribution; the one shown is per host (<code>kernel_not_matched</code>, UB-KERNEL). With Ubuntu's triage out of date it would read: "Tiers and points: Ubuntu's triage data is out of date (resolute); Ubuntu 26.04 LTS hosts are scored with the last imported data" (the rules still use stale data, flagged stale, ADR 0032 point 4). With Ubuntu's triage never imported: "not checked against Ubuntu's triage (resolute)". Debian's qualifiers keep their words, with "(trixie)". See <a href="states.html#risk-stale">states.html</a>.</p>
+<h2 class="section" id="start_h">Where to start</h2>
+<div class="cols-3">
+  <section class="panel" aria-labelledby="exposed"><h2 id="exposed">Most exposed hosts</h2>
+    <ol class="rank"><li><a href="../vuln-triage/host-vulns.html">Media server</a> <span class="tier t4">Known exploited</span><span class="rate-detail">394 points · Debian 13</span></li><li><a href="app-vulns.html">App server</a> <span class="tier t3">Exposed, no fix</span><span class="rate-detail">212 points · Ubuntu 26.04 LTS</span></li><li><a href="edge-overview.html">Edge proxy</a> <span class="tier t3">Exposed, no fix</span><span class="rate-detail">171 points · Ubuntu 26.04 LTS</span></li></ol>
+    <p class="state-note">By tier, then points.</p><a class="more" href="fleet.html?sort=exposure">All hosts by exposure</a></section>
+  <section class="panel" aria-labelledby="work_h"><h2 id="work_h">Most work</h2>
+    <ol class="rank"><li><a href="build-packages.html">Build runner</a> · 24 work items<span class="rate-detail">22 upgrades, a new kernel, a reboot</span></li><li><a href="edge-overview.html">Edge proxy</a> · 11 work items<span class="rate-detail">11 upgrades</span></li><li><a href="reports-vulns.html">Analytics</a> · 6 work items<span class="rate-detail">5 upgrades and a reboot</span></li></ol>
+    <p class="state-note">Work items: an upgrade, a new kernel to install, or a reboot.</p><a class="more" href="fleet.html?sort=work">All hosts by work</a></section>
+  <section class="panel" aria-labelledby="quick" id="quick_panel"><h2 id="quick">Quick wins</h2>
+    <ol class="rank" id="quick_wins">
+      <li><strong>Reboot 3 hosts</strong> into the kernel already installed<span class="line">clears 212 findings on their running kernels</span></li>
+      <li><strong>Upgrade <span class="mono">openssl</span></strong> to <span class="mono">3.5.1-1+deb13u2</span><span class="line">clears 54 findings (3 high) on 4 hosts · Debian 13</span></li>
+      <li><strong>Upgrade <span class="mono">tar</span></strong> to <span class="mono">1.35+dfsg-4ubuntu0.1</span><span class="line">clears 14 findings on 7 hosts · Ubuntu 26.04 LTS</span></li>
+      <li><strong>Upgrade <span class="mono">node-postcss</span></strong> to <span class="mono">8.5.8+~cs9.3.30-1ubuntu0.1~esm1</span><span class="line">clears 6 findings on 2 hosts · Ubuntu 26.04 LTS <span class="pro-mark">(Pro)</span></span></li>
+      <li><strong>Upgrade <span class="mono">curl</span></strong> to <span class="mono">8.14.1-2+deb13u1</span><span class="line">clears 5 findings on 5 hosts · Debian 13</span></li>
+    </ol>
+    <p class="state-note" id="quick_wins_as_of">By source package and distribution, so one row is one upgrade on hosts that share the same fixed version. Built once a day; as of 2026-12-08 00:20 UTC.</p></section>
+</div>
+<p class="note">Quick wins name the distribution by its display name after the counts. A quick win whose fix is a Ubuntu Pro fix adds <strong>(Pro)</strong>: it counts only hosts on a Pro profile whose ESM service carries that fix (here Reports and Analytics, both with esm-infra and esm-apps), because only there is it Fix available (UB-PRO). The same source on a host without Pro, or without esm-apps (App server, Queue), is Needs attention and is never a quick win (UB-TRIAGE-RULES). Two rows for one source package, one per distribution, can appear: their fixed versions differ.</p>
+<p class="note">The tidy-up line, the 30-day charts, Good habits and Decisions due are unchanged and not drawn here; their re-triage mark reads "the daily EPSS and distribution triage re-triage" (UB-TRIAGE-RULES), and the withheld line "out-of-date advisory or triage data". Nothing on this page ranks or scores people.</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App server: node-postcss · Fleet CMDB mockup</title>
+<link rel="stylesheet" href="../phase-1/mockup.css">
+<link rel="stylesheet" href="../phase-2/phase2.css">
+<link rel="stylesheet" href="../vuln-triage/triage.css">
+<link rel="stylesheet" href="ubuntu.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="fleet.html"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</a>
+  <nav aria-label="Main"><a href="fleet.html" aria-current="page">Fleet</a><a href="../phase-3/tasks.html">Tasks</a><a href="compliance.html">Compliance</a><a href="risk.html">Risk</a><a href="rule-form.html">Rules</a><a href="data-sources.html">Data sources</a><a href="../phase-1/agents.html">Agents</a><a href="../phase-1/audit.html">Audit log</a><a href="../phase-1/settings.html">Settings</a></nav>
+  <div class="who"><span class="live"><span class="lamp online"></span>Live</span><span>Example Operator</span><button type="button">Sign out</button></div>
+</header>
+<main>
+<p class="note">UB-D01 (#398). The package page of a Ubuntu host (today "Debian triage for" and the "Debian's triage" column), with Ubuntu's triage line per finding (UB-TRACKERS, UB-TRIAGE-SOURCE). The Debian version is <a href="../phase-2/host-vuln-package-libc6.html">phase-2/host-vuln-package-libc6.html</a>.</p>
+<div class="host-head">
+  <div>
+    <h1>App server</h1>
+    <div class="sub"><span class="mono">vm-21.example.lan</span><span class="lamp online">Online</span><span>Last seen 20 seconds ago</span><span>Ubuntu 26.04 LTS</span><span><span class="tag">web</span></span></div>
+  </div>
+  <div class="actions"><a class="btn" href="../phase-3/create-type.html">Run a task on this host</a><a class="btn quiet" href="../phase-1/host-edit.html">Edit</a></div>
+</div>
+<nav class="tabs" aria-label="Host sections"><a href="baseline-panels.html#u-match">Overview</a><a href="app-config.html">Configuration</a><a href="../phase-2/host-packages.html">Packages <span class="count">1,088</span></a><a href="app-vulns.html" aria-current="page">Vulnerabilities <span class="count">108 to act on</span></a><a href="../phase-3/host-tasks.html">Tasks</a></nav>
+<p><a href="app-vulns.html">All vulnerabilities on this host</a></p>
+<h2 class="mt0">node-postcss:all</h2>
+<dl class="facts">
+  <dt>Installed</dt><dd class="mono">8.5.8+~cs9.3.30-1</dd>
+  <dt>Source package</dt><dd class="mono">node-postcss</dd>
+  <dt>Ubuntu triage for</dt><dd><span class="mono">resolute</span> <span class="muted">(Ubuntu 26.04)</span></dd>
+</dl>
+<div class="table-wrap"><table><caption class="visually-hidden">Findings for node-postcss</caption>
+  <thead><tr><th scope="col">Severity</th><th scope="col">Advisory</th><th scope="col">Fixed in</th><th scope="col">State</th><th scope="col">Ubuntu's triage (resolute)</th><th scope="col">Why this bucket</th></tr></thead>
+  <tbody>
+  <tr><td><span class="sev medium">Medium</span></td><td><a href="https://security.example.lan/notices/USN-9386-1" rel="noopener noreferrer">USN-9386-1</a></td><td><span class="muted">No fix for Ubuntu 26.04 LTS</span><span class="state-note">Ubuntu Pro (esm-apps): <span class="mono">8.5.8+~cs9.3.30-1ubuntu0.1~esm1</span></span></td><td>Open</td><td><span class="triage"><span class="who">Ubuntu:</span> released for Ubuntu Pro (esm-apps) in <span class="mono">8.5.8+~cs9.3.30-1ubuntu0.1~esm1</span> · priority medium<span class="why">For CVE-2023-44270. Fix needs Ubuntu Pro.</span></span></td><td><span class="reason attn">No security fix for this host without Ubuntu Pro (fixed in <span class="mono">8.5.8+~cs9.3.30-1ubuntu0.1~esm1</span> for Ubuntu Pro).<span class="rule-id">N3</span></span></td></tr>
+  <tr><td><span class="sev low">Low</span></td><td><a href="https://security.example.lan/cve/UBUNTU-CVE-2024-55565" rel="noopener noreferrer">UBUNTU-CVE-2024-55565</a></td><td><span class="muted">No fix for Ubuntu 26.04 LTS</span></td><td>Open</td><td><span class="triage"><span class="who">Ubuntu:</span> deferred · priority low</span></td><td><span class="reason low">Ubuntu deferred the fix, and nothing says it is exploited.<span class="rule-id">L4</span></span></td></tr>
+  <tr><td><span class="sev unknown">Unknown</span></td><td><a href="https://security.example.lan/cve/UBUNTU-CVE-2026-45623" rel="noopener noreferrer">UBUNTU-CVE-2026-45623</a></td><td><span class="muted">No fix for Ubuntu 26.04 LTS</span></td><td>Open</td><td><span class="triage na">Ubuntu's triage has no entry for CVE-2026-45623 in resolute.</span></td><td><span class="reason low">Low or unknown severity, with no exploitation signal.<span class="rule-id">L5</span></span></td></tr>
+  </tbody>
+</table></div>
+<p class="note">No "Component" line: dpkg does not record which archive component a package came from, so the server cannot say "universe" as a fact about the package (ADR 0036 section 5). Where it matters, the finding says where Ubuntu's fix is ("Ubuntu Pro (esm-apps)"). "Fixed in" names the Pro fix on its own line, so a reader sees that a fix exists and where, without it counting as this host's fix (honesty rule 2). With Ubuntu's triage out of date the column reads "Ubuntu's triage is out of date (last imported …)", and with none: "Ubuntu's triage is not available" (UB-TRACKERS).</p>
+</main>
+</body>
+</html>
