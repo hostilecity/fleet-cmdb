@@ -6,7 +6,9 @@
 #   vm-test-packages.sh build NAME VERSION [POSTINST [CONTROL]]
 #                                                       /srv/fvt/debs/NAME_VERSION_all.deb; CONTROL is
 #                                                       one more control field, e.g. "Conflicts: x"
-#   vm-test-packages.sh publish DEB...                  the local repository lists exactly these
+#   vm-test-packages.sh publish DEB...                  the local repository lists exactly these, with a
+#                                                       Release file; /srv/fvt/debs/DEB.index, if present, holds
+#                                                       more fields for DEB's entry in the index
 #
 # fvt-demo ships /usr/libexec/fvt-demo, a copy of sleep(1) whose bytes differ per version, so a
 # service running it uses an old executable once it is upgraded (what needrestart looks for).
@@ -87,9 +89,16 @@ case ${1:?} in
                 echo "Filename: ./$deb"
                 echo "Size: $(stat -c %s "/srv/fvt/repo/$deb")"
                 echo "SHA256: $(sha256sum "/srv/fvt/repo/$deb" | cut -d' ' -f1)"
+                # Fields only an archive's index carries, never the package (Phased-Update-Percentage, UB-TASKS).
+                [ ! -s "/srv/fvt/debs/$deb.index" ] || cat "/srv/fvt/debs/$deb.index"
                 echo
             } >> /srv/fvt/repo/Packages
         done
+        # A Release file, as a real archive has, naming an -updates suite (never -security, which apt never phases).
+        {
+            printf 'Origin: fvt\nLabel: fvt\nSuite: fvt-updates\nCodename: fvt\nDate: %s\nSHA256:\n' "$(date -u -R)"
+            printf ' %s %s Packages\n' "$(sha256sum /srv/fvt/repo/Packages | cut -d' ' -f1)" "$(stat -c %s /srv/fvt/repo/Packages)"
+        } > /srv/fvt/repo/Release
         chmod -R a+rX /srv/fvt
         ;;
     *)

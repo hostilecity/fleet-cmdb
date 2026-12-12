@@ -1424,16 +1424,18 @@ updates_setup() {
         $p build fvt-slow 1.0 && $p build fvt-slow 1.1 'sleep 45'
         $p build fvt-hang 1.0 && $p build fvt-hang 1.1 'sleep 900'
         $p build fvt-lib 1.0 && $p build fvt-lib 1.1 && $p build fvt-lib 1.2 && $p build fvt-loadlib 1.0
-        $p build fvt-phased 1.0 && $p build fvt-phased 1.1 '' 'Phased-Update-Percentage: 0'
+        $p build fvt-phased 1.0 && $p build fvt-phased 1.1 && echo 'Phased-Update-Percentage: 0' > /srv/fvt/debs/fvt-phased_1.1_all.deb.index
         dpkg -i /srv/fvt/debs/fvt-demo_1.0_all.deb /srv/fvt/debs/fvt-held_1.0_all.deb \
             /srv/fvt/debs/fvt-slow_1.0_all.deb /srv/fvt/debs/fvt-hang_1.0_all.deb \
             /srv/fvt/debs/fvt-victim_1.0_all.deb /srv/fvt/debs/fvt-rm_1.0_all.deb \
             /srv/fvt/debs/fvt-lib_1.0_all.deb /srv/fvt/debs/fvt-loadlib_1.0_all.deb /srv/fvt/debs/fvt-phased_1.0_all.deb > /dev/null
         apt-mark hold fvt-held > /dev/null
         rm -f /run/reboot-required
-        systemd-run --quiet --unit=fvt-demo /usr/libexec/fvt-demo infinity
+        if [ \"\$(basename \"\$(readlink -f /usr/bin/sleep)\")\" = sleep ]; then demo=infinity; else demo='sleep 1000000'; fi
+        systemd-run --quiet --unit=fvt-demo /usr/libexec/fvt-demo \$demo
         printf '%s\n' '[Service]' 'ExecStart=/usr/libexec/fvt-loadlib /usr/lib/fvt/libfvt-lib.so.1' > /etc/systemd/system/fvt-loadlib.service
         systemctl daemon-reload && systemctl start fvt-loadlib.service"
+    vm_ok 'systemctl is-active --quiet fvt-demo' || fail "fvt-demo.service is not running: $(vm 'systemctl status --no-pager fvt-demo 2>&1 | tail -n 5')"
     wait_until "fvt-loadlib to load its library" 30 vm_ok "grep -q /usr/lib/fvt/libfvt-lib.so.1 /proc/\$(systemctl show -p MainPID --value fvt-loadlib)/maps"
     # The owner's opt-in (DEC-14), and polls often enough for a test. restart_service for scenario 376; its
     # allowlist names only a test service (a protected one there is a configuration error, DEC-15).
@@ -1467,6 +1469,10 @@ packages_upgraded() {
         phased='["fvt-phased"]'
     fi
     vm "bash /tmp/vm-test-packages.sh publish $publish"
+    if [ "$distro" = ubuntu-26.04 ]; then
+        vm 'apt-get -q update > /dev/null'
+        echo "apt's view of fvt-phased before the task: $(vm 'apt-cache policy fvt-phased | tr "\n" " "')"
+    fi
     local boot invocation started pid
     boot=$(boot_id)
     invocation=$(vm 'systemctl show -p InvocationID --value fvt-demo')
@@ -1493,8 +1499,10 @@ packages_upgraded() {
         task_result | jq -r .output | sed -n '/--no-remove upgrade/,/needrestart -b/p' >&2
         fail "packages_phased is not $phased: $(task_result | jq -c .details.packages_phased)"
     fi
-    task_result | jq -e '.details.services_needing_restart | index("fvt-demo.service")' > /dev/null \
-        || fail "needrestart did not name fvt-demo.service: $(task_result | jq -c .details.services_needing_restart)"
+    if ! task_result | jq -e '.details.services_needing_restart | index("fvt-demo.service")' > /dev/null; then
+        task_result | jq -r .output | sed -n '/needrestart -b/,$p' >&2
+        fail "needrestart did not name fvt-demo.service: $(task_result | jq -c .details.services_needing_restart)"
+    fi
     task_result | jq -e '.details.services_needing_restart | index("fvt-loadlib.service")' > /dev/null \
         || fail "needrestart did not name fvt-loadlib.service, which still has fvt-lib 1.0 loaded: $(task_result | jq -c .details.services_needing_restart)"
     output_has '$ /usr/bin/apt-get -q --error-on=any -o DPkg::Lock::Timeout=300 update'
@@ -1631,8 +1639,8 @@ outside_profile() {
     vm "mv /etc/os-release /root/vm-test-os-release && printf '$fake' > /etc/os-release"
     vm 'bash /tmp/vm-test-packages.sh publish fvt-slow_1.1_all.deb'
     pid=$(main_pid fvt-loadlib)
-    local slow
-    slow=$(version_of fvt-slow)
+    local slow_version
+    slow_version=$(version_of fvt-slow)
     run_task "$(($1 * 10 + 1))" 3600
     expect_task refused not_in_fleet_profile
     case $distro in
@@ -1642,7 +1650,7 @@ outside_profile() {
     echo "the refusal's output: $(task_result | jq -r .output)"
     run_task "$(($1 * 10 + 2))" 300 restart_service '{"service": "fvt-loadlib.service"}'
     expect_task refused not_in_fleet_profile
-    [ "$(version_of fvt-slow)" = "$slow" ] || fail "fvt-slow changed from $slow to $(version_of fvt-slow): the update ran"
+    [ "$(version_of fvt-slow)" = "$slow_version" ] || fail "fvt-slow changed from $slow_version to $(version_of fvt-slow): the update ran"
     [ "$(main_pid fvt-loadlib)" = "$pid" ] || fail "fvt-loadlib.service was restarted"
     no_task_units || fail "a task unit is left"
     run_task "$(($1 * 10 + 3))" 600 refresh_reports '{}'
@@ -1663,6 +1671,9 @@ outside_profile() {
 ubuntu_archive_measured() {
     local boot
     boot=$(boot_id)
+    # Scenario 373 leaves fvt-hang half configured on purpose; it is removed (its postinst would hang again), so
+    # apt does not stop at "dpkg was interrupted".
+    vm 'dpkg --remove --force-remove-reinstreq fvt-hang > /dev/null 2>&1 || true'
     # shellcheck disable=SC2016 # expanded in the guest
     vm 'rm -f /etc/apt/sources.list.d/fvt.list /run/reboot-required /run/reboot-required.pkgs
         for f in /root/vm-test-sources/*; do
@@ -1670,12 +1681,21 @@ ubuntu_archive_measured() {
         done'
     echo "--- needrestart's stock files"
     vm 'dpkg-query -W needrestart; ls -l /etc/needrestart/conf.d/ 2>&1; cat /etc/apt/apt.conf.d/99needrestart; grep -nE "nrconf\{(restart|ui|kernelhints|ucodehints)\}" /etc/needrestart/needrestart.conf' 2>&1 || true
-    echo "--- what is pending, by the simulation (kernel, libc6, dbus, systemd marked)"
-    vm 'DEBIAN_FRONTEND=noninteractive apt-get -q update > /dev/null; apt-get -q -s upgrade | grep -E "^(Inst|Not upgrading|The following|  )" | head -n 80' 2>&1 || true
+    echo "--- what is pending, by the simulation"
+    local simulated phased_now
+    simulated=$(vm 'DEBIAN_FRONTEND=noninteractive apt-get -q update > /dev/null; apt-get -q -s upgrade' 2>&1 || true)
+    printf '%s\n' "$simulated" | grep -E "^(Inst|Not upgrading|The following|  )" | head -n 80 || true
+    # The packages apt's simulation defers for phasing just before the task: the task must report the same ones.
+    phased_now=$(printf '%s\n' "$simulated" | awk '/^(The following upgrades have been deferred due to phasing:|Not upgrading yet due to phasing:)$/ {on = 1; next} on && /^ / {for (i = 1; i <= NF; i++) print $i; next} {on = 0}' | sort -u | jq -R . | jq -sc .)
+    echo "--- phased for this VM, by the simulation: $phased_now"
     run_task "$1" 3600
     wait_until "the result of the task against Ubuntu's archive" 1500 task_done
     set_plan '{}'
     echo "--- the result: $(task_result | jq -c '{outcome, reason, details}')"
+    if [ "$(task_result | jq -r .outcome)" != succeeded ]; then
+        echo "--- the end of the task's output"
+        task_result | jq -r .output | tail -n 40
+    fi
     echo "--- apt's phasing lines in the task's output"
     task_result | jq -r .output | grep -iA4 'phas' | head -n 30 || echo "(none: nothing in the archive is being phased to this VM)"
     echo "--- /run/reboot-required after the upgrade"
@@ -1685,6 +1705,12 @@ ubuntu_archive_measured() {
     echo "--- running kernel: $(vm 'uname -r'); installed: $(vm "dpkg-query -W -f '\${Package} ' 'linux-image-[0-9]*'")"
     [ "$(boot_id)" = "$boot" ] || fail "the VM rebooted"
     no_task_units || fail "a task unit is left: $(vm "systemctl list-units --all --plain --no-legend 'fleet-agent-task-*'")"
+    # Real phasing, read by the agent from real apt output: asserted whenever the archive phases something here.
+    if [ "$phased_now" != '[]' ] && [ "$(task_result | jq -r .outcome)" = succeeded ]; then
+        task_result | jq -e --argjson want "$phased_now" '.details.packages_phased == $want and (.details.packages_held_back as $h | $want | all(. as $p | $h | index($p)))' > /dev/null \
+            || fail "apt deferred $phased_now for phasing, but the task reported phased $(task_result | jq -c .details.packages_phased), held back $(task_result | jq -c .details.packages_held_back)"
+        echo "the task reported the phased packages apt deferred: $phased_now"
+    fi
     printf '%s' "measured: $(task_result | jq -r '.outcome + (if .reason then " (" + .reason + ")" else "" end)'); upgraded $(task_result | jq -r '.details.packages_upgraded // "unknown"'), phased $(task_result | jq -c '.details.packages_phased // "unknown"'), reboot flag $(vm 'test -e /run/reboot-required && echo written || echo absent') ($(vm 'cat /run/reboot-required.pkgs 2>/dev/null | tr "\n" " "' || true)); no reboot" > "$tmp/last-result"
 }
 

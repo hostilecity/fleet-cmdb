@@ -183,8 +183,8 @@ const KEPT_BACK: &[&str] = &[
     "Not upgrading:",
 ];
 
-/// The headers of apt's list of updates it keeps back while they are being phased in: apt 2's, and apt 3's
-/// (Ubuntu 26.04).
+/// The headers of apt's list of updates it keeps back while they are being phased in: `apt-get`'s, which Ubuntu
+/// 26.04's apt 3.2 still prints (captured on the Ubuntu VM leg, UB-TASKS), and the `apt` command's newer one.
 const PHASING: &[&str] = &[
     "The following upgrades have been deferred due to phasing:",
     "Not upgrading yet due to phasing:",
