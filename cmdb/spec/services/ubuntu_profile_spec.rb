@@ -159,7 +159,9 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
     }.freeze
 
     # A page's main element, with every number of two or more digits in an attribute replaced by its order of first
-    # appearance, since record ids differ between the two runs (text is compared as it is).
+    # appearance, since record ids differ between the two runs (text is compared as it is). A 16-character hex digest
+    # in an id (a package group's, from its key) is the same in both runs and kept whole: renumbering the digits in it
+    # made the two runs differ whenever a digit run in it was also a record id in one run only (UB-TRACKERS' CI).
     def body_of(path)
       get path
       expect(response).to have_http_status(:ok)
@@ -167,7 +169,7 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
       doc.css("meta[name=csrf-token], input[name=authenticity_token], turbo-cable-stream-source").each(&:remove)
       ids = Hash.new { |all, id| all[id] = "N#{all.size}" }
       doc.css("main *").each do |node|
-        node.attribute_nodes.each { |attribute| attribute.value = attribute.value.gsub(/\d{2,}/) { |n| ids[n] } }
+        node.attribute_nodes.each { |attribute| attribute.value = attribute.value.gsub(/[0-9a-f]{16}|\d{2,}/) { |n| n.match?(/\A\h{16}\z/) && n.match?(/[a-f]/) ? n : ids[n] } }
       end
       doc.at_css("main").to_html
     end
