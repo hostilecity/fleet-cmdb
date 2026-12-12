@@ -66,7 +66,7 @@
   <p class="state-note">Each point is a daily total, written once in the first hour after midnight UTC from the hosts' summaries and kept <%= number_with_delimiter(VulnerabilityDailyTotals.days_kept) %> days, never a scan of the findings. Days on which an advisory import, a KEV import, or the daily EPSS and tracker re-triage changed the buckets are marked under the line, so a jump is explained rather than put down to the operators.</p>
 
   <h2 class="section" id="start_h">Where to start</h2>
-  <% sources = { signals: @signal_statuses, trackers: @trackers.index_by(&:release) } %>
+  <% sources = { signals: @signal_statuses, trackers: @trackers.index_by(&:release), advisories: @advisory_freshness } %>
   <% advisories_stale = Advisories::Freshness.stale_by_profile(@advisory_freshness) %>
   <div class="cols-3">
     <section class="panel" aria-labelledby="exposed" id="exposed_panel">

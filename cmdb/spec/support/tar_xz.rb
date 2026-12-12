@@ -1,30 +1,15 @@
-require "fiddle"
-require "fiddle/import"
+require "open3"
 
-# Builds tar.xz archives for the Ubuntu advisory reader's specs (UB-OSV), in memory, without the xz command: the tar
-# members are written by hand (so specs can make links, devices, "../" paths, pax and GNU long names) and compressed
-# with liblzma's one-call encoder, through Fiddle as the reader's decoder is.
+# Builds tar.xz archives for the Ubuntu advisory reader's specs (UB-OSV), without touching disk for the tar: the members
+# are written by hand (so specs can make links, devices, "../" paths, pax and GNU long names) and compressed with the
+# xz command, as the reader decompresses with it.
 module TarXzHelpers
-  module Encoder
-    extend Fiddle::Importer
+  # xz bytes of data. options: xz's own, such as "-0" or "--check=crc32".
+  def xz(data, *options)
+    out, err, status = Open3.capture3("xz", "--compress", "--stdout", "-T1", *options, stdin_data: data, binmode: true)
+    raise "xz failed: #{err}" unless status.success?
 
-    dlload "liblzma.so.5"
-    extern "int lzma_easy_buffer_encode(uint32_t, int, void*, void*, size_t, void*, void*, size_t)"
-  end
-
-  CHECK_CRC64 = 4
-
-  # xz bytes of data (preset 6, CRC64, one stream).
-  def xz(data)
-    size = data.bytesize + (data.bytesize / 2) + 1024
-    out = Fiddle::Pointer.malloc(size, Fiddle::RUBY_FREE)
-    pos = Fiddle::Pointer.malloc(Fiddle::SIZEOF_SIZE_T, Fiddle::RUBY_FREE)
-    pos[0, Fiddle::SIZEOF_SIZE_T] = [ 0 ].pack("Q")
-    input = Fiddle::Pointer[data]
-    result = Encoder.lzma_easy_buffer_encode(6, CHECK_CRC64, nil, input, data.bytesize, out, pos, size)
-    raise "lzma_easy_buffer_encode failed (#{result})" unless result.zero?
-
-    out[0, pos[0, Fiddle::SIZEOF_SIZE_T].unpack1("Q")]
+    out
   end
 
   # One tar member: name (at most 100 bytes), data, typeflag ("0" file, "2" symlink, "3" device, "5" directory, "x" pax

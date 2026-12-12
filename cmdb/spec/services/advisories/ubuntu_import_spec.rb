@@ -169,6 +169,22 @@ RSpec.describe "Advisories::Import of the Ubuntu feed" do
     expect { Advisories::Import.new(feed: "suse") }.to raise_error(ArgumentError, /unknown advisory feed/)
   end
 
+  # Blocking finding 2 of the review of #423: a batch is stored once its records hold BATCH_EVENTS range events, so a few
+  # heavy records never pile up 500 at a time.
+  it "stores a batch by the range events its records hold as well as by count" do
+    stub_const("Advisories::Import::BATCH_EVENTS", 100)
+    heavy = ->(i) { { "id" => "USN-#{i}-1", "modified" => "2026-12-01T00:00:00Z",
+                      "affected" => Array.new(60) { |n| { "package" => { "ecosystem" => "Ubuntu:26.04:LTS", "name" => "pkg#{n}" }, "ranges" => [ { "type" => "ECOSYSTEM", "events" => [ { "introduced" => "0" } ] } ] } } } }
+    light = ->(i) { ubuntu_fixture("USN-8477-1").merge("id" => "USN-9#{i}-1") }
+    sizes = []
+    allow_any_instance_of(Advisories::Import).to receive(:store).and_wrap_original { |original, batch| sizes << batch.size; original.call(batch) }
+    entries = { "osv/a.json" => light.(1), "osv/b.json" => light.(2), "osv/c.json" => heavy.(3), "osv/d.json" => heavy.(4), "osv/e.json" => light.(3) }
+    result = import_ubuntu(archive([], entries), full: false)
+    expect(sizes).to eq([ 3, 1, 1 ]) # two light ones and the first heavy one reach 120 events; then each heavy one; the rest at the end
+    expect(result.import.counts["created"]).to eq(5)
+    expect(AdvisoryPackage.count).to eq(123)
+  end
+
   it "counts an LSN record that names no kept ecosystem as another release's" do
     lsn = ubuntu_fixture("LSN-0122-1")
     lsn["affected"].each { |a| a["package"]["ecosystem"] = "Ubuntu:Pro:24.04:LTS" }

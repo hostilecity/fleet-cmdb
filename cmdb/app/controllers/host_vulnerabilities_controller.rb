@@ -163,6 +163,7 @@ class HostVulnerabilitiesController < ApplicationController
     @evaluation = HostVulnerabilityEvaluation.find_by(host_id: @host.id)
     @context = HostContext.load([ @host.id ]).first unless @evaluation
     statuses = Advisories::Freshness.statuses
+    @summary.advisory_statuses = statuses # the tier's "not fully checked" reads them (rule 9), not the counts again
     profile = @evaluation&.ecosystem || @context&.ecosystem
     # Honesty rule 8 (ADR 0036; UB-OSV, now that Ubuntu's feed is always listed): a host's tab shows its own release's
     # advisory freshness, so Ubuntu data never refreshed does not mark a Debian host, nor the reverse; a host with no

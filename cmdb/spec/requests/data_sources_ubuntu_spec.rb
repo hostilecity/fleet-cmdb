@@ -117,7 +117,7 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
     expect(error["role"]).to eq("alert")
     expect(error.text.squish).to include("1 Ubuntu 26.04 LTS (resolute) record could not be read; findings may be missing.",
                                          "refused 1 record naming Ubuntu:26.04:LTS (UBUNTU-CVE-2015-7837), as malformed or over the feed's limits")
-    expect(page.at_css("#last_full_ubuntu").text).to include("1 malformed", "1 oversized").or include("0 malformed; 1 oversized")
+    expect(page.at_css("#last_full_ubuntu").text).to include("0 malformed; 1 oversized")
 
     host = enrolled_host(name: "Ubuntu A", hostname: "vm-04.example.lan").first
     record_inventory(host, os: { "id" => "ubuntu", "version_id" => "26.04", "pretty_name" => "Ubuntu 26.04 LTS" })
@@ -132,6 +132,47 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
     import_ubuntu(fixtures("USN-8477-1", "UBUNTU-CVE-2016-9843"))
     get "/data-sources"
     expect(page.at_css("#refused_ubuntu_26_04_lts")).to be_nil
+  end
+
+  # Review of #423: the count is the last full import's *of the ecosystem*, and each notice names only its own records.
+  it "keeps an ecosystem's refused count until a full import of that ecosystem, and names each ecosystem's own records", withdrawal_guard: { share: 1.0, min_records: 0 } do
+    stub_const("Advisories::TarXzReader::UBUNTU_OSV", Advisories::TarXzReader::UBUNTU_OSV.with(record_bytes: 16.kilobytes))
+    pro = ubuntu_fixture("USN-9386-1").merge("details" => "p" * 20_000) # only Ubuntu:Pro:26.04:LTS, and oversized here
+    import_ubuntu(fixtures("USN-8477-1", "UBUNTU-CVE-2015-7837").merge("osv/x/USN-9386-1.json" => pro))
+    expect(Advisories::Freshness.refused_counts).to eq("ubuntu" => { "Ubuntu:26.04:LTS" => 1, "Ubuntu:Pro:26.04:LTS" => 1 })
+    get "/data-sources"
+    expect(page.at_css("#refused_ubuntu_26_04_lts").text).to include("(UBUNTU-CVE-2015-7837)")
+    expect(page.at_css("#refused_ubuntu_pro_26_04_lts").text).to include("(USN-9386-1)")
+    expect(page.at_css("#refused_ubuntu_pro_26_04_lts").text).not_to include("UBUNTU-CVE-2015-7837")
+
+    # A full import with no Pro record at all leaves Pro's count; one with Pro's data clears it.
+    import_ubuntu(fixtures("USN-8477-1", "UBUNTU-CVE-2016-9843"))
+    expect(Advisories::Freshness.refused_counts).to eq("ubuntu" => { "Ubuntu:Pro:26.04:LTS" => 1 })
+    empty = Advisories::Import.new(origin: "feed", source: "s", full: true, feed: "ubuntu").call(Advisories::Feeds.reader(Advisories::Feeds.for("ubuntu"), tar_xz_file))
+    expect(empty.import.ecosystems).to eq([])
+    expect(Advisories::Freshness.refused_counts).to eq("ubuntu" => { "Ubuntu:Pro:26.04:LTS" => 1 })
+    # A "not modified" refresh is no import of anything.
+    AdvisoryImport.create!(origin: "feed", feed: "ubuntu", source: "s", full: true, state: "succeeded", ecosystems: %w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS],
+                           counts: { "not_modified" => true }, started_at: Time.current, finished_at: Time.current)
+    expect(Advisories::Freshness.refused_counts).to eq("ubuntu" => { "Ubuntu:Pro:26.04:LTS" => 1 })
+    import_ubuntu(fixtures("USN-8477-1", "USN-9386-1"))
+    expect(Advisories::Freshness.refused_counts).to eq({})
+  end
+
+  # Review of #423: a failed refresh is reported under its own feed's data only.
+  it "says how many refreshes of each feed failed, under that feed's stale data only" do
+    debian_failed = ->(at) { AdvisoryImport.create!(origin: "feed", feed: "debian", source: "s", full: true, state: "failed", reason: "HTTP 503", started_at: at, finished_at: at) }
+    AdvisoryImport.create!(origin: "feed", feed: "debian", source: "s", full: true, state: "succeeded", ecosystems: [ "Debian:13" ], started_at: 3.days.ago, finished_at: 3.days.ago)
+    2.times { |i| debian_failed.(i.hours.ago) }
+    get "/data-sources"
+    rows = page.css("#advisory_freshness p").map { |p| p.text.squish }
+    expect(rows.find { |row| row.start_with?("Debian:13") }).to include("The last 2 refreshes failed")
+    expect(rows.find { |row| row.start_with?("Ubuntu:26.04:LTS") }).not_to include("failed")
+    AdvisoryImport.create!(origin: "feed", feed: "ubuntu", source: "s", full: true, state: "failed", reason: "HTTP 503", started_at: Time.current, finished_at: Time.current)
+    get "/data-sources"
+    rows = page.css("#advisory_freshness p").map { |p| p.text.squish }
+    expect(rows.find { |row| row.start_with?("Ubuntu:26.04:LTS") }).to include("The last refresh failed")
+    expect(rows.find { |row| row.start_with?("Debian:13") }).to include("The last 2 refreshes failed")
   end
 
   it "warns when the Ubuntu advisory and triage files are more than 24 hours apart, and says nothing while either is unknown" do

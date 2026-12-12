@@ -94,7 +94,7 @@ class HostComplianceRead
     sql = ApplicationRecord.sanitize_sql_array([ FLEET_SQL, { tables: RECOUNTS } ])
     @epss_pending, @rules_pending, @rules_failed, recount_tables = connection.select_all(sql).cast_values.first
     @recount_tables = recount_tables.compact
-    @advisories = Advisories::Freshness.statuses(now: @now)
+    @advisories = Advisories::Freshness.statuses(now: @now, refused: false) # rule 9's qualifier is the dashboard tier's, not a caveat
     @trackers = DebianTriage::Freshness.statuses(now: @now)
     @report_max_age = Setting.vulnerability_badges[:report_max_age]
     @config_interval = ReportSchedule.intervals.fetch("config")

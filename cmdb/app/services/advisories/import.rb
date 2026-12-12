@@ -40,6 +40,11 @@ module Advisories
     Result = Data.define(:import, :changed_packages)
 
     BATCH = 500
+    # A batch is also stored once its records hold this many range events (review of #423): the per-entry caps bound one
+    # entry's parse, not what 500 kept records hold, so a few heavy records (80,000 affected entries each) are stored one
+    # or a few at a time, and memory stays bounded whatever the mix. The real archive's heaviest record holds 44 (2026-12-12).
+    BATCH_EVENTS = 50_000
+    INSERT_SLICE = 5_000
     PROBLEM_LIMIT = 100
     COUNTS = %w[records created updated unchanged older withdrawn absent skipped malformed oversized skipped_lsn rejected_urls].freeze
     LOCK_KEY = "advisories.import".freeze
@@ -139,16 +144,22 @@ module Advisories
         @deadline = time_limit && Process.clock_gettime(Process::CLOCK_MONOTONIC) + time_limit
         @time_limit = time_limit
         # One entry's bytes at a time: an archive's entries may be large (48 MiB for Ubuntu's), so only parsed records
-        # are batched.
+        # are batched, by count and by the range events they hold.
+        reader.time_limit = time_limit if time_limit && reader.respond_to?(:time_limit=)
         batch = []
+        events = 0
         reader.each do |entry|
           check_deadline!
           record = parse(entry)
-          batch << record if record
-          next if batch.size < BATCH
+          next unless record
+
+          batch << record
+          events += record.packages.sum { |package| 1 + package.ranges.sum(&:size) }
+          next if batch.size < BATCH && events < BATCH_EVENTS
 
           store(batch)
           batch = []
+          events = 0
         end
         store(batch) if batch.any?
         check_deadline!
@@ -212,7 +223,8 @@ module Advisories
         by = (@counts["malformed_by_ecosystem"] ||= {})
         named.each { |ecosystem| by[ecosystem] = by.fetch(ecosystem, 0) + 1 }
       end
-      @problems << { "location" => entry.location, "id" => id_of(entry), "problem" => e.message } if @problems.size < PROBLEM_LIMIT
+      # ecosystems: the kept ecosystems the record names, so Data sources lists it only under its own (review of #423).
+      @problems << { "location" => entry.location, "id" => id_of(entry), "problem" => e.message }.merge(named.any? ? { "ecosystems" => named } : {}) if @problems.size < PROBLEM_LIMIT
       nil
     end
 
@@ -367,7 +379,8 @@ module Advisories
         r.packages.map { |p| { advisory_id: ids.fetch(r.advisory_id), ecosystem: p.ecosystem, package: p.package, ranges: p.ranges, fixed_version: p.fixed_version } }
       end
       packages += records.flat_map { |r| held!(r, ids.fetch(r.advisory_id), stored_rows.fetch(ids.fetch(r.advisory_id), [])) }.map(&:symbolize_keys)
-      AdvisoryPackage.insert_all(packages) if packages.any?
+      # In slices, so one heavy record's rows never make one huge statement (review of #423).
+      packages.each_slice(INSERT_SLICE) { |slice| AdvisoryPackage.insert_all(slice) }
     end
 
     # VT-SIGNALS (#257): a stored advisory is handed to the triage run (VT-S05), in this transaction, when its CVSS vector

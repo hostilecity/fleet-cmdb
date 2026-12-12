@@ -242,7 +242,7 @@ RSpec.describe "Operator API compliance", type: :request do
         list.size
       end
       quiet = statements.()
-      expect(quiet).to eq(18) # 17 before #364 (the marker is a column of the host statement's evaluation row); UB-OSV adds the refused records' read
+      expect(quiet).to eq(17) # as before #364: the marker is a column of the host statement's evaluation row (and UB-OSV's refused counts are not read here)
       expect(caveats("vulnerabilities")).to eq([])
       allow(VulnerabilityMatchJob).to receive(:perform_later)
       HostVulnerabilityEvaluation.transaction { VulnerabilityTriage::HostFacts.changed!(host.id) }

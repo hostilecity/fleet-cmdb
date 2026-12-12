@@ -33,7 +33,7 @@ class HostsController < ApplicationController
     @rules_defined = CisRule.exists?
     # The Exposure and Work cells' honesty rules (VT-SCORES #262), read once a page.
     @signal_statuses = Signals::Freshness.statuses
-    @scores = { sources: { signals: @signal_statuses, trackers: DebianTriage::Freshness.statuses.index_by(&:release) }, badges: Setting.vulnerability_badges, package_interval: ReportSchedule.intervals.fetch("packages"),
+    @scores = { sources: { signals: @signal_statuses, trackers: DebianTriage::Freshness.statuses.index_by(&:release), advisories: @advisory_freshness }, badges: Setting.vulnerability_badges, package_interval: ReportSchedule.intervals.fetch("packages"),
                 advisories_stale: Advisories::Freshness.stale_by_profile(@advisory_freshness) }
   end
 

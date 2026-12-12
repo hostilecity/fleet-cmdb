@@ -70,6 +70,7 @@ On one VM the two containers share the same cores, so this alone adds no capacit
 - Jobs can be held to fewer cores than requests: `docker update --cpus 1 fleet-cmdb-jobs` keeps a fleet-wide matching run from taking cores the agents' requests need (until the next deploy, which recreates the container).
 - Each has its own log (`docker logs fleet-cmdb-jobs`) and its own restart.
 - It is the shape the next step needs, where jobs run on their own VM.
+- An advisory import that runs out of memory takes down only the jobs, not the dashboard or the agent API. Since UB-OSV (#423) the Ubuntu advisory import is the largest single job: the worst archive measured under every cap peaked at 703 MiB in the job process ([configuration.md](configuration.md#advisory-data)). The recommendation, pending the owner's decision, is this container with a memory limit of about 1.5 GiB (`docker update --memory 1536m --memory-swap 1536m fleet-cmdb-jobs`, until the next deploy recreates it); no limit is set by the deploy today.
 
 `/health` and the dashboard read job state from the queue database, so they work the same either way.
 
