@@ -2265,6 +2265,32 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
       $function$
   SQL
 
+  create_function :cis_rule_counts_os_id, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.cis_rule_counts_os_id(stable jsonb)
+       RETURNS text
+       LANGUAGE sql
+       IMMUTABLE PARALLEL SAFE
+      AS $function$
+        -- The os-release id CisRules::Evaluator matches applies_to against (os_known?): a string with something other than
+        -- white space in it, else NULL (os unknown). One copy for the counts' triggers, the reconcile and CisPlatformCounts
+        -- (UB-CIS-COUNTS #415); spec/models/cis_rule_counts_os_spec.rb checks it against the evaluator. Inlined by the planner.
+        SELECT CASE WHEN jsonb_typeof(stable -> 'os' -> 'id') = 'string' AND (stable -> 'os' ->> 'id') ~ '[^[:space:]]'
+                    THEN stable -> 'os' ->> 'id' END
+      $function$
+  SQL
+
+  create_function :cis_rule_counts_os_version, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.cis_rule_counts_os_version(stable jsonb)
+       RETURNS text
+       LANGUAGE sql
+       IMMUTABLE PARALLEL SAFE
+      AS $function$
+        -- The os-release version_id applies_to's versions are compared with: a string, else NULL (UB-CIS-COUNTS #415; see
+        -- cis_rule_counts_os_id).
+        SELECT CASE WHEN jsonb_typeof(stable -> 'os' -> 'version_id') = 'string' THEN stable -> 'os' ->> 'version_id' END
+      $function$
+  SQL
+
   create_function :cis_rule_counts_sync, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.cis_rule_counts_sync(host_ids bigint[])
        RETURNS void
@@ -2275,9 +2301,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
         done bigint[];
       BEGIN
         -- Brings each host's row in cis_rule_count_hosts in line with the host (UB-CIS-COUNTS #415): whether it is in the
-        -- fleet (counted), its platform (the os-release id and version_id of its inventory, read as CisRules::Evaluator reads
-        -- them: CisPlatformCounts::OS_ID and OS_VERSION) and whether it has sent a config report. When one of these changed,
-        -- the host and its CIS results move: minus one at the old key, plus one at the new, appended to cis_rule_count_deltas.
+        -- fleet (counted), its platform (the os-release id and version_id of its inventory, as CisRules::Evaluator reads them:
+        -- cis_rule_counts_os_id, cis_rule_counts_os_version) and whether it has sent a config report. When one of these
+        -- changed, the host and its CIS results move: minus one at the old key, plus one at the new, in cis_rule_count_deltas.
         -- A host with no row yet (made now, or not reached by the backfill) gets one, and its results are added as they are.
         --
         -- Its rows are locked first, in host id order, and read in later statements, so they see what the locks' holders
@@ -2288,9 +2314,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
 
           WITH truth AS (
             SELECT h.id AS host_id, h.enrollment_state <> 'retired' AS counted,
-                   CASE WHEN jsonb_typeof(i.stable -> 'os' -> 'id') = 'string' AND (i.stable -> 'os' ->> 'id') ~ '[^[:space:]]'
-                        THEN i.stable -> 'os' ->> 'id' END AS os_id,
-                   CASE WHEN jsonb_typeof(i.stable -> 'os' -> 'version_id') = 'string' THEN i.stable -> 'os' ->> 'version_id' END AS os_version,
+                   cis_rule_counts_os_id(i.stable) AS os_id, cis_rule_counts_os_version(i.stable) AS os_version,
                    EXISTS (SELECT 1 FROM host_configs hc WHERE hc.host_id = h.id) AS reported
               FROM hosts h LEFT JOIN host_inventories i ON i.host_id = h.id
              WHERE h.id = ANY (pending)

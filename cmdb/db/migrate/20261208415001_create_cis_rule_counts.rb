@@ -13,7 +13,7 @@
 # of BATCH_HOSTS in id order for about INLINE_SECONDS at container start (it is downtime), each batch one short
 # transaction that takes its hosts' rows FOR UPDATE, as every writer of their results does, and the rest is left to
 # CisRuleCountsBackfillJob. The batch's SQL is this migration's own, so a later change to CisRuleCounts does not change
-# what it did. If the job cannot be enqueued, it says so, and bin/rails rules:rebuild_counts does the same by hand.
+# what it did. If the job cannot be enqueued, it says so, and bin/rails rules:backfill_counts finishes by hand.
 class CreateCisRuleCounts < ActiveRecord::Migration[8.1]
   disable_ddl_transaction!
 
@@ -21,7 +21,7 @@ class CreateCisRuleCounts < ActiveRecord::Migration[8.1]
   BATCH_HOSTS = 200
   LOCK_TIMEOUT = "2s".freeze
   KEY = %i[cis_rule_id cis_rule_version_id os_id os_version reported result].freeze
-  FUNCTIONS = %i[cis_rule_counts_sync cis_rule_counts_results cis_rule_counts_host cis_rule_counts_truncate_guard].freeze
+  FUNCTIONS = %i[cis_rule_counts_os_id cis_rule_counts_os_version cis_rule_counts_sync cis_rule_counts_results cis_rule_counts_host cis_rule_counts_truncate_guard].freeze
   TRIGGERS = {
     cis_rule_counts_results_insert: :cis_results, cis_rule_counts_results_update: :cis_results, cis_rule_counts_results_delete: :cis_results,
     cis_rule_counts_hosts_insert: :hosts, cis_rule_counts_hosts_update: :hosts,
@@ -83,42 +83,51 @@ class CreateCisRuleCounts < ActiveRecord::Migration[8.1]
 
   def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
+  # The cursor row is the one source of truth, read and advanced under its own lock in every batch, as
+  # CisRuleCounts.backfill! does (review of #424): a rebuild or a second backfill never ends this one early.
   def backfill
     deadline = clock + INLINE_SECONDS
-    last = 0
     synced = 0
+    last = 0
     loop do
-      ids = select_values("SELECT id FROM hosts WHERE id > #{Integer(last)} ORDER BY id LIMIT #{BATCH_HOSTS}").map(&:to_i)
-      if ids.empty?
-        execute "DELETE FROM cis_rule_count_backfills"
-        return say("counted the CIS results of #{synced} hosts", true)
-      end
-      break unless sync_batch(ids)
+      batch = sync_batch
+      return say("counted the CIS results of #{synced} hosts", true) if batch == :done
+      break if batch.nil?
 
-      synced += ids.size
-      last = ids.last
+      synced += batch.size
+      last = batch.last
       break if clock > deadline
     end
     say "counted the CIS results of #{synced} hosts in #{INLINE_SECONDS} s; the rest are counted in the background", true
     enqueue(last)
   end
 
-  def sync_batch(ids)
+  # One batch: the hosts after the cursor, or :done once there are none (the cursor row is deleted in the transaction
+  # that found that), or nil when the hosts stay busy past LOCK_TIMEOUT.
+  def sync_batch
     transaction do
       execute "SET LOCAL lock_timeout = #{quote(LOCK_TIMEOUT)}"
+      id, after = select_rows("SELECT id, after_host_id FROM cis_rule_count_backfills ORDER BY id LIMIT 1 FOR UPDATE").first
+      next :done if id.nil?
+
+      ids = select_values("SELECT id FROM hosts WHERE id > #{Integer(after)} ORDER BY id LIMIT #{BATCH_HOSTS}").map(&:to_i)
+      if ids.empty?
+        execute "DELETE FROM cis_rule_count_backfills WHERE id = #{Integer(id)}"
+        next :done
+      end
       list = ids.join(",")
       execute "SELECT 1 FROM hosts WHERE id IN (#{list}) ORDER BY id FOR UPDATE"
       execute "SELECT cis_rule_counts_sync(ARRAY[#{list}]::bigint[])"
-      execute "UPDATE cis_rule_count_backfills SET after_host_id = #{Integer(ids.last)}"
+      execute "UPDATE cis_rule_count_backfills SET after_host_id = #{ids.last} WHERE id = #{Integer(id)}"
+      ids
     end
-    true
   rescue ActiveRecord::LockWaitTimeout
-    false # left for the job
+    nil # left for the job
   end
 
   def enqueue(after)
     CisRuleCountsBackfillJob.perform_later(after:)
   rescue StandardError => e
-    say "could not enqueue CisRuleCountsBackfillJob (#{e.class}); run bin/rails rules:rebuild_counts to count the rest", true
+    say "could not enqueue CisRuleCountsBackfillJob (#{e.class}); run bin/rails rules:backfill_counts to count the rest", true
   end
 end

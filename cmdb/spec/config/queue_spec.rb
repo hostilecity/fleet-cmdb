@@ -16,7 +16,7 @@ RSpec.describe "config/queue.yml" do
     Rails.root.glob("app/jobs/*_job.rb").map { |path| path.basename(".rb").to_s.camelize.constantize } - [ ApplicationJob ]
   end
 
-  let(:evaluation_jobs) { [ EvaluationRunJob, EvaluationBatchJob, CisStaleResultsPruneJob, CisRuleCountsBackfillJob ] } # #406 and #415, after an upgrade
+  let(:evaluation_jobs) { [ EvaluationRunJob, EvaluationBatchJob, CisStaleResultsPruneJob, CisRuleCountsBackfillJob, CisRuleCountsReconcileJob ] } # #406 and #415
 
   it "runs a worker for the realtime queue only, one for the default queue (taking realtime jobs too), and one for evaluation, in every environment" do
     %w[development test production].each do |env|

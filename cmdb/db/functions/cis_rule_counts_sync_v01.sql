@@ -7,9 +7,9 @@ DECLARE
   done bigint[];
 BEGIN
   -- Brings each host's row in cis_rule_count_hosts in line with the host (UB-CIS-COUNTS #415): whether it is in the
-  -- fleet (counted), its platform (the os-release id and version_id of its inventory, read as CisRules::Evaluator reads
-  -- them: CisPlatformCounts::OS_ID and OS_VERSION) and whether it has sent a config report. When one of these changed,
-  -- the host and its CIS results move: minus one at the old key, plus one at the new, appended to cis_rule_count_deltas.
+  -- fleet (counted), its platform (the os-release id and version_id of its inventory, as CisRules::Evaluator reads them:
+  -- cis_rule_counts_os_id, cis_rule_counts_os_version) and whether it has sent a config report. When one of these
+  -- changed, the host and its CIS results move: minus one at the old key, plus one at the new, in cis_rule_count_deltas.
   -- A host with no row yet (made now, or not reached by the backfill) gets one, and its results are added as they are.
   --
   -- Its rows are locked first, in host id order, and read in later statements, so they see what the locks' holders
@@ -20,9 +20,7 @@ BEGIN
 
     WITH truth AS (
       SELECT h.id AS host_id, h.enrollment_state <> 'retired' AS counted,
-             CASE WHEN jsonb_typeof(i.stable -> 'os' -> 'id') = 'string' AND (i.stable -> 'os' ->> 'id') ~ '[^[:space:]]'
-                  THEN i.stable -> 'os' ->> 'id' END AS os_id,
-             CASE WHEN jsonb_typeof(i.stable -> 'os' -> 'version_id') = 'string' THEN i.stable -> 'os' ->> 'version_id' END AS os_version,
+             cis_rule_counts_os_id(i.stable) AS os_id, cis_rule_counts_os_version(i.stable) AS os_version,
              EXISTS (SELECT 1 FROM host_configs hc WHERE hc.host_id = h.id) AS reported
         FROM hosts h LEFT JOIN host_inventories i ON i.host_id = h.id
        WHERE h.id = ANY (pending)
