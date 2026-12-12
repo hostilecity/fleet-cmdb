@@ -9,7 +9,8 @@ RSpec.describe "Operator API compliance", type: :request do
   let(:address) { "192.0.2.20" }
   let!(:reader) { ServiceCredentials.create!(name: "Image gate", scopes: %w[compliance:read], expiry: "90d", actor: Audit::SYSTEM) }
   let(:credential) { reader.plaintext }
-  let(:host) { enrolled_host(name: "vm-01", hostname: "vm-01.example.lan").first.tap { |h| record_heartbeat(h) } }
+  # A Debian 13 host that has reported its inventory, so it is in the fleet profile (no distribution_not_in_profile).
+  let(:host) { enrolled_host(name: "vm-01", hostname: "vm-01.example.lan").first.tap { |h| record_heartbeat(h) && record_inventory(h) } }
   let(:rules) { compliance_rules(2).values.flatten } # 8 rules: critical-0, critical-1, high-0, ... low-1
 
   def compliance(id = host.id, as: credential)
@@ -88,7 +89,8 @@ RSpec.describe "Operator API compliance", type: :request do
       rules
       compliance
       expect_contract
-      expect(json).to eq("host_id" => host.id, "distribution" => nil, "cis" => empty, "vulnerabilities" => none) # no inventory yet
+      expect(json).to eq("host_id" => host.id, "distribution" => { "id" => "debian", "version_id" => "13", "in_fleet_profile" => true }, "cis" => empty,
+                         "vulnerabilities" => none)
 
       fresh_sources!
       cis_results!(host, rules[0] => "fail")
@@ -102,7 +104,9 @@ RSpec.describe "Operator API compliance", type: :request do
       findings!(other, "high", rule: "F1")
       compliance(other.id)
       expect_contract
-      expect(json["cis"]).to eq(empty)
+      # No inventory: its distribution is not known, so both parts say it may be outside the fleet profile.
+      unknown = [ { "code" => "not_evaluated", "scope" => "host" }, { "code" => "distribution_not_in_profile", "scope" => "host" } ]
+      expect(json["cis"]).to eq(empty.merge("caveats" => unknown))
       expect(json["vulnerabilities"]).to include("evaluated" => true, "fix" => 1, "attention" => 0, "low_risk" => 0, "ignorable" => 0,
                                                  "package_report_received_at" => fresh.received_at.utc.iso8601)
     end
@@ -241,7 +245,6 @@ RSpec.describe "Operator API compliance", type: :request do
         ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { compliance }
         list.size
       end
-      record_inventory(host) # its distribution is a column of the same statement (UB-API #405)
       quiet = statements.()
       expect(quiet).to eq(17) # as before #364: the marker is a column of the host statement's evaluation row
       expect(json["distribution"]).to eq("id" => "debian", "version_id" => "13", "in_fleet_profile" => true)

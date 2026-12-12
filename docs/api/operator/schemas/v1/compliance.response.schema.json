@@ -127,6 +127,7 @@
               "code": {
                 "enum": [
                   "not_evaluated",
+                  "distribution_not_in_profile",
                   "config_report_overdue",
                   "config_report_pending",
                   "rule_evaluation_pending",
@@ -295,6 +296,7 @@
               "code": {
                 "enum": [
                   "not_evaluated",
+                  "distribution_not_in_profile",
                   "not_triaged",
                   "packages_not_checked",
                   "control_lapsed",

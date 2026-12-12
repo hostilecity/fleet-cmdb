@@ -16,6 +16,10 @@
       {
         "code": "not_evaluated",
         "scope": "host"
+      },
+      {
+        "code": "distribution_not_in_profile",
+        "scope": "host"
       }
     ]
   },
@@ -31,6 +35,10 @@
     "caveats": [
       {
         "code": "not_evaluated",
+        "scope": "host"
+      },
+      {
+        "code": "distribution_not_in_profile",
         "scope": "host"
       }
     ]

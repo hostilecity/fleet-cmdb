@@ -62,8 +62,7 @@ module OperatorApi
         refuse_preregistration!(OperatorApi::TooManyPendingHosts.new, hostname) if current_credential.pending_host_cap_reached?
 
         host = Host.register!(attributes, actor: current_credential, created_by_service_credential: current_credential)
-        # A host created in this transaction has no inventory, so its distribution is null without a query.
-        render_token(host, Enrollment::IssueToken.new(host:, actor: current_credential), nil, status: :created)
+        render_token(host, Enrollment::IssueToken.new(host:, actor: current_credential), status: :created)
       end
 
       # POST /hosts/:id/enrollment_token: a new token for the credential's own pending host that has never enrolled; its
@@ -71,7 +70,7 @@ module OperatorApi
       # may hand over an enrolled host's identity.
       def enrollment_token
         host = managed_host
-        render_token(host, Enrollment::IssueToken.new(host:, actor: current_credential, require: :pending_never_enrolled), HostDistribution.of(host), status: :created)
+        render_token(host, Enrollment::IssueToken.new(host:, actor: current_credential, require: :pending_never_enrolled), status: :created)
       rescue Enrollment::IssueToken::HostEnrolled
         raise OperatorApi::HostEnrolled
       rescue Enrollment::IssueToken::HostRetired
@@ -82,7 +81,7 @@ module OperatorApi
       # starts its re-enrollment (threat model K2). Pending, revoked, and retired hosts are 409 host_not_active.
       def reenroll
         host = managed_host
-        render_token(host, Enrollment::IssueToken.new(host:, actor: current_credential, require: :active), HostDistribution.of(host), status: :created)
+        render_token(host, Enrollment::IssueToken.new(host:, actor: current_credential, require: :active), status: :created)
       rescue Enrollment::IssueToken::HostNotActive, Enrollment::IssueToken::HostRetired
         raise OperatorApi::HostNotActive
       end
@@ -91,13 +90,13 @@ module OperatorApi
       # does. The body's hostname must be the host's (threat model K5), checked under the lock with the state.
       def retire
         host = managed_host
-        distribution = HostDistribution.of(host) # read with the host; lock! and retire! reload its own columns only
+        facts = HostDistribution.facts(host) # read with the host; lock! and retire! reload its own columns only
         host.lock!
         raise OperatorApi::HostRetired if host.retired?
         raise OperatorApi::HostnameMismatch unless Host.normalize_hostname(payload["hostname"]) == host.hostname
 
         host.retire!(actor: current_credential)
-        render json: { host: host_json(host, distribution) }
+        render json: { host: host_json(host, HostDistribution.build(*facts, enrollment_state: host.enrollment_state)) }
       end
 
       # GET /hosts?hostname=: the hosts with that hostname (normalised), by id, PAGE_SIZE at a time after the cursor.
@@ -126,9 +125,11 @@ module OperatorApi
       def managed_host = HostDistribution.scope(current_credential.managed_hosts).find_by(id: params[:id]) || raise(OperatorApi::NotFound)
 
       # Issues the token (the issuer's checks run under the host lock) and answers with it and its expiry, once.
-      def render_token(host, issuer, distribution, status:)
+      # A host with a token is pending (pre-registered, or re-enrolling), so its distribution is null (HostDistribution):
+      # nothing is known yet of the machine that will redeem the token. No query is needed for it.
+      def render_token(host, issuer, status:)
         token = issuer.call
-        render_with_token({ host: host_json(host.reload, distribution), enrollment_token: { token:, expires_at: issuer.expires_at.utc.iso8601 } }, status:)
+        render_with_token({ host: host_json(host.reload, nil), enrollment_token: { token:, expires_at: issuer.expires_at.utc.iso8601 } }, status:)
       end
 
       # The two advisory locks, each wait bounded by LOCK_TIMEOUT. They are held to the end of the write's transaction.

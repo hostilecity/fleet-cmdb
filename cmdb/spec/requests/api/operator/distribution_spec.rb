@@ -68,14 +68,15 @@ RSpec.describe "Operator API distribution", type: :request do
       expect(json["distribution"]).to eq(field)
       expect(json.keys.first(2)).to eq(%w[host_id distribution]) # top level, beside host_id
       expect(response.body).not_to include(os["pretty_name"])
+      # Off the profile, both parts say so, so no gate passes the host on its counts (ADR 0036 once-over default 1).
+      %w[cis vulnerabilities].each do |part|
+        expect(json.dig(part, "caveats").include?({ "code" => "distribution_not_in_profile", "scope" => "host" })).to be(!in_profile)
+      end
 
-      op_post("/hosts/#{host.id}/reenroll")
-      expect_contract("host-token.response")
-      expect(json.dig("host", "distribution")).to eq(field) # the inventory is kept while the host re-enrolls
       op_post("/hosts/#{host.id}/retire", { "hostname" => "vm-01.example.lan" })
       expect_contract("host.response")
       expect(json.dig("host", "distribution")).to eq(field)
-      op_get("/hosts/#{host.id}") # a retired host keeps its last inventory
+      op_get("/hosts/#{host.id}") # a retired host keeps what its last machine reported
       expect(json.dig("host", "distribution")).to eq(field)
     end
   end
@@ -122,6 +123,48 @@ RSpec.describe "Operator API distribution", type: :request do
     op_get("/hosts/#{host.id}")
     expect(json.dig("host", "distribution")).to eq("id" => "ubuntu", "version_id" => "26.04", "in_fleet_profile" => true)
     expect(response.body).not_to match(/\+pro|"pro|esm/i) # in_fleet_profile aside, no word of Pro
+    op_get("/hosts/#{host.id}/compliance") # the read that knows the +pro profile key (review of #427, N2)
+    expect(json.dig("vulnerabilities", "evaluated")).to be(true)
+    expect(response.body).not_to match(/\+pro|"pro|esm/i)
+  end
+
+  # Review of #427, B1: a re-enrollment hands the host to a new machine, so the previous machine's inventory is not
+  # presented as the host's, from the start of the re-enrollment until the rebuilt machine reports.
+  it "is null from a re-enrollment until the rebuilt machine's first inventory, and the compliance read says so" do
+    host = own_host(kinds["debian 13"].first)
+    revoked = own_host(kinds["debian 13"].first, hostname: "vm-02.example.lan")
+    revoked.revoke!(actor: Audit::SYSTEM)
+
+    op_post("/hosts/#{host.id}/reenroll")
+    expect_contract("host-token.response")
+    expect(json["host"]).to include("enrollment_state" => "pending", "distribution" => nil)
+    token = json.dig("enrollment_token", "token")
+    op_get("/hosts/#{host.id}")
+    expect(json["host"]).to include("enrollment_state" => "pending", "distribution" => nil)
+
+    post_api("/api/v1/enroll", { schema_version: 1, agent_version: "0.1.0", token:, hostname: "vm-01.example.lan", machine_id: nil })
+    expect(response).to have_http_status(:created)
+    op_get("/hosts/#{host.id}")
+    expect(json["host"]).to include("enrollment_state" => "active", "distribution" => nil) # the inventory is the old machine's
+    op_get("/hosts", { hostname: "vm-01.example.lan" })
+    expect(json["hosts"].sole["distribution"]).to be_nil
+    op_get("/hosts/#{host.id}/compliance")
+    expect_contract("compliance.response")
+    expect(json["distribution"]).to be_nil
+    expect(json.dig("cis", "caveats")).to include({ "code" => "distribution_not_in_profile", "scope" => "host" })
+    expect(json.dig("vulnerabilities", "caveats")).to include({ "code" => "distribution_not_in_profile", "scope" => "host" })
+
+    travel 1.second
+    record_inventory(host.reload, os: kinds["ubuntu 26.04"].first, hostname: "vm-01.example.lan")
+    op_get("/hosts/#{host.id}")
+    expect(json.dig("host", "distribution")).to eq(expected(kinds["ubuntu 26.04"].first))
+    op_get("/hosts/#{host.id}/compliance")
+    expect(json["distribution"]).to eq(expected(kinds["ubuntu 26.04"].first))
+    expect(json.dig("cis", "caveats")).not_to include({ "code" => "distribution_not_in_profile", "scope" => "host" })
+
+    # A revoked host keeps what its last machine reported: it no longer reports, and its state says so.
+    op_get("/hosts/#{revoked.id}")
+    expect(json["host"]).to include("enrollment_state" => "revoked", "distribution" => expected(kinds["debian 13"].first))
   end
 
   it "follows the latest inventory when the host is upgraded in place off the profile" do
@@ -131,8 +174,10 @@ RSpec.describe "Operator API distribution", type: :request do
     expect(json.dig("host", "distribution")).to eq(expected(kinds["debian 14"].first))
   end
 
-  it "selects in the host reads exactly the columns the compliance read joins" do
-    expect(HostDistribution::SELECT_SQL).to eq(HostDistribution.columns("host_inventories").zip(HostDistribution::ALIASES).map { |sql, name| "#{sql} AS #{name}" }.join(", "))
+  it "selects in the host reads exactly the columns the compliance read joins, each a fixed string" do
+    host_reads = HostDistribution::SELECT_SQL.gsub(/ AS (#{HostDistribution::ALIASES.join('|')})\b/, "")
+    expect(host_reads.gsub("host_inventories.", "i.")).to eq(HostDistribution::COMPLIANCE_SQL)
+    expect(HostDistribution::SELECT_SQL.scan(/ AS (\w+)/).flatten).to eq(HostDistribution::ALIASES)
   end
 
   describe "cost" do
@@ -144,11 +189,11 @@ RSpec.describe "Operator API distribution", type: :request do
     end
 
     it "lists 1 or 50 hosts in the same number of statements, the distribution read in the statement that loads the page" do
-      first = create(:host, hostname: "vm-01.example.lan").tap { |h| inventory!(h, kinds["debian 13"].first) }
+      first = create(:host, :active, hostname: "vm-01.example.lan").tap { |h| inventory!(h, kinds["debian 13"].first) }
       op_get("/hosts", { hostname: "vm-01.example.lan" }) # warm the credential's last use
       one = statements { op_get("/hosts", { hostname: "vm-01.example.lan" }) }
       expect(json["hosts"].map { |h| h["distribution"] }).to eq([ expected(kinds["debian 13"].first) ])
-      49.times { |i| create(:host, hostname: "vm-01.example.lan").tap { |h| inventory!(h, kinds.values[i % kinds.size].first) unless i.zero? } }
+      49.times { |i| create(:host, :active, hostname: "vm-01.example.lan").tap { |h| inventory!(h, kinds.values[i % kinds.size].first) unless i.zero? } }
       fifty = statements { op_get("/hosts", { hostname: "vm-01.example.lan" }) }
       expect_contract("hosts.response")
       expect(json["hosts"].size).to eq(50)
@@ -158,7 +203,7 @@ RSpec.describe "Operator API distribution", type: :request do
     end
 
     it "reads one host in the same number of statements with or without an inventory, and never a statement of its own on host_inventories" do
-      bare = create(:host)
+      bare = create(:host, :active)
       op_get("/hosts/#{bare.id}")
       without = statements { op_get("/hosts/#{bare.id}") }
       inventory!(bare, kinds["ubuntu 26.04"].first)

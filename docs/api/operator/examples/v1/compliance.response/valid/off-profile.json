@@ -1,0 +1,46 @@
+{
+  "host_id": 1203,
+  "cis": {
+    "evaluated": true,
+    "passed": 0,
+    "failed": 0,
+    "not_readable": 0,
+    "not_applicable": 71,
+    "not_evaluated": 0,
+    "score": null,
+    "failing_rules": [],
+    "evaluated_at": "2026-12-05T08:00:04Z",
+    "config_report_received_at": "2026-12-05T08:00:01Z",
+    "caveats": [
+      {
+        "code": "distribution_not_in_profile",
+        "scope": "host"
+      }
+    ]
+  },
+  "vulnerabilities": {
+    "evaluated": false,
+    "fix": null,
+    "attention": null,
+    "low_risk": null,
+    "ignorable": null,
+    "not_triaged": null,
+    "evaluated_at": null,
+    "package_report_received_at": "2026-12-05T08:00:02Z",
+    "caveats": [
+      {
+        "code": "not_evaluated",
+        "scope": "host"
+      },
+      {
+        "code": "distribution_not_in_profile",
+        "scope": "host"
+      }
+    ]
+  },
+  "distribution": {
+    "id": "ubuntu",
+    "version_id": "26.10",
+    "in_fleet_profile": false
+  }
+}

@@ -11,7 +11,7 @@ module OperatorApi
       requires_scope "compliance:read", :show
 
       def show
-        host = Host.select(:id, :first_seen_at).find_by(id: params[:id]) or raise OperatorApi::NotFound
+        host = Host.select(:id, :first_seen_at, :enrollment_state).find_by(id: params[:id]) or raise OperatorApi::NotFound
         render json: HostComplianceRead.new(host).as_json
       end
     end

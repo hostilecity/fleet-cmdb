@@ -49,6 +49,22 @@ RSpec.describe "Operator API contract (docs/api/operator)" do
     end
   end
 
+  # UB-API #405 (review of #427, S2): every answer that carries distribution declares it the same way, so the rule that
+  # in_fleet_profile true never stands beside a null id or version_id holds in each, and the descriptions cannot drift.
+  it "declares distribution identically in every response schema that carries it, with the in-profile rule" do
+    read = ->(name, *path) { JSON.parse(root.join("schemas/v1/#{name}.schema.json").read).dig(*path, "properties", "distribution") }
+    definitions = { "host.response" => read.("host.response", "properties", "host"), "host-token.response" => read.("host-token.response", "properties", "host"),
+                    "hosts.response" => read.("hosts.response", "properties", "hosts", "items"), "compliance.response" => read.("compliance.response") }
+    expect(definitions.values).to all(eq(definitions["host.response"]))
+    expect(definitions["host.response"].values_at("if", "then")).to eq([
+      { "type" => "object", "required" => [ "in_fleet_profile" ], "properties" => { "in_fleet_profile" => { "const" => true } } },
+      { "properties" => { "id" => { "type" => "string" }, "version_id" => { "type" => "string" } } }
+    ])
+    definitions.each_key do |name|
+      expect(root.glob("examples/v1/#{name}/invalid/in-profile-without-*.json")).not_to be_empty, "#{name} has no in-profile invalid example"
+    end
+  end
+
   it "documents every error code the operator API itself defines" do
     readme = root.join("README.md").read
     codes = [ OperatorApi::ScopeRequired, OperatorApi::InvalidRequest, OperatorApi::NotFound, OperatorApi::TooManyPendingHosts,
