@@ -12,10 +12,12 @@
 # cloud image key. DISTRO says which it is: debian-13 (the default) or ubuntu-26.04. OUT receives the
 # results: results.xml (JUnit), results.md, one log per scenario, and the VM's serial console.
 #
-# Both systems run the same scenarios, except the packages group, which runs on Debian only for now: on
-# Ubuntu, needrestart's apt hook runs in Ubuntu's own mode, and the control that stops it is UB-TASKS's
-# (NEEDRESTART_SUSPEND=1), which turns the group on for Ubuntu. Ubuntu also runs scenario 312, the agent
-# under Ubuntu's AppArmor defaults. On Ubuntu the agent is installed with the apt timers on, as on a real
+# Both systems run the same scenarios. On Ubuntu the packages group also runs needrestart in Ubuntu's own
+# default mode (its apt hook's `-m u`, no `$nrconf{restart}`), so the control under test is the agent's own
+# NEEDRESTART_SUSPEND=1 on the upgrade step (UB-TASKS), with a positive control that the hook does restart
+# without it, an update still being phased in (scenario 370), and a real upgrade from Ubuntu's archive whose
+# results are recorded, not asserted (scenario 378). Ubuntu also runs scenario 312, the agent under Ubuntu's
+# AppArmor defaults. On Ubuntu the agent is installed with the apt timers on, as on a real
 # first boot, so the install page's apt-get may wait for unattended-upgrades' lock; only after the install are
 # the timers switched off, and the test waits until nothing holds apt's or dpkg's locks, so unattended-upgrades
 # cannot change the packages under a later check.
@@ -29,8 +31,9 @@
 #              against the VM's own tools, the units' sandbox exposure, and (Ubuntu) AppArmor (fleet-agent-1.0.0)
 #   updates-a  301 to 304: the supervisor killed, a hard reset, a reboot after confirming (1.0.0, 1.0.1)
 #   updates-b  305, 306, 308: a reboot before the switch, a crash loop, the units refresh (1.0.0, 1.0.1)
-#   packages   370 to 373: apply_package_updates (fleet-agent-1.0.0 is the fault build here, for the
-#              shorter lock wait of scenario 371; see below)
+#   packages   370 to 373, 376, 377 (and 378 on Ubuntu): apply_package_updates, restart_service's refusals,
+#              and the fleet profile's refusals (fleet-agent-1.0.0 is the fault build here, for the shorter
+#              lock wait of scenario 371; see below)
 #   recovery   375, a kill at the memory limit reported in the heartbeat, then 307, recovery mode (1.0.0,
 #              1.1.0 the fault build, 1.1.1). 375 runs first: 307 leaves 1.1.1 with 1.1.0 as previous, so
 #              1.0.0, which every scenario's reset starts from, is no longer installed after it.
@@ -96,7 +99,15 @@
 #                            and fvt-rm (whose upgrade would remove another package) stay and are
 #                            reported held back, reboot_required is reported and the VM is
 #                            not rebooted, needrestart names the service running the old executable and
-#                            it is not restarted, and a package report with the new version follows
+#                            it is not restarted, and a package report with the new version follows.
+#                            The library check (UB-TASKS, both systems): fvt-loadlib.service, whose own
+#                            package is not upgraded, has fvt-lib's library loaded; fvt-lib moves to 1.1,
+#                            the service keeps its main PID and needrestart's list names it. On Ubuntu,
+#                            fvt-phased 1.1 is published with Phased-Update-Percentage 0: apt keeps it back
+#                            and the result reports it held back and phased. Then, on Ubuntu, the positive
+#                            control: fvt-lib 1.2 upgraded by hand with apt-get and no NEEDRESTART_SUSPEND,
+#                            and needrestart's hook (Ubuntu mode) restarts fvt-loadlib.service, so the kept
+#                            PID above is the agent's control, not a hook that never runs.
 #   lock contention          another process holds the dpkg frontend lock: lock_timeout, nothing run.
 #                            A release waits 300 s for the lock (LOCK_WAIT, D3). In the packages group
 #                            fleet-agent-1.0.0 is the fault build (`--cfg fleet_vm_fault`), which reads
@@ -109,6 +120,18 @@
 #                            the restarted agent reports it succeeded (threat model L8)
 #   forced timeout           a maintainer script that hangs, with a 60 s deadline: timed_out, the whole
 #                            process tree ended, the repair guidance in the output
+#   restart refusals         restart_service on ssh.service is refused by the always-refused list
+#                            (protected_service), and on ssh.socket by the name check (invalid_params)
+#   outside the profile      /etc/os-release replaced by a release outside the fleet profile (Ubuntu 26.10,
+#                            Debian 14): apply_package_updates and restart_service are refused with
+#                            not_in_fleet_profile and the output names what the agent read, nothing runs;
+#                            refresh_reports still runs (UB-TASKS, ADR 0036 decision 16)
+#   Ubuntu's archive         (Ubuntu only; measured, recorded, not asserted) Ubuntu's own sources put back
+#                            and the task run against the real archive: what it upgraded, what was
+#                            phased, whether /run/reboot-required was written and for which packages, and
+#                            needrestart's stock configuration. Only "no reboot" and "no task unit left"
+#                            fail it. These are UB-SPIKE's VM questions (#379) as far as a cloud image
+#                            answers them.
 #
 # Last, recovery mode (#180, ADR 0030), with two more builds: fleet-agent-1.1.0, the VM fault build
 # (src/vm_fault.rs; `VM_FAULT=1 update-smoke-build.sh`), and fleet-agent-1.1.1, a normal build:
@@ -169,10 +192,6 @@ case $distro in
     ubuntu-26.04) os_id=ubuntu os_version_id=26.04 os="Ubuntu 26.04 LTS" ;;
     *) echo "vm-test: unknown distro $distro (debian-13, ubuntu-26.04)" >&2; exit 2 ;;
 esac
-if [ "$distro" = ubuntu-26.04 ] && [ "$group" = packages ]; then
-    echo "vm-test: the packages group runs on Debian only until UB-TASKS (needrestart's apt hook on Ubuntu)" >&2
-    exit 2
-fi
 
 # The builds each group needs, and which of them are fault builds (the rest must not be).
 case $group in
@@ -1346,12 +1365,14 @@ apparmor_defaults() {
 task_id=
 # run_task SCENARIO_ID TIMEOUT_SECONDS: the stub offers one new apply_package_updates task with that
 # deadline (each scenario runs in a subshell, so its id names the task).
+# run_task ID TIMEOUT_SECONDS [TYPE [PARAMETERS_JSON]]: the stub offers one new task (apply_package_updates
+# with no parameters unless told otherwise). ID is a number that names the task: each scenario uses its own id,
+# or ids made from it when it runs several tasks.
 run_task() {
     task_id=$(printf '00000000-0000-4000-8000-%012d' "$1")
-    shift
     rm -f "$stub/task-result-$task_id.json"
-    set_plan "$(jq -nc --arg id "$task_id" --argjson timeout "$1" \
-        '{task: {id: $id, type: "apply_package_updates", parameters: {}, timeout_seconds: $timeout, catalog_version: 1}}')"
+    set_plan "$(jq -nc --arg id "$task_id" --argjson timeout "$2" --arg type "${3:-apply_package_updates}" --argjson parameters "${4:-"{}"}" \
+        '{task: {id: $id, type: $type, parameters: $parameters, timeout_seconds: $timeout, catalog_version: 1}}')"
 }
 task_result() { cat "$stub/task-result-$task_id.json"; }
 task_done() { test -s "$stub/task-result-$task_id.json"; }
@@ -1379,8 +1400,19 @@ no_task_units() {
 
 updates_setup() {
     vm 'systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service 2>/dev/null || true'
-    # needrestart from Debian, before Debian's sources are set aside.
+    # needrestart from the distribution, before its sources are set aside, with its stock configuration: on
+    # Ubuntu that is Ubuntu's own mode (the apt hook's -m u), which restarts services; on Debian list or ask.
+    echo "needrestart before the test: $(vm "dpkg-query -W -f '\${Version} \${db:Status-Abbrev}' needrestart 2>/dev/null || echo 'not installed'")"
     vm 'DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -q update > /dev/null && DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -q install -y --no-install-recommends needrestart > /dev/null'
+    echo "needrestart's apt hook: $(vm 'cat /etc/apt/apt.conf.d/99needrestart 2>/dev/null | tr "\n" " "')"
+    echo "needrestart's restart settings (uncommented): $(vm "grep -hE '^[[:space:]]*\\\$nrconf\{restart\}' /etc/needrestart/needrestart.conf /etc/needrestart/conf.d/*.conf 2>/dev/null | tr '\n' ' ' || true")"
+    if [ "$distro" = ubuntu-26.04 ]; then
+        # The test is of Ubuntu's default mode: no explicit restart mode, and -m u in the hook (ADR 0036 section 8).
+        ! vm_ok "grep -qhE '^[[:space:]]*\\\$nrconf\{restart\}' /etc/needrestart/needrestart.conf /etc/needrestart/conf.d/*.conf" \
+            || fail "needrestart has an explicit restart mode on the stock image, so Ubuntu's default mode is not what is tested"
+        vm_ok "grep -q -- '-m u' /etc/apt/apt.conf.d/99needrestart" \
+            || fail "needrestart's apt hook does not run Ubuntu mode (-m u): $(vm 'cat /etc/apt/apt.conf.d/99needrestart' 2>&1)"
+    fi
     vm 'mkdir -p /root/vm-test-sources && find /etc/apt/sources.list.d -maxdepth 1 -type f -exec mv {} /root/vm-test-sources/ \; ;
         [ ! -s /etc/apt/sources.list ] || mv /etc/apt/sources.list /root/vm-test-sources/sources.list
         echo "deb [trusted=yes] file:/srv/fvt/repo ./" > /etc/apt/sources.list.d/fvt.list'
@@ -1391,14 +1423,21 @@ updates_setup() {
         $p build fvt-victim 1.0 && $p build fvt-rm 1.0 && $p build fvt-rm 1.1 '' 'Conflicts: fvt-victim'
         $p build fvt-slow 1.0 && $p build fvt-slow 1.1 'sleep 45'
         $p build fvt-hang 1.0 && $p build fvt-hang 1.1 'sleep 900'
+        $p build fvt-lib 1.0 && $p build fvt-lib 1.1 && $p build fvt-lib 1.2 && $p build fvt-loadlib 1.0
+        $p build fvt-phased 1.0 && $p build fvt-phased 1.1 '' 'Phased-Update-Percentage: 0'
         dpkg -i /srv/fvt/debs/fvt-demo_1.0_all.deb /srv/fvt/debs/fvt-held_1.0_all.deb \
             /srv/fvt/debs/fvt-slow_1.0_all.deb /srv/fvt/debs/fvt-hang_1.0_all.deb \
-            /srv/fvt/debs/fvt-victim_1.0_all.deb /srv/fvt/debs/fvt-rm_1.0_all.deb > /dev/null
+            /srv/fvt/debs/fvt-victim_1.0_all.deb /srv/fvt/debs/fvt-rm_1.0_all.deb \
+            /srv/fvt/debs/fvt-lib_1.0_all.deb /srv/fvt/debs/fvt-loadlib_1.0_all.deb /srv/fvt/debs/fvt-phased_1.0_all.deb > /dev/null
         apt-mark hold fvt-held > /dev/null
         rm -f /run/reboot-required
-        systemd-run --quiet --unit=fvt-demo /usr/libexec/fvt-demo infinity"
-    # The owner's opt-in (DEC-14), and polls often enough for a test.
-    vm "printf '%s\n' '' '[tasks]' 'enabled = [\"apply_package_updates\"]' '' '[task_poll]' 'interval_seconds = 10' 'min_seconds = 5' \
+        systemd-run --quiet --unit=fvt-demo /usr/libexec/fvt-demo infinity
+        printf '%s\n' '[Service]' 'ExecStart=/usr/libexec/fvt-loadlib /usr/lib/fvt/libfvt-lib.so.1' > /etc/systemd/system/fvt-loadlib.service
+        systemctl daemon-reload && systemctl start fvt-loadlib.service"
+    wait_until "fvt-loadlib to load its library" 30 vm_ok "grep -q /usr/lib/fvt/libfvt-lib.so.1 /proc/\$(systemctl show -p MainPID --value fvt-loadlib)/maps"
+    # The owner's opt-in (DEC-14), and polls often enough for a test. restart_service for scenario 376; its
+    # allowlist names only a test service (a protected one there is a configuration error, DEC-15).
+    vm "printf '%s\n' '' '[tasks]' 'enabled = [\"refresh_reports\", \"apply_package_updates\", \"restart_service\"]' 'allowed_services = [\"fvt-loadlib.service\"]' '' '[task_poll]' 'interval_seconds = 10' 'min_seconds = 5' \
         >> /etc/fleet-agent/config.toml && $LIB/current/fleet-agent check-config > /dev/null && systemctl restart fleet-agent"
     since=$(date +%s.%N)
     wait_until "a heartbeat after enabling the task" 90 event_exists "[.[] | select(.kind == \"heartbeat\" and .status == 200 and .at > $since)] | length > 0"
@@ -1413,44 +1452,90 @@ package_report_since() {
         && jq -e --arg v "$2" '[.packages[] | select(.name == "fvt-demo" and .version == $v)] | length == 1' "$stub/packages.json" > /dev/null
 }
 
+main_pid() { vm "systemctl show -p MainPID --value $1"; }
+
 packages_upgraded() {
     updates_setup
     # fvt-rm 1.1 conflicts with the installed fvt-victim: its upgrade would need a removal, so it is
-    # kept back, and reported held back.
-    vm 'bash /tmp/vm-test-packages.sh publish fvt-demo_1.1_all.deb fvt-held_1.1_all.deb fvt-rm_1.1_all.deb'
-    local boot invocation started
+    # kept back, and reported held back. fvt-lib 1.1 replaces the library fvt-loadlib.service has loaded. On
+    # Ubuntu, fvt-phased 1.1 is still being phased in at 0%: apt keeps it back (Debian's apt would too, but
+    # Debian's archive phases nothing, so its leg leaves it out).
+    local publish='fvt-demo_1.1_all.deb fvt-held_1.1_all.deb fvt-rm_1.1_all.deb fvt-lib_1.1_all.deb' held='["fvt-held", "fvt-rm"]' phased='[]'
+    if [ "$distro" = ubuntu-26.04 ]; then
+        publish+=' fvt-phased_1.1_all.deb'
+        held='["fvt-held", "fvt-phased", "fvt-rm"]'
+        phased='["fvt-phased"]'
+    fi
+    vm "bash /tmp/vm-test-packages.sh publish $publish"
+    local boot invocation started pid
     boot=$(boot_id)
     invocation=$(vm 'systemctl show -p InvocationID --value fvt-demo')
+    pid=$(main_pid fvt-loadlib)
     # The task asks for the package report as soon as the upgrade has ended, before its last steps, so
     # the report may arrive before the result: it is looked for from the task's start.
     started=$(date +%s.%N)
     run_task "$1" 3600
     expect_task succeeded
     [ "$(version_of fvt-demo)" = 1.1 ] || fail "fvt-demo is $(version_of fvt-demo), expected 1.1"
+    [ "$(version_of fvt-lib)" = 1.1 ] || fail "fvt-lib is $(version_of fvt-lib), expected 1.1"
+    [ "$(version_of fvt-loadlib)" = 1.0 ] || fail "fvt-loadlib's own package changed: $(version_of fvt-loadlib)"
     [ "$(version_of fvt-held)" = 1.0 ] || fail "the held fvt-held was upgraded to $(version_of fvt-held)"
+    [ "$(version_of fvt-phased)" = 1.0 ] || fail "fvt-phased, phased at 0%, was upgraded to $(version_of fvt-phased)"
     task_result | jq -e '.details.reboot_required == true' > /dev/null || fail "reboot_required is not true"
-    task_result | jq -e '.details.packages_upgraded == 1' > /dev/null || fail "packages_upgraded is not 1"
+    task_result | jq -e '.details.packages_upgraded == 2' > /dev/null || fail "packages_upgraded is not 2"
     [ "$(version_of fvt-rm)" = 1.0 ] || fail "fvt-rm was upgraded, removing fvt-victim"
     vm_ok 'dpkg-query -W fvt-victim' || fail "fvt-victim was removed"
-    if ! task_result | jq -e '.details.packages_held_back == ["fvt-held", "fvt-rm"]' > /dev/null; then
-        task_result | jq -r .output | sed -n '/--simulate/,/needrestart -b/p' >&2
-        fail "packages_held_back is not [fvt-held, fvt-rm]"
+    if ! task_result | jq -e --argjson want "$held" '.details.packages_held_back == $want' > /dev/null; then
+        task_result | jq -r .output | sed -n '/--no-remove upgrade/,/needrestart -b/p' >&2
+        fail "packages_held_back is not $held: $(task_result | jq -c .details.packages_held_back)"
+    fi
+    if ! task_result | jq -e --argjson want "$phased" '.details.packages_phased == $want' > /dev/null; then
+        task_result | jq -r .output | sed -n '/--no-remove upgrade/,/needrestart -b/p' >&2
+        fail "packages_phased is not $phased: $(task_result | jq -c .details.packages_phased)"
     fi
     task_result | jq -e '.details.services_needing_restart | index("fvt-demo.service")' > /dev/null \
         || fail "needrestart did not name fvt-demo.service: $(task_result | jq -c .details.services_needing_restart)"
+    task_result | jq -e '.details.services_needing_restart | index("fvt-loadlib.service")' > /dev/null \
+        || fail "needrestart did not name fvt-loadlib.service, which still has fvt-lib 1.0 loaded: $(task_result | jq -c .details.services_needing_restart)"
     output_has '$ /usr/bin/apt-get -q --error-on=any -o DPkg::Lock::Timeout=300 update'
     output_has 'Unpacking fvt-demo (1.1) over (1.0)'
+    output_has 'Unpacking fvt-lib (1.1) over (1.0)'
     output_has '$ /usr/sbin/needrestart -b -r l'
-    output_has '1 package upgraded: fvt-demo'
+    output_has '2 packages upgraded: fvt-demo, fvt-lib'
     output_has 'the task never reboots'
+    if [ "$distro" = ubuntu-26.04 ]; then
+        output_has '1 update still being phased in by the distribution, so apt kept it back'
+        echo "apt's phasing lines, as the agent captured them:"
+        task_result | jq -r .output | grep -A2 -iE 'phas' | head -n 20 || true
+    fi
     [ "$(boot_id)" = "$boot" ] || fail "the VM rebooted"
     [ "$(vm 'systemctl show -p InvocationID --value fvt-demo')" = "$invocation" ] || fail "fvt-demo.service was restarted"
+    [ "$(main_pid fvt-loadlib)" = "$pid" ] || fail "fvt-loadlib.service was restarted (main PID $pid, now $(main_pid fvt-loadlib)): needrestart's hook ran during the upgrade"
     no_task_units || fail "a task unit is left: $(vm "systemctl list-units --all --plain --no-legend 'fleet-agent-task-*'")"
     wait_until "a package report with fvt-demo 1.1" 120 package_report_since "$started" 1.1
+    jq -e '[.packages[] | select(.name == "fvt-lib" and .version == "1.1")] | length == 1' "$stub/packages.json" > /dev/null \
+        || fail "the package report does not show fvt-lib 1.1"
     vm 'rm -f /run/reboot-required'
-    echo "fvt-demo 1.0 -> 1.1, fvt-held and fvt-rm held back, reboot required and not done, fvt-demo.service named and not restarted, package report sent"
+    echo "fvt-demo and fvt-lib upgraded, held back $held (phased $phased), reboot required and not done, fvt-demo.service and fvt-loadlib.service named and not restarted (fvt-loadlib keeps PID $pid), package report sent"
     agent_limits "apply_package_updates and its package report"
-    printf '%s' "succeeded: 1 upgraded, 2 held back, reboot_required" > "$tmp/last-result"
+    local result="succeeded: 2 upgraded, held back $held, phased $phased, reboot_required; library user kept its PID and was listed"
+    if [ "$distro" = ubuntu-26.04 ]; then
+        # The positive control: the same kind of upgrade by hand, without the agent's NEEDRESTART_SUSPEND=1, and
+        # needrestart's hook in Ubuntu mode restarts the library's user. Without it, the kept PID above could
+        # mean only that the hook never runs here.
+        vm 'bash /tmp/vm-test-packages.sh publish fvt-lib_1.2_all.deb'
+        pid=$(main_pid fvt-loadlib)
+        local hook
+        hook=$(vm 'DEBIAN_FRONTEND=noninteractive apt-get -q update > /dev/null && DEBIAN_FRONTEND=noninteractive apt-get -q -y -o Dpkg::Options::=--force-confold upgrade 2>&1 | tail -n 15')
+        echo "the upgrade by hand, without NEEDRESTART_SUSPEND (last lines):"
+        printf '%s\n' "$hook"
+        [ "$(version_of fvt-lib)" = 1.2 ] || fail "the control upgrade did not install fvt-lib 1.2"
+        wait_until "needrestart's hook to restart fvt-loadlib.service" 30 vm_ok "[ \"\$(systemctl show -p MainPID --value fvt-loadlib)\" != '$pid' ]"
+        [ "$(boot_id)" = "$boot" ] || fail "the VM rebooted"
+        echo "control: without NEEDRESTART_SUSPEND, Ubuntu mode restarted fvt-loadlib.service (PID $pid, now $(main_pid fvt-loadlib))"
+        result+="; control: without NEEDRESTART_SUSPEND the hook restarted it"
+    fi
+    printf '%s' "$result" > "$tmp/last-result"
 }
 
 lock_contention() {
@@ -1514,6 +1599,93 @@ forced_timeout() {
     [ "$status" != "ii " ] || fail "fvt-hang is fully installed: the upgrade was not stopped"
     echo "stopped at the deadline; fvt-hang left as '$status', as the repair guidance says"
     agent_limits "an upgrade stopped at its deadline"
+}
+
+# restart_service's refusals on the VM (UB-TASKS): ssh.service by the always-refused list, ssh.socket (how Ubuntu
+# starts SSH) by the name check. Nothing is restarted: sshd keeps its PID.
+restart_refusals() {
+    local ssh_unit ssh_pid
+    ssh_unit=$(vm 'systemctl show -p Id --value ssh.service')
+    ssh_pid=$(main_pid ssh.service)
+    echo "the VM's SSH units: $(vm "systemctl list-unit-files --no-legend --plain 'ssh*' 'sshd*' | awk '{print \$1\" \"\$2}' | tr '\n' ';'")"
+    run_task "$(($1 * 10 + 1))" 300 restart_service '{"service": "ssh.service"}'
+    expect_task refused protected_service
+    run_task "$(($1 * 10 + 2))" 300 restart_service '{"service": "ssh.socket"}'
+    expect_task refused invalid_params
+    [ "$(main_pid ssh.service)" = "$ssh_pid" ] || fail "ssh.service ($ssh_unit) was restarted"
+    no_task_units || fail "a task unit is left"
+    printf '%s' "ssh.service: protected_service; ssh.socket: invalid_params; sshd kept its PID" > "$tmp/last-result"
+}
+
+# The fleet profile (UB-TASKS, ADR 0036 decision 16): with /etc/os-release saying a release outside the profile,
+# as after an in-place upgrade, the tasks that change the VM are refused with not_in_fleet_profile and nothing
+# runs; refresh_reports still runs. os-release is put back afterwards, whatever happened.
+os_release_restore() { vm 'if [ -e /root/vm-test-os-release ]; then rm -f /etc/os-release && mv /root/vm-test-os-release /etc/os-release; fi' || true; }
+outside_profile() {
+    local fake pid
+    case $distro in
+        ubuntu-26.04) fake='PRETTY_NAME="Ubuntu 26.10"\nNAME="Ubuntu"\nVERSION_ID="26.10"\nID=ubuntu\nID_LIKE=debian\n' ;;
+        *) fake='PRETTY_NAME="Debian GNU/Linux 14 (forky)"\nNAME="Debian GNU/Linux"\nVERSION_ID="14"\nID=debian\n' ;;
+    esac
+    trap os_release_restore EXIT
+    vm "mv /etc/os-release /root/vm-test-os-release && printf '$fake' > /etc/os-release"
+    vm 'bash /tmp/vm-test-packages.sh publish fvt-slow_1.1_all.deb'
+    pid=$(main_pid fvt-loadlib)
+    local slow
+    slow=$(version_of fvt-slow)
+    run_task "$(($1 * 10 + 1))" 3600
+    expect_task refused not_in_fleet_profile
+    case $distro in
+        ubuntu-26.04) output_has 'this VM runs Ubuntu 26.10 (os-release ID "ubuntu", VERSION_ID "26.10"), architecture x86_64, outside the fleet profile' ;;
+        *) output_has 'this VM runs Debian GNU/Linux 14 (forky) (os-release ID "debian", VERSION_ID "14"), architecture x86_64, outside the fleet profile' ;;
+    esac
+    echo "the refusal's output: $(task_result | jq -r .output)"
+    run_task "$(($1 * 10 + 2))" 300 restart_service '{"service": "fvt-loadlib.service"}'
+    expect_task refused not_in_fleet_profile
+    [ "$(version_of fvt-slow)" = "$slow" ] || fail "fvt-slow changed from $slow to $(version_of fvt-slow): the update ran"
+    [ "$(main_pid fvt-loadlib)" = "$pid" ] || fail "fvt-loadlib.service was restarted"
+    no_task_units || fail "a task unit is left"
+    run_task "$(($1 * 10 + 3))" 600 refresh_reports '{}'
+    expect_task succeeded "" 300
+    os_release_restore
+    trap - EXIT
+    # Back in the profile, the same restart runs.
+    run_task "$(($1 * 10 + 4))" 300 restart_service '{"service": "fvt-loadlib.service"}'
+    expect_task succeeded
+    [ "$(main_pid fvt-loadlib)" != "$pid" ] || fail "fvt-loadlib.service was not restarted once back in the profile"
+    printf '%s' "both refused with not_in_fleet_profile, nothing run; refresh_reports ran; in the profile again, the restart ran" > "$tmp/last-result"
+}
+
+# Ubuntu's own archive (measured, recorded, not asserted): the task against the real archive the image came
+# from, with needrestart in its stock mode. Records what UB-SPIKE's VM half (#379) asks where a cloud image can
+# answer: phasing as Ubuntu's archive does it, /run/reboot-required after real upgrades, needrestart's stock
+# files. Fails only if the VM rebooted or a task unit was left.
+ubuntu_archive_measured() {
+    local boot
+    boot=$(boot_id)
+    # shellcheck disable=SC2016 # expanded in the guest
+    vm 'rm -f /etc/apt/sources.list.d/fvt.list /run/reboot-required /run/reboot-required.pkgs
+        for f in /root/vm-test-sources/*; do
+            case $f in */sources.list) cp "$f" /etc/apt/sources.list ;; *) cp "$f" /etc/apt/sources.list.d/ ;; esac
+        done'
+    echo "--- needrestart's stock files"
+    vm 'dpkg-query -W needrestart; ls -l /etc/needrestart/conf.d/ 2>&1; cat /etc/apt/apt.conf.d/99needrestart; grep -nE "nrconf\{(restart|ui|kernelhints|ucodehints)\}" /etc/needrestart/needrestart.conf' 2>&1 || true
+    echo "--- what is pending, by the simulation (kernel, libc6, dbus, systemd marked)"
+    vm 'DEBIAN_FRONTEND=noninteractive apt-get -q update > /dev/null; apt-get -q -s upgrade | grep -E "^(Inst|Not upgrading|The following|  )" | head -n 80' 2>&1 || true
+    run_task "$1" 3600
+    wait_until "the result of the task against Ubuntu's archive" 1500 task_done
+    set_plan '{}'
+    echo "--- the result: $(task_result | jq -c '{outcome, reason, details}')"
+    echo "--- apt's phasing lines in the task's output"
+    task_result | jq -r .output | grep -iA4 'phas' | head -n 30 || echo "(none: nothing in the archive is being phased to this VM)"
+    echo "--- /run/reboot-required after the upgrade"
+    vm 'ls -l /run/reboot-required* 2>&1; cat /run/reboot-required.pkgs 2>/dev/null' 2>&1 || true
+    echo "--- kernel, libc6, dbus and systemd: before and after"
+    task_result | jq -r .output | grep -E '^(Unpacking|Setting up) (linux-image|linux-modules|libc6|dbus|systemd)[^ ]* ' | head -n 20 || true
+    echo "--- running kernel: $(vm 'uname -r'); installed: $(vm "dpkg-query -W -f '\${Package} ' 'linux-image-[0-9]*'")"
+    [ "$(boot_id)" = "$boot" ] || fail "the VM rebooted"
+    no_task_units || fail "a task unit is left: $(vm "systemctl list-units --all --plain --no-legend 'fleet-agent-task-*'")"
+    printf '%s' "measured: $(task_result | jq -r '.outcome + (if .reason then " (" + .reason + ")" else "" end)'); upgraded $(task_result | jq -r '.details.packages_upgraded // "unknown"'), phased $(task_result | jq -c '.details.packages_phased // "unknown"'), reboot flag $(vm 'test -e /run/reboot-required && echo written || echo absent') ($(vm 'cat /run/reboot-required.pkgs 2>/dev/null | tr "\n" " "' || true)); no reboot" > "$tmp/last-result"
 }
 
 # --- Memory and task limits (#182) -------------------------------------------------------------------
@@ -1617,12 +1789,16 @@ if in_group updates-b; then
     scenario 306 "Crash-looping release across a reboot" crash_loop_and_reboot
     scenario 308 "Confirmed update refreshes the units (#232)" units_refreshed
 fi
-# The packages group runs on Debian only until UB-TASKS (see the top).
-if in_group packages && [ "$distro" = debian-13 ]; then
-    scenario 370 "Package updates applied, no reboot (AC-3.4, AC-3.5)" packages_upgraded
+if in_group packages; then
+    scenario 370 "Package updates applied, no reboot, library user kept and listed, phased held back (AC-3.4, AC-3.5, UB-TASKS)" packages_upgraded
     scenario 371 "Package manager lock held: lock_timeout" lock_contention
     scenario 372 "Agent restarted during the upgrade (L8)" agent_restart_mid_upgrade
     scenario 373 "Forced timeout ends the process tree" forced_timeout
+    scenario 376 "restart_service refuses ssh.service and ssh.socket (DEC-15, UB-TASKS)" restart_refusals
+    scenario 377 "Outside the fleet profile: update and restart refused, nothing run (UB-TASKS)" outside_profile
+    if [ "$distro" = ubuntu-26.04 ]; then
+        scenario 378 "Ubuntu's archive: a real upgrade, measured and recorded (UB-TASKS, #379)" ubuntu_archive_measured
+    fi
 fi
 # In "all", after the package scenarios as before; in a group, last, for what ran in its VM.
 [ "$group" != all ] || scenario 374 "The agent stays inside its memory and task limits (#182)" within_limits

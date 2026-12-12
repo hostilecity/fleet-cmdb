@@ -185,12 +185,12 @@ Fix the cause (a busy or stuck systemd, or something other than a regular file i
 
 ## Package updates succeed, but vulnerabilities stay open
 
-**Apply package updates** succeeds, yet the host's **Vulnerabilities** tab still lists findings with a fixed version. Debian publishes most security fixes in its security repository. If the VM's APT sources leave it out, `apt-get upgrade` never sees those fixes. VMs built from a minimal template often lack it.
+**Apply package updates** succeeds, yet the host's **Vulnerabilities** tab still lists findings with a fixed version. Debian and Ubuntu publish most security fixes in their security repositories. If the VM's APT sources leave it out, `apt-get upgrade` never sees those fixes. VMs built from a minimal template often lack it.
 
 1. On the VM, check that the repository is there:
 
    ```sh
-   apt-cache policy | grep -- -security     # should list trixie-security
+   apt-cache policy | grep -- -security     # Debian 13: trixie-security; Ubuntu 26.04: resolute-security
    ```
 
 2. If nothing is listed, add it. On Debian 13, in `/etc/apt/sources.list.d/debian.sources`:
@@ -203,6 +203,16 @@ Fix the cause (a busy or stuck systemd, or something other than a regular file i
    Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
    ```
 
+   On Ubuntu 26.04 LTS, in `/etc/apt/sources.list.d/ubuntu.sources` (with your own mirror, here `mirror.example.lan`):
+
+   ```
+   Types: deb
+   URIs: http://mirror.example.lan/ubuntu
+   Suites: resolute-security
+   Components: main
+   Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+   ```
+
 3. Run **Apply package updates** on the host again. Its package report follows, and the fixed findings close.
 4. If some stay open, the fix may be held back. The task respects holds, installs no new packages, and removes none, so a fix that needs a new dependency is left alone. On the VM:
 
@@ -212,6 +222,8 @@ Fix the cause (a busy or stuck systemd, or something other than a regular file i
    ```
 
    Install those by hand (`apt-get install <package>`) once you have checked what they change.
+
+   On Ubuntu, the task's result may also list packages as **phased**: Ubuntu is still rolling those updates out, a share of machines at a time, and apt keeps them back until this VM's turn. The task never forces them (ADR 0036). Security updates are never phased, so a phased package is not a missing security fix. `apt-get -s upgrade` lists them under "Not upgrading yet due to phasing".
 
 ## The package database needs repair
 

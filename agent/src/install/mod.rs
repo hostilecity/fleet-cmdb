@@ -27,6 +27,8 @@ mod enroll;
 mod fsx;
 mod layout;
 mod preflight;
+// The fleet profile's table, which the update and restart tasks check too (UB-TASKS, ADR 0036 decision 16).
+pub(crate) use preflight::{SUPPORTED_NAMES, is_supported};
 mod qr;
 mod systemd;
 mod token;

@@ -29,9 +29,10 @@ class Task < ApplicationRecord
   # not_supported: the host no longer reports supporting the type; not_enabled_locally: the VM's configuration
   # does not enable the type (DEC-14); not_allowed_locally: the service is not on the VM's own allowlist;
   # not_allowed_on_server: it is no longer on the server's allowlist; protected_service: the service is one that
-  # is always refused (DEC-15).
+  # is always refused (DEC-15); not_in_fleet_profile: the VM runs a release or architecture outside the fleet
+  # profile, so its agent refuses every task that may change it (UB-TASKS, ADR 0036 decision 16, owner 2026-12-07).
   REFUSED_REASONS = %w[unknown_type invalid_params not_supported not_enabled_locally not_allowed_locally
-                       not_allowed_on_server protected_service].freeze
+                       not_allowed_on_server protected_service not_in_fleet_profile].freeze
   REASONS = { "failed" => FAILED_REASONS, "refused" => REFUSED_REASONS }.freeze
 
   # The attributes an agent's result sets beside the outcome (P3-S04).

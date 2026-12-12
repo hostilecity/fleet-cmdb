@@ -691,7 +691,7 @@ impl<'a, R: Rng> Poller<'a, R> {
                 exit_status: None,
                 started_at: None,
                 finished_at: rfc3339(wall),
-                output: String::new(),
+                output: self.executor.refusal_output(why),
                 output_truncated: false,
                 details: serde_json::Map::new(),
             });

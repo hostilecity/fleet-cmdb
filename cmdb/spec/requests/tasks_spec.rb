@@ -103,6 +103,7 @@ RSpec.describe "Tasks pages", type: :request do
       expect(page.at_css("h1").text).to eq("Task ##{task.id}: Apply package updates on sim-021")
       expect(page.at_css("#result h2").text).to start_with("Succeeded in 4 min 0 s: Reboot required. 2 services use old libraries.")
       expect(page.at_css("#task_details").text).to include("nginx.service, cron.service", "Exit status")
+      expect(page.at_css("#held_back")).to be_nil
       expect(page.at_css("#task_facts").text).to include("apply_package_updates", "sim-021.example.lan", "Not once running")
       timeline = rows("#task_timeline").map { |row| row.text.squish }
       expect(timeline.size).to eq(5)
@@ -121,6 +122,21 @@ RSpec.describe "Tasks pages", type: :request do
       expect(response.body).to eq(task.output)
       get "/tasks/#{batch.tasks.last.id}/output"
       expect(response).to have_http_status(:not_found)
+    end
+
+    it "lists what an update upgraded and held back, marking updates still being phased in (mockup task.html, UB-TASKS)" do
+      task = run(create_task(task_host, type: "apply_package_updates"))
+      task.succeed!(actor: task.host, exit_status: 0, report: report("packages_upgraded" => 14, "packages_held_back" => %w[acme-daemon libfoo1<b>],
+                                                                     "packages_phased" => %w[libfoo1<b>]))
+      get "/tasks/#{task.id}"
+      details = page.at_css("#task_details").text
+      expect(details).to include("Packages upgraded14")
+      expect(page.at_css("#held_back").text).to start_with("acme-daemon, libfoo1<b> (phased). Not upgraded: on hold, still being phased in")
+      expect(page.at_css("#held_back").inner_html).to include("libfoo1&lt;b&gt;") # text from the VM, escaped
+      nothing = run(create_task(task_host, type: "apply_package_updates"))
+      nothing.succeed!(actor: nothing.host, exit_status: 0, report: report("packages_held_back" => []))
+      get "/tasks/#{nothing.id}"
+      expect(page.at_css("#held_back").text).to eq("None")
     end
 
     it "says what each state means in plain words" do
@@ -196,6 +212,31 @@ RSpec.describe "Tasks pages", type: :request do
       get "/tasks/#{silent.id}"
       expect(page.at_css("#result h2").text).to eq("Timed out: no result from the agent")
       expect(rows("#task_timeline").last.text).to include("No result within the time limit")
+
+      # UB-TASKS: the agent's refusal outside the fleet profile, with the system the host reported.
+      upgraded = task_host(name: "sim-041")
+      HostInventory.create!(host: upgraded, stable: { "os" => { "id" => "ubuntu", "version_id" => "26.10", "pretty_name" => "Ubuntu 26.10" } }, volatile: {},
+                            stable_hash: SecureRandom.hex(32), report_id: SecureRandom.uuid, schema_version: 1, collected_at: Time.current, received_at: Time.current)
+      off_profile = run(create_task(upgraded, type: "apply_package_updates"))
+      off_profile.refuse!(actor: upgraded, reason: "not_in_fleet_profile", output: "this VM runs Ubuntu 26.10 ...", report: report)
+      get "/tasks/#{off_profile.id}"
+      expect(page.at_css("#result h2").text).to eq("Refused: outside the fleet profile")
+      expect(page.at_css("#outside_profile").text).to eq("This host runs Ubuntu 26.10, outside the fleet profile; the agent refuses this task.")
+      expect(page.at_css("#result").text).to include("Nothing ran.", "not in the fleet profile")
+      expect(page.at_css("#task_output").text).to eq("this VM runs Ubuntu 26.10 ...")
+      get "/tasks", params: { state: "problem" }
+      expect(page.at_css("#task_list").text).to include("Outside the fleet profile.")
+      unknown = run(create_task(task_host(name: "sim-042")))
+      unknown.refuse!(actor: unknown.host, reason: "not_in_fleet_profile", report: report)
+      get "/tasks/#{unknown.id}"
+      expect(page.at_css("#outside_profile").text).to eq("This host runs a system, outside the fleet profile; the agent refuses this task.")
+      bare = task_host(name: "sim-043")
+      HostInventory.create!(host: bare, stable: { "os" => { "id" => "debian", "version_id" => "14" } }, volatile: {},
+                            stable_hash: SecureRandom.hex(32), report_id: SecureRandom.uuid, schema_version: 1, collected_at: Time.current, received_at: Time.current)
+      no_name = run(create_task(bare))
+      no_name.refuse!(actor: bare, reason: "not_in_fleet_profile", report: report)
+      get "/tasks/#{no_name.id}"
+      expect(page.at_css("#outside_profile").text).to start_with("This host runs debian 14, outside")
 
       expired = create_task(task_host(name: "sim-004"))
       expired.expire!(actor: Audit::SYSTEM)

@@ -35,6 +35,26 @@ module TaskCreation
 
   def choice(entry) = choices.find { |choice| choice.entry == entry }
 
+  # A targeted host whose latest inventory puts it outside the fleet profile, with what it reported (UB-TASKS).
+  OutsideProfile = Data.define(:host, :id, :version_id)
+
+  # The hosts of `hosts` whose agent will refuse a task of `entry`'s type because the host runs a release outside
+  # the fleet profile (ADR 0036 decision 16): every type but a read-only one. Read from the hosts' current
+  # inventories (HostDistribution, as the operator API reads them) in one statement whatever the number of hosts
+  # (at most a batch's). A host with no current inventory is not listed: nothing is known, so nothing is claimed;
+  # the agent's own check decides there. The server still sends the task: the agent's check is the control.
+  def outside_profile(hosts, entry)
+    return [] if entry.privilege == "read_only"
+
+    by_id = hosts.index_by(&:id)
+    HostDistribution.scope(Host.where(id: by_id.keys)).order(:id).filter_map do |row|
+      field = HostDistribution.of(row)
+      next if field.nil? || field["in_fleet_profile"]
+
+      OutsideProfile.new(host: by_id.fetch(row.id), id: field["id"], version_id: field["version_id"])
+    end
+  end
+
   # Active hosts whose agent reports the type as supported and enabled (P3-A01), not counting a restart's allowlists.
   def capable_hosts(entry)
     Host.active.where(machine_id_mismatch_at: nil).where(task_catalog_version: entry.since..)

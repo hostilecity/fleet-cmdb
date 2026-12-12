@@ -144,6 +144,7 @@ mod tests {
             TaskSettings::default(),
             // Never asked: this type runs no program, let alone one in a transient unit.
             Box::new(crate::tasks::executor::unit::Systemd),
+            std::sync::Arc::new(crate::tasks::fleet_profile::Fixed(None)),
         )
     }
 

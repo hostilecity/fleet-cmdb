@@ -277,6 +277,7 @@ fn rig_with(host: FakeHost, lock_wait: Duration) -> Rig {
         vec![Box::new(task)],
         TaskSettings::default(),
         Box::new(SharedApt(apt)),
+        std::sync::Arc::new(crate::tasks::fleet_profile::Fixed(None)),
     );
     Rig {
         apt,
@@ -360,6 +361,7 @@ fn a_clean_upgrade_succeeds_reports_what_changed_and_asks_for_a_package_report()
             "reboot_required": false,
             "packages_upgraded": 3,
             "packages_held_back": ["acme-held", "acme-needsnew"],
+            "packages_phased": [],
             "services_needing_restart": ["cron.service", "nginx.service"],
         })
     );
@@ -594,6 +596,7 @@ fn output_that_was_cut_leaves_the_details_read_from_it_out() {
     let ran = rig.run(3600, &TestControl::default()).unwrap();
     assert_eq!(ran.outcome, Outcome::Succeeded, "{}", &ran.output[..200]);
     assert!(!ran.details.contains_key("packages_held_back"));
+    assert!(!ran.details.contains_key("packages_phased"));
     assert!(!ran.details.contains_key("services_needing_restart"));
     // The task's output says how much of it was cut.
     assert!(ran.output_truncated);
@@ -985,6 +988,7 @@ fn privilege_smoke_apt_simulation_runs_in_a_task_unit() {
         ))],
         TaskSettings::default(),
         Box::new(crate::tasks::executor::unit::Systemd),
+        std::sync::Arc::new(crate::tasks::fleet_profile::Fixed(None)),
     );
     let mut task = delivered(TYPE_ID, json!({}), 300);
     task.id = "00000000-0000-4000-8000-00000000a504".into();
@@ -1005,4 +1009,237 @@ fn privilege_smoke_the_lock_check_and_the_listing_work_inside_the_sandbox() {
     let installed = RealSystem.installed(&Shutdown::default()).unwrap();
     assert!(installed.len() > 50, "{} packages", installed.len());
     assert!(apt::Apt.present(&RealSystem));
+}
+
+// --- Ubuntu 26.04 (UB-TASKS) -------------------------------------------------------------------------
+
+/// apt 3's upgrade on Ubuntu 26.04, with a security update from `resolute-security`, an update still being
+/// phased in, and one kept back (written in apt 3's format; the Ubuntu VM leg runs the real one).
+const UBUNTU_UPGRADE: &str = "\
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Calculating upgrade...
+The following packages will be upgraded:
+  libssl3t64 openssl
+Not upgrading yet due to phasing:
+  gst-plugins-base1.0-tools  libgstreamer-plugins-base1.0-0
+Not upgrading:
+  acme-conflicts
+
+Summary:
+  Upgrading: 2, Installing: 0, Removing: 0, Not Upgrading: 3
+  Download size: 3,220 kB
+Get:1 http://archive.example.lan/ubuntu resolute-security/main amd64 libssl3t64 amd64 3.5.3-1ubuntu1.2 [1,870 kB]
+Unpacking libssl3t64:amd64 (3.5.3-1ubuntu1.2) over (3.5.3-1ubuntu1.1) ...
+Setting up openssl (3.5.3-1ubuntu1.2) ...
+";
+
+/// The simulation of the same state: phasing applies to it too, so the phased updates are no `Inst` line.
+const UBUNTU_SIMULATED: &str = "\
+Calculating upgrade...
+Not upgrading yet due to phasing:
+  gst-plugins-base1.0-tools  libgstreamer-plugins-base1.0-0
+The following packages will be upgraded:
+  acme-conflicts
+Inst acme-conflicts [1.0-1ubuntu1] (1.1-1ubuntu1 Ubuntu:26.04/resolute-security [amd64])
+Inst acme-held [2.0-0ubuntu0.26.04.1] (2.0-0ubuntu0.26.04.2 Ubuntu:26.04/resolute-updates [amd64])
+Conf acme-conflicts (1.1-1ubuntu1 Ubuntu:26.04/resolute-security [amd64])
+";
+
+#[test]
+fn ubuntu_origins_and_the_phasing_block_are_read() {
+    // Ubuntu's origin in the simulation reads as Debian's does.
+    assert_eq!(
+        apt::read_pending(UBUNTU_SIMULATED),
+        [
+            "acme-conflicts",
+            "acme-held",
+            "gst-plugins-base1.0-tools",
+            "libgstreamer-plugins-base1.0-0"
+        ]
+    );
+    assert_eq!(
+        apt::read_phased(UBUNTU_UPGRADE),
+        [
+            "gst-plugins-base1.0-tools",
+            "libgstreamer-plugins-base1.0-0"
+        ]
+    );
+    // Kept back ("Not upgrading:") is not phased, and nothing after the block is read as a package.
+    assert!(!apt::read_phased(UBUNTU_UPGRADE).contains(&"acme-conflicts".to_owned()));
+    // apt 2's header, one name per line.
+    assert_eq!(
+        apt::read_phased(
+            "The following upgrades have been deferred due to phasing:\n  libfoo1 libbar2\n  zed\n0 upgraded, 0 newly installed, 0 to remove and 3 not upgraded.\n"
+        ),
+        ["libbar2", "libfoo1", "zed"]
+    );
+    // Debian prints no such block.
+    assert!(
+        apt::read_phased(
+            "Inst curl [8.14.1-2] (8.14.1-3 Debian-Security:13/stable-security [amd64])\n"
+        )
+        .is_empty()
+    );
+    assert!(
+        apt::read_phased("Not upgrading yet due to phasing:\n  Bad_Name ok-name\n")
+            .eq(&["ok-name"])
+    );
+}
+
+#[test]
+fn phased_updates_are_reported_held_back_and_phased_and_never_forced() {
+    let rig = debian();
+    rig.host.listing(&[
+        ("libssl3t64:amd64", "3.5.3-1ubuntu1.1"),
+        ("openssl:amd64", "3.5.3-1ubuntu1.1"),
+    ]);
+    rig.host.listing(&[
+        ("libssl3t64:amd64", "3.5.3-1ubuntu1.2"),
+        ("openssl:amd64", "3.5.3-1ubuntu1.2"),
+    ]);
+    rig.apt.reply(UPGRADE, 0, UBUNTU_UPGRADE);
+    rig.apt.reply(SIMULATE, 0, UBUNTU_SIMULATED);
+    rig.apt.reply(NEEDRESTART, 0, "NEEDRESTART-VER: 3.8\nNEEDRESTART-KCUR: 7.0.0-22-generic\nNEEDRESTART-KEXP: 7.0.0-22-generic\nNEEDRESTART-KSTA: 1\n");
+    let ran = rig.run(3600, &TestControl::default()).unwrap();
+    assert_eq!(ran.outcome, Outcome::Succeeded, "{}", ran.output);
+    assert_eq!(ran.details["packages_upgraded"], json!(2));
+    assert_eq!(
+        ran.details["packages_held_back"],
+        json!([
+            "acme-conflicts",
+            "acme-held",
+            "gst-plugins-base1.0-tools",
+            "libgstreamer-plugins-base1.0-0"
+        ])
+    );
+    assert_eq!(
+        ran.details["packages_phased"],
+        json!([
+            "gst-plugins-base1.0-tools",
+            "libgstreamer-plugins-base1.0-0"
+        ])
+    );
+    assert_eq!(ran.details["reboot_required"], json!(false));
+    assert!(ran.output.contains("2 updates still being phased in by the distribution, so apt kept them back; the task never forces phased updates: gst-plugins-base1.0-tools, libgstreamer-plugins-base1.0-0"), "{}", ran.output);
+    // Never forced: no program carries the option that would include them.
+    for program in [apt::Apt.refresh(), apt::Apt.upgrade(), apt::Apt.pending()] {
+        assert!(
+            !program.args.iter().any(|a| a.contains("Phased")),
+            "{:?}",
+            program.args
+        );
+    }
+    let body = crate::tasks::wire::result_body(&crate::tasks::wire::ResultFields {
+        outcome: ran.outcome,
+        reason: ran.reason,
+        exit_status: ran.exit_status,
+        started_at: Some(crate::report::rfc3339(ran.started_at)),
+        finished_at: crate::report::rfc3339(ran.finished_at),
+        output: ran.output.clone(),
+        output_truncated: ran.output_truncated,
+        details: ran.details.clone(),
+    });
+    crate::collect::contract::assert_conforms("v1", "task-result.request", &body);
+}
+
+#[test]
+fn a_phased_update_named_only_by_the_upgrade_or_only_by_the_simulation_is_still_reported() {
+    for only_upgrade in [true, false] {
+        let rig = debian();
+        rig.host.listing(&[("a:amd64", "1")]);
+        rig.host.listing(&[("a:amd64", "1")]);
+        let block = "Not upgrading yet due to phasing:\n  libphased1\n";
+        rig.apt.reply(
+            UPGRADE,
+            0,
+            if only_upgrade { block } else { "0 upgraded\n" },
+        );
+        rig.apt
+            .reply(SIMULATE, 0, if only_upgrade { "" } else { block });
+        let ran = rig.run(3600, &TestControl::default()).unwrap();
+        assert_eq!(
+            ran.details["packages_held_back"],
+            json!(["libphased1"]),
+            "{only_upgrade}"
+        );
+        assert_eq!(
+            ran.details["packages_phased"],
+            json!(["libphased1"]),
+            "{only_upgrade}"
+        );
+    }
+    // A simulation that failed leaves both unknown, whatever the upgrade said; the output still names them.
+    let rig = debian();
+    rig.host.listing(&[("a:amd64", "1")]);
+    rig.host.listing(&[("a:amd64", "1")]);
+    rig.apt.reply(
+        UPGRADE,
+        0,
+        "Not upgrading yet due to phasing:\n  libphased1\n",
+    );
+    rig.apt.reply(SIMULATE, 100, "E: simulation failed\n");
+    let ran = rig.run(3600, &TestControl::default()).unwrap();
+    assert!(!ran.details.contains_key("packages_held_back"));
+    assert!(!ran.details.contains_key("packages_phased"));
+    assert!(
+        ran.output
+            .contains("1 update still being phased in by the distribution, so apt kept it back"),
+        "{}",
+        ran.output
+    );
+}
+
+#[test]
+fn an_ubuntu_lock_held_by_unattended_upgrades_is_a_lock_timeout() {
+    let rig = debian();
+    rig.host.listing(&[("a:amd64", "1")]);
+    rig.apt.reply(
+        UPGRADE,
+        100,
+        "Waiting for cache lock: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1312 (unattended-upgr)...\nE: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1312 (unattended-upgr)\nE: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?\n",
+    );
+    let ran = rig.run(3600, &TestControl::default()).unwrap();
+    assert_eq!(
+        (ran.outcome, ran.reason),
+        (Outcome::Failed, Some("lock_timeout")),
+        "{}",
+        ran.output
+    );
+    assert!(
+        !ran.output.contains("dpkg --configure -a"),
+        "{}",
+        ran.output
+    );
+}
+
+#[test]
+fn a_70_kernel_upgrade_on_ubuntu_needs_a_reboot_and_none_is_done() {
+    let rig = debian();
+    rig.host
+        .listing(&[("linux-image-7.0.0-22-generic:amd64", "7.0.0-22.22")]);
+    rig.host.listing(&[
+        ("linux-image-7.0.0-22-generic:amd64", "7.0.0-22.22"),
+        ("linux-image-7.0.0-28-generic:amd64", "7.0.0-28.28"),
+    ]);
+    rig.apt.reply(
+        NEEDRESTART,
+        0,
+        "NEEDRESTART-VER: 3.8\nNEEDRESTART-KCUR: 7.0.0-22-generic\nNEEDRESTART-KEXP: 7.0.0-28-generic\nNEEDRESTART-KSTA: 3\nNEEDRESTART-SVC: systemd-journald.service\n",
+    );
+    let ran = rig.run(3600, &TestControl::default()).unwrap();
+    assert_eq!(ran.outcome, Outcome::Succeeded, "{}", ran.output);
+    assert_eq!(ran.details["reboot_required"], json!(true));
+    assert!(
+        ran.output
+            .contains("a newer kernel is installed than the one running"),
+        "{}",
+        ran.output
+    );
+    assert!(ran.output.contains("the task never reboots"));
+    assert_eq!(
+        ran.details["services_needing_restart"],
+        json!(["systemd-journald.service"])
+    );
 }

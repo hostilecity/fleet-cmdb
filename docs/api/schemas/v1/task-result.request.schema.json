@@ -37,7 +37,7 @@
       ]
     },
     "reason": {
-      "description": "Why the task failed or was refused: required for those outcomes, and null or absent for the others. failed: nonzero_exit, interrupted (the agent stopped mid-task, or found a started task without a result when it started again), lock_timeout (the package manager's lock stayed held), agent_error, or not_run (the agent holds the task in its ledger but never ran it, because the server never answered its start with run: true; it sends this when the server delivers that id again, so the task is closed instead of waiting for its expiry; P3-S05). refused: unknown_type, invalid_params, not_supported, not_enabled_locally, not_allowed_locally, or protected_service.",
+      "description": "Why the task failed or was refused: required for those outcomes, and null or absent for the others. failed: nonzero_exit, interrupted (the agent stopped mid-task, or found a started task without a result when it started again), lock_timeout (the package manager's lock stayed held), agent_error, or not_run (the agent holds the task in its ledger but never ran it, because the server never answered its start with run: true; it sends this when the server delivers that id again, so the task is closed instead of waiting for its expiry; P3-S05). refused: unknown_type, invalid_params, not_supported, not_enabled_locally, not_allowed_locally, protected_service, or not_in_fleet_profile (the VM's os-release or architecture is outside the fleet profile, so the agent refuses every task that may change the VM; the output says what it found; UB-TASKS, ADR 0036 decision 16).",
       "type": [
         "string",
         "null"
@@ -54,6 +54,7 @@
         "not_enabled_locally",
         "not_allowed_locally",
         "protected_service",
+        "not_in_fleet_profile",
         null
       ]
     },
@@ -119,7 +120,21 @@
           "maximum": 20000
         },
         "packages_held_back": {
-          "description": "apply_package_updates: packages with a newer version available that the upgrade left as they were (on hold, or the upgrade would need a new package or a removal), each once, sorted. Absent when not known.",
+          "description": "apply_package_updates: packages with a newer version available that the upgrade left as they were (on hold, still being phased in by the distribution, or the upgrade would need a new package or a removal), each once, sorted. Absent when not known.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9][a-z0-9+.-]+(:[a-z0-9-]+)?$"
+          }
+        },
+        "packages_phased": {
+          "description": "apply_package_updates: those of packages_held_back whose update the distribution is still phasing in (Ubuntu's phased updates; apt keeps them back, and the task never forces them: ADR 0036 decided here 8, UB-TASKS), each once, sorted; empty on Debian. Sent with packages_held_back, absent when it is.",
           "type": [
             "array",
             "null"
@@ -222,7 +237,8 @@
               "not_supported",
               "not_enabled_locally",
               "not_allowed_locally",
-              "protected_service"
+              "protected_service",
+              "not_in_fleet_profile"
             ]
           }
         }

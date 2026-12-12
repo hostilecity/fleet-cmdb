@@ -22,7 +22,7 @@
     {
       "type": "restart_service",
       "name": "Restart a service",
-      "description": "Asks systemd to restart one service unit, the one named by the service parameter (systemctl restart), and reports whether the unit is active afterwards. The unit must be on the server's restart allowlist and on this VM's own allowlist, or the task is refused with nothing run. The agent's own unit, ssh and sshd, systemd-* units, networking, and D-Bus are always refused, even when listed (DEC-15). Disabled on every VM until enabled in its local configuration (DEC-14).",
+      "description": "Asks systemd to restart one service unit, the one named by the service parameter (systemctl restart), and reports whether the unit is active afterwards. The unit must be on the server's restart allowlist and on this VM's own allowlist, or the task is refused with nothing run. The agent's own unit, ssh and sshd, systemd-* units, networking, and D-Bus are always refused, even when listed (DEC-15); a socket unit such as Ubuntu's ssh.socket is not a service name and is refused as invalid. On a VM whose release or architecture is outside the fleet profile (Debian 13 or Ubuntu 26.04 LTS, on x86_64) it is refused with nothing run (not_in_fleet_profile, ADR 0036 decision 16). Disabled on every VM until enabled in its local configuration (DEC-14).",
       "since": 1,
       "privilege": "service_manager",
       "interruptible": false,
@@ -47,7 +47,7 @@
     {
       "type": "apply_package_updates",
       "name": "Apply package updates",
-      "description": "Runs apt-get update, then apt-get upgrade, non-interactively: keeps local configuration files (--force-confold, --force-confdef), respects package holds, installs no new packages, removes nothing, and never runs dist-upgrade. Waits a bounded time for the dpkg lock and fails clearly if it stays held. Never reboots: it reports whether a reboot is required and which services need a restart, without restarting them, then sends a package report. Debian only. Cannot be interrupted once running; after 60 minutes it is terminated gently and the result says the dpkg database may need dpkg --configure -a (DEC-16). Disabled on every VM until enabled in its local configuration (DEC-14).",
+      "description": "Runs apt-get update, then apt-get upgrade, non-interactively, from the VM's configured sources, on Debian 13 and Ubuntu 26.04 LTS alike: keeps local configuration files (--force-confold, --force-confdef), respects package holds, installs no new packages, removes nothing, never runs dist-upgrade, and never forces Ubuntu's phased updates, which are reported as held back and phased. The upgrade runs with NEEDRESTART_SUSPEND=1, so needrestart's apt hook restarts nothing. Waits a bounded time for the dpkg lock and fails clearly if it stays held. Never reboots: it reports whether a reboot is required and which services need a restart, without restarting them, then sends a package report. On a VM whose release or architecture is outside the fleet profile it is refused with nothing run (not_in_fleet_profile, ADR 0036 decision 16). Cannot be interrupted once running; after 60 minutes it is terminated gently and the result says the dpkg database may need dpkg --configure -a (DEC-16). Disabled on every VM until enabled in its local configuration (DEC-14).",
       "since": 1,
       "privilege": "package_manager",
       "interruptible": false,

@@ -324,8 +324,49 @@ RSpec.describe "Creating a task", type: :request do
       expect(page.text).not_to include("All hosts run their task")
 
       confirm(type: "apply_package_updates", target: { host_ids: [ host.id ] })
-      expect(page.css(".runs pre.code").first.text).to start_with("/usr/bin/apt-get update")
-      expect(page.css(".runs .never").text).to include("It does not reboot")
+      code = page.css(".runs pre.code").first.text
+      expect(code).to start_with("/usr/bin/apt-get -q --error-on=any -o DPkg::Lock::Timeout=300 update")
+      # UB-TASKS: the exact vectors, the hook suspended on the upgrade, and the whole fixed environment.
+      expect(code).to include("-o APT::Get::Upgrade-Allow-New=false --no-remove upgrade", "(with NEEDRESTART_SUSPEND=1: needrestart's apt hook does not run)",
+                              "/usr/sbin/needrestart -b -r l", "NEEDRESTART_MODE=l, APT_LISTCHANGES_FRONTEND=none, UCF_FORCE_CONFFOLD=1")
+      expect(page.css(".runs ol").text).to include("configured Debian or Ubuntu sources", "listed as phased; the task never forces it",
+                                                   "Debian 13 or Ubuntu 26.04 LTS on x86_64")
+      expect(page.css(".runs .never").text).to include("It does not reboot", "change the Debian or Ubuntu release")
+    end
+
+    it "names the targeted hosts whose agent will refuse because they run a release outside the fleet profile (UB-TASKS)" do
+      allow_restart("nginx.service")
+      inside = task_host(name: "sim-031", tags: %w[web])
+      upgraded = task_host(name: "sim-032", tags: %w[web])
+      forky = task_host(name: "sim-033", tags: %w[web])
+      unreported = task_host(name: "sim-034", tags: %w[web])
+      inventory = lambda do |host, os|
+        HostInventory.create!(host:, stable: { "os" => os }, volatile: {}, stable_hash: SecureRandom.hex(32), report_id: SecureRandom.uuid, schema_version: 1,
+                              collected_at: Time.current, received_at: Time.current)
+      end
+      inventory.call(inside, { "id" => "ubuntu", "version_id" => "26.04", "pretty_name" => "Ubuntu 26.04 LTS" })
+      inventory.call(upgraded, { "id" => "ubuntu", "version_id" => "26.10", "pretty_name" => "Ubuntu 26.10" })
+      inventory.call(forky, { "id" => "debian", "version_id" => nil, "pretty_name" => "Debian GNU/Linux forky/sid" })
+
+      queries = count_queries { confirm(type: "apply_package_updates", target: { tag: "web" }) }
+      notice = page.at_css("#confirm_outside_profile")
+      expect(notice.text.squish).to start_with("2 of them run a release outside the fleet profile: the agent will refuse. sim-032 (ubuntu 26.10), sim-033 (debian).")
+      expect(notice.css("a").map { |a| a["href"] }).to eq([ "/hosts/#{upgraded.id}", "/hosts/#{forky.id}" ])
+      # Nothing known is nothing claimed: a host with no inventory is not named; and every host still gets the task.
+      expect(notice.text).not_to include("sim-034", "sim-031")
+      expect(page.at_css("#confirm_targeted").text).to include("sim-031", "sim-032", "sim-033", "sim-034")
+      expect(unreported.inventory).to be_nil
+
+      # One statement for the list, at any number of targeted hosts.
+      task_host(name: "sim-035", tags: %w[web]).tap { |host| inventory.call(host, { "id" => "ubuntu", "version_id" => "24.04" }) }
+      expect(count_queries { confirm(type: "apply_package_updates", target: { tag: "web" }) }).to eq(queries)
+      expect(page.at_css("#confirm_outside_profile").text).to include("sim-035 (ubuntu 24.04)")
+
+      confirm(type: "restart_service", parameters: { service: "nginx.service" }, target: { tag: "web" })
+      expect(page.at_css("#confirm_outside_profile").text).to include("3 of them run")
+      # refresh_reports only reads: the agent runs it anywhere.
+      confirm(type: "refresh_reports", target: { tag: "web" })
+      expect(page.at_css("#confirm_outside_profile")).to be_nil
     end
   end
 

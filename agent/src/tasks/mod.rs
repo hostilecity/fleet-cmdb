@@ -25,6 +25,7 @@ pub mod catalog;
 // Parts of the executor's API are used only by the tests (test-only task types).
 #[allow(dead_code)]
 pub mod executor;
+pub mod fleet_profile;
 pub mod ledger;
 pub mod poller;
 pub mod settings;

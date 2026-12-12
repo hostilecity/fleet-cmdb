@@ -244,7 +244,18 @@ impl Executor for Counting {
         if task.parameters.get("bad").is_some() {
             return Err(reason::INVALID_PARAMS);
         }
+        if task.parameters.get("off_profile").is_some() {
+            return Err(crate::tasks::executor::NOT_IN_FLEET_PROFILE);
+        }
         Ok(())
+    }
+
+    fn refusal_output(&self, reason: &str) -> String {
+        if reason == crate::tasks::executor::NOT_IN_FLEET_PROFILE {
+            "this VM runs Ubuntu 26.10, outside the fleet profile".into()
+        } else {
+            String::new()
+        }
     }
 
     fn recover(&self, _: &crate::tasks::ledger::Task) -> crate::tasks::executor::Recovered {
@@ -1360,4 +1371,39 @@ fn a_missed_hint_costs_one_heartbeat_and_no_hint_at_all_costs_at_most_the_poll_i
         worst > poll - 10,
         "the sweep reached the end of an interval: {worst}"
     );
+}
+
+#[test]
+fn a_refusal_outside_the_fleet_profile_says_what_the_agent_found_and_nothing_starts() {
+    // UB-TASKS: the refusal's output names what the agent read; the other refusals' output stays empty.
+    let rig = Rig::new(all_enabled());
+    let executor = Counting::new(&["restart_service"]);
+    let ids = [
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002",
+    ];
+    let server = Server::with(vec![
+        task(ids[0], "restart_service", json!({"off_profile": true})),
+        task(ids[1], "restart_service", json!({"bad": true})),
+    ]);
+    let mut poller = rig.poller(&executor, None);
+    ticks(&mut poller, &server, 4);
+    assert_eq!(executor.total(), 0);
+    assert!(server.starts.borrow().is_empty());
+    let results = server.results();
+    assert_eq!(results.len(), 2);
+    let (_, off) = &results[0];
+    assert_eq!(
+        (off["outcome"].as_str(), off["reason"].as_str()),
+        (Some("refused"), Some("not_in_fleet_profile"))
+    );
+    assert_eq!(
+        off["output"],
+        "this VM runs Ubuntu 26.10, outside the fleet profile"
+    );
+    crate::collect::contract::assert_conforms("v1", "task-result.request", off);
+    let (_, bad) = &results[1];
+    assert_eq!(bad["reason"], "invalid_params");
+    assert!(bad["output"].as_str().is_none_or(str::is_empty), "{bad}");
+    assert!(!poller.ledger().unwrap().task(ids[0]).unwrap().started);
 }

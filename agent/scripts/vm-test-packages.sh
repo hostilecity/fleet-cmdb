@@ -16,6 +16,10 @@
 # $FVT_CHROOT if it is set; fvt-lib, fvt-idlelib, fvt-netlib, fvt-lolib, fvt-chrootlib, fvt-ctlib, and fvt-aalib (the AppArmor
 # scenario's) ship a shared library (a copy of zlib's) under /usr/lib/fvt whose bytes differ per version; fvt-uselib and fvt-idle ship /usr/libexec/NAME, which maps the given
 # file into memory and waits, as a program maps a library.
+#
+# For the package update scenarios' library check (UB-TASKS): fvt-loadlib ships /usr/libexec/fvt-loadlib,
+# which loads the shared library it is given with the dynamic loader (dlopen, through Python's ctypes), as a
+# program links a library, and waits. Its own package is never upgraded; the library's is.
 set -euo pipefail
 
 case ${1:?} in
@@ -49,6 +53,12 @@ case ${1:?} in
                 mkdir -p "$d/usr/lib/fvt"
                 cp "$(readlink -f /usr/lib/x86_64-linux-gnu/libz.so.1)" "$d/usr/lib/fvt/lib$name.so.1"
                 printf '%s' "$version" >> "$d/usr/lib/fvt/lib$name.so.1"
+                ;;
+            fvt-loadlib)
+                mkdir -p "$d/usr/libexec"
+                printf '%s\n' '#!/usr/bin/python3' 'import ctypes, sys, time' \
+                    'lib = ctypes.CDLL(sys.argv[1])' 'time.sleep(86400)' > "$d/usr/libexec/$name"
+                chmod 0755 "$d/usr/libexec/$name"
                 ;;
             fvt-uselib | fvt-idle)
                 mkdir -p "$d/usr/libexec"

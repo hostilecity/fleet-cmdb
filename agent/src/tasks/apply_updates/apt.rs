@@ -1,4 +1,5 @@
-//! Debian's package manager, apt and dpkg, for `apply_package_updates` (DEC-16, DEC-01).
+//! Debian's and Ubuntu's package manager, apt and dpkg, for `apply_package_updates` (DEC-16, DEC-01 as
+//! amended by DEC-36). Both systems run the same vectors (ADR 0036 decided here 8).
 //!
 //! Every program here is a fixed vector written in this file: no task parameter, no package name, and
 //! no option reaches it. The options are DEC-16's policy, one by one:
@@ -14,6 +15,17 @@
 //! | `-o APT::Get::Upgrade-Allow-New=false` | Installs no new package (`apt-get upgrade`'s default, stated) |
 //! | no `--allow-change-held-packages`, `--allow-downgrades`, `--with-new-pkgs` | Holds are respected; nothing is downgraded |
 //! | `upgrade`, never `dist-upgrade` or `full-upgrade` | DEC-16 |
+//!
+//! The upgrade's unit also gets `NEEDRESTART_SUSPEND=1` (UB-TASKS, ADR 0036 decision 5): needrestart's
+//! apt hook then does not run at all ("the apt-get(8) hook will not run needrestart"). On Ubuntu the hook
+//! runs needrestart in Ubuntu's own mode (`-m u`), which restarts services and which `NEEDRESTART_MODE=l`
+//! is not shown to stop (LP #2068543); on Debian it changes nothing. Only the upgrade gets it: the agent's
+//! own `needrestart -b -r l` (step 4) is a direct call, not the hook, and still lists the services.
+//!
+//! **Phased updates** (Ubuntu): apt keeps back an update that is still being phased in, and lists it under
+//! its own header, never as an `Inst` line ([`PHASING`]). The task never sets
+//! `APT::Get::Always-Include-Phased-Updates` (ADR 0036 decided here 8); it reads that list from the
+//! upgrade's output and from the simulation's, and reports the packages as held back, and as phased.
 //!
 //! Held back packages are found afterwards with a simulation that changes nothing (`--simulate`), with
 //! holds ignored and new packages allowed, so it lists every package `upgrade` left behind and why
@@ -31,6 +43,9 @@ use crate::tasks::catalog::Privilege;
 use crate::tasks::executor::Program;
 
 const APT_GET: &str = "/usr/bin/apt-get";
+/// What the upgrade's unit gets beside the fixed environment: needrestart's apt hook does not run.
+pub const UPGRADE_SETENV: &[&str] = &["--setenv=NEEDRESTART_SUSPEND=1"];
+
 /// The optional restart checker (Debian package `needrestart`).
 pub const NEEDRESTART: &str = "/usr/sbin/needrestart";
 /// dpkg's database, which must exist for apt to be this host's manager.
@@ -101,7 +116,10 @@ impl Manager for Apt {
     }
 
     fn upgrade(&self) -> Program {
-        package_manager(APT_GET, UPGRADE_ARGS)
+        Program {
+            unit_setenv: UPGRADE_SETENV,
+            ..package_manager(APT_GET, UPGRADE_ARGS)
+        }
     }
 
     fn pending(&self) -> Program {
@@ -110,6 +128,10 @@ impl Manager for Apt {
 
     fn read_pending(&self, output: &str) -> Vec<String> {
         read_pending(output)
+    }
+
+    fn read_phased(&self, output: &str) -> Vec<String> {
+        read_phased(output)
     }
 
     fn restart_check(&self, system: &dyn System) -> Option<Program> {
@@ -150,6 +172,7 @@ fn package_manager(path: &'static str, args: &'static [&'static str]) -> Program
         args,
         operand: None,
         privilege: Privilege::PackageManager,
+        unit_setenv: &[],
     }
 }
 
@@ -160,10 +183,51 @@ const KEPT_BACK: &[&str] = &[
     "Not upgrading:",
 ];
 
+/// The headers of apt's list of updates it keeps back while they are being phased in: apt 2's, and apt 3's
+/// (Ubuntu 26.04).
+const PHASING: &[&str] = &[
+    "The following upgrades have been deferred due to phasing:",
+    "Not upgrading yet due to phasing:",
+];
+
+/// The names under each header of `headers`, indented, as apt lists packages (several to a line), until the
+/// first line that is not indented.
+fn listed_under<'a>(output: &'a str, headers: &[&str]) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    let mut inside = false;
+    for line in output.lines() {
+        if headers.contains(&line.trim_end()) {
+            inside = true;
+        } else if inside && line.starts_with(' ') {
+            names.extend(line.split_whitespace());
+        } else {
+            inside = false;
+        }
+    }
+    names
+}
+
+/// Sorted, each once, only names a package name can be.
+fn package_names(names: Vec<&str>) -> Vec<String> {
+    let mut names: Vec<String> = names
+        .into_iter()
+        .filter(|name| is_package_name(name))
+        .map(str::to_owned)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// The updates apt kept back because they are being phased in ([`PHASING`]): sorted, each once.
+pub fn read_phased(output: &str) -> Vec<String> {
+    package_names(listed_under(output, PHASING))
+}
+
 /// The packages a simulated upgrade would still upgrade, `Inst name [installed] (candidate ...)`
 /// (a line without `[installed]` is a new package, not an upgrade), and those it keeps back (an
-/// upgrade that would need a removal: the indented names under [`KEPT_BACK`]). Sorted, each once,
-/// only names a package name can be.
+/// upgrade that would need a removal: the indented names under [`KEPT_BACK`]), and those being phased in
+/// ([`PHASING`]). Sorted, each once, only names a package name can be.
 pub fn read_pending(output: &str) -> Vec<String> {
     let mut names: Vec<&str> = output
         .lines()
@@ -173,24 +237,9 @@ pub fn read_pending(output: &str) -> Vec<String> {
             rest.starts_with('[').then_some(name)
         })
         .collect();
-    let mut in_kept_back = false;
-    for line in output.lines() {
-        if KEPT_BACK.contains(&line.trim_end()) {
-            in_kept_back = true;
-        } else if in_kept_back && line.starts_with(' ') {
-            names.extend(line.split_whitespace());
-        } else {
-            in_kept_back = false;
-        }
-    }
-    let mut names: Vec<String> = names
-        .into_iter()
-        .filter(|name| is_package_name(name))
-        .map(str::to_owned)
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    names
+    names.extend(listed_under(output, KEPT_BACK));
+    names.extend(listed_under(output, PHASING));
+    package_names(names)
 }
 
 /// needrestart's batch output: `NEEDRESTART-SVC: <unit>` per service, `NEEDRESTART-KSTA: <n>` for

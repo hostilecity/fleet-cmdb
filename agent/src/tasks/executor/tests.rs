@@ -135,6 +135,7 @@ pub fn program(path: &'static str, args: &'static [&'static str], privilege: Pri
         args,
         operand: None,
         privilege,
+        unit_setenv: &[],
     }
 }
 
@@ -270,6 +271,7 @@ pub fn registry(tasks: Vec<Fixed>, units: &'static FakeUnits) -> Registry {
             .collect(),
         TaskSettings::default(),
         Box::new(Shared(units)),
+        std::sync::Arc::new(crate::tasks::fleet_profile::Fixed(None)),
     )
 }
 
@@ -829,6 +831,7 @@ fn no_program_starts_once_the_deadline_has_passed() {
         vec![Box::new(Late)],
         TaskSettings::default(),
         Box::new(Shared(units)),
+        std::sync::Arc::new(crate::tasks::fleet_profile::Fixed(None)),
     );
     let ran = registry
         .run(
@@ -1049,6 +1052,7 @@ fn real_units_registry(programs: Vec<Program>) -> Registry {
         vec![Box::new(Fixed::new("apply_package_updates", programs))],
         TaskSettings::default(),
         Box::new(unit::Systemd),
+        std::sync::Arc::new(crate::tasks::fleet_profile::Fixed(None)),
     )
 }
 
@@ -1109,4 +1113,117 @@ fn privilege_smoke_package_manager_unit_is_stopped_at_its_deadline() {
         .status(&Generated::task_unit(&task.id, 1).unwrap())
         .unwrap();
     assert!(status.missing() || !status.running(), "{status:?}");
+}
+
+// --- The fleet profile (UB-TASKS, ADR 0036 decision 16) ------------------------------------------------
+
+fn profile_registry(
+    outside: Option<&'static str>,
+    units: &'static FakeUnits,
+    marker: &std::path::Path,
+) -> Registry {
+    let touch = || sh(format!("touch '{}'", marker.display()));
+    let tasks: Vec<Box<dyn TaskImpl>> = vec![
+        Box::new(Fixed::new("apply_package_updates", vec![touch()])),
+        Box::new(Fixed::new("refresh_reports", vec![touch()])),
+        Box::new(crate::tasks::restart_service::RestartService::production()),
+    ];
+    let settings = {
+        let table: toml::Table = toml::from_str(
+            "[tasks]\nenabled = [\"refresh_reports\", \"restart_service\", \"apply_package_updates\"]\nallowed_services = [\"nginx.service\"]\n",
+        )
+        .unwrap();
+        TaskSettings::from_value(table.get("tasks"))
+    };
+    Registry::new(
+        tasks,
+        settings,
+        Box::new(Shared(units)),
+        Arc::new(crate::tasks::fleet_profile::Fixed(outside)),
+    )
+}
+
+#[test]
+fn outside_the_fleet_profile_the_tasks_that_change_the_vm_are_refused_and_nothing_runs() {
+    let dir = crate::test_support::TempDir::new();
+    let marker = dir.path("ran");
+    let units = fake_units();
+    let found = "this VM runs Ubuntu 26.10 (os-release ID \"ubuntu\", VERSION_ID \"26.10\"), architecture x86_64, outside the fleet profile";
+    let registry = profile_registry(Some(found), units, &marker);
+    for (task_type, parameters) in [
+        ("apply_package_updates", json!({})),
+        ("restart_service", json!({"service": "nginx.service"})),
+        // Refused for the profile before its own checks: the operator learns the real reason first.
+        ("restart_service", json!({"service": "ssh.service"})),
+        ("apply_package_updates", json!({"bad": 1})),
+    ] {
+        let task = delivered(task_type, parameters.clone(), 60);
+        assert_eq!(
+            registry.check(&task),
+            Err(NOT_IN_FLEET_PROFILE),
+            "{task_type} {parameters}"
+        );
+        let ran = registry.run(&task, &TestControl::default()).unwrap();
+        assert_eq!(
+            (ran.outcome, ran.reason),
+            (Outcome::Failed, Some("agent_error")),
+            "run is never reached after a refusal"
+        );
+    }
+    assert_eq!(registry.refusal_output(NOT_IN_FLEET_PROFILE), found);
+    assert_eq!(registry.refusal_output("protected_service"), "");
+    assert!(units.calls().is_empty(), "{:?}", units.calls());
+    assert!(!marker.exists(), "a program ran");
+    // refresh_reports only reads: it is never refused for the profile.
+    let refresh = delivered("refresh_reports", json!({}), 60);
+    assert_eq!(registry.check(&refresh), Ok(()));
+    assert_eq!(
+        registry
+            .run(&refresh, &TestControl::default())
+            .unwrap()
+            .outcome,
+        Outcome::Succeeded
+    );
+    assert!(marker.exists());
+}
+
+#[test]
+fn in_the_fleet_profile_the_tasks_run_their_own_checks() {
+    let dir = crate::test_support::TempDir::new();
+    let marker = dir.path("ran");
+    let registry = profile_registry(None, fake_units(), &marker);
+    assert_eq!(
+        registry.check(&delivered("apply_package_updates", json!({}), 60)),
+        Ok(())
+    );
+    assert_eq!(
+        registry.check(&delivered(
+            "restart_service",
+            json!({"service": "nginx.service"}),
+            60
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        registry.check(&delivered(
+            "restart_service",
+            json!({"service": "ssh.service"}),
+            60
+        )),
+        Err("protected_service")
+    );
+    assert_eq!(
+        registry.check(&delivered(
+            "restart_service",
+            json!({"service": "ssh.socket"}),
+            60
+        )),
+        Err("invalid_params")
+    );
+    // The check said "outside" a moment ago and the VM is in the profile now: the output says so, never empty.
+    assert!(
+        registry
+            .refusal_output(NOT_IN_FLEET_PROFILE)
+            .contains("is in it now; nothing was run")
+    );
 }

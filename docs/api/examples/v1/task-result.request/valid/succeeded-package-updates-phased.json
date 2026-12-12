@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "agent_version": "0.3.0",
+  "report_id": "00000000-0000-4000-8000-000000000001",
+  "outcome": "succeeded",
+  "reason": null,
+  "exit_status": 0,
+  "started_at": "2026-01-01T12:00:05Z",
+  "finished_at": "2026-01-01T12:00:09Z",
+  "output": "Not upgrading yet due to phasing:\n  libgstreamer-plugins-base1.0-0\n",
+  "output_truncated": false,
+  "details": {
+    "reboot_required": false,
+    "services_needing_restart": [],
+    "packages_upgraded": 2,
+    "packages_held_back": [
+      "acme-daemon",
+      "libgstreamer-plugins-base1.0-0"
+    ],
+    "packages_phased": [
+      "libgstreamer-plugins-base1.0-0"
+    ]
+  }
+}

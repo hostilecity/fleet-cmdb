@@ -51,6 +51,7 @@
   <% headline, sentence = task_reason(task.reason) %>
   <section class="result bad" aria-labelledby="result_title" id="result">
     <h2 id="result_title">Refused: <%= headline %></h2>
+    <% if task.reason == "not_in_fleet_profile" %><p id="outside_profile"><strong><%= task_outside_profile_sentence(task) %></strong></p><% end %>
     <p><%= sentence %></p>
     <p class="code-line">Reason <%= task.reason %> · <%= task.agent_result? ? "refused by the agent" : "refused by the server when the agent claimed it" %> · nothing ran</p>
   </section>
