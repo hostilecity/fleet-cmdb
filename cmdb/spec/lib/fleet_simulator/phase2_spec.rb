@@ -237,4 +237,11 @@ RSpec.describe "fleet simulator, Phase 2 (P2-S12)" do
       expect(summary.dig("requests", "vulnerabilities", "statuses")).to eq("200" => summary.dig("requests", "vulnerabilities", "count"))
     end
   end
+
+  # Review of #423: a record whose ecosystem no feed reads is refused, never dropped quietly.
+  it "imports records one feed at a time, and refuses a record that names no feed's ecosystem" do
+    record = { "id" => "SIM-X-1", "modified" => "2026-11-01T00:00:00Z", "affected" => [ { "package" => { "ecosystem" => "Alpine:v3.20", "name" => "simsrc-001" } } ] }
+    expect { FleetSimulator::Phase2.import_records([ record ], source: "fleet-simulator") }.to raise_error(ArgumentError, "records SIM-X-1 name no advisory feed's ecosystem")
+    expect(AdvisoryImport.count).to eq(0)
+  end
 end

@@ -134,7 +134,10 @@ class EvaluationRun
     # matches the newer advisories. A run with a bound (#273) takes the lowest bound of those it supersedes as it splits,
     # or none when one has none (absorb_bounds).
     def covers?(other)
-      other.is_a?(Advisories) && other.packages.all? { |ecosystem, sources| (sources - packages.fetch(ecosystem, [])).empty? }
+      other.is_a?(Advisories) && other.packages.all? do |ecosystem, sources|
+        mine = packages.fetch(ecosystem, [])
+        mine.include?(::Advisories::Import::Changed::ALL) || (sources - mine).empty?
+      end
     end
 
     # Whether this run, split already, still covers another (EvaluationRun#fan_out! again: a resume, a retry, or a second

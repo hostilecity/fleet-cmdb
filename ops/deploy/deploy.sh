@@ -50,8 +50,10 @@ echo "==> replace the container"
 docker stop -t 30 fleet-cmdb-jobs >/dev/null 2>&1 || true
 docker rm -f fleet-cmdb-jobs >/dev/null 2>&1 || true
 docker rm -f fleet-cmdb >/dev/null 2>&1 || true
-# No capabilities and no privilege gain (setuid): the app binds ports above 1024 and needs neither.
-docker run -d --name fleet-cmdb -p 443:3443 --network "$network" --restart unless-stopped \
+# No capabilities and no privilege gain (setuid): the app binds ports above 1024 and needs neither. --init: Docker's
+# init is PID 1, forwards signals to the app and reaps orphans, such as an `xz -dc` child (UB-OSV) left by a worker
+# that was killed outright (an OOM kill, or Solid Queue's exit! after its shutdown timeout).
+docker run -d --init --name fleet-cmdb -p 443:3443 --network "$network" --restart unless-stopped \
   --cap-drop ALL --security-opt no-new-privileges \
   -v fleet-cmdb_storage:/rails/storage --env-file fleet-cmdb.env "fleet-cmdb:$sha" >/dev/null
 echo "==> wait for /up (the first start creates and migrates the databases)"
@@ -68,7 +70,7 @@ if [ "$jobs_container" = true ]; then
   # clean-up step if this fails.
   echo "==> start the jobs container"
   (umask 077 && grep -v '^FLEET_TLS_' fleet-cmdb.env > fleet-cmdb-jobs.env)
-  docker run -d --name fleet-cmdb-jobs --network "$network" --restart unless-stopped \
+  docker run -d --init --name fleet-cmdb-jobs --network "$network" --restart unless-stopped \
     --cap-drop ALL --security-opt no-new-privileges \
     -v fleet-cmdb_storage:/rails/storage --env-file fleet-cmdb-jobs.env "fleet-cmdb:$sha" ./bin/jobs >/dev/null
   rm -f fleet-cmdb-jobs.env

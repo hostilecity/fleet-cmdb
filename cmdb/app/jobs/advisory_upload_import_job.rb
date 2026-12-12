@@ -74,6 +74,9 @@ class AdvisoryUploadImportJob < ApplicationJob
   # How many changed source packages findings are matched again for, and on how many hosts in the fleet.
   def matching(changed_packages)
     sources = changed_packages.values.flatten.uniq
+    # Every source of an ecosystem changed (Advisories::Import::Changed::ALL): every host in the fleet may be matched again.
+    return { "packages" => "all", "hosts" => Host.in_fleet.count } if sources.include?(Advisories::Import::Changed::ALL)
+
     hosts = sources.empty? ? 0 : Host.in_fleet.where(id: HostPackageSet.where(package_set_id: PackageSet.holding_sources(sources)).select(:host_id)).count
     { "packages" => sources.size, "hosts" => hosts }
   end

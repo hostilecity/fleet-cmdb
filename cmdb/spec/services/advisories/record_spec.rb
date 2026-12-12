@@ -96,4 +96,33 @@ RSpec.describe Advisories::Record do
     expect(described_class.id_of({ "id" => "../../etc" })).to be_nil
     expect(described_class.id_of([])).to be_nil
   end
+
+  # Review of #423: one entry under every cap must not cost far more memory or time than its bytes.
+  describe "long fields" do
+    def rss = File.read("/proc/self/status")[/VmRSS:\s+(\d+)/, 1].to_i / 1024
+
+    it "takes a summary from details' first line without splitting the rest, however long" do
+      details = "\n" * 8.megabytes # the review's 48 MiB took 1.6 GiB through lines.first; 8 MiB shows the same at a safe size
+      json = JSON.generate("id" => "USN-9-1", "modified" => "2026-12-01T00:00:00Z", "details" => details)
+      details = nil
+      GC.start
+      before = rss
+      record = parse(json)
+      expect(record.summary).to be_nil
+      expect(rss - before).to be < 100 # MiB: lines.first made 8 million strings here, about 300 MiB
+      expect(parse(osv_record(id: "DSA-1-1", details: "First line\nsecond line")).summary).to eq("First line")
+      expect(parse(osv_record(id: "DSA-1-1", details: "x" * 5000)).summary.length).to eq(512)
+      expect(described_class.first_line("x" * 10_000).length).to eq(2048) # read no further than the summary could use
+      expect(described_class.first_line(nil)).to be_nil
+      expect(described_class.clean_text("#{' ' * 3000}abc", 512)).to be_nil # only the first 2,048 characters are read
+    end
+
+    it "reads only the start of a long summary, and refuses a time or ignores a CVSS vector that is far too long" do
+      expect(parse(osv_record(id: "DSA-1-1", summary: "s" * 10.megabytes)).summary).to eq("#{'s' * 511}…")
+      expect { parse(osv_record(id: "DSA-1-1", modified: "2026-12-01T00:00:00.#{'1' * 100}Z")) }.to raise_error(described_class::Malformed, /modified time/)
+      long = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H#{'/X:X' * 100}"
+      record = parse(osv_record(id: "DSA-1-1", severity: [ { "type" => "CVSS_V3", "score" => long } ]))
+      expect([ record.severity, record.cvss ]).to eq([ "unknown", nil ])
+    end
+  end
 end

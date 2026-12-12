@@ -48,7 +48,7 @@ module Advisories
     # Only an entry this large is searched for a long number: a smaller one cannot hold a number that takes Ruby more
     # than about half a second to parse (1 million digits took 0.43 s), and the deadline is checked between entries.
     DIGITS_FROM = 1.megabyte
-    LONG_NUMBER = /[0-9]{#{MAX_DIGITS + 1}}/n
+    LONG_RUN = ("0" * (MAX_DIGITS + 1)).b
     KEY = "\":".b
     BLOCK = 512
     # A pax extended header or GNU long name is metadata for the next member: small, and at most two in a row.
@@ -57,7 +57,7 @@ module Advisories
     REGULAR = [ "0", "\0", "7" ].freeze
     LINKS = %w[1 2].freeze
     DIRECTORY = "5".freeze
-    STATS = %w[skipped_links skipped_special skipped_unsafe_paths skipped_other_files].freeze
+    STATS = %w[skipped_links skipped_special skipped_unsafe_paths skipped_other_files largest_values].freeze
 
     attr_reader :stats
 
@@ -79,13 +79,16 @@ module Advisories
       @stats = STATS.index_with(0)
     end
 
+    # Enumerate with a block only (review of #423): an external enumerator that was dropped part-way would leave the xz
+    # child running, since nothing would reach the ensure that reaps it.
     def each(&block)
-      return enum_for(:each) unless block
+      raise ArgumentError, "enumerate #{self.class.name} with a block, so its xz child is always reaped" unless block
 
       raise Unreadable, "#{@name} is not a file" unless @path.file?
       raise Unreadable, "#{@name} is larger than #{@max_archive_bytes / 1.megabyte} MiB" if @path.size > @max_archive_bytes
 
       @stats = STATS.index_with(0)
+      @largest_plain = 0
       @total = 0
       @entries = 0
       decoder = Xz::Decoder.new(@path, cpu_seconds: @time_limit, deadline: @deadline)
@@ -109,7 +112,8 @@ module Advisories
       run = 0
       loop do
         header = take(BLOCK, exact: false)
-        break if header.nil? || header.bytesize < BLOCK && header.count("\0") == header.bytesize
+        # A tar archive ends with a marker (review of #423): one cut at a member boundary would otherwise pass.
+        raise Unreadable, "#{@name} ends without the tar end-of-archive marker" if header.nil? || (header.bytesize < BLOCK && header.count("\0") == header.bytesize)
         raise Unreadable, "#{@name} ends inside a tar header" if header.bytesize < BLOCK
         if header.count("\0") == BLOCK # the end-of-archive marker
           drain!
@@ -159,25 +163,39 @@ module Advisories
 
       bytes = take(size)
       problem = if @limits.values && values(bytes) > @limits.values then "has more than #{@limits.values.to_fs(:delimited)} JSON values"
-      elsif bytes.bytesize > DIGITS_FROM && bytes.match?(LONG_NUMBER) then "has a number longer than #{MAX_DIGITS.to_fs(:delimited)} digits"
+      elsif bytes.bytesize > DIGITS_FROM && long_number?(bytes) then "has a number longer than #{MAX_DIGITS.to_fs(:delimited)} digits"
       end
       return Reader::Entry.new(location:, bytes: nil, problem:, named: named(bytes), oversized: true) if problem
 
       Reader::Entry.new(location:, bytes:, problem: nil)
     end
 
+    # Whether the bytes hold a run of more than MAX_DIGITS ASCII digits, with no regex (review of #423: /[0-9]{1001}/
+    # backtracked at every offset inside a run, about 1,000 times the entry's size, and Rails' Regexp.timeout firing
+    # there aborted Ruby 3.3). Every digit becomes "0" (tr, which maps the range in one pass), then a substring search
+    # for 1,001 zeros: both linear, in C.
+    def long_number?(bytes) = bytes.tr("0-9", "0").include?(LONG_RUN)
+
     # About one value per "{", "[" or ",", and two for an object member (its key ends with `":`); stops counting keys once
     # past the cap. Keys are counted only when they could matter: every member but an object's first follows a ",", and
     # the first follows its "{", so there are at most as many keys as those bytes, and the estimate is at most twice their
     # count. Below half the cap no key needs counting (the real archive's largest count is 338,266), which spares a scan.
+    #
+    # largest_values (owner item 5 of #423) records the full estimate of the entry with the most "{", "[" and ","
+    # bytes so far, keys counted for that entry only, so growth toward the cap shows on Data sources before it bites.
     def values(bytes)
       count = bytes.count("{[,")
-      return count if count * 2 <= @limits.values
+      largest = count > @largest_plain
+      return count if count * 2 <= @limits.values && !largest
 
       at = 0
       while count <= @limits.values && (at = bytes.index(KEY, at))
         count += 1
         at += KEY.bytesize
+      end
+      if largest
+        @largest_plain = bytes.count("{[,")
+        @stats["largest_values"] = count
       end
       count
     end

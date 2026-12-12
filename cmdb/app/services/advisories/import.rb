@@ -39,12 +39,48 @@ module Advisories
   class Import
     Result = Data.define(:import, :changed_packages)
 
+    # The sources an import changed, per ecosystem, for re-matching (P2-S11), bounded (review of #423): past LIMIT
+    # distinct names in an ecosystem, it stops collecting them and marks the ecosystem as all changed (ALL, "*"), which
+    # re-matching reads as every chunk and host on it. So the import's memory no longer grows with the archive's number of
+    # packages, and no user-visible cap is added: an archive that changes that much is matched in full, as a first
+    # import of a release would be anyway. LIMIT is 50,000: the real Ubuntu archive's first import changes a few thousand
+    # distinct sources per ecosystem (all 141,905 of its package rows count once each), and OSV's Debian archive about
+    # as many, so 50,000 is never reached by a real import and caps the set at a few MiB.
+    class Changed
+      ALL = "*".freeze
+      LIMIT = 50_000
+
+      attr_reader :all
+
+      def initialize
+        @sets = Hash.new { |hash, key| hash[key] = Set.new }
+        @all = []
+      end
+
+      def add(ecosystem, package)
+        return if @all.include?(ecosystem)
+
+        set = @sets[ecosystem]
+        set << package
+        return if set.size <= LIMIT
+
+        @all << ecosystem
+        @sets[ecosystem] = Set[ALL]
+      end
+
+      def to_h = @sets.to_h { |ecosystem, packages| [ ecosystem, packages.sort ] }
+    end
+
     BATCH = 500
     # A batch is also stored once its records hold this many range events (review of #423): the per-entry caps bound one
     # entry's parse, not what 500 kept records hold, so a few heavy records (80,000 affected entries each) are stored one
     # or a few at a time, and memory stays bounded whatever the mix. The real archive's heaviest record holds 44 (2026-12-12).
     BATCH_EVENTS = 50_000
     INSERT_SLICE = 5_000
+    # Past this largest-record values estimate, the import logs a warning and Data sources says it is near the reader's
+    # cap of 1,000,000 (owner decision on #423 item 5: keep the cap, revisit past about 750,000). The real archive's
+    # largest is 581,088 (USN-8961-1, 2026-12-08).
+    VALUES_WATCH = 750_000
     PROBLEM_LIMIT = 100
     COUNTS = %w[records created updated unchanged older withdrawn absent skipped malformed oversized skipped_lsn rejected_urls].freeze
     LOCK_KEY = "advisories.import".freeze
@@ -123,7 +159,7 @@ module Advisories
       started_at = Time.current
       @counts = COUNTS.index_with(0)
       @problems = []
-      @changed = Hash.new { |hash, key| hash[key] = Set.new }
+      @changed = Changed.new
       @refilled = {}
       @lost = Hash.new { |hash, ecosystem| hash[ecosystem] = Set.new }
       @seen = Set.new
@@ -168,7 +204,8 @@ module Advisories
         sweep_absent if @full && @counts["malformed"].zero?
         first_backports_data! if @full
         @counts["by_ecosystem"] = @ecosystem_records.sort.to_h if @ecosystem_records.any? # Data sources' "22,057 Ubuntu 26.04 LTS"
-        changed = @changed.to_h { |ecosystem, packages| [ ecosystem, packages.sort ] }
+        changed = @changed.to_h
+        @counts["all_changed"] = @changed.all if @changed.all.any? # past CHANGED_LIMIT: every host on them is re-matched
         # changed_packages: what re-matching needs to know this import touched, even after its run (ADR 0028 decision 7).
         outcome = { state: "succeeded", feed: @feed, ecosystems: @ecosystems.to_a.sort, counts: @counts, problems: @problems, **@validators, finished_at: Time.current,
                     changed_packages: changed }
@@ -233,6 +270,11 @@ module Advisories
       return unless reader.respond_to?(:stats)
 
       reader.stats.each { |key, n| @counts[key] = n if n.positive? }
+      largest = @counts["largest_values"].to_i
+      return unless largest > VALUES_WATCH
+
+      Rails.logger.warn("[advisories] #{@source}: its largest record has about #{largest} JSON values, near the reader's cap; " \
+                        "revisit the cap (owner item 5 of #423)")
     end
 
     # The feed of a record or stored advisory's ecosystems: true when it is this import's (and, for an upload, makes it
@@ -304,7 +346,7 @@ module Advisories
       Ecosystems.supported.each do |ecosystem|
         fresh = Ecosystems.backports_releases(ecosystem).select { |from| @ecosystems.include?(from) } - Backports.complete(ecosystem)
         sources = fresh.any? ? Backports.sources(ecosystem) : []
-        fresh.each { |from| sources.each { |source| @changed[from] << source } }
+        fresh.each { |from| sources.each { |source| @changed.add(from, source) } }
       end
     end
 
@@ -343,7 +385,7 @@ module Advisories
       @lost.each do |ecosystem, ids|
         rows = AdvisoryPackage.where(ecosystem:, advisory_id: ids.to_a)
         if @ecosystems.include?(ecosystem)
-          rows.distinct.pluck(:package).each { |package| @changed[ecosystem] << package }
+          rows.distinct.pluck(:package).each { |package| @changed.add(ecosystem, package) }
           rows.delete_all
         else
           @counts["held_entries"] = @counts.fetch("held_entries", 0) + rows.count
@@ -359,7 +401,7 @@ module Advisories
         old = old_keys.fetch(existing[r.advisory_id]&.id, []).map { |_, ecosystem, package| [ ecosystem, package ] }
         held = r.withdrawn? ? Set.new : held_ecosystems(old.map(&:first).uniq - r.package_keys.map(&:first).uniq)
         only = @refilled[r.advisory_id]
-        (old.reject { |ecosystem, _| held.include?(ecosystem) } + r.package_keys).each { |ecosystem, package| @changed[ecosystem] << package if only.nil? || only.include?(ecosystem) }
+        (old.reject { |ecosystem, _| held.include?(ecosystem) } + r.package_keys).each { |ecosystem, package| @changed.add(ecosystem, package) if only.nil? || only.include?(ecosystem) }
       end
 
       rows = records.map do |r|
@@ -428,7 +470,7 @@ module Advisories
       check_withdrawals!(absent)
 
       absent.each_slice(BATCH) do |ids|
-        AdvisoryPackage.where(advisory_id: ids).pluck(:ecosystem, :package).each { |ecosystem, package| @changed[ecosystem] << package }
+        AdvisoryPackage.where(advisory_id: ids).pluck(:ecosystem, :package).each { |ecosystem, package| @changed.add(ecosystem, package) }
         Advisory.where(id: ids).update_all(withdrawn_at: Time.current, withdrawn_reason: "absent", updated_at: Time.current)
       end
       @counts["absent"] = absent.size

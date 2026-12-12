@@ -47,6 +47,10 @@ module DataSourcesHelper
     parts << "#{number_with_delimiter(counts['skipped_lsn'].to_i)} Livepatch #{'notice'.pluralize(counts['skipped_lsn'].to_i)} (LSN) skipped" if counts.key?("skipped_lsn")
     oversized = counts["oversized"].to_i
     parts << "#{number_with_delimiter(counts['malformed'].to_i - oversized)} malformed" << "#{number_with_delimiter(oversized)} oversized"
+    if (largest = counts["largest_values"].to_i).positive?
+      near = largest > Advisories::Import::VALUES_WATCH ? ", near the reader's cap of 1,000,000" : ""
+      parts << "largest record about #{number_with_delimiter(largest)} JSON values#{near}"
+    end
     parts.join("; ")
   end
 
@@ -109,6 +113,15 @@ module DataSourcesHelper
   def import_repeated(import)
     counts = import.counts
     [ counts["records"].to_i - import_imported(import) - counts.values_at("older", "skipped", "malformed", "skipped_lsn", "other_feed").sum(&:to_i), 0 ].max
+  end
+
+  # What re-matching an upload's import does (AdvisoryUploadImportJob#matching).
+  def import_matching_text(matching)
+    hosts = pluralize(matching["hosts"].to_i, "host")
+    if matching["packages"] == "all" then "Findings are matched again for every package of the ecosystems it changed most, on #{hosts} in the fleet."
+    elsif matching["packages"].to_i.zero? then "No package's advisories changed."
+    else "Findings are matched again for the #{pluralize(matching['packages'].to_i, 'changed package')}, installed on #{hosts} in the fleet when the import finished."
+    end
   end
 
   def import_withdrawn(import) = import.counts["withdrawn"].to_i + import.counts["absent"].to_i

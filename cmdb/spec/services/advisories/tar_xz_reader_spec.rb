@@ -22,7 +22,7 @@ RSpec.describe Advisories::TarXzReader do
     r = reader(path)
     entries = r.to_a
     expect(entries.map(&:location)).to eq([ "osv/usn/USN-1-1.json", "osv/cve/2026/UBUNTU-CVE-2026-1.json", "osv/cve/2026/#{'x' * 120}.json" ])
-    expect(r.stats.values).to all(eq(0)) # the directory is neither yielded nor counted
+    expect(r.stats.except("largest_values").values).to all(eq(0)) # the directory is neither yielded nor counted
     expect(entries.map(&:bytes)).to eq([ JSON.generate(record), "{}", "[]" ])
     expect(entries.map(&:problem)).to all(be_nil)
   end
@@ -40,7 +40,7 @@ RSpec.describe Advisories::TarXzReader do
                        tar_member("osv/ok.json", "{}"))
     r = reader(path)
     expect(r.to_a.map(&:location)).to eq([ "osv/ok.json" ])
-    expect(r.stats).to eq("skipped_links" => 2, "skipped_special" => 1, "skipped_unsafe_paths" => 4, "skipped_other_files" => 1)
+    expect(r.stats).to eq("skipped_links" => 2, "skipped_special" => 1, "skipped_unsafe_paths" => 4, "skipped_other_files" => 1, "largest_values" => 1)
   end
 
   it "refuses an entry over the bytes cap without holding it, naming the kept ecosystems it mentions, and goes on" do
@@ -78,7 +78,32 @@ RSpec.describe Advisories::TarXzReader do
     stub_const("Advisories::TarXzReader::DIGITS_FROM", 10)
     entries = read(path)
     expect(entries.map(&:problem)).to eq([ nil, "has a number longer than 1,000 digits" ])
+    path = tar_xz_file(tar_member("osv/a.json", "{\"x\":#{'7' * 1000}}"), tar_member("osv/b.json", "{\"x\":#{'7' * 1001},\"e\":\"Ubuntu:26.04:LTS\"}"))
+    entries = read(path)
+    expect(entries.map(&:problem)).to eq([ nil, "has a number longer than 1,000 digits" ])
     expect(entries.last).to have_attributes(oversized: true, named: [ "Ubuntu:26.04:LTS" ])
+  end
+
+  # Review of #423: the old /[0-9]{1001}/ backtracked about 1,000 times the entry's size on runs of 1,000 digits, and
+  # Rails' Regexp.timeout firing there aborted Ruby 3.3. The check now uses no regex, so no timeout can fire.
+  it "checks an entry of many 1,000-digit runs in well under a second, with no regex" do
+    runs = ("[" + ([ "1" * 1000 ] * 1100).join(",") + "]").b
+    expect(runs.bytesize).to be > described_class::DIGITS_FROM
+    saved = Regexp.timeout
+    Regexp.timeout = 0.001
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    entry = read(tar_xz_file(tar_member("osv/a.json", runs))).sole
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
+    expect(entry.problem).to be_nil
+    expect(entry.bytes).to eq(runs)
+  ensure
+    Regexp.timeout = saved
+  end
+
+  it "records the largest values estimate it saw, keys counted for that entry" do
+    r = reader(tar_xz_file(tar_member("osv/a.json", '{"a":1,"b":[1,2]}'), tar_member("osv/b.json", "[1]")))
+    r.to_a
+    expect(r.stats["largest_values"]).to eq(6) # 2 for "{" and the "," between members, 2 for "[" and its ",", 2 keys
   end
 
   it "refuses an entry with more JSON values than the cap, estimated before parsing, like an oversized one" do
@@ -140,7 +165,10 @@ RSpec.describe Advisories::TarXzReader do
 
   it "reads to the end of xz's output after the end marker: zero padding is fine, anything else is refused" do
     expect(read(tar_xz_file(compressed: xz(tar_member("a.json", "{}") + tar_end + ("\0" * 9000)))).size).to eq(1)
-    expect(read(tar_xz_file(compressed: xz(tar_member("a.json", "{}")))).size).to eq(1) # no end marker
+    expect { read(tar_xz_file(compressed: xz(tar_member("a.json", "{}")))) } # no end marker (review of #423)
+      .to raise_error(Advisories::Unreadable, "osv-all.tar.xz ends without the tar end-of-archive marker")
+    expect { read(tar_xz_file(compressed: xz(tar_member("a.json", "{}") + ("\0" * 100)))) }
+      .to raise_error(Advisories::Unreadable, "osv-all.tar.xz ends without the tar end-of-archive marker")
     expect { read(tar_xz_file(compressed: xz(tar_member("a.json", "{}") + tar_end + ("GARBAGE" * 100)))) }
       .to raise_error(Advisories::Unreadable, "osv-all.tar.xz has data after the end of its tar archive")
   end
@@ -268,9 +296,10 @@ RSpec.describe Advisories::TarXzReader do
     end
   end
 
-  it "enumerates lazily and tells an xz file by its magic bytes" do
+  it "enumerates only with a block, so its xz child is always reaped, and tells an xz file by its magic bytes" do
     path = tar_xz_file(tar_member("a.json", "{}"))
-    expect(reader(path).each).to be_a(Enumerator)
+    expect { reader(path).each }.to raise_error(ArgumentError, /with a block/)
+    expect(reader(path).first.location).to eq("a.json") # Enumerable#first breaks out of the block: the child is reaped
     expect(described_class.xz?(path)).to be(true)
     expect(described_class.xz?(AdvisoryHelpers::OSV_FIXTURES.join("DSA-9001-1.json"))).to be(false)
   end

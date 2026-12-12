@@ -13,7 +13,9 @@ module Advisories
   #   stream's integrity check, index and footer are verified, and a truncated stream, a bad check, garbage after the
   #   stream or a truncated second stream are refused. The caller counts the bytes against its own caps.
   # - close kills the child's process group unless it has exited, and always reaps it. Callers must close (TarXzReader
-  #   does, in ensure), including after a cap, the time limit or a refusal.
+  #   does, in ensure), including after a cap, the time limit or a refusal. A worker killed outright (an OOM kill, or
+  #   Solid Queue's exit! after its shutdown timeout) runs no ensure: xz then dies of SIGPIPE on its next write, and the
+  #   container's init reaps it (ops/deploy/deploy.sh runs both containers with --init).
   module Xz
     class Corrupt < StandardError; end
 

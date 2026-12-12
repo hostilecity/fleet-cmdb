@@ -42,8 +42,10 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
     facts = ubuntu.css("dt").map { |dt| dt.text.squish }.zip(ubuntu.css("dd").map { |dd| dd.text.squish }).to_h
     expect(facts).to include("Source" => "security-metadata.example.lan/osv/osv-all.tar.xz", "Stale after" => "48 hours",
                              "File date" => "Tue, 08 Dec 2026 06:58:36 GMT (Last-Modified)")
-    expect(facts["Last full import"]).to match(/: 3 advisories \(2 Ubuntu 26.04 LTS \(resolute\), 1 Ubuntu Pro \(ESM\) fixes for Ubuntu 26.04 LTS\); 0 records for other releases skipped; 1 Livepatch notice \(LSN\) skipped; 0 malformed; 0 oversized\z/)
+    expect(facts["Last full import"]).to match(/: 3 advisories \(2 Ubuntu 26.04 LTS \(resolute\), 1 Ubuntu Pro \(ESM\) fixes for Ubuntu 26.04 LTS\); 0 records for other releases skipped; 1 Livepatch notice \(LSN\) skipped; 0 malformed; 0 oversized; largest record about [\d,]+ JSON values\z/)
     expect(facts).not_to have_key("Access token")
+    near = AdvisoryImport.new(finished_at: Time.current, counts: { "largest_values" => 800_000 })
+    expect(ApplicationController.helpers.feed_last_full_text(near)).to end_with("largest record about 800,000 JSON values, near the reader's cap of 1,000,000")
     expect(page.at_css("#refresh_ubuntu a")["href"]).to eq("/data-sources/refresh?feed=ubuntu")
     expect(ubuntu.at_css(".hint").text.squish).to start_with("Refreshes Ubuntu's advisories, then KEV and EPSS.")
     expect(page.at_css("#attribution_ubuntu").text).to eq("Ubuntu Security Notices data © Canonical Ltd., CC BY-SA 4.0.")

@@ -37,6 +37,9 @@ module Advisories
     EVENTS = %w[introduced fixed last_affected limit].freeze
     REFERENCE_ORDER = %w[ADVISORY WEB REPORT ARTICLE].freeze
     SUMMARY_LIMIT = 512
+    # The longest RFC 3339 time accepted (a fraction of nanoseconds and an offset fit in 40), so a huge fraction is never
+    # converted (review of #423).
+    TIME_LIMIT = 64
     URL_LIMIT = 2048
     ALIAS_LIMIT = 32
     CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/
@@ -65,10 +68,12 @@ module Advisories
     end
 
     # Control characters removed, white space squashed, at most limit characters; nil when nothing is left.
+    # Only the first limit * 4 characters are read (review of #423): a 48 MiB field would otherwise be copied and scanned
+    # whole for a few hundred characters (and could pass Rails' Regexp.timeout); white space beyond that is lost.
     def self.clean_text(value, limit)
       return nil unless value.is_a?(String)
 
-      value.gsub(CONTROL_CHARACTERS, " ").squish.truncate(limit, omission: "…").presence
+      value[0, limit * 4].gsub(CONTROL_CHARACTERS, " ").squish.truncate(limit, omission: "…").presence
     end
 
     # The id from a parsed document, if it has a valid one, for reporting a malformed record.
@@ -86,7 +91,7 @@ module Advisories
       @skipped_by_ecosystem = Hash.new(0) # #304: per release, for Data sources and the host tab
       affected = fleet_affected(data["affected"])
       @packages = build_packages(affected)
-      @summary = self.class.clean_text(data["summary"], SUMMARY_LIMIT) || self.class.clean_text(data["details"].to_s.lines.first, SUMMARY_LIMIT)
+      @summary = self.class.clean_text(data["summary"], SUMMARY_LIMIT) || self.class.clean_text(self.class.first_line(data["details"]), SUMMARY_LIMIT)
       @aliases = (list(data["aliases"]) + list(data["upstream"])).grep(ID).uniq.first(ALIAS_LIMIT)
       severity = Severity.of(data, affected)
       @severity = severity.level
@@ -98,6 +103,15 @@ module Advisories
 
     def withdrawn? = !withdrawn_at.nil?
 
+    # The first line of a text, read only as far as it goes and at most SUMMARY_LIMIT * 4 characters (review of #423:
+    # `lines.first` split all of a 48 MiB field into lines first, 25 million strings for one of newlines).
+    def self.first_line(value)
+      return nil unless value.is_a?(String)
+
+      line_end = value.index("\n")
+      value[0, [ line_end || value.length, SUMMARY_LIMIT * 4 ].min]
+    end
+
     # The (ecosystem, package) pairs this record names.
     def package_keys = packages.map { |p| [ p.ecosystem, p.package ] }
 
@@ -107,7 +121,7 @@ module Advisories
       value = data[field]
       return nil if value.nil? && !required
       raise Malformed, "has no #{field} time" if value.nil?
-      raise Malformed, "has a #{field} time that is not RFC 3339" unless value.is_a?(String) && value.match?(/\A\d{4}-\d\d-\d\dT/)
+      raise Malformed, "has a #{field} time that is not RFC 3339" unless value.is_a?(String) && value.length <= TIME_LIMIT && value.match?(/\A\d{4}-\d\d-\d\dT/)
 
       Time.iso8601(value)
     rescue ArgumentError

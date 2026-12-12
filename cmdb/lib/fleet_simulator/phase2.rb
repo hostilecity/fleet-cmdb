@@ -143,6 +143,8 @@ module FleetSimulator
     # Debian's first. Each record names one feed's ecosystems.
     def self.import_records(records, source:)
       groups = records.group_by { |record| Advisories::Feeds.feed_of(record["affected"].first.dig("package", "ecosystem")) }
+      unknown = groups.keys - Advisories::Feeds::KEYS
+      raise ArgumentError, "records #{groups.values_at(*unknown).flatten.map { |r| r['id'] }.first(3).join(', ')} name no advisory feed's ecosystem" unless unknown.empty?
       Advisories::Feeds::KEYS.each do |feed|
         next unless groups[feed]
 
