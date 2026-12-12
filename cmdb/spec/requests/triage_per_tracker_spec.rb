@@ -49,17 +49,18 @@ RSpec.describe "Triage per tracker", :signed_in, type: :request do
 
   it "says Ubuntu's triage is not available on a Ubuntu host's tab and package page, and qualifies its tier, with no Debian chip" do
     tab(ubuntu)
-    expect(words(page.at_css("#triage_not_available strong"))).to eq("Ubuntu's triage is not available, so no Ubuntu line is shown beside findings.")
-    expect(words(page.at_css("#triage_not_available p"))).to include("This server has no triage source for Ubuntu yet.", %(its tier says "not checked against Ubuntu's triage"))
-    expect(page.at_css("#triage_not_available a")["href"]).to eq("/data-sources#ubuntu_triage")
-    expect(page.at_css("#triage_stale")).to be_nil
+    # As the approved mockup draws it (states.html#no-triage, review of #428): no notice, the qualified tier and the legend.
+    expect(page.css("#triage_stale, #triage_not_available, .notice").map { |n| n.text.squish }.grep(/triage/i)).to be_empty
     expect(words(page.at_css("#triage_freshness"))).to start_with("Ubuntu's triage: not available.")
+    expect(page.at_css("#triage_freshness a")["href"]).to eq("/data-sources#ubuntu_triage") # Ubuntu's panel, not Debian's
     expect(words(page.at_css("#glance_exposure"))).to end_with("not checked against Ubuntu's triage")
     expect(words(page.at_css("#glance_work"))).to include("not checked against Ubuntu's triage")
     expect(words(page.at_css("#run_badge"))).to eq("Run withheld: Ubuntu's triage data is out of date or not imported")
     expect(page.at_css("#triage_filter")).to be_nil # Debian's chip is on Debian hosts only
     expect(page.at_css("#finding_filters input[name=q]")["placeholder"]).to eq("openssl or USN-1234-1")
-    expect(page.at_css("#triage_legend").text.squish).to eq("No Ubuntu: … line is shown beside findings: this server has no triage data for Ubuntu (resolute) yet.")
+    expect(page.at_css("#triage_legend").text.squish).to eq("Ubuntu's triage for resolute is not available on this server, so no Ubuntu line is shown beside findings. " \
+                                                            "The rules that need it (F2, I3, I4, N3 for ignored, L4) do not apply, which is more cautious.")
+    expect(page.at_css("#triage_legend q").text).to eq("ignored") # quoted by its q element
     line = page.at_css(".triage.na")
     expect([ line.children.first.text, words(line.at_css(".why")) ]).to eq([ "Ubuntu triage not available", "This server has no triage source for Ubuntu yet." ])
     # No Debian triage words on a Ubuntu host (the score and Ignorable notes are UB-TRIAGE-RULES', the freshness keys UB-DASH's).
@@ -74,10 +75,18 @@ RSpec.describe "Triage per tracker", :signed_in, type: :request do
     expect(facts).to include("Ubuntu triage for" => "resolute (Ubuntu 26.04). Ubuntu's triage is not available")
     expect(page.at_css("#package_findings .triage.na .why").text.squish).to eq("This server has no triage source for Ubuntu yet.")
     expect(page.css("#package_findings th").map { |th| th.text.squish }).to include("Ubuntu's triage (resolute)")
+    # Opened from a link carrying Debian's chip filter (review of #428): the filter is dropped, so the page never names it
+    # and its links never carry it on.
+    get "/hosts/#{ubuntu.id}/vulnerabilities/package", params: { package:, state: "open", debian: "no_dsa" }
+    expect(response).to have_http_status(:ok)
+    filters = page.at_css("#package_filters").text.squish
+    expect(filters).to include("open and reopened")
+    expect(filters).not_to include("Debian")
+    expect(page.css("a[href]").map { |a| a["href"] }.grep(/debian=/)).to be_empty
 
     tab(debian) # Debian's tab, words and chip as before
-    expect(page.at_css("#triage_not_available")).to be_nil
     expect(words(page.at_css("#triage_freshness"))).to start_with("Debian's triage for trixie:")
+    expect(page.at_css("#triage_freshness a")["href"]).to eq("/data-sources#tracker")
     expect(words(page.at_css("#triage_filter"))).to eq("Debian: no security update planned 0")
     expect(page.at_css("#finding_filters input[name=q]")["placeholder"]).to eq("openssl or DSA-1234-1")
     expect(page.at_css("#triage_legend").text.squish).to start_with("Debian: … lines are the Debian security team's own note for this host's release (trixie), from the Debian Security Tracker.")
@@ -110,7 +119,6 @@ RSpec.describe "Triage per tracker", :signed_in, type: :request do
     tab(ubuntu)
     expect(words(page.at_css("#run_badge"))).to eq("No fixable critical for 20 days")
     expect(words(page.at_css("#triage_freshness"))).to start_with("Ubuntu's triage for resolute: about 1 hour ago.")
-    expect(page.at_css("#triage_not_available")).to be_nil # its data is current
     expect(page.at_css("#triage_legend").text.squish).to start_with("Ubuntu: … lines are Ubuntu Security's own status for this host's release (resolute), from Canonical's VEX data.")
     expect(page.at_css(".triage.na").text.squish).to eq("Ubuntu triage not availableThis advisory names no CVE, so there is nothing to look up.") # a line of its own tracker
     tab(debian)
@@ -132,22 +140,22 @@ RSpec.describe "Triage per tracker", :signed_in, type: :request do
   it "draws Ubuntu's triage panel on Data sources as not available once a host uses it, and none on a Debian-only server" do
     get "/data-sources"
     expect(words(page.at_css("#ubuntu_triage_heading"))).to eq("Ubuntu's triage")
-    expect(words(page.at_css("#ubuntu_triage_not_available"))).to start_with("Ubuntu's triage: not available. This server has no triage source for Ubuntu.")
-    expect(words(page.at_css("#ubuntu_triage_hosts"))).to eq("1 active host uses resolute.")
+    expect(words(page.at_css("#ubuntu_triage_not_available"))).to eq("Ubuntu's triage: not available. This server has no triage source for Ubuntu. Ubuntu hosts are triaged from the " \
+                                                                     "advisory data alone, with \"no tracker entry\" everywhere: the rules that need a distribution's triage do not apply, which is more cautious.")
     expect(words(page.at_css("#tracker_heading"))).to eq("Debian Security Tracker Triage only")
     expect(page.css("#tracker_releases tbody tr").map { |tr| tr.at_css("td").text.squish }).to eq([ "trixieDebian 13, Debian:13" ])
     expect(words(page.at_css("#triage_freshness"))).to include("Debian's triage for trixie:", "Ubuntu's triage: not available.")
     with_ubuntu = count_queries { get "/data-sources" }
 
     ubuntu.retire!(actor: Audit::SYSTEM)
-    # Ubuntu's panel costs its entry counts and its held import's two reads, nothing else: Debian's page is as before.
-    expect(count_queries { get "/data-sources" }).to eq(with_ubuntu - 3)
+    # Ubuntu's "not available" panel costs no statement (review of #428): Debian's page is as before.
+    expect(count_queries { get "/data-sources" }).to eq(with_ubuntu)
     expect(page.at_css("#ubuntu_triage")).to be_nil
     expect(page.at_css("#triage_freshness").text).not_to include("Ubuntu")
     ubuntu_triage! # stored Ubuntu data is shown even with no host using it
     get "/data-sources"
     expect(page.at_css("#ubuntu_triage_not_available")).not_to be_nil
-    expect(words(page.at_css("#ubuntu_triage_hosts"))).to eq("0 active hosts use resolute.")
+    expect(page.at_css("#triage_freshness").text).not_to include("Ubuntu") # no active host uses it
   end
 
   it "names each triage import's tracker in the audit log, Debian's for entries recorded before trackers were named" do

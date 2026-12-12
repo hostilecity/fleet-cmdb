@@ -6,10 +6,6 @@
 <% if triage_stale?(@triage_status) %>
   <div class="notice info" role="status" id="triage_stale"><strong><%= triage_name %>'s triage is out of date, so it is not shown.</strong>
     <p>Tracker data for <span class="mono"><%= @triage_release %></span> was last imported <%= seen_ago(@triage_status.updated_at) %> (<%= utc(@triage_status.updated_at) %>). Findings, severity, and counts come from the advisory data and are not affected. <%= link_to "See the data sources", data_sources_path(anchor: triage_anchor(@triage_tracker)) %>.</p></div>
-<% elsif triage_not_available?(@triage_status) %>
-  <%# No source for the host's tracker on this server (UB-TRACKERS, UB-S41; approved mockups states.html and data-sources-states.html#s-tna). %>
-  <div class="notice info" role="status" id="triage_not_available"><strong><%= triage_name %>'s triage is not available, so no <%= triage_name %> line is shown beside findings.</strong>
-    <p>This server has no triage source for <%= triage_name %> yet. This host is triaged from the advisory data alone: the rules that need a distribution's triage do not apply, which is more cautious, and its tier says "not checked against <%= triage_name %>'s triage". Findings, severity, and counts come from the advisory data and are not affected. <%= link_to "See the data sources", data_sources_path(anchor: triage_anchor(@triage_tracker)) %>.</p></div>
 <% end %>
 <% evaluated = @evaluation && !@evaluation.not_evaluated? %>
 <% filtered = @severity || @query.present? || @debian || @signal %>
@@ -99,7 +95,9 @@
   <% if @sections && (@state_counts["open"].positive? || filtered) && !listening_unknown %>
     <% if @triage && @triage_release && @sections.findings.any? %>
       <% if triage_not_available?(@triage_status) %>
-        <p class="triage-legend" id="triage_legend">No <span class="triage"><span class="who"><%= triage_name %>:</span> &hellip;</span> line is shown beside findings: this server has no triage data for <%= triage_name %> (<span class="mono"><%= @triage_release %></span>) yet.</p>
+        <%# No source for the host's tracker on this server: the legend alone says so, as the approved mockup draws it (states.html#no-triage,
+            with this state's own reason; UB-TRACKERS, review of #428). The tier says "not checked against" it. %>
+        <p class="triage-legend" id="triage_legend"><%= triage_name %>'s triage for <span class="mono"><%= @triage_release %></span> is not available on this server, so no <%= triage_name %> line is shown beside findings. <%= triage_rules_sentence(@triage_tracker) %></p>
       <% else %>
         <% words = DebianTriage::Trackers.words(@triage_tracker) %>
         <p class="triage-legend" id="triage_legend"><span class="triage"><span class="who"><%= triage_name %>:</span> &hellip;</span> lines are <%= words[:who] %> for this host's release (<span class="mono"><%= @triage_release %></span>), from <%= words[:from] %>. They are shown beside the finding and never change its severity, its state, or any count: a finding stays open until the installed version is outside the affected range.</p>

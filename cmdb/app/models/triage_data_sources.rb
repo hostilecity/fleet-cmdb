@@ -83,6 +83,10 @@ class TriageDataSources
     end
   end
 
+  # The statuses of the releases active hosts use, for the page's freshness line. A tracker with no source reads none of
+  # its entries or imports for it (review of #428): its statuses and the shared host counts are already read.
+  def freshness_statuses = available? ? releases.map(&:status) : statuses.select { |status| host_counts[status.release].positive? }
+
   # Active hosts (the set Compliance lists) per release of this tracker in the release table, counted in the database.
   def host_counts
     @host_counts ||= (@os_counts || self.class.active_os_counts).each_with_object(Hash.new(0)) do |((id, version_id), count), hosts|

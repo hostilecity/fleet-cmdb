@@ -91,6 +91,12 @@ module DebianTriageHelper
   # so no line of it is shown and the rules that need it do not apply.
   def triage_not_available?(status) = status.present? && status.stale && !DebianTriage::Trackers.sourced?(status.tracker)
 
+  # "The rules that need it (F2, I3, I4, N3 for "ignored", L4) do not apply, which is more cautious." (states.html#no-triage)
+  def triage_rules_sentence(tracker)
+    safe_join([ "The rules that need it (", *DebianTriage::Trackers.words(tracker)[:rules].map { |part| part.is_a?(Array) ? tag.q(part.first) : part },
+                ") do not apply, which is more cautious." ])
+  end
+
   # The Data sources anchor of a tracker's panel.
   def triage_anchor(tracker) = DebianTriage::Trackers.words(tracker)[:anchor]
 

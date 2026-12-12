@@ -18,7 +18,7 @@ Owner decision 3 (2026-12-07): one fleet and one triage view, with the distribut
 - `bin/benchmark explain` at 100,000 hosts, seeded half Ubuntu by UB-SEED, shows each filter's plan and time, in the PR.
 - axe-core reports no violations on every changed page, and no table overflows at 1,280 px.
 
-**From UB-TRACKERS (2026-12-08).** On the Risk page, a stale Ubuntu tier qualifier gains "; Ubuntu 26.04 LTS hosts are scored with the last imported data" (words table, "Risk tier qualifier"), using this issue's codename-free label. UB-TRACKERS draws the qualifier itself ("Ubuntu's triage data is out of date (resolute)").
+**From UB-TRACKERS (2026-12-08).** On the Risk page, a stale Ubuntu tier qualifier gains "; Ubuntu 26.04 LTS hosts are scored with the last imported data" (words table, "Risk tier qualifier"), using this issue's codename-free label. UB-TRACKERS draws the qualifier itself ("Ubuntu's triage data is out of date (resolute)"). The state is reachable only with UB-TRIAGE-SOURCE, so whichever of the two lands second adds it (review of #428).
 
 ## Test notes
 

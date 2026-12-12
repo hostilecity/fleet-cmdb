@@ -14,7 +14,7 @@
 # - Every count says how many hosts it covers; a host not evaluated now adds its kept findings to the bucket counts (as
 #   the fleet list's panel counts them) and nothing to the scores, the work, or the runs.
 # - "No fixable critical" counts only scored hosts whose package report is within the badge setting and whose advisory
-#   data, and Debian tracker data where its release has any, are current; the others are withheld and counted as such,
+#   data, and its own tracker's triage data where its profile has a tracker release (UB-TRACKERS), are current; the others are withheld and counted as such,
 #   never as hosts with no fixable critical. The longest run is chosen among those only.
 # - The kernels not running and the tidy-up are left out while a host's summary has not counted them yet.
 #
@@ -146,8 +146,8 @@ class FleetRisk
 
   attr_reader :now, :today, :badges, :stale_ecosystems
 
-  # stale_ecosystems: the ecosystems whose advisory data, or whose release's Debian tracker data, is stale or was never
-  # imported (the controller reads them once with the freshness line).
+  # stale_ecosystems: the profiles whose advisory data, or whose own tracker's triage data (UB-TRACKERS), is stale, was
+  # never imported or is not available (the controller reads them once with the freshness line).
   def initialize(now: Time.current, today: Date.current, badges: Setting.vulnerability_badges, stale_ecosystems: [])
     @now = now
     @today = today
