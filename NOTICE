@@ -1,0 +1,10 @@
+fleet-cmdb is licensed under the MIT License (see LICENSE), except for the third-party data below.
+
+Third-party data
+
+- cmdb/spec/fixtures/ubuntu/osv/ and cmdb/spec/fixtures/ubuntu/vex/: test fixtures adapted from
+  Canonical's Ubuntu Security Notices OSV and VEX data, Copyright Canonical Ltd., licensed under
+  Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0,
+  https://creativecommons.org/licenses/by-sa/4.0/). They stay under CC BY-SA 4.0. Their source,
+  attribution and the changes made are in cmdb/spec/fixtures/ubuntu/README.md. They are test data
+  only and are not part of the server image (/spec/ is in cmdb/.dockerignore).

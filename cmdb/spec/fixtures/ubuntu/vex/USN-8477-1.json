@@ -1,0 +1,48 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/canonical/ubuntu-security-notices/blob/main/vex/usn/USN-8477-1",
+  "author": "Canonical Ltd.",
+  "timestamp": "2026-06-26T01:52:05.059085Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://ubuntu.com/security/notices/USN-8477-1",
+        "name": "USN-8477-1",
+        "description": "It was discovered that tar incorrectly handled certain crafted archive files. An attacker could possibly use this to inject hidden files with attacker-controlled content, bypassing pre-extraction inspection mechanisms.",
+        "aliases": [
+          "CVE-2026-5704"
+        ]
+      },
+      "timestamp": "2026-06-25T20:57:32Z",
+      "products": [
+        {
+          "@id": "pkg:deb/ubuntu/tar@1.35+dfsg-3ubuntu0.1?arch=source&distro=noble"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/tar@1.35+dfsg-3ubuntu0.1?arch=amd64&distro=noble"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/tar-dbgsym@1.35+dfsg-3ubuntu0.1?arch=amd64&distro=noble"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/tar-scripts@1.35+dfsg-3ubuntu0.1?arch=amd64&distro=noble"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/tar@1.35+dfsg-4ubuntu0.1?arch=source&distro=resolute"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/tar@1.35+dfsg-4ubuntu0.1?arch=amd64&distro=resolute"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/tar-dbgsym@1.35+dfsg-4ubuntu0.1?arch=amd64&distro=resolute"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/tar-scripts@1.35+dfsg-4ubuntu0.1?arch=amd64&distro=resolute"
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "tar could be made to overwrite files if it opened a specially crafted archive."
+    }
+  ]
+}
