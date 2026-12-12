@@ -54,7 +54,7 @@ module DebianTriage
         import = TriageImport.create!(tracker: TRACKER, origin:, source:, operator:, state: "failed", reason: reason.truncate(512),
                                       started_at:, finished_at: Time.current)
         Audit.record(actor: operator || Audit::SYSTEM, action: Audit::Actions::ADVISORY_TRIAGE_IMPORT_FAILED, target: import,
-                     changes: { "origin" => origin, "source" => source, "reason" => import.reason })
+                     changes: { "tracker" => TRACKER, "origin" => origin, "source" => source, "reason" => import.reason })
         import
       end
     end
@@ -98,7 +98,7 @@ module DebianTriage
                                       counts: @counts, problems: @problems, reason: reason(outcomes, held), **@validators, started_at:, finished_at: Time.current)
         action = held.any? ? Audit::Actions::ADVISORY_TRIAGE_IMPORT_HELD_BACK : Audit::Actions::ADVISORY_TRIAGE_IMPORTED
         Audit.record(actor: @operator || Audit::SYSTEM, action:, target: import,
-                     changes: { "origin" => @origin, "source" => @source, "counts" => @counts, "reason" => import.reason, "removed" => removed_note(removed) }.compact)
+                     changes: { "tracker" => TRACKER, "origin" => @origin, "source" => @source, "counts" => @counts, "reason" => import.reason, "removed" => removed_note(removed) }.compact)
         import
       end
     end

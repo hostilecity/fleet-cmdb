@@ -41,6 +41,25 @@ RSpec.describe DebianTriage::Releases do
     expect(described_class.for_ecosystem("Debian:13")).to eq("trixie")
   end
 
+  # UB-TRACKERS (review of #420): a profile maps to its tracker release through the fleet profile table, never by
+  # splitting its key, so the Ubuntu and +pro keys map where for_ecosystem cannot.
+  it "maps each profile to its own tracker and release" do
+    expect(Ecosystems::PROFILES.keys.index_with { |profile| described_class.for_profile(profile) })
+      .to eq("Debian:13" => %w[debian trixie], "Ubuntu:26.04:LTS" => %w[ubuntu resolute], "Ubuntu:26.04:LTS+pro" => %w[ubuntu resolute],
+             "Ubuntu:26.04:LTS+pro-infra" => %w[ubuntu resolute], "Ubuntu:26.04:LTS+pro-apps" => %w[ubuntu resolute])
+    expect([ nil, "", "Debian:14", "Ubuntu:Pro:26.04:LTS", "Ubuntu:26.04" ].map { |key| described_class.for_profile(key) }).to all(be_nil)
+  end
+
+  it "has words for exactly the trackers the table may name, and refuses words that do not" do
+    expect(DebianTriage::Trackers.check!).to be(true)
+    expect { DebianTriage::Trackers.check!(words: DebianTriage::Trackers::WORDS.except("ubuntu")) }.to raise_error(ArgumentError, /must name exactly debian, ubuntu/)
+    expect { DebianTriage::Trackers.check!(trackers: %w[ubuntu]) }.to raise_error(ArgumentError)
+    stub_const("DebianTriage::Trackers::SOURCED", %w[debian other])
+    expect { DebianTriage::Trackers.check! }.to raise_error(ArgumentError, /SOURCED names an unknown tracker/)
+    expect([ DebianTriage::Trackers.for_os_id("Ubuntu"), DebianTriage::Trackers.for_os_id("fedora"), DebianTriage::Trackers.for_os_id(nil) ]).to eq(%w[ubuntu debian debian])
+    expect(DebianTriage::Trackers.words("nope")).to eq(DebianTriage::Trackers::WORDS["debian"])
+  end
+
   it "keeps a Ubuntu host's release out of Debian's import" do
     host = enrolled_host.first
     record_inventory(host, os: { "id" => "ubuntu", "version_id" => "26.04", "pretty_name" => "Ubuntu 26.04 LTS" })
@@ -84,7 +103,8 @@ RSpec.describe DebianTriage::Releases do
 
     it "is what the initializer loads" do
       expect(Rails.root.join("config/initializers/debian_triage.rb").read)
-        .to include('triage.trackers ||= DebianTriage::Releases.load(Rails.root.join("config/triage_releases.yml"))', "triage.releases ||= triage.trackers.fetch(DebianTriage::TRACKER)")
+        .to include('triage.trackers ||= DebianTriage::Releases.load(Rails.root.join("config/triage_releases.yml"))', "triage.releases ||= triage.trackers.fetch(DebianTriage::TRACKER)",
+                    "DebianTriage::Trackers.check!") # UB-TRACKERS: every tracker the file may name has its words
     end
   end
 end

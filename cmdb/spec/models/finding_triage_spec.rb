@@ -101,8 +101,9 @@ RSpec.describe FindingTriage do
 
     finding = VulnerabilityFinding.create!(host: unmapped, advisory: Advisory.first, package: "curl", architecture: "amd64", last_source: "curl",
                                            last_installed_version: "8.14.1-2", state: "open", first_seen_at: Time.current)
-    expect(described_class.load([ finding ])[finding]).to have_attributes(release: nil, reason: "unmapped_release",
-                                                                          detail: "ubuntu 24.04 has no release in the Debian Security Tracker's release table.")
+    # A Ubuntu release outside the table names Ubuntu's triage, its os id's tracker (UB-TRACKERS), not Debian's.
+    expect(described_class.load([ finding ])[finding]).to have_attributes(tracker: "ubuntu", release: nil, reason: "unmapped_release",
+                                                                          detail: "ubuntu 24.04 has no release in the release table of Ubuntu's triage.")
     finding.host.inventory.destroy!
     expect(described_class.load([ finding.reload ])[finding].detail).to eq("The host's distribution has no release in the Debian Security Tracker's release table.")
   end

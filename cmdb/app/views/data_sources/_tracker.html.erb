@@ -56,7 +56,7 @@
   <% if imports.empty? %>
     <p class="muted" id="no_tracker_imports">Nothing imported yet.</p>
   <% else %>
-    <div class="table-wrap"><table id="tracker_import_list"><caption class="visually-hidden">Recent Debian Security Tracker imports</caption>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Recent Debian Security Tracker imports"><table id="tracker_import_list"><caption class="visually-hidden">Recent Debian Security Tracker imports</caption>
       <thead><tr><th scope="col">When (UTC)</th><th scope="col">How</th><th scope="col">Result</th><th scope="col">What happened</th><th scope="col">By</th></tr></thead>
       <tbody>
       <% imports.each do |import| %>

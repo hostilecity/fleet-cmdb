@@ -49,6 +49,11 @@ Owner decisions 2, 4 and 8 of ADR 0036 (2026-12-07). This issue is the **importe
 - **The views** follow the approved mockups (UB-MOCKUP).
 - **Docs:** `docs/operations/health-and-jobs.md`'s "Ubuntu triage" section (UB-TRACKERS writes it) gains the source, schedule, held back and offline import; `configuration.md` gains `FLEET_UBUNTU_TRIAGE_URL` and `FLEET_UBUNTU_TRIAGE_MAX_DOWNLOAD_MB` and the outbound host.
 
+**From UB-TRACKERS (2026-12-08).** Every reader already takes the host's own tracker (`DebianTriage::Freshness.for_profile`, `DebianTriage::Trackers`). This issue adds `ubuntu` to `DebianTriage::Trackers::SOURCED` and `Trackers.url` (`FLEET_UBUNTU_TRIAGE_URL`), which replaces Data sources' "not available" panel with the full one and brings its "turned off on this server" state; lets `advisories:triage_import` and `advisories:triage_refresh` accept `TRACKER=ubuntu`; writes `tracker` on its audit entries; and renames the audit filter's three triage labels, which still read "Debian triage …" (an entry's own label is built per tracker, so it keeps naming it).
+
+- **Stale and "not available" must agree** (review of #428). Until a tracker is in `SOURCED`, every stale status reads "not available" on the tab and Data sources (`FindingTriage#unavailable_reason`, `triage_not_available?`), while `VulnerabilityExposure.qualifiers` reads only stale and never: a stale Ubuntu import would say "Ubuntu's triage data is out of date" on the tier and "not available" on the tab. Once `ubuntu` joins `SOURCED` the two agree; a spec renders a stale Ubuntu tracker on both.
+- **The Risk page's suffix** (review of #428). A stale Ubuntu tier qualifier on the Risk page gains "; Ubuntu 26.04 LTS hosts are scored with the last imported data" (words table, "Risk tier qualifier"), using UB-DASH's codename-free label. The state is reachable only from this issue, so whichever of this issue and UB-DASH lands second adds it.
+
 ## Test notes
 
 - Specs over UB-SPIKE's VEX fixtures:

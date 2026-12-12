@@ -3,9 +3,11 @@
 # findings' advisories (none when already loaded), the hosts' inventories, freshness, and one query for the
 # triage entries. Nothing here changes a finding: it only reads.
 #
-# A finding is joined to triage_entries by its source package, its host's release (DebianTriage::Releases, from
-# the host's inventory), and its advisory's CVE ids (FindingTriage.cve_ids). When there is none to show, the
-# reason says why, and the views say Debian's triage is not available rather than implying Debian has no view:
+# A finding is joined to triage_entries by its source package, its host's own tracker and release
+# (DebianTriage::Releases.tracker_release, from the host's inventory; UB-TRACKERS), and its advisory's CVE ids
+# (FindingTriage.cve_ids). When there is none to show, the reason says why, naming the host's tracker, and the views say
+# its triage is not available rather than implying the distribution has no view. A tracker this server has no source
+# for (DebianTriage::Trackers.sourced?; Ubuntu's until UB-TRIAGE-SOURCE) is "not_available" until it has current data:
 #
 #   triage = FindingTriage.load(findings)
 #   t = triage[finding]   # FindingTriage::Triage
@@ -13,19 +15,22 @@
 #   t.entries             # [TriageEntry], one per CVE the tracker has for it, by CVE id
 #   t.reason, t.detail    # why not: "stale", and a sentence to show
 class FindingTriage
+  # Each names the host's tracker (DebianTriage::Trackers::WORDS: %{name}, %{source}, %{Source}, %{table}, %{setting}); the
+  # release is %{release}.
   REASONS = {
-    "unmapped_release" => "%s has no release in the Debian Security Tracker's release table.",
-    "source_off" => "Debian triage is turned off (FLEET_DEBIAN_TRACKER_URL is empty) and no current data has been imported for %s.",
-    "never_imported" => "Debian triage for %s has not been imported yet; it is imported at the next refresh once an active host reports that release.",
-    "stale" => "Debian triage for %s is older than %d hours.",
-    "no_cve" => "The advisory names no CVE to look up in the Debian Security Tracker.",
-    "backport" => "Debian's triage for %s is about its own package, not this backport, so it is not shown or used.",
-    "no_entry" => "The Debian Security Tracker has no entry for this package and CVE in %s."
+    "unmapped_release" => "%{os} has no release in %{table}.",
+    "not_available" => "%{name}'s triage is not available: this server has no triage source for %{name} yet.",
+    "source_off" => "%{name} triage is turned off (%{setting} is empty) and no current data has been imported for %{release}.",
+    "never_imported" => "%{name} triage for %{release} has not been imported yet; it is imported at the next refresh once an active host reports that release.",
+    "stale" => "%{name} triage for %{release} is older than %{hours} hours.",
+    "no_cve" => "The advisory names no CVE to look up in %{source}.",
+    "backport" => "%{name}'s triage for %{release} is about its own package, not this backport, so it is not shown or used.",
+    "no_entry" => "%{Source} has no entry for this package and CVE in %{release}."
   }.freeze
 
-  # release: the host's release, or nil. cve_ids: the advisory's CVE ids. entries: the triage found (empty unless
-  # available). reason: nil, or a key of REASONS; detail: its sentence.
-  Triage = Data.define(:release, :cve_ids, :entries, :reason, :detail) do
+  # tracker: the host's tracker ("debian", "ubuntu"). release: the host's release, or nil. cve_ids: the advisory's CVE
+  # ids. entries: the triage found (empty unless available). reason: nil, or a key of REASONS; detail: its sentence.
+  Triage = Data.define(:tracker, :release, :cve_ids, :entries, :reason, :detail) do
     def available? = reason.nil?
   end
 
@@ -58,8 +63,9 @@ class FindingTriage
     "NOT COALESCE(vulnerability_findings.ecosystem = '#{ecosystem}' AND vulnerability_findings.installed_version LIKE '%#{b['marker']}%', false)"
   end.join(" AND ").presence || "true"
 
+  # Debian's chip only (UB-TRACKERS): a host of another tracker matches none, so its tab sends no count for it.
   def self.no_dsa(scope, release:, status:)
-    return scope.none if release.nil? || status.nil? || status.never? || status.stale
+    return scope.none if release.nil? || status.nil? || status.tracker != DebianTriage::TRACKER || status.never? || status.stale
 
     scope.where(NO_DSA, tracker: DebianTriage::TRACKER, release:).where(NOT_BACKPORT)
   end
@@ -71,9 +77,11 @@ class FindingTriage
     @max_age = max_age
     ActiveRecord::Associations::Preloader.new(records: findings.reject { |f| f.association(:advisory).loaded? }, associations: :advisory).call
     os = HostInventory.where(host_id: findings.map(&:host_id).uniq).pluck(:host_id, Arel.sql("stable -> 'os'")).to_h
-    @hosts = os.transform_values { |value| [ DebianTriage::Releases.for_os(value), value ] }
-    @freshness = DebianTriage::Freshness.statuses(now:, max_age:).index_by(&:release)
-    @url = DebianTriage.config.tracker_url
+    @hosts = os.transform_values do |value|
+      tracker, release = DebianTriage::Releases.tracker_release(value)
+      [ release, value, tracker || DebianTriage::Trackers.for_os_id(value.is_a?(Hash) ? value["id"] : nil) ]
+    end
+    @freshness = DebianTriage::Freshness.statuses(now:, max_age:).index_by { |status| [ status.tracker, status.release ] }
     looked_up = findings.select { |finding| unavailable_reason(finding).nil? }
     @entries = entries_for(looked_up)
     @triage = findings.to_h { |finding| [ finding.id, build(finding) ] }
@@ -85,36 +93,48 @@ class FindingTriage
 
   def release_of(finding) = @hosts.dig(finding.host_id, 0)
 
+  # The host's tracker: its release's, or the one its os id names (Trackers.for_os_id) when it has no release.
+  def tracker_of(finding) = @hosts.dig(finding.host_id, 2) || DebianTriage::TRACKER
+
   # Why a finding cannot have triage before the entries are looked at, or nil.
   def unavailable_reason(finding)
     release = release_of(finding)
-    status = @freshness[release]
-    if release.nil? then [ "unmapped_release", os_name(@hosts.dig(finding.host_id, 1)) ]
-    elsif status.stale && @url.nil? then [ "source_off", release ]
-    elsif status.never? then [ "never_imported", release ]
-    elsif status.stale then [ "stale", release, (@max_age / 1.hour).round ]
-    elsif self.class.cve_ids(finding.advisory).empty? then [ "no_cve" ]
-    elsif Ecosystems.backport?(finding.ecosystem, finding.installed_version) then [ "backport", release ]
+    tracker = tracker_of(finding)
+    status = release && @freshness[[ tracker, release ]]
+    if release.nil? then "unmapped_release"
+    elsif status.stale && !DebianTriage::Trackers.sourced?(tracker) then "not_available"
+    elsif status.stale && DebianTriage::Trackers.url(tracker).nil? then "source_off"
+    elsif status.never? then "never_imported"
+    elsif status.stale then "stale"
+    elsif self.class.cve_ids(finding.advisory).empty? then "no_cve"
+    elsif Ecosystems.backport?(finding.ecosystem, finding.installed_version) then "backport"
     end
   end
 
   def entries_for(findings)
     return {} if findings.empty?
 
-    TriageEntry.where(tracker: DebianTriage::TRACKER, release: findings.map { |f| release_of(f) }.uniq, package: findings.map(&:source).uniq,
-                      cve_id: findings.flat_map { |f| self.class.cve_ids(f.advisory) }.uniq)
-               .index_by { |entry| [ entry.release, entry.package, entry.cve_id ] }
+    keys = findings.map { |f| [ tracker_of(f), release_of(f) ] }.uniq
+    scope = keys.map { |tracker, release| TriageEntry.where(tracker:, release:) }.reduce(:or)
+    scope.where(package: findings.map(&:source).uniq, cve_id: findings.flat_map { |f| self.class.cve_ids(f.advisory) }.uniq)
+         .index_by { |entry| [ entry.tracker, entry.release, entry.package, entry.cve_id ] }
   end
 
   def build(finding)
     release = release_of(finding)
+    tracker = tracker_of(finding)
     cve_ids = self.class.cve_ids(finding.advisory)
     reason = unavailable_reason(finding)
     # In cve_ids' order (sorted in Ruby, so the database's collation does not decide it).
-    entries = reason ? [] : cve_ids.filter_map { |cve_id| @entries[[ release, finding.source, cve_id ]] }
-    reason ||= [ "no_entry", release ] if entries.empty?
-    key, *arguments = reason
-    Triage.new(release:, cve_ids:, entries:, reason: key, detail: key && format(REASONS.fetch(key), *arguments))
+    entries = reason ? [] : cve_ids.filter_map { |cve_id| @entries[[ tracker, release, finding.source, cve_id ]] }
+    reason ||= "no_entry" if entries.empty?
+    Triage.new(tracker:, release:, cve_ids:, entries:, reason:, detail: reason && detail(reason, tracker, release, finding))
+  end
+
+  def detail(reason, tracker, release, finding)
+    words = DebianTriage::Trackers.words(tracker)
+    format(REASONS.fetch(reason), name: words[:name], source: words[:source], Source: words[:source].upcase_first, table: words[:table], setting: words[:setting],
+                                  release:, hours: (@max_age / 1.hour).round, os: os_name(@hosts.dig(finding.host_id, 1)))
   end
 
   def os_name(os)

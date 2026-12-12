@@ -57,8 +57,10 @@
     <%# The run (VT-SCORES #262, VT-M5 rule 5) and "No known exploited exposure" (#300, owner decision 2026-12-04: here
         only), or why each is withheld. Both read the summary row: no findings are read for them. %>
     <% tracker_stale = summary.scores&.scored? && summary.tracker_status&.stale %>
-    <% badges = [ (run_badge(summary.scores, badges: summary.badges, advisories_stale:, tracker_stale:, withheld: true, id: "run_badge") if summary.scores&.scored?),
-                  kev_badge(summary.scores, evaluated: summary.vulnerabilities_evaluated?, kev:, badges: summary.badges, advisories_stale:, tracker_stale:,
+    <%# Its tracker names the withheld reason, read only when it withholds (so no statement is added for an unscored host). %>
+    <% tracker = (summary.tracker_status.tracker if tracker_stale) %>
+    <% badges = [ (run_badge(summary.scores, badges: summary.badges, advisories_stale:, tracker_stale:, tracker:, withheld: true, id: "run_badge") if summary.scores&.scored?),
+                  kev_badge(summary.scores, evaluated: summary.vulnerabilities_evaluated?, kev:, badges: summary.badges, advisories_stale:, tracker_stale:, tracker:,
                             report_pending: summary.report_pending?, retriage_queued: summary.retriage_requested_at.present?,
                             id: "kev_badge") ].compact %>
     <%# A list, so a screen reader names each badge apart (review of #352, N3). %>
