@@ -1,0 +1,21 @@
+{
+  "host": {
+    "id": 1201,
+    "name": "vm-01",
+    "hostname": "vm-01.example.lan",
+    "enrollment_state": "active",
+    "liveness": "online",
+    "agent_version": "0.3.0",
+    "first_seen_at": "2026-12-01T10:00:00Z",
+    "last_seen_at": "2026-12-05T09:59:30Z",
+    "tags": [
+      "web"
+    ],
+    "managed": true,
+    "distribution": {
+      "id": "ubuntu",
+      "version_id": "26.10",
+      "in_fleet_profile": false
+    }
+  }
+}

@@ -1,5 +1,6 @@
 {
   "host_id": 1202,
+  "distribution": null,
   "cis": {
     "evaluated": false,
     "passed": null,

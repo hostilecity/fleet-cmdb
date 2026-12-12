@@ -88,7 +88,7 @@ RSpec.describe "Operator API compliance", type: :request do
       rules
       compliance
       expect_contract
-      expect(json).to eq("host_id" => host.id, "cis" => empty, "vulnerabilities" => none)
+      expect(json).to eq("host_id" => host.id, "distribution" => nil, "cis" => empty, "vulnerabilities" => none) # no inventory yet
 
       fresh_sources!
       cis_results!(host, rules[0] => "fail")
@@ -241,8 +241,10 @@ RSpec.describe "Operator API compliance", type: :request do
         ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { compliance }
         list.size
       end
+      record_inventory(host) # its distribution is a column of the same statement (UB-API #405)
       quiet = statements.()
       expect(quiet).to eq(17) # as before #364: the marker is a column of the host statement's evaluation row
+      expect(json["distribution"]).to eq("id" => "debian", "version_id" => "13", "in_fleet_profile" => true)
       expect(caveats("vulnerabilities")).to eq([])
       allow(VulnerabilityMatchJob).to receive(:perform_later)
       HostVulnerabilityEvaluation.transaction { VulnerabilityTriage::HostFacts.changed!(host.id) }
