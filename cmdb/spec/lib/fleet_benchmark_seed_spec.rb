@@ -96,8 +96,11 @@ RSpec.describe FleetBenchmark::Seed do
       # Each host's findings come from its own ecosystem's advisories only.
       ecosystems = AdvisoryPackage.where(advisory_id: VulnerabilityFinding.where(host_id: host.id).select(:advisory_id)).distinct.pluck(:ecosystem)
       expect(ecosystems - [ FleetSimulator::Phase2::UBUNTU_PRO ]).to eq(ubuntu ? [ "Ubuntu:26.04:LTS" ] : [ "Debian:13" ]) if host.name <= "bench-0000006"
-      # No Ubuntu rules before UB-CIS: every result on a Ubuntu host is not applicable, never a pass.
-      expect(CisResult.where(host_id: host.id).distinct.pluck(:result)).to eq([ "not_applicable" ]) if ubuntu
+      # Each host's own rules are evaluated (UB-CIS); the other distribution's never apply to it.
+      own, other = CisResult.where(host_id: host.id).includes(:cis_rule_version)
+                            .partition { |r| r.cis_rule_version.applies_to.any? { |p| p["distribution"] == (ubuntu ? "ubuntu" : "debian") } }
+      expect(own.map(&:result)).to include("pass")
+      expect(other.map(&:result).uniq - [ "not_applicable" ]).to eq([])
       # The Pro facts are reported; the server ignores them until UB-AGENT-EVIDENCE adds them to the manifest.
       expect(HostConfig.find_by!(host_id: host.id).ignored_keys).to include("pro.attached", "pro.services") if ubuntu
     end
