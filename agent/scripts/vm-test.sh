@@ -125,7 +125,7 @@
 #   outside the profile      /etc/os-release replaced by a release outside the fleet profile (Ubuntu 26.10,
 #                            Debian 14): apply_package_updates and restart_service are refused with
 #                            not_in_fleet_profile and the output names what the agent read, nothing runs;
-#                            refresh_reports still runs (UB-TASKS, ADR 0036 decision 16)
+#                            back in the profile, the restart runs (UB-TASKS, ADR 0036 decision 16)
 #   Ubuntu's archive         (Ubuntu only; measured, recorded, not asserted) Ubuntu's own sources put back
 #                            and the task run against the real archive: what it upgraded, what was
 #                            phased, whether /run/reboot-required was written and for which packages, and
@@ -1455,6 +1455,24 @@ package_report_since() {
 
 main_pid() { vm "systemctl show -p MainPID --value $1"; }
 
+cat > "$tmp/phasing-probe.sh" << 'EOF'
+probe() {
+    local out
+    out=$("$@" /usr/bin/apt-get -q -s upgrade 2>&1)
+    if ! grep -q 'upgraded, ' <<< "$out"; then echo "no answer: $(head -n 2 <<< "$out" | tr '\n' ' ')"
+    elif sed -n '/due to phasing:$/,/^[^ ]/p' <<< "$out" | grep -q '^  .*fvt-phased'; then echo deferred
+    else echo "NOT deferred"; fi
+}
+echo "  root shell: $(probe env)"
+all=(--property=Type=exec --property=KillMode=control-group --property=WorkingDirectory=/ --property=StandardInput=null
+    "--property=InaccessiblePaths=-/etc/fleet-agent -/var/lib/fleet-agent" --property=PrivateTmp=yes --property=ProtectKernelLogs=yes
+    --property=LockPersonality=yes --property=RestrictRealtime=yes --setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin --setenv=LANG=C
+    --setenv=DEBIAN_FRONTEND=noninteractive --setenv=NEEDRESTART_MODE=l --setenv=APT_LISTCHANGES_FRONTEND=none --setenv=UCF_FORCE_CONFFOLD=1)
+echo "  transient unit, every task property: $(probe systemd-run --quiet --wait --pipe --collect "${all[@]}" --)"
+echo "  transient unit, no property: $(probe systemd-run --quiet --wait --pipe --collect --)"
+for one in "${all[@]}"; do echo "  transient unit, $one: $(probe systemd-run --quiet --wait --pipe --collect "$one" --)"; done
+EOF
+
 packages_upgraded() {
     updates_setup
     # fvt-rm 1.1 conflicts with the installed fvt-victim: its upgrade would need a removal, so it is
@@ -1471,6 +1489,11 @@ packages_upgraded() {
     if [ "$distro" = ubuntu-26.04 ]; then
         vm 'apt-get -q update > /dev/null'
         echo "apt's view of fvt-phased before the task: $(vm 'apt-cache policy fvt-phased | tr "\n" " "')"
+        # Whether apt phases fvt-phased in a root shell, and in a transient unit with the task units' properties
+        # (unit.rs PROPERTIES), all together and one at a time: a simulation each, which changes nothing.
+        put "$tmp/phasing-probe.sh" /tmp/vm-test-phasing-probe.sh
+        echo "apt's phasing, by where apt-get runs (deferred = phasing applied):"
+        vm 'bash /tmp/vm-test-phasing-probe.sh'
     fi
     local boot invocation started pid
     boot=$(boot_id)
@@ -1626,7 +1649,7 @@ restart_refusals() {
 
 # The fleet profile (UB-TASKS, ADR 0036 decision 16): with /etc/os-release saying a release outside the profile,
 # as after an in-place upgrade, the tasks that change the VM are refused with not_in_fleet_profile and nothing
-# runs; refresh_reports still runs. os-release is put back afterwards, whatever happened.
+# runs. os-release is put back afterwards, whatever happened.
 os_release_restore() { vm 'if [ -e /root/vm-test-os-release ]; then rm -f /etc/os-release && mv /root/vm-test-os-release /etc/os-release; fi' || true; }
 outside_profile() {
     local fake pid
@@ -1652,15 +1675,15 @@ outside_profile() {
     [ "$(version_of fvt-slow)" = "$slow_version" ] || fail "fvt-slow changed from $slow_version to $(version_of fvt-slow): the update ran"
     [ "$(main_pid fvt-loadlib)" = "$pid" ] || fail "fvt-loadlib.service was restarted"
     no_task_units || fail "a task unit is left"
-    run_task "$(($1 * 10 + 3))" 600 refresh_reports '{}'
-    expect_task succeeded "" 300
+    # refresh_reports, which only reads, is not refused for the profile; that is a unit test's (executor/tests.rs),
+    # since the stub does not answer configuration reports, which the task waits for.
     os_release_restore
     trap - EXIT
     # Back in the profile, the same restart runs.
     run_task "$(($1 * 10 + 4))" 300 restart_service '{"service": "fvt-loadlib.service"}'
     expect_task succeeded
     [ "$(main_pid fvt-loadlib)" != "$pid" ] || fail "fvt-loadlib.service was not restarted once back in the profile"
-    printf '%s' "both refused with not_in_fleet_profile, nothing run; refresh_reports ran; in the profile again, the restart ran" > "$tmp/last-result"
+    printf '%s' "both refused with not_in_fleet_profile, nothing run; in the profile again, the restart ran" > "$tmp/last-result"
 }
 
 # Ubuntu's own archive (measured, recorded, not asserted): the task against the real archive the image came
