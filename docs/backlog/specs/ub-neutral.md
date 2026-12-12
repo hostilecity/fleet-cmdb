@@ -42,6 +42,15 @@ A spec reads the views, the helpers and `config/triage_controls.yml`, and fails 
 - The rule form refuses a rule with no platform, and the preview says why.
 - axe-core reports no violations on the changed pages.
 
+## As built
+
+- **Words** are the words table's UB-NEUTRAL rows as the owner approved them on 2026-12-08 (`docs/mockups/ubuntu/words.html`; `rule-form.html` and choice O24; `app-config.html`'s note), walked by `spec/requests/distribution_neutral_spec.rb` with a Debian, a Ubuntu, an off-profile and an unreported host. A Debian host's Configuration tab is unchanged, word for word.
+- **Rule form.** `RuleForm.blank` fills in no platform. The Applies to hint reads "Choose at least one. The fleet profile's distributions are `debian` `13` and `ubuntu` `26.04`." before today's sentences, from `Ecosystems::TABLE` (`RulesHelper#fleet_profile_platforms`), on the add and edit forms alike, as today's hint is shared. A rule with no distribution is refused by the import's own check (`applies_to` needs one entry), worded "Applies to: choose a distribution. A rule with none applies to no host." in the list and "Choose a distribution. …" beside the fieldset, where the hint then drops "Choose at least one." (`RuleForm::NO_PLATFORM`). The reference placeholder is gone and its example is in the add form's hint ("such as CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.9", O24).
+- **Configuration tab's empty state.** `CisRules::STARTER_FILES` names each profile's starter file; the tab names the host's own (`Ecosystems.for_os` on the inventory the tab already loads, so no statement is added), or both, joined by "and", for a host outside the profile or with no inventory. `ubuntu-26.04.yml` comes with UB-CIS.
+- **Privacy page.** `OutsideSources.security_information` lists every source whose download URL is set: OSV, the Debian Security Tracker, CISA's Known Exploited Vulnerabilities catalog and FIRST's EPSS scores. UB-OSV and UB-TRIAGE-SOURCE add theirs there. With none set, the sentence names only agent updates.
+- **The guard** is `spec/lint/distribution_wording_spec.rb`: each allow-listed file with the number of times it names Debian 13 and why, so new text in an allowed file fails too.
+- **axe-core 4.14.1** (WCAG 2.1 A and AA, best practices) reports no violations on the Configuration tab's empty state (Debian, Ubuntu, off-profile host), the rules list, the add form, the add form refused for no distribution, the edit form and the privacy page.
+
 ## Open questions
 
 None.

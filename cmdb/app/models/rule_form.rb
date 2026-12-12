@@ -26,8 +26,15 @@ class RuleForm
                    "fact" => "Fact", "condition" => "Condition", "remediation" => "Remediation", "enabled" => "Enabled" }.freeze
 
   Platform = Data.define(:distribution, :versions)
-  # One problem: the field it belongs to, the JSON Pointer into the rule, and the message.
-  Problem = Data.define(:field, :pointer, :message) do
+  # The problem a rule with no distribution has, in the list (after "Applies to: ") and beside the fieldset (approved
+  # mockup docs/mockups/ubuntu/rule-form.html, UB-NEUTRAL).
+  NO_PLATFORM = "choose a distribution. A rule with none applies to no host."
+
+  # One problem: the field it belongs to, the JSON Pointer into the rule, the message, and the words beside the field
+  # (the message, unless they differ).
+  Problem = Data.define(:field, :pointer, :message, :beside) do
+    def initialize(field:, pointer:, message:, beside: nil) = super(field:, pointer:, message:, beside: beside || message)
+
     # Whether the pointer says more than the field it is shown beside (/condition/all/0, not just /reference).
     def deep? = pointer != "/#{field}"
   end
@@ -55,8 +62,9 @@ class RuleForm
     end
   end
 
-  # A new rule's form, with the starter set's platform filled in.
-  def self.blank = new(attributes: { "severity" => "medium", "platforms" => { "0" => { "distribution" => "debian", "versions" => "13" } }, "enabled" => "1" })
+  # A new rule's form. No distribution is filled in: the operator chooses one, from the fleet profile's the hint names
+  # (UB-NEUTRAL; ADR 0036 once-over default 4, decided by the owner 2026-12-07).
+  def self.blank = new(attributes: { "severity" => "medium", "enabled" => "1" })
 
   # attributes: the submitted rule[...] parameters (strings, as a browser sends them); rule: the stored rule being
   # edited, or nil for a new one. A stored rule's key is its own, whatever was submitted.
@@ -129,6 +137,9 @@ class RuleForm
   def problems_for(field) = problems.select { |problem| problem.field == field }
 
   def invalid?(field) = problems_for(field).any?
+
+  # Whether the rule was refused for naming no distribution (the hint then leaves out "Choose at least one.").
+  def no_platform? = problems.any? { |problem| problem.message == NO_PLATFORM }
 
   # The hidden form fields that carry what was typed through the preview, so Save saves exactly what was previewed.
   def to_params
@@ -238,6 +249,8 @@ class RuleForm
     field = problem.pointer.split("/")[1].to_s
     field = "base" unless FIELD_LABELS.key?(field)
     message = problem.message.gsub(%r{ at `/rules/0[^`]*`}, "")
+    return Problem.new(field:, pointer: problem.pointer, message: NO_PLATFORM, beside: NO_PLATFORM.upcase_first) if problem.pointer == "/applies_to" && message == "array size is less than: 1"
+
     message = "is required" if message.match?(/\A(string length|array size) is less than: 1\z/)
     Problem.new(field:, pointer: problem.pointer, message:)
   end

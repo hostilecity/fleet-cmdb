@@ -13,6 +13,15 @@ module RulesHelper
     Array(applies_to).map { |platform| platform["versions"] ? "#{platform['distribution']} #{platform['versions'].join(', ')}" : "#{platform['distribution']} (every release)" }.join("; ")
   end
 
+  # The fleet profile's distributions and releases as a rule names them, for the rule form's hint (Ecosystems::TABLE;
+  # UB-NEUTRAL): "debian 13 and ubuntu 26.04", each word in mono.
+  def fleet_profile_platforms
+    parts = Ecosystems::TABLE.keys.map { |id, version| safe_join([ tag.span(id, class: "mono"), tag.span(version, class: "mono") ], " ") }
+    return parts.first if parts.size == 1
+
+    safe_join([ safe_join(parts[0..-2], ", "), parts.last ], parts.size > 2 ? ", and " : " and ")
+  end
+
   # "integer, 0 to 1000", "list of strings", for a manifest fact; nil when the manifest does not have it.
   def fact_type_text(definition)
     return nil unless definition
@@ -142,7 +151,7 @@ module RulesHelper
     problems = form.problems_for(field)
     return nil if problems.empty?
 
-    tag.p(safe_join(problems.map { |problem| safe_join([ (safe_join([ tag.code(problem.pointer), ": " ]) if problem.deep?), problem.message ].compact) }, tag.br),
+    tag.p(safe_join(problems.map { |problem| safe_join([ (safe_join([ tag.code(problem.pointer), ": " ]) if problem.deep?), problem.beside ].compact) }, tag.br),
           class: "error-text", id: "rule_#{field}_error")
   end
 

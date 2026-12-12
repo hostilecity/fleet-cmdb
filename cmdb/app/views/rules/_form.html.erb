@@ -28,9 +28,9 @@
   <div class="row">
     <div class="<%= problem_field.("reference") %>">
       <label for="rule_reference">Reference</label>
-      <%= text_field_tag "rule[reference]", form.reference, id: "rule_reference", maxlength: 128, placeholder: ("CIS Debian Linux 13 v1.0.0 5.1.9" if form.new_rule?), required: true,
+      <%= text_field_tag "rule[reference]", form.reference, id: "rule_reference", maxlength: 128, required: true,
                          "aria-invalid": (form.invalid?("reference") || nil), "aria-describedby": rule_described_by(form, "reference") %>
-      <p class="hint" id="rule_reference_hint">A section number only, never benchmark text.</p>
+      <p class="hint" id="rule_reference_hint"><% if form.new_rule? %>The benchmark, its version and a section number, such as <span class="mono">CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.9</span>. <% end %>A section number only, never benchmark text.</p>
       <%= rule_field_errors(form, "reference") %>
     </div>
     <div class="<%= problem_field.("severity") %>">
@@ -50,7 +50,7 @@
         <div class="field"><label for="rule_platforms_<%= index %>_versions">Releases</label><%= text_field_tag "rule[platforms][#{index}][versions]", platform.versions, id: "rule_platforms_#{index}_versions", class: "mono", autocomplete: "off", "aria-describedby": "rule_applies_to_hint" %></div>
       </div>
     <% end %>
-    <p class="hint" id="rule_applies_to_hint">Releases are comma separated; leave them empty for every release. To add another distribution, fill in the empty row; an empty row is left out.</p>
+    <p class="hint" id="rule_applies_to_hint"><%= "Choose at least one. " unless form.no_platform? %>The fleet profile's distributions are <%= fleet_profile_platforms %>. Releases are comma separated; leave them empty for every release. To add another distribution, fill in the empty row; an empty row is left out.</p>
     <%= rule_field_errors(form, "applies_to") %>
   </fieldset>
   <div class="<%= problem_field.("fact") %>">

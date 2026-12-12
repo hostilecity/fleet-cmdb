@@ -67,7 +67,7 @@
       ],
       "properties": {
         "id": {
-          "description": "`ID`, for example `debian`.",
+          "description": "`ID`, for example `debian` or `ubuntu`.",
           "type": [
             "string",
             "null"
@@ -254,7 +254,7 @@
       }
     },
     "reboot_required": {
-      "description": "Stable. `true` when Debian's `/run/reboot-required` exists (a package asked for a reboot); `null` when it does not exist or cannot be read (with a `warnings` entry then). Never `false`: Debian's kernel packages have not reliably created the file (Debian bug #1010699), so its absence does not mean no reboot is needed (FR-2.6, VT-A01). Optional; absent is the same as `null`.",
+      "description": "Stable. `true` when `/run/reboot-required` exists (the same file on Debian and Ubuntu) (a package asked for a reboot); `null` when it does not exist or cannot be read (with a `warnings` entry then). Never `false`: Debian's kernel packages have not reliably created the file (Debian bug #1010699), so its absence does not mean no reboot is needed (FR-2.6, VT-A01). Optional; absent is the same as `null`.",
       "enum": [
         true,
         null

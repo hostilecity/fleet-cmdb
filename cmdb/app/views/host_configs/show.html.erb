@@ -6,7 +6,7 @@
 <section aria-labelledby="results" id="results_section">
   <h2 id="results">CIS-aligned checks</h2>
   <% if @checks.empty? %>
-    <div class="sheet empty"><p><strong>No CIS-aligned rules are defined.</strong></p><p class="muted">Import the starter rules with <span class="mono">bin/rails rules:import FILE=config/rules/debian-13.yml</span>; every host is then checked against them with no agent contact.</p></div>
+    <div class="sheet empty"><p><strong>No CIS-aligned rules are defined.</strong></p><p class="muted">Import the starter rules with <%= starter_rule_commands(@host) %>; every host is then checked against them with no agent contact.</p></div>
   <% else %>
     <% if cis.pass_rate %>
       <p>This host passes <strong><%= cis.passed %> of <%= cis.counted %></strong> checks (<%= pass_percent(cis.pass_rate) %>). Not applicable and not evaluated checks are not counted. Rules are written in our own words and the numbers point at the CIS benchmark sections they align with.</p>
