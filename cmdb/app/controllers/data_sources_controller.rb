@@ -119,7 +119,8 @@ class DataSourcesController < ApplicationController
     @last_attempt = @sources.last_attempt
     @imports = @sources.imports
     @failed_refreshes = @sources.failed_refreshes
-    @tracker = TriageDataSources.new
+    @trackers = TriageDataSources.panels # one panel per tracker (UB-TRACKERS): Debian's, and Ubuntu's once used
+    @tracker = @trackers.first
     @signals = SignalDataSources.new # VT-D03 (#257): the KEV and EPSS panels
     @matching = EvaluationRun.shown_for_advisories # #197: progress of re-matching after an import
     @backports = @sources.backports # #274, #304: the releases backports are built from, with their freshness

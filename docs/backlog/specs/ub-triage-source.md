@@ -49,6 +49,8 @@ Owner decisions 2, 4 and 8 of ADR 0036 (2026-12-07). This issue is the **importe
 - **The views** follow the approved mockups (UB-MOCKUP).
 - **Docs:** `docs/operations/health-and-jobs.md`'s "Ubuntu triage" section (UB-TRACKERS writes it) gains the source, schedule, held back and offline import; `configuration.md` gains `FLEET_UBUNTU_TRIAGE_URL` and `FLEET_UBUNTU_TRIAGE_MAX_DOWNLOAD_MB` and the outbound host.
 
+**From UB-TRACKERS (2026-12-08).** Every reader already takes the host's own tracker (`DebianTriage::Freshness.for_profile`, `DebianTriage::Trackers`). This issue adds `ubuntu` to `DebianTriage::Trackers::SOURCED` and `Trackers.url` (`FLEET_UBUNTU_TRIAGE_URL`), which replaces Data sources' "not available" panel with the full one and brings its "turned off on this server" state; lets `advisories:triage_import` and `advisories:triage_refresh` accept `TRACKER=ubuntu`; writes `tracker` on its audit entries; and renames the audit filter's three triage labels, which still read "Debian triage …".
+
 ## Test notes
 
 - Specs over UB-SPIKE's VEX fixtures:

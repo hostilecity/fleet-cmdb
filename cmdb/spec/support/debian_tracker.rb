@@ -42,10 +42,14 @@ end
 RSpec.shared_context "triage releases" do
   around do |example|
     saved = DebianTriage.config.releases
+    saved_trackers = DebianTriage.config.trackers
     DebianTriage.config.releases = example.metadata[:triage_releases]
+    # The tracker-keyed table (UB-TRACKERS' readers use it): Debian's rows replaced, the other trackers' kept.
+    DebianTriage.config.trackers = saved_trackers.merge(DebianTriage::TRACKER => example.metadata[:triage_releases])
     example.run
   ensure
     DebianTriage.config.releases = saved
+    DebianTriage.config.trackers = saved_trackers
   end
 end
 

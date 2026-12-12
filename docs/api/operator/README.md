@@ -112,7 +112,7 @@ Any host, retired included, like `GET /hosts/:id`: a read is not limited to your
 | `vulnerabilities` | `summary_recount_pending` | host | The host's summary row waits in the recount queue (an advisory's new severity, or an accepted risk) |
 | `vulnerabilities` | `upgrade_recount_pending` | host | A server upgrade's recount of a column this endpoint returns has not reached this host yet (no current upgrade has one) |
 | `vulnerabilities` | `advisory_data_stale` | fleet | The advisory data for the host's release is stale or was never imported |
-| `vulnerabilities` | `tracker_data_stale` | fleet | Debian's tracker data for the host's release is stale or was never imported |
+| `vulnerabilities` | `tracker_data_stale` | fleet | The triage data of the host's distribution (Debian's tracker, Ubuntu's VEX data) is stale, was never imported, or is not available on this server (Ubuntu's, until its importer is built; UB-TRACKERS) |
 | `vulnerabilities` | `kev_data_stale`, `epss_data_stale` | fleet | That exploitation signal is stale or was never imported, so findings it would move into Needs attention may be in a lower bucket |
 | `vulnerabilities` | `retriage_pending` | fleet | A KEV, EPSS, Debian tracker or advisory change waits for the re-triage run, or a re-matching or re-triage run is queued or running |
 | `vulnerabilities` | `retriage_failed` | fleet | A re-matching or re-triage run failed and waits for a retry in the dashboard |

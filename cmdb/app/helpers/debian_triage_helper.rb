@@ -7,6 +7,10 @@
 # the installed version is outside the advisory data's affected range. Every tracker value is text, escaped by
 # Rails; the only link is DebianTriage.tracker_url_for, built from a validated CVE id.
 #
+# Per tracker since UB-TRACKERS (ADR 0036 honesty rules 3 and 8): every line, legend, reason and freshness text names the
+# host's own tracker (DebianTriage::Trackers), and a host whose tracker this server has no source for says its triage is
+# not available. The entry summaries below are Debian's; UB-TRIAGE-SOURCE adds Ubuntu's.
+#
 # Every method is prefixed triage_, since Rails includes every helper in every view.
 module DebianTriageHelper
   TRIAGE_NOTE_MAX = 200
@@ -32,11 +36,11 @@ module DebianTriageHelper
   # explanation, the CVE's scope (T6), and the tracker's page). status: the host release's
   # DebianTriage::Freshness::Status, for the stale date (T8). os: the host's inventory os hash.
   def triage_lines(finding, triage, page:, status:, os:)
-    return triage_unavailable(triage_unavailable_why(finding, triage, page:, status:, os:)) unless triage.available?
+    return triage_unavailable(triage_unavailable_why(finding, triage, page:, status:, os:), triage.tracker) unless triage.available?
 
     found = triage.entries.map(&:cve_id)
     lines = triage.entries.map { |entry| triage_line(finding, entry, triage, page:) }
-    lines += (triage.cve_ids - found).map { |cve_id| triage_unavailable("#{cve_id}: the tracker has no entry for it in #{triage.release}.") }
+    lines += (triage.cve_ids - found).map { |cve_id| triage_unavailable("#{cve_id}: the tracker has no entry for it in #{triage.release}.", triage.tracker) }
     safe_join(lines)
   end
 
@@ -66,19 +70,29 @@ module DebianTriageHelper
     end
   end
 
-  # The host's release and its freshness for the line under the tab bar and on the data sources page: "Debian's
-  # triage for trixie: about 3 hours ago." nil when the host has no release in the release table.
+  # The host's release and its freshness for the line under the tab bar and on the data sources page, naming its tracker:
+  # "Debian's triage for trixie: about 3 hours ago.", "Ubuntu's triage: not available." nil when the host has no release
+  # in the release table.
   def triage_freshness_text(release, status)
     return nil unless release && status
 
-    if DebianTriage.config.tracker_url.nil? && status.stale then tag.span("Debian's triage: turned off on this server.", class: "muted")
-    elsif status.never? then "Debian's triage for #{release}: not imported yet."
-    else "Debian's triage for #{release}: #{seen_ago(status.updated_at)}."
+    name = DebianTriage::Trackers.label(status.tracker)
+    if triage_not_available?(status) then tag.span("#{name}'s triage: not available.", class: "muted")
+    elsif DebianTriage::Trackers.url(status.tracker).nil? && status.stale then tag.span("#{name}'s triage: turned off on this server.", class: "muted")
+    elsif status.never? then "#{name}'s triage for #{release}: not imported yet."
+    else "#{name}'s triage for #{release}: #{seen_ago(status.updated_at)}."
     end
   end
 
   # Stale on the tab (T8): data was imported once but is older than the limit, and the source is on.
-  def triage_stale?(status) = status.present? && status.stale && !status.never? && !DebianTriage.config.tracker_url.nil?
+  def triage_stale?(status) = status.present? && status.stale && !status.never? && !DebianTriage::Trackers.url(status.tracker).nil?
+
+  # The host's tracker has no source on this server and no current data (UB-TRACKERS: Ubuntu's until UB-TRIAGE-SOURCE),
+  # so no line of it is shown and the rules that need it do not apply.
+  def triage_not_available?(status) = status.present? && status.stale && !DebianTriage::Trackers.sourced?(status.tracker)
+
+  # The Data sources anchor of a tracker's panel.
+  def triage_anchor(tracker) = DebianTriage::Trackers.words(tracker)[:anchor]
 
   def triage_hours = pluralize((Advisories.config.max_age / 1.hour).round, "hour")
 
@@ -142,16 +156,20 @@ module DebianTriageHelper
   def triage_line(finding, entry, triage, page:)
     why = page == :package ? triage_package_why(finding, entry, triage) : triage_tab_why(finding, entry, triage)
     tag.span(class: "triage") do
-      safe_join([ tag.span("Debian:", class: "who"), " ", triage_summary(entry, triage.release), (tag.span(safe_join(why, " "), class: "why") if why.any?) ].compact)
+      safe_join([ tag.span("#{DebianTriage::Trackers.label(triage.tracker)}:", class: "who"), " ", triage_summary(entry, triage.release),
+                  (tag.span(safe_join(why, " "), class: "why") if why.any?) ].compact)
     end
   end
 
-  def triage_unavailable(why) = tag.span(safe_join([ "Debian triage not available", tag.span(why, class: "why") ]), class: "triage na")
+  def triage_unavailable(why, tracker = DebianTriage::TRACKER)
+    tag.span(safe_join([ "#{DebianTriage::Trackers.label(tracker)} triage not available", tag.span(why, class: "why") ]), class: "triage na")
+  end
 
   def triage_unavailable_why(finding, triage, page:, status:, os:)
     case triage.reason
     when "unmapped_release" then "This host's release (#{triage_os_name(os)}) is not mapped to a tracker release yet."
-    when "source_off" then "The Debian Security Tracker import is turned off on this server."
+    when "not_available" then "This server has no triage source for #{DebianTriage::Trackers.label(triage.tracker)} yet."
+    when "source_off" then "The #{DebianTriage::Trackers.words(triage.tracker)[:heading]} import is turned off on this server."
     when "never_imported" then "The tracker data has not been imported yet."
     when "stale" then "The tracker data is older than #{triage_hours} (last imported #{utc(status&.updated_at) || 'never'})."
     when "no_cve" then "#{page == :package ? finding.advisory.advisory_id : 'This advisory'} names no CVE, so there is nothing to look up."
@@ -199,7 +217,7 @@ module DebianTriageHelper
       why << "Debian's urgency for #{release}; it does not say the package is unaffected."
     end
     why << "Scope: #{entry.scope}." if entry.scope.present?
-    url = DebianTriage.tracker_url_for(entry.cve_id)
+    url = DebianTriage.tracker_url_for(entry.cve_id) if triage.tracker == DebianTriage::TRACKER # Debian's page, for Debian's lines only
     why << link_to("Debian's page for #{entry.cve_id}", url, rel: "noopener noreferrer", target: "_blank") if url
     why.compact
   end

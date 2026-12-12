@@ -66,7 +66,7 @@
   <p class="state-note">Each point is a daily total, written once in the first hour after midnight UTC from the hosts' summaries and kept <%= number_with_delimiter(VulnerabilityDailyTotals.days_kept) %> days, never a scan of the findings. Days on which an advisory import, a KEV import, or the daily EPSS and tracker re-triage changed the buckets are marked under the line, so a jump is explained rather than put down to the operators.</p>
 
   <h2 class="section" id="start_h">Where to start</h2>
-  <% sources = { signals: @signal_statuses, trackers: @trackers.index_by(&:release) } %>
+  <% sources = { signals: @signal_statuses, trackers: @tracker_statuses } %>
   <% advisories_stale = Advisories::Freshness.stale_by_profile(@advisory_freshness) %>
   <div class="cols-3">
     <section class="panel" aria-labelledby="exposed" id="exposed_panel">
@@ -132,7 +132,7 @@
         <div class="progress-line"><meter min="0" max="<%= totals.scored %>" value="<%= totals.no_fixable_critical %>" aria-hidden="true"><%= totals.no_fixable_critical %> of <%= totals.scored %></meter><span class="big"><%= number_with_delimiter(totals.no_fixable_critical) %> of <%= number_with_delimiter(totals.scored) %></span></div>
         <p id="runs_text"><%= number_with_delimiter(totals.no_fixable_critical) %> of the <%= pluralize(number_with_delimiter(totals.scored), "scored host") %> have no critical advisory with a fix waiting.
           <% if totals.in_grace.positive? %><%= pluralize(number_with_delimiter(totals.in_grace), "more host is", plural: "more hosts are") %> in a run's grace with a fixable critical.<% end %>
-          <% if totals.withheld.positive? %><%= pluralize(number_with_delimiter(totals.withheld), "host is", plural: "hosts are") %> withheld and not counted: a package report older than <%= pluralize(@badges[:report_max_age].in_days.round, "day") %>, or out-of-date advisory or Debian tracker data.<% end %>
+          <% if totals.withheld.positive? %><%= pluralize(number_with_delimiter(totals.withheld), "host is", plural: "hosts are") %> withheld and not counted: a package report older than <%= pluralize(@badges[:report_max_age].in_days.round, "day") %>, or out-of-date advisory or triage data.<% end %>
           A run ends when a fixable critical appears and stays open for more than <%= pluralize(@badges[:run_grace].in_days.round, "day") %> (a grace period, so a new advisory does not break it overnight).</p>
         <% if (host = risk.longest_run) %>
           <p id="longest_run">Longest run: <%= link_to host.name, vulnerabilities_host_path(host, anchor: "run_badge") %> <%= run_badge(VulnerabilityExposure::Scores.from(host, packages_received_at: host.packages_received_at), badges: @badges, advisories_stale: false) %></p>

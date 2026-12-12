@@ -31,6 +31,15 @@ module DebianTriage
       nil
     end
 
+    # [tracker, release] for a matching profile ("Ubuntu:26.04:LTS+pro" => ["ubuntu", "resolute"], "Debian:13" =>
+    # ["debian", "trixie"]), or nil (UB-TRACKERS, review of #420). The profile's os comes from the fleet profile table
+    # through its verdicts ecosystem, never from splitting the key: for_ecosystem splits on the first colon, which
+    # cannot map "Ubuntu:26.04:LTS", and a +pro key would be worse.
+    def for_profile(profile)
+      id, version_id = Ecosystems::TABLE.key(Ecosystems.primary(profile))
+      id && tracker_release("id" => id, "version_id" => version_id)
+    end
+
     # Reads and checks the release table file: { tracker => { [id, version_id] => release } }. Raises with the file and
     # the row, so a malformed table stops the server from starting (config/initializers/debian_triage.rb). Debian's
     # tracker must be there; each tracker is a non-empty list of { id, version_id, release }, and no os is listed twice,

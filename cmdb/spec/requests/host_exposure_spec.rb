@@ -110,6 +110,13 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
                            started_at: at, finished_at: at)
     cell = -> { get "/"; words(page.at_css("tr#row_host_#{host.id} td:nth-child(7)")) }
     longest = -> { get "/risk"; words(page.at_css("#longest_run")) }
+    # UB-TRACKERS: with no Ubuntu triage the host's own tracker is not available, so the run is withheld and the work
+    # says so; Debian's tracker, current here, is not what decides it.
+    expect(cell.call).to eq("Nothing to install 1 finding needs attention, no fix yet not checked against Ubuntu's triage")
+    get tab
+    expect(words(page.at_css("#run_badge"))).to eq("Run withheld: Ubuntu's triage data is out of date or not imported")
+    # A Ubuntu triage row written by hand (UB-TRIAGE-SOURCE writes them) makes the host's own tracker current.
+    TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "succeeded", releases: %w[resolute], started_at: at, finished_at: at)
     expect(cell.call).to eq("Nothing to install 1 finding needs attention, no fix yet No fixable critical for 41 days")
     expect(longest.call).to eq("Longest run: Media server No fixable critical for 41 days")
     get tab
@@ -131,7 +138,7 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     expect(words(page.at_css("#run_badge"))).to eq("No fixable critical for 12 days")
     TriageImport.update_all(finished_at: Time.utc(2026, 11, 1, 9)) # F2's fixes come from it: it may hold fixes not counted
     get tab
-    expect(words(page.at_css("#run_badge"))).to eq("Run withheld: Debian's tracker data is out of date or not imported")
+    expect(words(page.at_css("#run_badge"))).to eq("Run withheld: Debian's triage data is out of date or not imported")
     expect(words(page.at_css("#glance_work"))).to eq("Work remaining 0 work items Nothing to install · not re-checked against Debian's tracker since 2026-11-01")
     get "/"
     expect(words(page.at_css("tr#row_host_#{host.id} td:nth-child(7)"))).to eq("Nothing to install not re-checked against Debian's tracker since 2026-11-01")
@@ -183,7 +190,7 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
 
     TriageImport.update_all(finished_at: 10.days.ago) # rules I3 and I4 read it to put a KEV finding in Ignorable
     get tab
-    expect(kev_badge.()).to eq("Known exploited badge withheld: Debian's tracker data is out of date or not imported")
+    expect(kev_badge.()).to eq("Known exploited badge withheld: Debian's triage data is out of date or not imported")
     TriageImport.update_all(finished_at: Time.current)
     get tab
     expect(kev_badge.()).to eq("No known exploited exposure")
