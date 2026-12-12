@@ -1,6 +1,6 @@
 //! HTTPS client for the agent API (`/api/v1`, DEC-08, P1-A02).
 //!
-//! - TLS through `rustls` (no OpenSSL), trusting the Debian system roots, the certificate authorities
+//! - TLS through `rustls` (no OpenSSL), trusting the system roots (Debian's or Ubuntu's), the certificate authorities
 //!   compiled in from `agent/trust/` ([`EMBEDDED_ROOTS`]: Cloudflare's Origin CA, which signs the
 //!   server's certificate, ADR 0024), and the optional `ca_file` from [`crate::config`]. There is no
 //!   code path that disables certificate verification (NFR-1).
@@ -25,7 +25,8 @@ use ureq::tls::{Certificate, PemItem, RootCerts, TlsConfig, TlsProvider};
 use crate::AGENT_VERSION;
 use crate::config::{Config, Credential};
 
-/// Debian's system trust store (DEC-01), maintained by the `ca-certificates` package.
+/// The system trust store of Debian and Ubuntu (DEC-01, DEC-36), at the same path on both and maintained by
+/// the `ca-certificates` package.
 pub const SYSTEM_CA_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
 
 /// Certificate authorities compiled into every agent (ADR 0024): Cloudflare's Origin CA roots, ECC and
@@ -75,7 +76,7 @@ pub fn trust_roots(
     system_bundle: &Path,
     ca_file: Option<&Path>,
 ) -> Result<Vec<Certificate<'static>>, TrustError> {
-    // The system bundle is maintained by Debian; an entry the parser rejects there is skipped.
+    // The system bundle is the distribution's (Debian's or Ubuntu's); an entry the parser rejects there is skipped.
     let mut roots = match fs::read(system_bundle) {
         Ok(pem) => pem_certificates(&pem).0,
         Err(_) => Vec::new(),

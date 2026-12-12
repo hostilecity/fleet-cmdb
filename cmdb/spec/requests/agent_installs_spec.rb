@@ -5,7 +5,7 @@ require "open3"
 # copied, check the release signature with the repository's public key from GitHub (never anything this server
 # says), and use the real `fleet-agent install` interface (agent/src/install). The commands run here with the real
 # minisign and sha256sum, and a stand-in curl that serves what the app serves on the agent hostname and what GitHub
-# would serve for the key. agent/scripts/vm-test.sh runs the same commands on a Debian 13 VM.
+# would serve for the key. agent/scripts/vm-test.sh runs the same commands on Debian 13 and Ubuntu 26.04 LTS VMs.
 RSpec.describe "Agent install page", :signed_in, type: :request do
   let(:agent_install_source) { Rails.root.join("../agent/src/install/mod.rs").read }
   let(:key_url) { "https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/agent-v1.2.0/agent/release-keys/current.pub" }
@@ -107,13 +107,16 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
   def cloud_init_script = cloud_init_argv.last.lines.map(&:chomp)
 
   # Runs the cloud-init script as cloud-init would (its argv, as written on the page), with /root moved to a scratch
-  # directory. Returns whether the downloaded binary ran, and whether the script succeeded.
+  # directory and its first line, the apt-get install of the tools (checked on its own), left out. Returns whether
+  # the downloaded binary ran, and whether the script succeeded.
   def run_cloud_init(web)
     Dir.mktmpdir do |dir|
       root = FileUtils.mkdir_p(File.join(dir, "root")).first
       *shell, script = cloud_init_argv
+      tools = "#{ApplicationController.helpers.install_tools_script}\n"
+      expect(script).to start_with(tools)
       env = fake_curl(dir, web).merge("MARKER" => File.join(dir, "ran"))
-      _output, status = Open3.capture2e(env, *shell, script.sub("cd /root\n", "cd #{root}\n"))
+      _output, status = Open3.capture2e(env, *shell, script.delete_prefix(tools).sub("cd /root\n", "cd #{root}\n"))
       [ File.exist?(File.join(dir, "ran")), status.success? ]
     end
   end
@@ -132,7 +135,7 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
 
     get "/agents/install"
     expect(page.at_css("#release_version").text).to eq("1.2.0")
-    expect(command("tools_command")).to eq("sudo apt-get update && sudo apt-get install -y curl minisign && sudo -k")
+    expect(command("tools_command")).to eq("sudo apt-get -o DPkg::Lock::Timeout=600 update && sudo apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign && sudo -k")
     expect(command("download_command")).to eq(<<~SH.chomp)
       cd "$(mktemp -d)"
       curl -fL -o fleet-agent #{server}/api/v1/releases/1.2.0/binary
@@ -257,6 +260,42 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
     end
   end
 
+  describe "the scripted install's tools line (install_tools_script, review of #419)" do
+    # Runs the line with sh -ec, as cloud-init does, with a stand-in apt-get whose update fails FAILS times (as while
+    # another apt run holds the lists lock), and no wait between tries. Returns [succeeded, output, calls].
+    def run_tools(fails)
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "apt-get"), <<~SH)
+          #!/bin/sh
+          echo "$*" >> "#{dir}/calls"
+          case "$*" in
+            *" update") n=$(grep -c ' update$' "#{dir}/calls"); [ "$n" -gt #{fails} ] || { echo "E: Could not get lock /var/lib/apt/lists/lock" >&2; exit 100; } ;;
+          esac
+        SH
+        File.chmod(0o755, File.join(dir, "apt-get"))
+        line = ApplicationController.helpers.install_tools_script
+        expect(line).to include("sleep 30;")
+        output, status = Open3.capture2e({ "PATH" => "#{dir}:#{ENV.fetch('PATH')}" }, "sh", "-ec", "#{line.sub('sleep 30;', 'sleep 0;')}\necho after")
+        [ status.success?, output, File.readlines(File.join(dir, "calls"), chomp: true) ]
+      end
+    end
+
+    it "tries apt-get update again while it fails, then installs the tools, with apt waiting for dpkg's lock" do
+      ok, output, calls = run_tools(2)
+      expect(ok).to be(true)
+      expect(calls).to eq([ *[ "-o DPkg::Lock::Timeout=600 update" ] * 3, "-o DPkg::Lock::Timeout=600 install -y curl minisign" ])
+      expect(output).to include("trying again in 30 s (1 of 10)", "trying again in 30 s (2 of 10)", "after")
+    end
+
+    it "gives up after 10 tries with the reason, installing nothing and stopping the script" do
+      ok, output, calls = run_tools(99)
+      expect(ok).to be(false)
+      expect(calls).to eq([ "-o DPkg::Lock::Timeout=600 update" ] * 10)
+      expect(output).to include("apt-get update failed 10 times; another apt run may hold /var/lib/apt/lists/lock")
+      expect(output).not_to include("after")
+    end
+  end
+
   it "warns when this server's keys differ from the repository's, naming each" do
     trust_release_keys(current: release_key, next_key: next_release_key)
     publish_repository_keys(current: release_key, next_key: TestReleaseKey.new)
@@ -297,11 +336,12 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
     expect(install_flags.uniq).to contain_exactly("--server", "--token-stdin", "--quiet")
     expect(install_flags - known).to eq([])
     expect(agent_install_source).to include('std::env::var("FLEET_ENROLLMENT_TOKEN")')
-    expect(cloud_init.keys).to eq(%w[package_update packages runcmd])
-    expect(cloud_init.slice("package_update", "packages")).to eq("package_update" => true, "packages" => %w[curl minisign])
-    expect(script.first).to eq("cd /root")
+    expect(cloud_init.keys).to eq(%w[runcmd])
+    # The page's tools command, waiting for dpkg's lock as on one VM (review of #419), then the rest in /root.
+    expect(script.first(2)).to eq([ ApplicationController.helpers.install_tools_script, "cd /root" ])
+    expect(script.first).to end_with("done && apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign")
     expect(script.last(2)).to eq([ "chmod +x fleet-agent", "FLEET_ENROLLMENT_TOKEN='<one-time token>' ./fleet-agent install --server #{server} --quiet" ])
-    expect(script[1..-3]).to eq(vm_commands.join("\n").lines.drop(1).map(&:chomp)) # the same download and check as one VM, in /root
+    expect(script[2..-3]).to eq(vm_commands.join("\n").lines.drop(1).map(&:chomp)) # the same download and check as one VM, in /root
     expect(command("cloud_init")).to start_with("#cloud-config\n")
   end
 
@@ -330,19 +370,19 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
       expect([ output, ok ]).to eq([ "#{command('check_output')}\n", true ])
       expected = files.keys.to_h { |what| [ "#{server}/api/v1/releases/1.2.0/#{what}", "fleet-server-ca.pem" ] }
       expect(requests.to_h(&:split)).to eq({ ca_url => "-" }.merge(expected, key_url => "-")) # GitHub is checked against the system store
-      expect(cloud_init_script[1]).to eq("curl -fsSL -o fleet-server-ca.pem #{ca_url}")
+      expect(cloud_init_script[2]).to eq("curl -fsSL -o fleet-server-ca.pem #{ca_url}")
       # The guide shows these commands, with its example server.
       docs = Rails.root.join("../docs/operations/install-agent.md").read
       expect(docs).to include(*download.gsub(server, "https://fleet-vm.example.com").lines.map(&:chomp))
     end
 
-    it "is what agent/scripts/vm-test.sh runs on a Debian 13 VM, word for word" do
+    it "is what agent/scripts/vm-test.sh runs on its Debian 13 and Ubuntu 26.04 LTS VMs, word for word" do
       import_release(signed_release(version: "1.2.0"), operator:)
       get "/agents/install"
       vm_test = Rails.root.join("../agent/scripts/vm-test.sh").read
       tools = vm_test[/^INSTALL_TOOLS='(.*)'$/, 1]
       block = vm_test[/^install_commands\(\) \{\n.*?cat << EOF\n(.*?)^EOF\n/m, 1]
-      expect(tools).to eq(ApplicationController.helpers.install_tools_command(sudo: false))
+      expect(tools).to eq(ApplicationController.helpers.install_tools_script)
       # An unquoted heredoc expands only $s (the server), $n (the stub's release, in place of the version in URLs),
       # and $e (the version, escaped for sed) here; its backslashes stay as written. The VM test writes the CA file
       # (a throwaway CA, not on GitHub) into a root-only directory of its own instead of the first two lines.
@@ -350,6 +390,19 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
       expect(expanded).to eq([ *command("download_command").lines.last(3).map(&:chomp), command("check_command") ].join("\n") + "\n")
       expect(vm_test).to include(%(scenario 290 "First install refuses a tampered binary, another key, and an older release (#181)" install_refusals))
     end
+  end
+
+  it "names the systems the installer accepts, as its preflight names them, and where minisign comes from on Ubuntu (UB-AGENT-INSTALL)" do
+    import_release(signed_release(version: "1.2.0"), operator:)
+    get "/agents/install"
+    preflight = Rails.root.join("../agent/src/install/preflight.rs").read
+    expect(preflight).to include(%(SUPPORTED_NAMES: &str = "Debian 13 or Ubuntu 26.04 LTS";))
+    expect(preflight).to include(%(&[("debian", "13"), ("ubuntu", "26.04")]))
+    expect(page.at_css(".page-head p").text).to include("Needs Debian 13 or Ubuntu 26.04 LTS on x86_64 with systemd, root,")
+    expect(command("tools_ubuntu")).to include("On Ubuntu 26.04 LTS, curl comes from main and minisign from universe",
+      "get security fixes only through Ubuntu Pro")
+    docs = Rails.root.join("../docs/operations/install-agent.md").read
+    expect(docs).to include("Debian 13 or Ubuntu 26.04 LTS", "minisign from universe")
   end
 
   it "shows what the installer prints for approval, as the installer prints it (agent/src/install/ui.rs)" do
@@ -374,7 +427,7 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
     commands = vm_commands
     post "/hosts", params: { host: { name: "Lab sandbox", hostname: "vm-06.example.lan" } }
     tokens = page.css(".token").map(&:text)
-    expect(tokens).to include("apt-get update && apt-get install -y curl minisign", *commands)
+    expect(tokens).to include("apt-get -o DPkg::Lock::Timeout=600 update && apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign", *commands)
   end
 
   it "links a pre-registered host's token page to this page while no release is imported" do

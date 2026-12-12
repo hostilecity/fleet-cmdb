@@ -2,17 +2,19 @@
 
 How to put the agent on a VM, enroll it, keep it updated, roll back, and remove it. The server must be installed with at least one release imported first ([install-server.md](install-server.md)). **Install agents from the first release that includes Cloudflare's Origin CA roots ([agent/trust](../../agent/trust/README.md), ADR 0024)**: older agents do not trust the server's certificate. The agent's own reference (every option, exit code, file, and the update mechanism) is [agent/README.md](../../agent/README.md); this page is the operator's path through it.
 
-**VM requirements:** Debian 13 on x86_64 with systemd ([DEC-01](../decisions/0001-fleet-profile.md)), root, `curl` and `minisign` (both Debian packages), HTTPS access to the agent hostname (`fleet-vm.example.com`) on port 443, and HTTPS access to GitHub (`raw.githubusercontent.com`) for the release public key. The VM must resolve the agent hostname through the LAN DNS, and its clock must be right (`timedatectl` shows `System clock synchronized: yes`).
+**VM requirements:** Debian 13 or Ubuntu 26.04 LTS on x86_64 with systemd ([DEC-01](../decisions/0001-fleet-profile.md), [DEC-36](../decisions/0036-ubuntu-2604-lts.md)), root, `curl` and `minisign` (on Debian both are Debian packages; on Ubuntu, curl comes from main and minisign from universe, which Ubuntu enables by default and the op-works baseline keeps: universe packages get security fixes only through Ubuntu Pro, and the agent never needs minisign again after the install, so you may remove it), HTTPS access to the agent hostname (`fleet-vm.example.com`) on port 443, and HTTPS access to GitHub (`raw.githubusercontent.com`) for the release public key. The VM must resolve the agent hostname through the LAN DNS, and its clock must be right (`timedatectl` shows `System clock synchronized: yes`).
 
 ## Install one VM (approved in the dashboard)
 
-The primary path is the dashboard's **Agents > Install an agent** page. It shows the exact commands for the newest imported release, with its version filled in. The page comes from the server, and what you copy from it can differ from what it shows (hidden text, or a script that changes what is copied). So open this guide on GitHub yourself (`docs/operations/install-agent.md` in `github.com/hostilecity/fleet-cmdb`), not from a link on the page. Paste one step at a time and, before you press Enter, check what you pasted in the terminal against this guide: only the server's address and the version may differ. (Debian 13's bash waits for Enter after a paste.) The steps are:
+The primary path is the dashboard's **Agents > Install an agent** page. It shows the exact commands for the newest imported release, with its version filled in. The page comes from the server, and what you copy from it can differ from what it shows (hidden text, or a script that changes what is copied). So open this guide on GitHub yourself (`docs/operations/install-agent.md` in `github.com/hostilecity/fleet-cmdb`), not from a link on the page. Paste one step at a time and, before you press Enter, check what you pasted in the terminal against this guide: only the server's address and the version may differ. (The bash of Debian 13 and Ubuntu 26.04 waits for Enter after a paste.) The steps are:
 
 1. **Install the tools** on the VM, as a user who can use sudo:
 
    ```sh
-   sudo apt-get update && sudo apt-get install -y curl minisign && sudo -k
+   sudo apt-get -o DPkg::Lock::Timeout=600 update && sudo apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign && sudo -k
    ```
+
+   `-o DPkg::Lock::Timeout=600` lets apt wait up to 10 minutes for the package manager's lock. On a fresh VM, the system's own daily apt run (and on Ubuntu unattended-upgrades, which is on by default) may hold it for a few minutes after the first boot. `apt-get update` does not wait for its own lists lock this way on every apt version (apt 2.8 does not); if it says `Could not get lock /var/lib/apt/lists/lock`, wait a minute and run the line again.
 
    `sudo -k` makes sudo forget your password, so a `sudo` hidden in a later pasted command cannot reuse it. Steps 2 and 3 never need root and never ask for a password: if one does, stop, because something in it is not from this guide. It is not a full defence: a hidden command could, for example, define its own `sudo` that catches your password at step 4. Checking what you pasted against this guide is what protects you.
 
@@ -81,7 +83,7 @@ The primary path is the dashboard's **Agents > Install an agent** page. It shows
    chmod +x fleet-agent && sudo ./fleet-agent install --server https://fleet-vm.example.com
    ```
 
-   This is the first command that needs your password. It checks the VM (Debian 13, systemd, a server certificate it trusts) and changes nothing if a check fails. Then it installs the binary under `/usr/lib/fleet-agent`, writes the systemd unit, and prints an approval link and a code such as `WDJB-MJHT`, then waits (10 minutes by default).
+   This is the first command that needs your password. It checks the VM (Debian 13 or Ubuntu 26.04 LTS on x86_64, compared exactly with `ID` and `VERSION_ID` in `/etc/os-release`, so Ubuntu 26.10, 24.04 or any other system is refused with what it found; systemd; a server certificate it trusts) and changes nothing if a check fails. Then it installs the binary under `/usr/lib/fleet-agent`, writes the systemd unit, and prints an approval link and a code such as `WDJB-MJHT`, then waits (10 minutes by default).
 
 5. **Approve** in the dashboard: open the link, or **Approve a VM** on the Fleet page. Check that the code matches the terminal, review what the VM reported, fill in the host's name, tags, and notes, and choose **Approve**. If the VM's machine ID or hostname matches an existing host, choose whether this is a re-enrollment of that host or a new one. A VM cloned from a template usually has the template's machine ID: choose **A new host**, and see [VMs cloned from one template](troubleshooting.md#vms-cloned-from-one-template).
 
@@ -112,7 +114,7 @@ For cloud-init, templates, and scripts, where nobody is at the terminal to appro
 
    On a terminal it asks for the token with the input hidden; a provisioning tool pipes it in instead. The token is never accepted as a command-line value, so it cannot end up in the process list or shell history.
 
-   The **Unattended** tab of the install page has a ready cloud-init snippet. It installs `curl` and `minisign` with cloud-init's `packages`, then runs the same download and check as one `sh -ec` script, so a failed check stops it before the agent runs. It works in `/root`, which only root can write to. Check the template file itself against this guide before you use it: from then on the template, not the server, decides which release (the version is written into the check) and which key a new VM gets. A token works once: a template that clones many VMs needs one pre-registration per VM.
+   The **Unattended** tab of the install page has a ready cloud-init snippet. It installs `curl` and `minisign` as the tools command above does (as root, without `sudo`, waiting for apt's lock), except that `apt-get update` is tried again, at most 10 times 30 seconds apart, while it fails (another apt run holding its lists lock, the likely cause on a first boot), and the script stops with the reason after the last try. Then it runs the same download and check, all as one `sh -ec` script, so a failed check stops it before the agent runs. It works in `/root`, which only root can write to. Check the template file itself against this guide before you use it: from then on the template, not the server, decides which release (the version is written into the check) and which key a new VM gets. A token works once: a template that clones many VMs needs one pre-registration per VM.
 
 **Check:** as for one VM; the host moves from **Pending** to **Online**.
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs in the guest, as root, for the apply_package_updates scenarios of scripts/vm-test.sh
 # (P3-AGENT-UPDATES). Test scaffolding only: it builds tiny packages and a local repository, so the
-# real upgrade needs no Debian mirror and changes nothing but these packages.
+# real upgrade needs no distribution mirror and changes nothing but these packages.
 #
 #   vm-test-packages.sh build NAME VERSION [POSTINST [CONTROL]]
 #                                                       /srv/fvt/debs/NAME_VERSION_all.deb; CONTROL is
@@ -13,8 +13,8 @@
 #
 # For the in-use scenario (FR-2.6, VT-APPLICABILITY): fvt-listen-* ship /usr/libexec/NAME, which listens
 # on the TCP address and port it is given, maps the files given after them, and then chroots into
-# $FVT_CHROOT if it is set; fvt-lib, fvt-idlelib, fvt-netlib, fvt-lolib, fvt-chrootlib, and fvt-ctlib ship a shared library (a copy of
-# zlib's) under /usr/lib/fvt whose bytes differ per version; fvt-uselib and fvt-idle ship /usr/libexec/NAME, which maps the given
+# $FVT_CHROOT if it is set; fvt-lib, fvt-idlelib, fvt-netlib, fvt-lolib, fvt-chrootlib, fvt-ctlib, and fvt-aalib (the AppArmor
+# scenario's) ship a shared library (a copy of zlib's) under /usr/lib/fvt whose bytes differ per version; fvt-uselib and fvt-idle ship /usr/libexec/NAME, which maps the given
 # file into memory and waits, as a program maps a library.
 set -euo pipefail
 
@@ -44,7 +44,7 @@ case ${1:?} in
                     'time.sleep(86400)' > "$d/usr/libexec/$name"
                 chmod 0755 "$d/usr/libexec/$name"
                 ;;
-            fvt-lib | fvt-idlelib | fvt-netlib | fvt-lolib | fvt-chrootlib | fvt-ctlib)
+            fvt-lib | fvt-idlelib | fvt-netlib | fvt-lolib | fvt-chrootlib | fvt-ctlib | fvt-aalib)
                 # A real shared library (a copy of zlib's).
                 mkdir -p "$d/usr/lib/fvt"
                 cp "$(readlink -f /usr/lib/x86_64-linux-gnu/libz.so.1)" "$d/usr/lib/fvt/lib$name.so.1"

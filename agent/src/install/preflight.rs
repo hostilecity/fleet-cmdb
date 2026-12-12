@@ -42,7 +42,7 @@ pub fn check(host: &Host, options: &InstallOptions, ui: &mut Ui) -> Result<Plan,
     if let Some(reason) = host.systemd.unavailable() {
         return Err(fail(
             format!("{reason}; the agent runs as a systemd service"),
-            "Install on a Debian 13 VM booted with systemd (not in a container without systemd).",
+            "Install on a Debian 13 or Ubuntu 26.04 LTS VM booted with systemd (not in a container without systemd).",
         ));
     }
     ui.detail(&format!(
@@ -116,9 +116,18 @@ pub fn check(host: &Host, options: &InstallOptions, ui: &mut Ui) -> Result<Plan,
 /// Largest `os-release` read; real ones are well under 1 KiB.
 const OS_RELEASE_MAX_BYTES: u64 = 64 * 1024;
 
-/// DEC-01: Debian 13 on x86_64. Returns the OS name for the summary.
+/// The fleet profile (DEC-01 as amended by DEC-36): `ID` and `VERSION_ID` from `os-release`, compared
+/// exactly, never as numbers, so "26.10" or "13.1" never match. x86_64 only. Adding a system needs a new
+/// decision by the fleet owner. An HWE kernel is not refused: the system is checked, never the kernel
+/// (ADR 0036, decided here 5).
+pub(crate) const SUPPORTED_SYSTEMS: &[(&str, &str)] = &[("debian", "13"), ("ubuntu", "26.04")];
+
+/// The systems [`SUPPORTED_SYSTEMS`] names, as people read them.
+pub(crate) const SUPPORTED_NAMES: &str = "Debian 13 or Ubuntu 26.04 LTS";
+
+/// DEC-01 and DEC-36: Debian 13 or Ubuntu 26.04 LTS, on x86_64. Returns the OS name for the summary.
 fn check_os(host: &Host) -> Result<String, InstallError> {
-    let next = "fleet-agent supports Debian 13 on x86_64 only (DEC-01). Install it on a Debian 13 x86_64 VM; supporting another system needs a new decision by the fleet owner.";
+    let next = "fleet-agent supports Debian 13 and Ubuntu 26.04 LTS on x86_64 (DEC-01, DEC-36). Install it on an x86_64 VM running one of them; supporting another system or release needs a new decision by the fleet owner.";
     // Read like the collectors read it (bounded, regular files only, never waiting on a FIFO) and parsed
     // by the same parser, so preflight and the inventory agree about the system (review of #67).
     let text = host
@@ -146,8 +155,11 @@ fn check_os(host: &Host) -> Result<String, InstallError> {
             .unwrap_or_else(|| format!("{id} {version}")),
         100,
     );
-    if id != "debian" || version != "13" {
-        return Err(fail(format!("this VM runs {pretty}, not Debian 13"), next));
+    if !is_supported(&id, &version) {
+        return Err(fail(
+            format!("this VM runs {pretty}, not {SUPPORTED_NAMES}"),
+            next,
+        ));
     }
     if host.machine != "x86_64" {
         return Err(fail(
@@ -159,6 +171,13 @@ fn check_os(host: &Host) -> Result<String, InstallError> {
         ));
     }
     Ok(pretty)
+}
+
+/// Whether `os-release`'s `ID` and `VERSION_ID` name a system of the fleet profile, exactly.
+pub(crate) fn is_supported(id: &str, version_id: &str) -> bool {
+    SUPPORTED_SYSTEMS
+        .iter()
+        .any(|&(i, v)| i == id && v == version_id)
 }
 
 /// Refuses any existing path the installer would write or replace that is not safe to use.

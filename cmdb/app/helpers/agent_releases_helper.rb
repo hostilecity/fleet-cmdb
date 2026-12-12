@@ -11,8 +11,14 @@ module AgentReleasesHelper
   INSTALL_KEY_FILE = "fleet-release-key.pub".freeze
   # The file the download command writes the server's certificate authority to, when curl needs it (ADR 0024).
   INSTALL_CA_FILE = "fleet-server-ca.pem".freeze
-  # The Debian packages the commands use (both are in Debian and most other distributions).
+  # The packages the commands use: both are in Debian 13, and in Ubuntu 26.04 LTS (curl in main, minisign in
+  # universe, UB-SPIKE 2026-12-08).
   INSTALL_PACKAGES = %w[curl minisign].freeze
+  # apt waits up to 10 minutes for dpkg's lock instead of failing at once: on a fresh VM, the distribution's own
+  # apt-daily and unattended-upgrades runs (on by default on Ubuntu, baseline B5) may hold it when the person or
+  # cloud-init installs (review of #419). apt-get update in apt 2.8 (measured) does not wait for its own lists lock
+  # this way, only install does.
+  INSTALL_APT = "apt-get -o DPkg::Lock::Timeout=600".freeze
   # Shown where a pre-registered host's token goes. Not a valid token, so a command copied without
   # replacing it fails on the VM before contacting the server.
   TOKEN_PLACEHOLDER = "<one-time token>".freeze
@@ -22,9 +28,9 @@ module AgentReleasesHelper
   # stop a hidden shell function named sudo from catching the password at step 4; comparing what was pasted with the
   # guide is the control for that (threat model C16).
   def install_tools_command(sudo: true)
-    return "apt-get update && apt-get install -y #{INSTALL_PACKAGES.join(' ')}" unless sudo
+    return "#{INSTALL_APT} update && #{INSTALL_APT} install -y #{INSTALL_PACKAGES.join(' ')}" unless sudo
 
-    "sudo apt-get update && sudo apt-get install -y #{INSTALL_PACKAGES.join(' ')} && sudo -k"
+    "sudo #{INSTALL_APT} update && sudo #{INSTALL_APT} install -y #{INSTALL_PACKAGES.join(' ')} && sudo -k"
   end
 
   # Into a new private directory (mktemp -d makes it mode 0700), so no other user can swap a file between the check
@@ -71,6 +77,24 @@ module AgentReleasesHelper
     "Signature and comment signature verified\nTrusted comment: #{release.trusted_comment}\n#{INSTALL_FILE}: OK"
   end
 
+  # How many times, and how many seconds apart, the scripted install (cloud-init, the VM test) runs apt-get update.
+  INSTALL_UPDATE_TRIES = 10
+  INSTALL_UPDATE_WAIT = 30
+
+  # The tools command for a script, as root (cloud-init's runcmd, a template, the VM test): the same packages and the
+  # same lock wait, but apt-get update is run again, at most INSTALL_UPDATE_TRIES times INSTALL_UPDATE_WAIT seconds
+  # apart, until it succeeds. DPkg::Lock::Timeout makes apt-get install wait for dpkg's lock, but in apt 2.8
+  # (measured) not apt-get update for the lists lock, which the system's own apt-daily run may hold on a fresh VM
+  # (review of #419). Any failure is tried again, a busy apt being the likely one; after the last try the script
+  # stops with the reason, before anything is downloaded. One line, so cloud-init's `sh -ec` stops on its exit 1.
+  def install_tools_script
+    tries = INSTALL_UPDATE_TRIES
+    "i=0; until #{INSTALL_APT} update; do i=$((i + 1)); " \
+      "[ \"$i\" -lt #{tries} ] || { echo \"apt-get update failed #{tries} times; another apt run may hold /var/lib/apt/lists/lock, or the VM cannot reach its package mirror\" >&2; exit 1; }; " \
+      "echo \"apt-get update failed (apt may be busy); trying again in #{INSTALL_UPDATE_WAIT} s ($i of #{tries})\" >&2; sleep #{INSTALL_UPDATE_WAIT}; " \
+      "done && #{INSTALL_APT} install -y #{INSTALL_PACKAGES.join(' ')}"
+  end
+
   def install_run_command(sudo: true)
     "chmod +x #{INSTALL_FILE} && #{'sudo ' if sudo}./#{INSTALL_FILE} install --server #{Releases.agent_server_url}"
   end
@@ -80,19 +104,20 @@ module AgentReleasesHelper
   end
 
   # cloud-init runs commands as root, from /, so the script works in /root and there is no sudo. curl and
-  # minisign come from cloud-init's packages module, which runs before runcmd.
+  # minisign are installed by the script's first line, install_tools_script, which waits for apt's locks (cloud-init's
+  # packages module does not say it waits; review of #419).
   #
   # The steps are one `sh -ec` script, not one runcmd entry each: cloud-init joins runcmd entries into a plain
   # #!/bin/sh script without `set -e`, so a failed check would not stop it, and the unverified download
   # would then run as root (review of #74). With -e, any failing step stops the script before the binary runs.
   def install_cloud_init(release, token: TOKEN_PLACEHOLDER)
     script = install_cloud_init_script(release, token:).flat_map { |command| command.split("\n") }.map { |line| "      #{line}\n" }.join
-    packages = INSTALL_PACKAGES.map { |name| "  - #{name}\n" }.join
-    "#cloud-config\npackage_update: true\npackages:\n#{packages}runcmd:\n  - - sh\n    - -ec\n    - |\n#{script}"
+    "#cloud-config\nruncmd:\n  - - sh\n    - -ec\n    - |\n#{script}"
   end
 
   def install_cloud_init_script(release, token: TOKEN_PLACEHOLDER)
-    [ "cd /root",
+    [ install_tools_script,
+      "cd /root",
       install_download_command(release, directory: false),
       install_key_command(release),
       install_check_command(release),

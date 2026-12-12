@@ -1,20 +1,32 @@
 #!/bin/bash
-# Failure tests of agent updates on a disposable Debian 13 VM (P1-AGENT-UPDATE, P1-A12, ADR 0018):
-# the supervisor killed, and the VM restarted, in the middle of an update. Run by the CI workflow
-# .github/workflows/agent-vm.yml on a GitHub runner:
+# Failure tests of agent updates on a disposable Debian 13 or Ubuntu 26.04 LTS VM (P1-AGENT-UPDATE, P1-A12,
+# ADR 0018, UB-AGENT-INSTALL): the supervisor killed, and the VM restarted, in the middle of an update. Run by
+# the CI workflow .github/workflows/agent-vm.yml on a GitHub-hosted runner:
 #
-#   scripts/vm-test.sh DIR IMAGE OUT [GROUP]      (run from agent/, as the runner user; no sudo)
+#   scripts/vm-test.sh DIR IMAGE OUT [GROUP [DISTRO]]   (run from agent/, as the runner user; no sudo)
 #
 # DIR holds what the workflow prepared: test.key (a throwaway minisign key, never committed) and the
 # musl agent builds that trust it (update-smoke-build.sh), fleet-agent-VERSION, as GROUP needs them.
-# IMAGE is Debian's genericcloud image, already checked against Debian's SHA512SUMS. OUT receives the
+# IMAGE is the distribution's official cloud image, already checked by the workflow: Debian's genericcloud
+# image against Debian's SHA512SUMS, or Ubuntu's server cloud image against SHA256SUMS signed with Ubuntu's
+# cloud image key. DISTRO says which it is: debian-13 (the default) or ubuntu-26.04. OUT receives the
 # results: results.xml (JUnit), results.md, one log per scenario, and the VM's serial console.
+#
+# Both systems run the same scenarios, except the packages group, which runs on Debian only for now: on
+# Ubuntu, needrestart's apt hook runs in Ubuntu's own mode, and the control that stops it is UB-TASKS's
+# (NEEDRESTART_SUSPEND=1), which turns the group on for Ubuntu. Ubuntu also runs scenario 312, the agent
+# under Ubuntu's AppArmor defaults. On Ubuntu the agent is installed with the apt timers on, as on a real
+# first boot, so the install page's apt-get may wait for unattended-upgrades' lock; only after the install are
+# the timers switched off, and the test waits until nothing holds apt's or dpkg's locks, so unattended-upgrades
+# cannot change the packages under a later check.
 #
 # GROUP picks the scenarios (#288). The groups are independent: each boots its own VM from the image
 # and starts from the same fresh install, so CI runs them side by side, one VM each (agent-vm.yml).
 #
 #   all        every scenario below, in one VM, in the order below (the default)
-#   install    290, 300, 309: the install refusals, the package report, what is in use (fleet-agent-1.0.0)
+#   install    290, 291, 300, 309 to 312: the install refusals, the tools line waiting out apt's lists
+#              lock, the package report, what is in use, the inventory
+#              against the VM's own tools, the units' sandbox exposure, and (Ubuntu) AppArmor (fleet-agent-1.0.0)
 #   updates-a  301 to 304: the supervisor killed, a hard reset, a reboot after confirming (1.0.0, 1.0.1)
 #   updates-b  305, 306, 308: a reboot before the switch, a crash loop, the units refresh (1.0.0, 1.0.1)
 #   packages   370 to 373: apply_package_updates (fleet-agent-1.0.0 is the fault build here, for the
@@ -119,6 +131,7 @@ dir=${1:?usage: scripts/vm-test.sh DIR IMAGE OUT [GROUP]}
 image=${2:?usage: scripts/vm-test.sh DIR IMAGE OUT [GROUP]}
 out=${3:?usage: scripts/vm-test.sh DIR IMAGE OUT [GROUP]}
 group=${4:-all}
+distro=${5:-debian-13}
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source-path=SCRIPTDIR source=update-test-lib.sh
 . "$here/update-test-lib.sh"
@@ -149,6 +162,17 @@ MARKER=vm-test-marker.json
 # The fault build's lock wait (src/vm_fault.rs LOCK_WAIT_FILE), and the seconds the packages group sets.
 LOCK_WAIT_FILE=vm-test-lock-wait-seconds
 LOCK_WAIT_TEST=20
+
+# The system the image runs: what os-release must say, and how the results name it.
+case $distro in
+    debian-13) os_id=debian os_version_id=13 os="Debian 13" ;;
+    ubuntu-26.04) os_id=ubuntu os_version_id=26.04 os="Ubuntu 26.04 LTS" ;;
+    *) echo "vm-test: unknown distro $distro (debian-13, ubuntu-26.04)" >&2; exit 2 ;;
+esac
+if [ "$distro" = ubuntu-26.04 ] && [ "$group" = packages ]; then
+    echo "vm-test: the packages group runs on Debian only until UB-TASKS (needrestart's apt hook on Ubuntu)" >&2
+    exit 2
+fi
 
 # The builds each group needs, and which of them are fault builds (the rest must not be).
 case $group in
@@ -456,8 +480,11 @@ expect_one_version() {
 
 # Exactly the text of the dashboard's commands (cmdb/app/helpers/agent_releases_helper.rb), for a server whose
 # certificate authority curl must be given, as with Cloudflare's Origin CA; cmdb/spec/requests/agent_installs_spec.rb
-# fails if they drift apart. INSTALL_TOOLS runs as root, so without sudo.
-INSTALL_TOOLS='apt-get update && apt-get install -y curl minisign'
+# fails if they drift apart. INSTALL_TOOLS is the scripted install's tools line (install_tools_script, as in the
+# cloud-init snippet): as root, without sudo, waiting for dpkg's lock and trying apt-get update again, at most 10
+# times 30 s apart, while another apt run holds the lists lock (scenario 291).
+# shellcheck disable=SC2016 # expanded in the guest
+INSTALL_TOOLS='i=0; until apt-get -o DPkg::Lock::Timeout=600 update; do i=$((i + 1)); [ "$i" -lt 10 ] || { echo "apt-get update failed 10 times; another apt run may hold /var/lib/apt/lists/lock, or the VM cannot reach its package mirror" >&2; exit 1; }; echo "apt-get update failed (apt may be busy); trying again in 30 s ($i of 10)" >&2; sleep 30; done && apt-get -o DPkg::Lock::Timeout=600 install -y curl minisign'
 # install_commands NAME: the download and check commands for the stub's release NAME (in place of the version in the
 # URLs), checking for release $OLD. The page's first two lines (a new private directory, and the CA certificate from
 # GitHub) are replaced by run_install_commands: the test's CA is a throwaway one, not on GitHub.
@@ -516,6 +543,29 @@ install_refusals() {
     printf '%s' "a tampered binary, another key's manifest, and an older release refused, nothing run" > "$tmp/last-result"
 }
 
+# 291: the scripted install's tools line (the cloud-init snippet's) waits out another apt run that holds the lists
+# lock, as the system's own apt-daily may on a first boot: apt-get update fails at once on that lock, and the line
+# tries it again 30 s later (review of #419). The tools are installed already, so the install is a no-op.
+tools_wait_for_lists_lock() {
+    local output started took
+    vm "systemd-run --quiet --unit=fvt-listslock python3 -c 'import fcntl, os, time
+fd = os.open(\"/var/lib/apt/lists/lock\", os.O_RDWR | os.O_CREAT, 0o640)
+fcntl.lockf(fd, fcntl.LOCK_EX)
+time.sleep(45)'"
+    wait_until "the test to hold the apt lists lock" 30 vm_ok "systemctl is-active --quiet fvt-listslock && ! python3 -c 'import fcntl, os; fcntl.lockf(os.open(\"/var/lib/apt/lists/lock\", os.O_RDWR), fcntl.LOCK_EX | fcntl.LOCK_NB)' 2> /dev/null"
+    started=$SECONDS
+    output=$(vm "export DEBIAN_FRONTEND=noninteractive; $INSTALL_TOOLS > /dev/null" 2>&1) || {
+        vm 'systemctl stop fvt-listslock 2> /dev/null' || true
+        fail "the tools line failed while the lists lock was held: $output"
+    }
+    took=$((SECONDS - started))
+    vm 'systemctl stop fvt-listslock 2> /dev/null; systemctl reset-failed fvt-listslock 2> /dev/null' || true
+    printf '%s\n' "$output" | tail -n 5
+    [[ $output == *"trying again in 30 s (1 of 10)"* ]] || fail "the tools line did not try apt-get update again: $output"
+    ((took >= 30)) || fail "the tools line finished after ${took}s, before the held lock was let go"
+    printf '%s' "apt-get update tried again while the lists lock was held, then succeeded after ${took}s" > "$tmp/last-result"
+}
+
 # --- Setup --------------------------------------------------------------------------------------------
 
 make_certs "$tmp" "$SERVER_NAME"
@@ -543,11 +593,14 @@ STUB_PUBLIC_URL="https://$SERVER_NAME:$PORT" STUB_CREDENTIAL="$CREDENTIAL" STUB_
     python3 "$here/update-stub.py" "$PORT" "$tmp/cert.pem" "$tmp/key.pem" "$stub" &
 stub_pid=$!
 
-echo "vm-test: booting Debian 13 ($accel)"
+echo "vm-test: booting $os ($accel)"
 started=$SECONDS
 since=0
 wait_until "SSH on the first boot" 300 ssh_up
 vm 'cloud-init status --wait > /dev/null || true'
+# shellcheck disable=SC2016 # expanded in the guest
+[ "$(vm '. /etc/os-release; echo "$ID $VERSION_ID"')" = "$os_id $os_version_id" ] \
+    || fail "the image is not $os: $(vm 'cat /etc/os-release')"
 # shellcheck disable=SC2016 # expanded in the guest
 echo "vm-test: booted in $((SECONDS - started))s: $(vm '. /etc/os-release; echo "$PRETTY_NAME, $(uname -r)"')"
 
@@ -556,7 +609,7 @@ vm 'mkdir -p /var/log/journal && systemd-tmpfiles --create --prefix /var/log/jou
 put "$tmp/ca.pem" /tmp/ca.pem
 put "$dir/test.pub" /tmp/release-key.pub
 echo "vm-test: installing $OLD as the install page says"
-vm "DEBIAN_FRONTEND=noninteractive $INSTALL_TOOLS > /dev/null"
+vm "export DEBIAN_FRONTEND=noninteractive; $INSTALL_TOOLS > /dev/null"
 check_output=$(run_install_commands "$OLD") || fail "the install commands refused release $OLD: $check_output"
 expected_output="Signature and comment signature verified
 Trusted comment: fleet-agent $OLD $UPDATE_TEST_TARGET release manifest
@@ -572,12 +625,54 @@ vm "printf '%s\n' '' 'update_confirm_seconds = 60' '' '[heartbeat]' 'interval_se
 config_sum=$(vm 'sha256sum /etc/fleet-agent/config.toml')
 # Files with content must keep it; empty ones (the task ledger and its lock with no task yet, P3-A02)
 # must still be there.
-state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -size +0 ! -name 'update*' -printf '%f '")
-empty_state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -empty ! -name 'update*' -printf '%f '")
+# A write in progress (src/fsx.rs TEMP_MARKER, renamed over its file a moment later) is not state: a snapshot taken
+# during a heartbeat's write once listed one, and every later check failed on it (#419's run 48066811738).
+state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -size +0 ! -name 'update*' ! -name '*.fleet-agent-tmp-*' -printf '%f '")
+empty_state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -empty ! -name 'update*' ! -name '*.fleet-agent-tmp-*' -printf '%f '")
 echo "vm-test: installed; state files: $state_files; empty: $empty_state_files"
 # The units this branch's installer writes, which every build here carries (#232).
 UNIT_DIR=/etc/systemd/system
 units_sum=$(vm "cd $UNIT_DIR && sha256sum fleet-agent.service fleet-agent-rollback.service fleet-agent-recovery.service")
+
+# apt_idle: apt-daily and apt-daily-upgrade (which runs unattended-upgrades) are not running, and nothing holds
+# apt's or dpkg's locks: each is taken and let go at once, with the same fcntl lock apt and dpkg take. Process
+# names are not used: unattended-upgrades.service's idle shutdown helper, which runs all the time, has the same
+# 15-character name as the upgrader (review of #419).
+cat > "$tmp/apt-idle.py" << 'EOF'
+import fcntl, os, sys
+for path in ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/lib/apt/lists/lock", "/var/cache/apt/archives/lock"):
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except FileNotFoundError:
+        continue
+    try:
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print(path, "is held")
+        sys.exit(1)
+    finally:
+        os.close(fd)
+EOF
+apt_idle() {
+    vm_ok '! systemctl is-active --quiet apt-daily.service apt-daily-upgrade.service && python3 /tmp/vm-test-apt-idle.py'
+}
+if [ "$distro" = ubuntu-26.04 ]; then
+    # Test scaffolding (see the top). The install above ran with the apt timers on, as on a real first boot
+    # (baseline B5), its apt-get waiting for dpkg's lock. From here on they are off, and apt must be idle, so
+    # unattended-upgrades cannot change the packages under the dpkg-query check or a later scenario.
+    put "$tmp/apt-idle.py" /tmp/vm-test-apt-idle.py
+    vm 'systemctl disable --now apt-daily.timer apt-daily-upgrade.timer > /dev/null 2>&1 || true'
+    idle_end=$((SECONDS + 600 * slow))
+    until apt_idle; do
+        if ((SECONDS >= idle_end)); then
+            vm "python3 /tmp/vm-test-apt-idle.py; systemctl list-jobs --no-pager; systemctl status --no-pager apt-daily.service apt-daily-upgrade.service | head -n 20
+                ps -eo pid,etimes,comm,args | grep -E 'apt|dpkg|unattended' | grep -v grep" 2>&1 || true
+            fail "gave up after $((600 * slow))s waiting for apt to be idle after the install"
+        fi
+        sleep 2
+    done
+    echo "vm-test: apt is idle and its timers are off, $((SECONDS - started))s after the boot began"
+fi
 
 # --- Scenarios ----------------------------------------------------------------------------------------
 
@@ -781,8 +876,8 @@ recovery_mode() {
     wait_until "the agent to record the result as reported" 30 vm_ok "test ! -e $STATE/task-result.json"
     # What must stay unchanged is what is there now (in "all", with the package scenarios' task files too).
     config_sum=$(vm 'sha256sum /etc/fleet-agent/config.toml')
-    state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -size +0 ! -name 'update*' ! -name '$MARKER' -printf '%f '")
-    empty_state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -empty ! -name 'update*' -printf '%f '")
+    state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -size +0 ! -name 'update*' ! -name '$MARKER' ! -name '*.fleet-agent-tmp-*' -printf '%f '")
+    empty_state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -empty ! -name 'update*' ! -name '*.fleet-agent-tmp-*' -printf '%f '")
     [[ " $state_files " == *" task-ledger.jsonl "* ]] || fail "the task ledger is empty before the update: $state_files"
     vm_ok "grep -qx '\[tasks\]' /etc/fleet-agent/config.toml" || fail "the config has no [tasks] section"
     offer faulty "$FAULTY"
@@ -1085,6 +1180,167 @@ in_use_reported() {
     printf '%s' "loopback, network, reboot null/true, scan unit only with ptrace, loaded by listeners, stale library" > "$tmp/last-result"
 }
 
+# --- The host as reported, the sandbox, AppArmor (UB-AGENT-INSTALL) -------------------------------
+
+# 310: the inventory report against the VM's own tools: the hostname hostnamectl shows, the system os-release
+# names (the one this leg boots), the kernel, the CPUs and the machine id, the memory /proc/meminfo shows, and
+# each reported disk's filesystem and size as findmnt shows them (util-linux, the same on both systems), the
+# root filesystem included.
+inventory_matches_host() {
+    reset
+    fresh_reports
+    wait_until "an inventory report" 120 inventory_since_now
+    local inv want got mounts mount
+    inv=$stub/inventory.json
+    echo "inventory: $(jq -c '{hostname, os, kernel_version, architecture, cpu_cores, memory_total_bytes, disks}' "$inv")"
+    check_field() {
+        got=$(jq -r "$1" "$inv")
+        [ "$got" = "$2" ] || fail "$1 is '$got' in the inventory report, but the VM says '$2' ($3)"
+    }
+    check_field .hostname "$(vm 'hostnamectl --transient hostname')" "hostnamectl --transient hostname"
+    check_field .os.id "$os_id" "os-release ID"
+    check_field .os.version_id "$os_version_id" "os-release VERSION_ID"
+    # shellcheck disable=SC2016 # expanded in the guest
+    check_field .os.pretty_name "$(vm '. /etc/os-release; printf "%s" "$PRETTY_NAME"')" "os-release PRETTY_NAME"
+    check_field .kernel_version "$(vm 'uname -r')" "uname -r"
+    check_field .architecture x86_64 "uname -m: $(vm 'uname -m')"
+    check_field .cpu_cores "$(vm 'getconf _NPROCESSORS_CONF')" "getconf _NPROCESSORS_CONF"
+    check_field .machine_id "$(vm 'cat /etc/machine-id')" "/etc/machine-id"
+    check_field .memory_total_bytes "$(vm "awk '/^MemTotal:/ { printf \"%d\", \$2 * 1024 }' /proc/meminfo")" "MemTotal in /proc/meminfo"
+    jq -e '[.disks[] | select(.mount == "/")] | length == 1' "$inv" > /dev/null || fail "the root filesystem is not among the disks: $(jq -c .disks "$inv")"
+    jq -e 'all(.disks[]; .free_bytes <= .size_bytes)' "$inv" > /dev/null || fail "a disk has more free space than its size: $(jq -c .disks "$inv")"
+    mounts=$(jq -r '.disks[].mount' "$inv")
+    while IFS= read -r mount; do
+        want=$(vm "findmnt -b -n -o FSTYPE,SIZE --mountpoint $(printf '%q' "$mount")" | awk 'NR == 1 { print $1 " " $2 }')
+        got=$(jq -r --arg m "$mount" '.disks[] | select(.mount == $m) | "\(.filesystem) \(.size_bytes)"' "$inv")
+        [ "$got" = "$want" ] || fail "$mount is '$got' (filesystem, bytes) in the inventory report, but findmnt says '$want'"
+    done <<< "$mounts"
+    # A field the agent could not read is null with a warning; the checks above cover the fields compared.
+    [ "$(jq '.warnings | length' "$inv")" = 0 ] || echo "inventory warnings: $(jq -c .warnings "$inv")"
+    echo "the inventory report matches the VM: hostname, $(jq -r .os.pretty_name "$inv"), kernel, CPUs, memory, and $(jq '.disks | length' "$inv") disks"
+    printf '%s' "$(jq -r '"\(.os.pretty_name), \(.disks | length) disks"' "$inv"): equal to the VM's tools" > "$tmp/last-result"
+}
+
+# exposure UNIT: the overall exposure systemd-analyze security gives the installed UNIT, times ten.
+exposure() {
+    vm "systemd-analyze security --no-pager $1" | tail -n 1 | sed -n 's/.*: \([0-9]*\)\.\([0-9]\).*/\1\2/p'
+}
+
+# 311: the installed units' sandbox, as this system's systemd scores it: the service at most 1.9 (ADR 0018),
+# and recovery mode no higher than the service (ADR 0030). CI's scripts/check-unit.sh scores the unit files
+# with the runner's systemd; this is the VM's own, with the units the installer wrote.
+sandbox_exposure() {
+    reset
+    local service recovery
+    vm 'systemctl --version | head -n 1'
+    service=$(exposure fleet-agent.service)
+    recovery=$(exposure fleet-agent-recovery.service)
+    if [ -z "$service" ] || [ -z "$recovery" ]; then
+        vm 'systemd-analyze security --no-pager fleet-agent.service' >&2 || true
+        fail "cannot read the exposure levels (service '$service', recovery '$recovery')"
+    fi
+    echo "exposure: fleet-agent.service $service/100, fleet-agent-recovery.service $recovery/100"
+    if [ "$service" -gt 19 ]; then
+        vm 'systemd-analyze security --no-pager fleet-agent.service' >&2 || true
+        fail "fleet-agent.service's exposure is $service/100, above 1.9"
+    fi
+    [ "$recovery" -le "$service" ] || fail "recovery mode's exposure ($recovery/100) is higher than the service's ($service/100)"
+    printf 'service %d.%d, recovery %d.%d' $((service / 10)) $((service % 10)) $((recovery / 10)) $((recovery % 10)) > "$tmp/last-result"
+}
+
+AA_PROFILES=/etc/apparmor.d
+# label PID: the process's AppArmor label, as the kernel shows it.
+label() { vm "cat /proc/$1/attr/apparmor/current 2> /dev/null || cat /proc/$1/attr/current"; }
+apparmor_cleanup() {
+    vm "systemctl stop fvt-aa 2>/dev/null; systemctl reset-failed fvt-aa 2>/dev/null
+        dpkg --purge fvt-listen-lo fvt-aalib > /dev/null 2>&1
+        rm -rf $SCAN_DROPIN $STATE/library-scan.json; systemctl daemon-reload
+        for p in fvt-confined fvt-hide-maps; do
+            [ ! -e $AA_PROFILES/\$p ] || apparmor_parser -R $AA_PROFILES/\$p 2>/dev/null; rm -f $AA_PROFILES/\$p
+        done
+        sed -i '/^\[packages\]$/,\$d' /etc/fleet-agent/config.toml; sed -i -e :a -e '/^\n*\$/{\$d;N;ba' -e '}' /etc/fleet-agent/config.toml
+        systemctl reset-failed fleet-agent; systemctl restart fleet-agent" || true
+}
+
+# 312 (Ubuntu): the agent under Ubuntu's AppArmor defaults, with no profile of its own: AppArmor on with
+# Ubuntu's profiles loaded, the service unconfined, its reports sent, and no denial of an agent process. Then the
+# library scan reads /proc/<pid>/maps of a listener a profile confines (test scaffolding: a permissive profile,
+# fvt-confined), so a confined service's libraries are named. Last, a profile that denies the scan reading other
+# processes (fvt-hide-maps, put on the scan unit by a drop-in, as a profile that hid maps would) makes the scan
+# report that it failed and why, never a listener that loads nothing (N5 is not silently skipped).
+apparmor_defaults() {
+    reset
+    trap apparmor_cleanup EXIT
+    local pid agent_label profiles denied cursor p='bash /tmp/vm-test-packages.sh'
+    [ "$(vm 'cat /sys/module/apparmor/parameters/enabled')" = Y ] || fail "AppArmor is not enabled on this kernel"
+    vm_ok 'systemctl is-active --quiet apparmor.service' || fail "apparmor.service is not active: $(vm 'systemctl status --no-pager apparmor.service' 2>&1 | head -n 5)"
+    profiles=$(vm 'wc -l < /sys/kernel/security/apparmor/profiles')
+    [ "$profiles" -gt 0 ] || fail "no AppArmor profile is loaded"
+    ! vm_ok "grep -qi fleet /sys/kernel/security/apparmor/profiles || ls $AA_PROFILES | grep -qi fleet" \
+        || fail "an AppArmor profile names the agent: $(vm "grep -i fleet /sys/kernel/security/apparmor/profiles; ls $AA_PROFILES | grep -i fleet")"
+    pid=$(vm 'systemctl show -p MainPID --value fleet-agent')
+    agent_label=$(label "$pid")
+    [ "$agent_label" = unconfined ] || fail "the agent runs under the AppArmor label '$agent_label', not unconfined"
+    echo "AppArmor is on with $profiles profiles loaded; the agent runs unconfined, with no profile of its own"
+
+    # Reports and the library scan, under the defaults: nothing denied to an agent process.
+    put "$here/vm-test-packages.sh" /tmp/vm-test-packages.sh
+    vm "$p build fvt-listen-lo 1.0 && $p build fvt-aalib 1.0
+        dpkg -i /srv/fvt/debs/fvt-listen-lo_1.0_all.deb /srv/fvt/debs/fvt-aalib_1.0_all.deb > /dev/null"
+    vm "printf '%s\n' 'abi <abi/3.0>,' 'profile fvt-confined flags=(attach_disconnected) {' '  file,' '  network inet stream,' \
+            '  network inet6 stream,' '  unix,' '  signal (receive),' '}' > $AA_PROFILES/fvt-confined
+        apparmor_parser -r $AA_PROFILES/fvt-confined
+        systemd-run --quiet --unit=fvt-aa --property=AppArmorProfile=fvt-confined /usr/libexec/fvt-listen-lo 127.0.0.1 18086 /usr/lib/fvt/libfvt-aalib.so.1"
+    wait_until "the confined test service to listen" 30 vm_ok "ss -Hltn 'sport = :18086' | grep -q ."
+    [ "$(label "$(vm 'systemctl show -p MainPID --value fvt-aa')")" = "fvt-confined (enforce)" ] \
+        || fail "the test listener is not confined: $(label "$(vm 'systemctl show -p MainPID --value fvt-aa')")"
+    cursor=$(vm "journalctl -n 1 --show-cursor --no-pager -o cat | sed -n 's/^-- cursor: //p'")
+    [ -n "$cursor" ] || fail "cannot read the journal's cursor"
+    vm "printf '%s\n' '' '[packages]' 'library_scan = true' >> /etc/fleet-agent/config.toml && $LIB/current/fleet-agent check-config > /dev/null"
+    fresh_reports
+    wait_until "a package report with the library scan" 120 packages_since
+    wait_until "an inventory report" 60 inventory_since_now
+    in_use '.in_use | .library_scan == "ran" and .complete == true' | grep -qx true \
+        || fail "the library scan did not run under AppArmor's defaults: $(in_use) $(jq -c .warnings "$stub/packages.json")"
+    in_use '.in_use.loaded_by_listeners' | jq -e 'any(.[]; (.packages | index("fvt-aalib")) and .class == "loopback" and .service == "fvt-aa.service" and .sockets == ["127.0.0.1:18086/tcp"])' > /dev/null \
+        || fail "the confined listener's library is not named: $(in_use .in_use.loaded_by_listeners | head -c 600)"
+    pid=$(vm 'systemctl show -p MainPID --value fleet-agent')
+    [ "$(label "$pid")" = unconfined ] || fail "the restarted agent runs under '$(label "$pid")'"
+    denied=$(vm "journalctl --after-cursor='$cursor' -k --no-pager -o cat | grep 'apparmor=\"DENIED\"' || true")
+    [ -z "$denied" ] || echo "AppArmor denials since the restart (none may be an agent process's):"$'\n'"$denied"
+    ! grep -Eq 'comm="fleet-agent"|/usr/lib/fleet-agent' <<< "$denied" || fail "AppArmor denied the agent something under Ubuntu's defaults"
+    echo "under Ubuntu's defaults: reports and the library scan ran, nothing denied to the agent, and the confined listener's library is named"
+
+    # A profile that denies reading other processes, on the scan unit: the scan fails, and says why.
+    vm "printf '%s\n' 'abi <abi/3.0>,' 'profile fvt-hide-maps flags=(attach_disconnected) {' '  file,' '  capability,' '  network,' \
+            '  unix,' '  signal,' '  ptrace (read, trace) peer=fvt-hide-maps,' '}' > $AA_PROFILES/fvt-hide-maps
+        apparmor_parser -r $AA_PROFILES/fvt-hide-maps
+        mkdir -p $SCAN_DROPIN && printf '%s\n' '[Service]' 'AppArmorProfile=fvt-hide-maps' > $SCAN_DROPIN/apparmor.conf
+        rm -f $STATE/library-scan.json && systemctl daemon-reload"
+    vm_ok "grep -q '^fvt-hide-maps ' /sys/kernel/security/apparmor/profiles" || fail "the fvt-hide-maps profile is not loaded"
+    cursor=$(vm "journalctl -n 1 --show-cursor --no-pager -o cat | sed -n 's/^-- cursor: //p'")
+    fresh_reports
+    wait_until "a package report after the denied scan" 120 packages_since
+    echo "in_use: $(in_use '.in_use | {library_scan, complete, libraries, loaded_by_listeners}'); warnings: $(jq -c '[.warnings[] | select(.field == "in_use")]' "$stub/packages.json")"
+    in_use '.in_use | .library_scan == "failed" and .complete == false and .libraries == null and .loaded_by_listeners == null' | grep -qx true \
+        || fail "a scan AppArmor denied is not reported as failed: $(in_use)"
+    jq -e '[.warnings[] | select(.field == "in_use" and (.message | test("^the library scan gave no result: .*permission denied reading /proc/")))] | length >= 1' "$stub/packages.json" > /dev/null \
+        || fail "the report does not say the scan could not read /proc: $(jq -c .warnings "$stub/packages.json")"
+    in_use '.in_use.listening' | jq -e 'index({"package": "fvt-listen-lo", "class": "loopback"})' > /dev/null \
+        || fail "the listening services are not reported beside the failed scan: $(in_use .in_use.listening)"
+    # The positive control for the no-denial check above, with the same query: the denial this profile causes must
+    # be in it. It also shows the failure came from AppArmor, not from another EACCES (review of #419).
+    denied=$(vm "journalctl --after-cursor='$cursor' -k --no-pager -o cat | grep 'apparmor=\"DENIED\"' || true")
+    grep 'profile="fvt-hide-maps"' <<< "$denied" | grep -q 'operation="ptrace"' \
+        || fail "the fvt-hide-maps ptrace denial is not in journalctl -k, so AppArmor denials are not visible there and the no-denial check above proves nothing: $(vm 'journalctl -b --no-pager -o cat | grep -m 5 apparmor' 2>&1)"
+    echo "the kernel's record: $(grep 'profile="fvt-hide-maps"' <<< "$denied" | head -n 2)"
+
+    apparmor_cleanup
+    trap - EXIT
+    [ "$(vm 'sha256sum /etc/fleet-agent/config.toml')" = "$config_sum" ] || fail "the configuration was not put back"
+    printf '%s' "agent unconfined, no denial; confined listener's library named; denied scan reported failed with its reason" > "$tmp/last-result"
+}
+
 # --- apply_package_updates (P3-AGENT-UPDATES) ---------------------------------------------------------
 
 task_id=
@@ -1320,17 +1576,18 @@ diagnostics() {
     tail -n 30 "$events"
 }
 
-os="Debian 13"
 record_header() {
-    echo "## Agent update failure tests on a VM (P1-A12): $group"
+    echo "## Agent update failure tests on a $os VM (P1-A12): $group"
     echo
-    echo "Scenario group \`$group\` (scripts/vm-test.sh; each group has a VM of its own)."
+    echo "Scenario group \`$group\` on \`$distro\` (scripts/vm-test.sh; each group has a VM of its own)."
     echo "$os under QEMU ($accel), image $(basename "$image"); agent $OLD updated to $NEW (and $LOOPING, a crash-looping release); installed with the install page's commands (curl and minisign, the signature checked with the release key, then \`fleet-agent install\`)."
     echo "The package report check (AC-2.3) compares the agent's startup package report with \`dpkg-query --show\` on the VM."
     echo "The package update scenarios (P3-AGENT-UPDATES) run the real apply_package_updates task against a local repository of test packages built in the guest."
     echo "The units scenario (#232) starts from units older than recovery mode and checks that the confirmed update writes the new version's."
     echo "The limits scenario (#182) checks the installed unit's memory and task limits are applied, and that no scenario in this VM brought the agent to them; it lists the peaks the scenarios measured."
     echo "The recovery mode scenario (#180, ADR 0030) makes a confirmed $FAULTY (the VM fault build) crash-loop and checks that recovery mode installs $FIXED."
+    echo "The inventory scenario (UB-AGENT-INSTALL) compares the inventory report with hostnamectl, os-release, uname, /proc/meminfo and findmnt on the VM; the exposure scenario reads systemd-analyze security for the installed units (at most 1.9 for the service, and no more than that for recovery mode)."
+    [ "$distro" != ubuntu-26.04 ] || echo "The AppArmor scenario (UB-AGENT-INSTALL) checks that the agent runs unconfined under Ubuntu's AppArmor defaults with no profile of its own and no denial, that the library scan reads the maps of a listener confined by a profile, and that a scan whose reads a profile denies reports that it failed and why, never a listener that loads nothing."
     echo "The memory-limit scenario (#251) makes a confirmed $FAULTY leak once, so the kernel kills it at MemoryMax, and checks that the restarted agent's heartbeat reports systemd's restart count and how it stopped."
     echo "Each update scenario ends by checking that exactly one working version runs (links, installed versions, the service's binary, one agent process, no supervisor or update record left, an acknowledged heartbeat), that the configuration and credential are unchanged, and that a state record holds exactly what it should: kept after a confirmed update, restored by a rollback."
 }
@@ -1340,8 +1597,14 @@ in_group() { [ "$group" = all ] || [[ " $* " == *" $group "* ]]; }
 
 if in_group install; then
     scenario 290 "First install refuses a tampered binary, another key, and an older release (#181)" install_refusals
+    scenario 291 "The scripted install's apt-get update waits out a held apt lists lock (UB-AGENT-INSTALL)" tools_wait_for_lists_lock
     scenario 300 "Package report matches dpkg-query (AC-2.3)" package_report_matches_dpkg
     scenario 309 "What is in use: listening services, the reboot flag, the library scan (VT-APPLICABILITY)" in_use_reported
+    scenario 310 "Inventory matches hostnamectl, os-release, uname, meminfo and findmnt (UB-AGENT-INSTALL)" inventory_matches_host
+    scenario 311 "systemd-analyze security: service at most 1.9, recovery no higher (UB-AGENT-INSTALL)" sandbox_exposure
+    if [ "$distro" = ubuntu-26.04 ]; then
+        scenario 312 "Ubuntu's AppArmor defaults: agent unconfined, confined listener scanned, denied scan reported (UB-AGENT-INSTALL)" apparmor_defaults
+    fi
 fi
 if in_group updates-a; then
     scenario 301 "Supervisor killed before the switch" kill_before_switch
@@ -1354,7 +1617,8 @@ if in_group updates-b; then
     scenario 306 "Crash-looping release across a reboot" crash_loop_and_reboot
     scenario 308 "Confirmed update refreshes the units (#232)" units_refreshed
 fi
-if in_group packages; then
+# The packages group runs on Debian only until UB-TASKS (see the top).
+if in_group packages && [ "$distro" = debian-13 ]; then
     scenario 370 "Package updates applied, no reboot (AC-3.4, AC-3.5)" packages_upgraded
     scenario 371 "Package manager lock held: lock_timeout" lock_contention
     scenario 372 "Agent restarted during the upgrade (L8)" agent_restart_mid_upgrade
@@ -1370,6 +1634,6 @@ fi
 [ "$group" = all ] || scenario 374 "The agent stays inside its memory and task limits (#182)" within_limits
 
 # shellcheck disable=SC2016 # expanded in the guest
-os=$(vm '. /etc/os-release; echo "$PRETTY_NAME"' 2> /dev/null || echo "Debian 13")
+os=$(vm '. /etc/os-release; echo "$PRETTY_NAME"' 2> /dev/null || echo "$os")
 # The EXIT trap writes results.xml and results.md.
 [ "$record_failed" = 0 ]
