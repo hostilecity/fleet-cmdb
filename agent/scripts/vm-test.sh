@@ -1431,14 +1431,7 @@ updates_setup() {
             /srv/fvt/debs/fvt-lib_1.0_all.deb /srv/fvt/debs/fvt-loadlib_1.0_all.deb /srv/fvt/debs/fvt-phased_1.0_all.deb > /dev/null
         apt-mark hold fvt-held > /dev/null
         rm -f /run/reboot-required
-        # Whichever way this system's sleep runs under another name: GNU's takes the time; uutils' multicall
-        # binary (Ubuntu 26.04) takes the utility's name first. A probe that is still sleeping when timeout ends
-        # it (124) is the way that works.
-        demo=''; for args in 1000000 'sleep 1000000'; do
-            if timeout 2 /usr/libexec/fvt-demo \$args > /dev/null 2>&1; then :; elif [ \$? = 124 ]; then demo=\$args; break; fi
-        done
-        [ -n \"\$demo\" ] || { echo 'fvt-demo cannot sleep:' >&2; /usr/libexec/fvt-demo 1 >&2; /usr/libexec/fvt-demo sleep 1 >&2; ls -l /usr/bin/sleep >&2; exit 1; }
-        systemd-run --quiet --unit=fvt-demo /usr/libexec/fvt-demo \$demo
+        systemd-run --quiet --unit=fvt-demo /usr/lib/fvt-demo/sleep 1000000
         printf '%s\n' '[Service]' 'ExecStart=/usr/libexec/fvt-loadlib /usr/lib/fvt/libfvt-lib.so.1' > /etc/systemd/system/fvt-loadlib.service
         systemctl daemon-reload && systemctl start fvt-loadlib.service"
     vm_ok 'systemctl is-active --quiet fvt-demo' || fail "fvt-demo.service is not running: $(vm 'systemctl status --no-pager fvt-demo 2>&1 | tail -n 5')"

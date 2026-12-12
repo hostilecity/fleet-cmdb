@@ -10,8 +10,9 @@
 #                                                       Release file; /srv/fvt/debs/DEB.index, if present, holds
 #                                                       more fields for DEB's entry in the index
 #
-# fvt-demo ships /usr/libexec/fvt-demo, a copy of sleep(1) whose bytes differ per version, so a
-# service running it uses an old executable once it is upgraded (what needrestart looks for).
+# fvt-demo ships /usr/lib/fvt-demo/sleep, a copy of sleep(1) whose bytes differ per version, so a
+# service running it uses an old executable once it is upgraded (what needrestart looks for). It keeps the
+# name sleep: Ubuntu 26.04's sleep is uutils' multicall binary, which picks the utility by that name.
 #
 # For the in-use scenario (FR-2.6, VT-APPLICABILITY): fvt-listen-* ship /usr/libexec/NAME, which listens
 # on the TCP address and port it is given, maps the files given after them, and then chroots into
@@ -33,9 +34,9 @@ case ${1:?} in
             "$name" "$version" > "$d/DEBIAN/control"
         [ -z "$control" ] || printf '%s\n' "$control" >> "$d/DEBIAN/control"
         if [ "$name" = fvt-demo ]; then
-            mkdir -p "$d/usr/libexec"
-            cp /usr/bin/sleep "$d/usr/libexec/fvt-demo"
-            printf '%s' "$version" >> "$d/usr/libexec/fvt-demo"
+            mkdir -p "$d/usr/lib/fvt-demo"
+            cp "$(readlink -f /usr/bin/sleep)" "$d/usr/lib/fvt-demo/sleep"
+            printf '%s' "$version" >> "$d/usr/lib/fvt-demo/sleep"
         fi
         case $name in
             fvt-listen-*)
