@@ -160,8 +160,8 @@ module DebianTriageHelper
     end
   end
 
-  # Which CVE a line is for, when the advisory is not that CVE's own record (a DSA or DLA).
-  def triage_cve_named?(finding, entry) = finding.advisory.advisory_id != "DEBIAN-#{entry.cve_id}"
+  # Which CVE a line is for, when the advisory is not that CVE's own record (a DSA, DLA or USN; AdvisoryCves).
+  def triage_cve_named?(finding, entry) = !AdvisoryCves.own_record?(finding.advisory.advisory_id, entry.cve_id)
 
   def triage_fixed_version(entry) = entry.fixed_version.presence && entry.fixed_version != "0" ? entry.fixed_version : nil
 

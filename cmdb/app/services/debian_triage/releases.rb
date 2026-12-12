@@ -3,8 +3,8 @@ module DebianTriage
   # config/triage_releases.yml (DebianTriage.config.releases), so adding a release is a data change. Nothing
   # here assumes one release: a host whose os-release has no VERSION_ID maps through a null version_id (sid).
   module Releases
-    # The ids the advisories can join on; the tracker's other ids ("TEMP-0000000-ABCDEF") are counted, not stored.
-    CVE = /\ACVE-\d{4}-\d{4,19}\z/
+    # The ids the advisories can join on are AdvisoryCves::PATTERN's; the tracker's other ids ("TEMP-0000000-ABCDEF")
+    # are counted, not stored.
 
     module_function
 

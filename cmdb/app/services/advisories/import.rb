@@ -324,8 +324,8 @@ module Advisories
       TriageSignalChange.record!(:advisory, advisory_ids: changed.map { |advisory_id| ids.fetch(advisory_id) })
     end
 
-    # An advisory's CVE ids, as the triage looks them up (FindingTriage.cve_ids).
-    def cves(advisory_id, aliases) = [ advisory_id.delete_prefix("DEBIAN-"), *aliases ].grep(DebianTriage::Releases::CVE).to_set
+    # An advisory's CVE ids, as the triage looks them up (AdvisoryCves, UB-CVE-IDS).
+    def cves(advisory_id, aliases) = AdvisoryCves.of(advisory_id, aliases).to_set
 
     # Those of the CVEs in KEV or in the EPSS high band.
     def signalled_cves(cves)

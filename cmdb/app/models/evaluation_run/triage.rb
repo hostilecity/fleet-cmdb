@@ -232,15 +232,17 @@ class EvaluationRun
     # One GIN lookup a CVE (#312): an overlap (aliases && ARRAY[...]) with thousands of CVEs is estimated to match
     # every advisory, so it was a sequential scan, about 7 s a slice of 5,000 on 150,000 advisories (146 s for a first
     # tracker import's 100,000 CVEs, on every attempt); this takes about 0.03 s a slice.
-    ALIASES_SQL = "SELECT a.id FROM unnest(?::varchar[]) AS c(cve) JOIN advisories a ON a.aliases @> ARRAY[c.cve]::varchar[]".freeze
+    # The aliases are searched for every form of the CVE (AdvisoryCves.forms, UB-CVE-IDS): a USN names its CVEs as
+    # UBUNTU-CVE-… aliases. Still one GIN lookup a CVE: an overlap with that CVE's few forms.
+    ALIASES_SQL = "SELECT a.id FROM unnest(?::varchar[]) AS c(cve) JOIN advisories a ON a.aliases && #{AdvisoryCves.forms_sql('c.cve')}".freeze
 
-    # The advisories naming the CVEs (by id or alias), and those named directly.
+    # The advisories naming the CVEs (by id or alias, in any of the CVE's forms), and those named directly.
     def advisories_for(cves, advisories)
       return advisories if cves.empty?
 
       named = cves.each_slice(5_000).flat_map do |slice|
         by_alias = Advisory.connection.select_values(Advisory.sanitize_sql_array([ ALIASES_SQL, PG::TextEncoder::Array.new.encode(slice) ]))
-        Advisory.where(advisory_id: slice + slice.map { |cve| "DEBIAN-#{cve}" }).pluck(:id) + by_alias.map(&:to_i)
+        Advisory.where(advisory_id: slice.flat_map { |cve| AdvisoryCves.forms(cve) }).pluck(:id) + by_alias.map(&:to_i)
       end
       (named + advisories).uniq
     end

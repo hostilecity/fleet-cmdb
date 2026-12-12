@@ -14,15 +14,16 @@ module Signals
   EPSS = "epss".freeze
   # FIRST's usage terms ask for this attribution where EPSS is shown (VT-S03).
   EPSS_ATTRIBUTION = "See EPSS at https://www.first.org/epss".freeze
-  CVE = DebianTriage::Releases::CVE
+  CVE = AdvisoryCves::PATTERN
 
-  # The CVE ids stored advisories name: an advisory's own id without "DEBIAN-", and its aliases (as FindingTriage
-  # looks them up), as SQL yielding one cve_id column.
+  # The CVE ids stored advisories name, by the one rule (AdvisoryCves, as FindingTriage looks them up), as SQL
+  # yielding one cve_id column.
   ADVISORY_CVES = <<~SQL.squish.freeze
     SELECT DISTINCT c.cve_id FROM advisories a
-    CROSS JOIN LATERAL unnest(array_append(a.aliases, regexp_replace(a.advisory_id, '^DEBIAN-', ''))) AS c(cve_id)
-    WHERE c.cve_id ~ '^CVE-[0-9]{4}-[0-9]{4,19}$'
+    CROSS JOIN LATERAL unnest(#{AdvisoryCves::A_SQL}) AS c(cve_id)
   SQL
+  # Every form of a listed CVE id (AdvisoryCves.forms), for the KEV listing's lookups.
+  KEV_FORMS = AdvisoryCves.forms_sql("k.cve_id").freeze
 
   module_function
 
@@ -193,9 +194,9 @@ module Signals
       connection.select_value(<<~SQL.squish).to_i
         WITH k AS (SELECT DISTINCT cve_id FROM (#{cves}) AS s(cve_id)),
         named AS (
-          SELECT a.id, k.cve_id FROM k JOIN advisories a ON a.advisory_id IN ('DEBIAN-' || k.cve_id, k.cve_id)
+          SELECT a.id, k.cve_id FROM k JOIN advisories a ON a.advisory_id = ANY (#{KEV_FORMS})
           UNION
-          SELECT a.id, k.cve_id FROM k JOIN advisories a ON a.aliases @> ARRAY[k.cve_id]::varchar[])
+          SELECT a.id, k.cve_id FROM k JOIN advisories a ON a.aliases && #{KEV_FORMS})
         SELECT count(DISTINCT n.cve_id) FROM named n
         CROSS JOIN LATERAL (SELECT 1 FROM vulnerability_findings f WHERE f.advisory_id = n.id AND f.state IN ('open', 'reopened') LIMIT 1) AS open
       SQL
