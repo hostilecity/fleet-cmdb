@@ -7,11 +7,14 @@ require Rails.root.join("script/benchmark/fleet_benchmark").to_s
 RSpec.describe FleetBenchmark::Seed do
   SMALL = { hosts: 10, package_hosts: 6, task_hosts: 4, queued_tasks: 2 }.freeze
 
-  # Rows in every table (a partitioned table with its partitions), as the seed leaves them.
+  # Rows in every table (a partitioned table with its partitions), as the seed leaves them. The per-rule fleet counts'
+  # deltas and folded counts (UB-CIS-COUNTS, #415) are left out: how many rows they hold depends on how the writes were
+  # batched and whether a fold ran, not on what the seed wrote; that they are right is checked against a recount.
   def row_counts
     tables = ApplicationRecord.connection.select_values(<<~SQL)
       SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND c.relname NOT IN ('schema_migrations', 'ar_internal_metadata')
+      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+        AND c.relname NOT IN ('schema_migrations', 'ar_internal_metadata', 'cis_rule_count_deltas', 'cis_rule_fleet_counts')
     SQL
     tables.to_h { |table| [ table, ApplicationRecord.connection.select_value("SELECT count(*) FROM #{ApplicationRecord.connection.quote_table_name(table)}") ] }
           .reject { |_, count| count.zero? }
@@ -26,12 +29,14 @@ RSpec.describe FleetBenchmark::Seed do
     # Every table's rows as the seed left them on ub-profile, before UB-SEED, with the same options.
     expect(row_counts).to eq(
       "advisories" => 150, "advisory_imports" => 1, "advisory_packages" => 150, "agent_credentials" => 11, "audit_entries" => 157, "chunk_evaluations" => 64,
-      "chunk_matches" => 450, "cis_result_changes" => 104, "cis_results" => 781, "cis_rule_versions" => 71, "cis_rules" => 71, "config_report_receipts" => 133,
+      "chunk_matches" => 450, "cis_result_changes" => 104, "cis_results" => 781, "cis_rule_count_hosts" => 11, "cis_rule_versions" => 71, "cis_rules" => 71,
+      "config_report_receipts" => 133,
       "config_snapshots" => 34, "evaluation_runs" => 2, "host_compliance_summaries" => 11, "host_configs" => 11, "host_inventories" => 11, "host_liveness" => 11,
       "host_package_sets" => 11, "host_status_events" => 133, "host_vulnerability_evaluations" => 11, "hosts" => 11, "inventory_report_receipts" => 133,
       "inventory_snapshots" => 67, "operators" => 1, "package_chunk_entries" => 800, "package_chunks" => 64, "package_report_receipts" => 133, "package_sets" => 2,
       "package_snapshots" => 25, "pending_refreshes" => 3, "task_batches" => 1, "tasks" => 10, "vulnerability_findings" => 3150
     )
+    expect(CisRuleCounts.differences).to eq({}) # the seed writes with triggers on, so the kept counts are exact
     expect(Host.pluck(:tags).flatten.grep(/share/)).to eq([])
     expect(HostInventory.all.map { |i| i.stable.dig("os", "id") }.uniq).to eq([ "debian" ])
     expect(FleetBenchmark.shares).to eq(ubuntu_share: 0, pro_share: 0)

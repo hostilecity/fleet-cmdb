@@ -47,6 +47,13 @@ RSpec.describe "cis_rule_counts_os_id and cis_rule_counts_os_version" do
     end
   end
 
+  it "tests an id with CisRules::Evaluator::PRESENT_SQL itself, as #412's stale-row prune does, in the file and in db/schema.rb" do
+    test = "~ '#{CisRules::Evaluator::PRESENT_SQL}'"
+    expect(Rails.root.join("db/functions/cis_rule_counts_os_id_v01.sql").read).to include(test)
+    expect(Rails.root.join("db/schema.rb").read[/create_function :cis_rule_counts_os_id.*?^  SQL$/m]).to include(test)
+    expect(ApplicationRecord.connection.select_value("SELECT pg_get_functiondef('cis_rule_counts_os_id(jsonb)'::regprocedure)")).to include(test)
+  end
+
   it "is what CisPlatformCounts reads, so the fallback, the oracle and the triggers share it" do
     expect(CisPlatformCounts::OS_ID).to eq("cis_rule_counts_os_id(host_inventories.stable)")
     expect(CisPlatformCounts::OS_VERSION).to eq("cis_rule_counts_os_version(host_inventories.stable)")
