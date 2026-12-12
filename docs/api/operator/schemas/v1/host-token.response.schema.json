@@ -22,7 +22,8 @@
         "first_seen_at",
         "last_seen_at",
         "tags",
-        "managed"
+        "managed",
+        "distribution"
       ],
       "properties": {
         "id": {
@@ -90,7 +91,7 @@
           "type": "boolean"
         },
         "distribution": {
-          "description": "The host's distribution as its latest inventory reports it (os-release `ID` and `VERSION_ID`, self-reported, threat model U6), and whether that pair is in the fleet profile (DEC-01, DEC-36): Debian 13 or Ubuntu 26.04 LTS. null before the host's first inventory. Owner decision 9 of DEC-36 (2026-12-07); served once UB-API is built, so a v1 client must accept its absence until then.",
+          "description": "The host's distribution as its latest inventory reports it (os-release `ID` and `VERSION_ID`, self-reported, threat model U6), and whether that pair is exactly a row of the fleet profile's table (DEC-01, DEC-36): Debian 13 or Ubuntu 26.04 LTS. null before the host's first inventory: nothing is known, so nothing is claimed. Never pretty_name, the kernel, the matching profile, or anything about Ubuntu Pro (a Pro host reads as any host of its release; ADR 0036 Amendment 1). Owner decision 9 of DEC-36 (2026-12-07); served and required from the release with UB-API (#405). A v1 client that accepted it as optional still validates.",
           "type": [
             "object",
             "null"
@@ -119,8 +120,29 @@
               "maxLength": 64
             },
             "in_fleet_profile": {
-              "description": "Whether `id` and `version_id` are exactly a row of the fleet profile's table. false means the host is not evaluated for vulnerabilities, whatever its counts elsewhere say.",
+              "description": "Whether `id` and `version_id` are a row of the fleet profile's table (`debian` `13`, `ubuntu` `26.04`), compared as vulnerability matching compares them: `version_id` exactly, never as a number, and `id` without regard to case. false for any other release (`ubuntu` `26.10` or `24.04`), another distribution, or a missing `id` or `version_id`, and then the host is not evaluated for vulnerabilities. true is never given with a null `id` or `version_id`.",
               "type": "boolean"
+            }
+          },
+          "if": {
+            "type": "object",
+            "required": [
+              "in_fleet_profile"
+            ],
+            "properties": {
+              "in_fleet_profile": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version_id": {
+                "type": "string"
+              }
             }
           }
         }

@@ -3,6 +3,7 @@
 # machine identifier, rule text (ADR 0010's wording stays inside the app), or anything about a credential.
 #
 # Each field names its source (docs/backlog/specs/op-compliance.md):
+# - distribution: the host's inventory os (HostDistribution, UB-API #405), read in the statement of the host's rows.
 # - cis: the rows of the host's Configuration tab (CisCompliance.tab_rows), so the counts are the tab's own, with the
 #   pass rate's formula (CisCompliance::Summary#pass_rate: not applicable and not evaluated left out, nil when nothing
 #   counts) and the keys of the failing rules. Bounded by the number of rules: no paging.
@@ -59,18 +60,22 @@ class HostComplianceRead
   # The host's rows the vulnerability part reads, in one statement of primary-key and unique-index probes: its summary
   # (the counts), its last matching run (with the package and advisory pairs it could not check, and its re-check marker,
   # #364), its package report, its config report, whether it waits in the recount queue, and whether a control on it is past its last day (one probe of
-  # index_finding_decisions_active: its findings stay in Low risk by rule O1 until FindingDecisionExpiryJob ends it).
+  # index_finding_decisions_active: its findings stay in Low risk by rule O1 until FindingDecisionExpiryJob ends it), and
+  # its distribution from its inventory (HostDistribution, UB-API #405: a probe of its unique host_id index), so the
+  # distribution is read in the statement that reads the counts.
   HOST_SQL = <<~SQL.squish.freeze
     SELECT s.host_id IS NOT NULL, s.vuln_evaluated, s.vuln_fix, s.vuln_attention, s.vuln_low_risk, s.vuln_ignorable, s.vuln_open,
            e.evaluated_at, e.ecosystem, e.package_set_id, COALESCE(e.not_evaluated_count, 0), e.retriage_requested_at IS NOT NULL, p.package_set_id,
            p.received_at, c.received_at,
            EXISTS (SELECT 1 FROM host_compliance_recounts q WHERE q.host_id = :id),
-           EXISTS (SELECT 1 FROM finding_decisions d WHERE d.host_id = :id AND d.ended_at IS NULL AND d.kind = 'control' AND d.expires_on < :today)
+           EXISTS (SELECT 1 FROM finding_decisions d WHERE d.host_id = :id AND d.ended_at IS NULL AND d.kind = 'control' AND d.expires_on < :today),
+           #{HostDistribution.columns('i').join(', ')}
       FROM (SELECT :id::bigint AS id) h
       LEFT JOIN host_compliance_summaries s ON s.host_id = h.id
       LEFT JOIN host_vulnerability_evaluations e ON e.host_id = h.id
       LEFT JOIN host_package_sets p ON p.host_id = h.id
       LEFT JOIN host_configs c ON c.host_id = h.id
+      LEFT JOIN host_inventories i ON i.host_id = h.id
   SQL
 
   def initialize(host, now: Time.current)
@@ -81,7 +86,7 @@ class HostComplianceRead
   def as_json(*)
     load_fleet
     load_host
-    { "host_id" => @host.id, "cis" => cis, "vulnerabilities" => vulnerabilities }
+    { "host_id" => @host.id, "distribution" => @distribution, "cis" => cis, "vulnerabilities" => vulnerabilities }
   end
 
   private
@@ -103,7 +108,8 @@ class HostComplianceRead
   def load_host
     sql = ApplicationRecord.sanitize_sql_array([ HOST_SQL, { id: @host.id, today: @now.in_time_zone.to_date } ])
     @summary, @vuln_evaluated, fix, attention, low_risk, ignorable, @open, @evaluated_at, @ecosystem, @evaluated_set, @not_checked, @retriage_queued,
-      @package_set, @packages_received_at, @config_received_at, @queued, @control_lapsed = connection.select_all(sql).cast_values.first
+      @package_set, @packages_received_at, @config_received_at, @queued, @control_lapsed, *distribution = connection.select_all(sql).cast_values.first
+    @distribution = HostDistribution.build(*distribution)
     @buckets = [ fix, attention, low_risk, ignorable ]
     @rows = CisCompliance.tab_rows(@host.id)
     # As the Vulnerabilities tab reads it (HostFacts.listener_coverage): one primary-key read of host_applicability.

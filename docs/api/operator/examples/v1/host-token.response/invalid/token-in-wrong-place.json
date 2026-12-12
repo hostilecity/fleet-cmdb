@@ -11,7 +11,8 @@
     "tags": [
       "web"
     ],
-    "managed": true
+    "managed": true,
+    "distribution": null
   },
   "enrollment_token": "EXAMPLE-enrollment-token-not-a-real-one-0001"
 }
