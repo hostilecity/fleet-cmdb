@@ -30,14 +30,14 @@ class HostSummary
   # data of the release the host was evaluated for, as on the fleet list; read when the tile is drawn (two queries).
   def qualifiers = @qualifiers ||= VulnerabilityExposure.qualifiers(signals: Signals::Freshness.statuses(now:), tracker: tracker_status)
 
-  # The tracker data of the release the host was evaluated for, or nil when the release has none to read (one query):
-  # it qualifies the work too, and withholds the run while stale (re-check of #305, S2).
+  # The triage data of the host's own tracker and release, for the profile it was evaluated on (UB-TRACKERS: Ubuntu's
+  # for a Ubuntu host, never Debian's), or nil when the profile has none to read (one query): it qualifies the work too,
+  # and withholds the run while stale (re-check of #305, S2).
   def tracker_status
     return @tracker_status if defined?(@tracker_status)
 
-    release = DebianTriage::Releases.for_ecosystem(vulnerability_evaluation&.ecosystem)
-    @tracker_status = release && (DebianTriage::Freshness.statuses(now:).find { |status| status.release == release } ||
-                                  DebianTriage::Freshness::Status.new(release:, updated_at: nil, stale: true))
+    profile = vulnerability_evaluation&.ecosystem
+    @tracker_status = DebianTriage::Releases.for_profile(profile) && DebianTriage::Freshness.for_profile(DebianTriage::Freshness.statuses(now:), profile)
   end
 
   # Findings that are open or reopened.

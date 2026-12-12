@@ -1,0 +1,10 @@
+<%# A tracker this server has no triage source for (UB-TRACKERS, UB-S41; approved mockup ubuntu/data-sources-states.html#s-tna): Ubuntu's
+    until UB-TRIAGE-SOURCE builds its importer. Shown once an active host uses one of its releases. Its hosts are triaged from the
+    advisory data alone. locals: tracker (TriageDataSources). %>
+<% name = tracker.words[:name] %>
+<section class="sheet spaced" aria-labelledby="<%= tracker.words[:anchor] %>_heading" id="<%= tracker.words[:anchor] %>">
+  <h2 id="<%= tracker.words[:anchor] %>_heading"><%= name %>'s triage</h2>
+  <div class="notice info" role="status" id="<%= tracker.words[:anchor] %>_not_available"><strong><%= name %>'s triage: not available.</strong>
+    <p>This server has no triage source for <%= name %>. <%= name %> hosts are triaged from the advisory data alone, with "no tracker entry" everywhere: the rules that need a distribution's triage do not apply, which is more cautious, and their tier says "not checked against <%= name %>'s triage".</p></div>
+  <p class="muted small" id="<%= tracker.words[:anchor] %>_hosts"><%= pluralize(tracker.host_counts.values.sum, "active host") %> <%= tracker.host_counts.values.sum == 1 ? "uses" : "use" %> <%= tracker.statuses.map(&:release).to_sentence %>.</p>
+</section>

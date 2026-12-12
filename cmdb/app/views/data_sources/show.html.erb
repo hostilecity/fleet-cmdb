@@ -4,7 +4,7 @@
 <%= turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%# VT-D03 (#257): "Data sources" with the exploitation signals, as the approved mockup docs/mockups/vuln-triage/data-sources.html. %>
 <div class="page-head"><div><h1>Data sources</h1><p>Advisory data, Debian's triage, and exploitation signals: where they come from, how fresh they are, and what the last imports did. Every source is fetched by the server; agents never contact them.</p></div></div>
-<% triage_line = safe_join(@tracker.releases.filter_map { |row| triage_freshness_text(row.release, row.status) }.uniq, " ") %>
+<% triage_line = safe_join(@trackers.flat_map(&:releases).filter_map { |row| triage_freshness_text(row.release, row.status) }.uniq, " ") %>
 <%= render "hosts/advisory_freshness", statuses: @statuses, here: true, failed_refreshes: @failed_refreshes, triage: triage_line.presence %>
 
 <section aria-labelledby="eco">
@@ -138,7 +138,7 @@
     <div class="sheet empty" id="no_imports"><p><strong>No advisory data has been imported yet.</strong></p>
       <p><%= @feed.source ? "Refresh now, or upload an advisory file." : "Upload an advisory file." %> Until then no host's vulnerabilities can be evaluated.</p></div>
   <% else %>
-    <div class="table-wrap"><table id="imports"><caption class="visually-hidden">Recent advisory imports</caption>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Recent advisory imports"><table id="imports"><caption class="visually-hidden">Recent advisory imports</caption>
       <thead><tr><th scope="col">When (UTC)</th><th scope="col">How</th><th scope="col">Source</th><th scope="col">Result</th><th scope="col">What happened</th><th scope="col">By</th></tr></thead>
       <tbody>
       <% @imports.each do |import| %>
@@ -157,5 +157,11 @@
   <% end %>
 </section>
 
-<%= render "data_sources/tracker", tracker: @tracker, feed_configured: @feed.source.present? %>
+<% @trackers.each do |tracker| %>
+  <% if tracker.available? %>
+    <%= render "data_sources/tracker", tracker:, feed_configured: @feed.source.present? %>
+  <% else %>
+    <%= render "data_sources/tracker_not_available", tracker: %>
+  <% end %>
+<% end %>
 <%= render "data_sources/signals", signals: @signals, feed_configured: @feed.source.present? %>

@@ -4,7 +4,7 @@
 # - A host that is not evaluated, or not triaged yet, shows that in words, never a tier, 0 points, or "Nothing to
 #   install". So does a host whose package report is older than the badge setting when its count is 0 ("Not known"):
 #   a stale host never shows 0 points or "Nothing to install"; a count above 0 is shown with its date.
-# - A stale or never-imported KEV, EPSS, or Debian tracker source qualifies the tier ("not checked against KEV or
+# - A stale or never-imported KEV, EPSS, or host's own triage source (UB-TRACKERS) qualifies the tier ("not checked against KEV or
 #   EPSS"); the tier is never shown as a plain lower one (B1).
 # - A run badge is withheld, saying why, when the host is stale or the advisory data is; its words are exactly its
 #   claim ("No fixable critical for 12 days", "12-day run · 1 fixable critical, 4 days left").
@@ -51,7 +51,7 @@ module ExposureHelper
   end
 
   # The fleet list's Exposure cell: tier, points, how many findings need attention.
-  # sources: { signals: [KEV and EPSS statuses], trackers: { release => DebianTriage::Freshness::Status } }.
+  # sources: { signals: [KEV and EPSS statuses], trackers: [DebianTriage::Freshness::Status of every tracker and release] }.
   def fleet_exposure_cell(host, row, sources:, badges:, package_interval:)
     return tag.span("Not tracked", class: "muted") unless row
     return tag.span(safe_join([ "Not evaluated", tag.span(": #{vuln_reason_line(row).downcase_first}", class: "visually-hidden") ]), class: "not-eval") unless row.vulns_evaluated?
@@ -83,7 +83,7 @@ module ExposureHelper
     if scores.work_items.zero?
       lines = [ ("#{attention_words(scores.vuln_attention)}, no fix yet" if scores.vuln_attention.positive?), *qualifier, as_of ].compact
       return safe_join([ tag.span("Nothing to install", class: "none-open"), *lines.map { |line| tag.span(line, class: "rate-detail") },
-                         run_badge(scores, badges:, advisories_stale:, tracker_stale: tracker&.stale) ].compact)
+                         run_badge(scores, badges:, advisories_stale:, tracker_stale: tracker&.stale, tracker: tracker&.tracker) ].compact)
     end
 
     safe_join([ link_to(pluralize(number_with_delimiter(scores.work_items), "work item"), vulnerabilities_host_path(host, anchor: "work")),
@@ -92,12 +92,13 @@ module ExposureHelper
 
   # The run badge, or why it is withheld (withheld: true to say so; the fleet list leaves it out), or nil when the host
   # has no run.
-  # id: the element id (the host tab's "run_badge"; none on the fleet list, which has a badge a row).
-  def run_badge(scores, badges:, advisories_stale:, tracker_stale: false, withheld: false, id: nil, now: Time.current)
+  # id: the element id (the host tab's "run_badge"; none on the fleet list, which has a badge a row). tracker: the host's
+  # tracker, which the tracker_stale reason names (UB-TRACKERS).
+  def run_badge(scores, badges:, advisories_stale:, tracker_stale: false, tracker: nil, withheld: false, id: nil, now: Time.current)
     return nil unless scores.scored?
 
     reason = VulnerabilityExposure.withheld(received: scores.packages_received_at, advisories_stale:, tracker_stale:, now:, max_age: badges[:report_max_age])
-    return (run_withheld(reason, scores, id:) if withheld) if reason
+    return (run_withheld(reason, scores, id:, tracker:) if withheld) if reason
 
     run = VulnerabilityExposure.run(scores, now:, grace: badges[:run_grace])
     return nil unless run
@@ -113,11 +114,16 @@ module ExposureHelper
     end
   end
 
-  RUN_WITHHELD = { no_report: "no package report yet", advisories_stale: "the advisory data is out of date",
-                   tracker_stale: "Debian's tracker data is out of date or not imported" }.freeze
+  # tracker_stale names the host's own tracker (withheld_why; UB-TRACKERS: "Ubuntu's triage data is out of date or not
+  # imported").
+  RUN_WITHHELD = { no_report: "no package report yet", advisories_stale: "the advisory data is out of date" }.freeze
 
-  def run_withheld(reason, scores, id: nil)
-    why = reason == :report_old ? "last package report #{seen_ago(scores.packages_received_at)}" : RUN_WITHHELD.fetch(reason)
+  def withheld_why(words, reason, tracker)
+    reason == :tracker_stale ? "#{DebianTriage::Trackers.label(tracker)}'s triage data is out of date or not imported" : words.fetch(reason)
+  end
+
+  def run_withheld(reason, scores, id: nil, tracker: nil)
+    why = reason == :report_old ? "last package report #{seen_ago(scores.packages_received_at)}" : withheld_why(RUN_WITHHELD, reason, tracker)
     tag.span(safe_join([ "Run withheld", tag.span(why, class: "scope") ], ": "), class: "honest withheld run-badge", id:)
   end
 
@@ -129,8 +135,8 @@ module ExposureHelper
   # report_pending: the host's latest package set is not the one it was last evaluated against (HostSummary, no query).
   # retriage_queued: a report changed the host's kernel or listener evidence and its re-triage has not run (#364,
   # HostSummary#retriage_requested_at, no query).
-  def kev_badge(scores, evaluated:, kev:, badges:, advisories_stale:, tracker_stale: false, report_pending: false, retriage_queued: false, id: nil,
-                now: Time.current)
+  def kev_badge(scores, evaluated:, kev:, badges:, advisories_stale:, tracker_stale: false, tracker: nil, report_pending: false, retriage_queued: false,
+                id: nil, now: Time.current)
     return nil if scores&.scored? && scores.vuln_kev_advisories.positive?
 
     reason = VulnerabilityExposure.kev_withheld(scores, evaluated:, kev:, advisories_stale:, tracker_stale:, report_pending:, retriage_queued:,
@@ -140,7 +146,7 @@ module ExposureHelper
     why = case reason
     when :report_old then "last package report #{seen_ago(scores.packages_received_at)}"
     when :kev_stale then "the KEV data was last imported #{seen_ago(kev.updated_at)}"
-    else KEV_WITHHELD.fetch(reason)
+    else withheld_why(KEV_WITHHELD, reason, tracker)
     end
     tag.span(safe_join([ "Known exploited badge withheld", tag.span(why, class: "scope") ], ": "), class: "honest withheld kev-badge", id:)
   end
@@ -234,12 +240,9 @@ module ExposureHelper
   # A fleet row's qualifiers: KEV and EPSS, and its release's tracker data.
   def row_qualifiers(row, sources) = VulnerabilityExposure.qualifiers(signals: sources[:signals], tracker: row_tracker(row, sources))
 
-  # The tracker status of a fleet row's release (never imported when the table has none for it), or nil when its
-  # release has no tracker data to read.
-  def row_tracker(row, sources)
-    release = DebianTriage::Releases.for_ecosystem(row.vuln_ecosystem)
-    release && sources[:trackers].fetch(release) { DebianTriage::Freshness::Status.new(release:, updated_at: nil, stale: true) }
-  end
+  # The triage status of a fleet row's own tracker and release (UB-TRACKERS; never imported when the statuses have none
+  # for it), or nil when its profile has no tracker release to read.
+  def row_tracker(row, sources) = DebianTriage::Freshness.for_profile(sources[:trackers], row.vuln_ecosystem)
 
   def not_known(scores)
     safe_join([ tag.span("Not known", class: "not-eval"), tag.span("last package report #{seen_ago(scores.packages_received_at)}", class: "rate-detail") ])

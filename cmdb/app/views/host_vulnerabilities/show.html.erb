@@ -1,10 +1,15 @@
 <%= render "hosts/header", host: @host, credential: @credential, token: @token, summary: @summary, tab: :vulnerabilities %>
 <% triage_line = triage_freshness_text(@triage_release, @triage_status) %>
-<%= render "hosts/advisory_freshness", statuses: @freshness, signal_statuses: @signals, triage: (safe_join([ triage_line, " ", link_to("Data sources", data_sources_path(anchor: "tracker")) ]) if triage_line) %>
-<%# Debian's triage is out of date (T8): a status, not an alert, since no finding, severity, or count depends on it. %>
+<% triage_name = DebianTriage::Trackers.label(@triage_tracker) %>
+<%= render "hosts/advisory_freshness", statuses: @freshness, signal_statuses: @signals, triage: (safe_join([ triage_line, " ", link_to("Data sources", data_sources_path(anchor: triage_anchor(@triage_tracker))) ]) if triage_line) %>
+<%# The host's own tracker's triage is out of date (T8; per tracker, UB-TRACKERS): a status, not an alert, since no finding, severity, or count depends on it. %>
 <% if triage_stale?(@triage_status) %>
-  <div class="notice info" role="status" id="triage_stale"><strong>Debian's triage is out of date, so it is not shown.</strong>
-    <p>Tracker data for <span class="mono"><%= @triage_release %></span> was last imported <%= seen_ago(@triage_status.updated_at) %> (<%= utc(@triage_status.updated_at) %>). Findings, severity, and counts come from the advisory data and are not affected. <%= link_to "See the data sources", data_sources_path(anchor: "tracker") %>.</p></div>
+  <div class="notice info" role="status" id="triage_stale"><strong><%= triage_name %>'s triage is out of date, so it is not shown.</strong>
+    <p>Tracker data for <span class="mono"><%= @triage_release %></span> was last imported <%= seen_ago(@triage_status.updated_at) %> (<%= utc(@triage_status.updated_at) %>). Findings, severity, and counts come from the advisory data and are not affected. <%= link_to "See the data sources", data_sources_path(anchor: triage_anchor(@triage_tracker)) %>.</p></div>
+<% elsif triage_not_available?(@triage_status) %>
+  <%# No source for the host's tracker on this server (UB-TRACKERS, UB-S41; approved mockups states.html and data-sources-states.html#s-tna). %>
+  <div class="notice info" role="status" id="triage_not_available"><strong><%= triage_name %>'s triage is not available, so no <%= triage_name %> line is shown beside findings.</strong>
+    <p>This server has no triage source for <%= triage_name %> yet. This host is triaged from the advisory data alone: the rules that need a distribution's triage do not apply, which is more cautious, and its tier says "not checked against <%= triage_name %>'s triage". Findings, severity, and counts come from the advisory data and are not affected. <%= link_to "See the data sources", data_sources_path(anchor: triage_anchor(@triage_tracker)) %>.</p></div>
 <% end %>
 <% evaluated = @evaluation && !@evaluation.not_evaluated? %>
 <% filtered = @severity || @query.present? || @debian || @signal %>
@@ -56,8 +61,9 @@
       <li><%= link_to vulnerabilities_host_path(@host, { state: (state unless state == "open"), severity: @severity, q: @query.presence, signal: (@signal unless state == "resolved") }.compact), "aria-current": (@state == state ? "true" : nil) do %><%= label %> <span class="n"><%= @state_counts[state] %></span><% end %></li>
     <% end %>
   </ul>
-  <% if @state == "open" %>
-    <%# Findings whose tracker entry has a no-DSA note of any reason: none, postponed, or ignored (T3). Counted within the state filter. %>
+  <% if @state == "open" && @triage_tracker == DebianTriage::TRACKER %>
+    <%# Findings whose tracker entry has a no-DSA note of any reason: none, postponed, or ignored (T3). Counted within the state filter.
+        Debian hosts only (UB-TRACKERS; UB-TRIAGE-SOURCE adds Ubuntu's chip). %>
     <ul class="chips triage-filter" aria-label="Filter findings by Debian's triage: no-DSA, postponed, or ignored" id="triage_filter">
       <li><%= link_to vulnerabilities_host_path(@host, link_params.merge(debian: ("no_dsa" unless @debian)).compact), "aria-current": (@debian ? "true" : nil) do %>Debian: no security update planned <span class="n"><%= @no_dsa_count %></span><% end %></li>
     </ul>
@@ -71,7 +77,7 @@
     <% if @state != "resolved" %>
       <label>Signal<%= select_tag :signal, options_for_select([ [ "Any", "" ], [ "Known exploited (KEV)", "kev" ], [ "EPSS high (10% or more, kept until below 7%)", "epss" ], [ "Network, no login, no user action", "network" ], [ "Listening on the network", "listening" ] ], @signal) %></label>
     <% end %>
-    <label>Package or advisory<%= search_field_tag :q, @query, placeholder: "openssl or DSA-1234-1", maxlength: HostVulnerabilitiesController::QUERY_MAX %></label>
+    <label>Package or advisory<%= search_field_tag :q, @query, placeholder: @triage_tracker == "ubuntu" ? "openssl or USN-1234-1" : "openssl or DSA-1234-1", maxlength: HostVulnerabilitiesController::QUERY_MAX %></label>
     <button class="btn quiet" type="submit">Apply</button>
   <% end %>
   <%# The "Listening on the network" filter (#280): what it lists and its limit, or why it cannot be applied to this host,
@@ -92,7 +98,12 @@
   <% end %>
   <% if @sections && (@state_counts["open"].positive? || filtered) && !listening_unknown %>
     <% if @triage && @triage_release && @sections.findings.any? %>
-      <p class="triage-legend" id="triage_legend"><span class="triage"><span class="who">Debian:</span> &hellip;</span> lines are the Debian security team's own note for this host's release (<span class="mono"><%= @triage_release %></span>), from the Debian Security Tracker. They are shown beside the finding and never change its severity, its state, or any count: a finding stays open until the installed version is outside the affected range.</p>
+      <% if triage_not_available?(@triage_status) %>
+        <p class="triage-legend" id="triage_legend">No <span class="triage"><span class="who"><%= triage_name %>:</span> &hellip;</span> line is shown beside findings: this server has no triage data for <%= triage_name %> (<span class="mono"><%= @triage_release %></span>) yet.</p>
+      <% else %>
+        <% words = DebianTriage::Trackers.words(@triage_tracker) %>
+        <p class="triage-legend" id="triage_legend"><span class="triage"><span class="who"><%= triage_name %>:</span> &hellip;</span> lines are <%= words[:who] %> for this host's release (<span class="mono"><%= @triage_release %></span>), from <%= words[:from] %>. They are shown beside the finding and never change its severity, its state, or any count: a finding stays open until the installed version is outside the affected range.</p>
+      <% end %>
     <% end %>
     <% if filtered && @sections.findings.empty? && @sections.rules&.rows.blank? %>
       <p class="muted" id="no_match">No open findings match. <%= link_to "Clear the filters", vulnerabilities_host_path(@host, { state: (@state unless @state == "open") }.compact) %></p>

@@ -7,11 +7,10 @@ class RiskController < ApplicationController
   def show
     @advisory_freshness = Advisories::Freshness.statuses
     @signal_statuses = Signals::Freshness.statuses
-    trackers = DebianTriage::Freshness.statuses.index_by(&:release)
-    # The fleet's releases with Debian tracker data, and each one's status (never imported when the table has none).
-    @trackers = @advisory_freshness.filter_map { |status| DebianTriage::Releases.for_ecosystem(status.ecosystem) }.uniq.map do |release|
-      trackers.fetch(release) { DebianTriage::Freshness::Status.new(release:, updated_at: nil, stale: true) }
-    end
+    # Every tracker release's status (one query), and the fleet's profiles' own (UB-TRACKERS: Ubuntu's for Ubuntu
+    # profiles; never imported when the statuses have none for it), for the freshness line and the tier qualifiers.
+    @tracker_statuses = DebianTriage::Freshness.statuses
+    @trackers = @advisory_freshness.filter_map { |status| DebianTriage::Freshness.for_profile(@tracker_statuses, status.ecosystem) }.uniq
     @badges = Setting.vulnerability_badges
     @package_interval = ReportSchedule.intervals.fetch("packages")
     @risk = FleetRisk.new(badges: @badges, stale_ecosystems: stale_ecosystems)
@@ -28,12 +27,12 @@ class RiskController < ApplicationController
   private
 
   # The profiles whose advisory data is stale or not listed (Advisories::Freshness.stale_for?, by the profile's verdicts
-  # ecosystem, so a +pro key is withheld with Ubuntu:26.04:LTS), or whose release's tracker data is stale or never
-  # imported: a run or badge on their hosts is withheld (VT-M5 rule 2; VulnerabilityExposure.withheld).
+  # ecosystem, so a +pro key is withheld with Ubuntu:26.04:LTS), or whose own tracker's data is stale, never imported or
+  # not available (UB-TRACKERS: a stale Debian tracker never withholds a Ubuntu host, and the reverse): a run or badge
+  # on their hosts is withheld (VT-M5 rule 2; VulnerabilityExposure.withheld).
   def stale_ecosystems
-    stale_trackers = @trackers.select(&:stale).map(&:release)
     Ecosystems::PROFILES.keys.select do |profile|
-      Advisories::Freshness.stale_for?(@advisory_freshness, profile) || DebianTriage::Releases.for_ecosystem(profile).in?(stale_trackers)
+      Advisories::Freshness.stale_for?(@advisory_freshness, profile) || DebianTriage::Freshness.for_profile(@tracker_statuses, profile)&.stale
     end
   end
 end

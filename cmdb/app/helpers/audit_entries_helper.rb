@@ -142,6 +142,7 @@ module AuditEntriesHelper
     "remediation" => [ "Remediation", false ],
     "enabled" => [ "Enabled", true ],
     "origin" => [ "Origin", true ],
+    "tracker" => [ "Tracker", true ],
     "full" => [ "Full data set", false ],
     # Service credentials (OP-CREDS #346): never the secret or its digest.
     "scopes" => [ "Scopes", true ],
@@ -192,6 +193,19 @@ module AuditEntriesHelper
   end
 
   def audit_label(action) = AUDIT_LABELS.fetch(action) { action.to_s.tr("._", "  ").capitalize }
+
+  # The triage imports' entries name their tracker (UB-TRACKERS): "Ubuntu triage imported". An entry recorded before
+  # trackers were named is Debian's, the only tracker then.
+  TRIAGE_ACTIONS = [ Audit::Actions::ADVISORY_TRIAGE_IMPORTED, Audit::Actions::ADVISORY_TRIAGE_IMPORT_FAILED, Audit::Actions::ADVISORY_TRIAGE_IMPORT_HELD_BACK ].freeze
+
+  # An entry's label: audit_label, with a triage import's own tracker named.
+  def audit_entry_label(entry)
+    label = audit_label(entry.action)
+    return label unless TRIAGE_ACTIONS.include?(entry.action)
+
+    tracker = entry.changeset.is_a?(Hash) ? entry.changeset["tracker"] : nil
+    label.sub(/\ADebian /, "#{DebianTriage::Trackers.label(tracker || DebianTriage::TRACKER)} ")
+  end
 
   def audit_action_options(selected)
     rank = ->(list, key) { [ list.index(key) || list.size, key ] }

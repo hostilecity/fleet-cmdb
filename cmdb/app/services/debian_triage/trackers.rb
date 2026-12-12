@@ -1,0 +1,51 @@
+module DebianTriage
+  # What the pages call each distribution's triage source, and whether this server has one (UB-TRACKERS, ADR 0036 honesty
+  # rules 3 and 8, DEC-22). Every reader of a host's triage freshness and words names the host's own tracker, found from
+  # its profile (Releases.for_profile) or its os (Releases.tracker_release), never Debian's for every host.
+  #
+  # A tracker this server has no source for (SOURCED; Ubuntu's until UB-TRIAGE-SOURCE builds its importer) is "not
+  # available": its hosts are triaged from the advisory data alone, and their tier says "not checked against" it. A
+  # tracker's words are fixed text, never data.
+  module Trackers
+    WORDS = {
+      "debian" => {
+        name: "Debian", source: "the Debian Security Tracker", table: "the Debian Security Tracker's release table", heading: "Debian Security Tracker", setting: "FLEET_DEBIAN_TRACKER_URL",
+        qualifier: "Debian's tracker", who: "the Debian security team's own note", from: "the Debian Security Tracker", anchor: "tracker"
+      }.freeze,
+      "ubuntu" => {
+        name: "Ubuntu", source: "Ubuntu's triage", table: "the release table of Ubuntu's triage", heading: "Ubuntu Security (VEX)", setting: "FLEET_UBUNTU_TRIAGE_URL",
+        qualifier: "Ubuntu's triage", who: "Ubuntu Security's own status", from: "Canonical's VEX data", anchor: "ubuntu_triage",
+        # The approved words for a stale Ubuntu tier (UB-MOCKUP's words table, owner 2026-12-08); Debian's keep their date.
+        stale: "Ubuntu's triage data is out of date"
+      }.freeze
+    }.freeze
+
+    # The trackers this server imports. UB-TRIAGE-SOURCE adds ubuntu.
+    SOURCED = %w[debian].freeze
+
+    module_function
+
+    def words(tracker) = WORDS.fetch(tracker.to_s) { WORDS.fetch(DebianTriage::TRACKER) }
+
+    # "Debian", "Ubuntu". Not "name", which would hide Module#name (stub_const calls it).
+    def label(tracker) = words(tracker)[:name]
+
+    # Whether this server has a source for the tracker: an importer, and a setting that can turn it off.
+    def sourced?(tracker) = SOURCED.include?(tracker.to_s)
+
+    # The configured source URL, or nil (turned off, or no source on this server).
+    def url(tracker) = tracker.to_s == DebianTriage::TRACKER ? DebianTriage.config.tracker_url : nil
+
+    # The tracker an os belongs to when the release table has no row for it: its os id when that names a tracker
+    # ("ubuntu" for an Ubuntu 24.04 host), else Debian's, as before trackers were per distribution.
+    def for_os_id(id) = Releases::TRACKERS.include?(id.to_s.downcase) ? id.to_s.downcase : DebianTriage::TRACKER
+
+    # Refuses words that do not cover exactly the trackers the release table may name (config/initializers/debian_triage.rb).
+    def check!(words: WORDS, trackers: Releases::TRACKERS)
+      raise ArgumentError, "DebianTriage::Trackers::WORDS must name exactly #{trackers.join(', ')}" unless words.keys.sort == trackers.sort
+      raise ArgumentError, "DebianTriage::Trackers::SOURCED names an unknown tracker" unless (SOURCED - trackers).empty?
+
+      true
+    end
+  end
+end

@@ -110,7 +110,7 @@ RSpec.describe "Evaluation runs", :signed_in, type: :request do
   it "shows a re-triage on Data sources, and starts a failed one again there (VT-BUCKETS #259)" do
     partial = EvaluationRun.create!(kind: "triage", scope: { "reason" => "kev", "prepared" => true, "chunk_runs" => [ 1 ] }, state: "running")
     get "/evaluation-runs/#{partial.id}/progress"
-    expect(page.at_css("#evaluation_progress_text").text).to start_with("Re-triaging the hosts whose findings' exploitation signals or Debian triage changed")
+    expect(page.at_css("#evaluation_progress_text").text).to start_with("Re-triaging the hosts whose findings' exploitation signals or a distribution's triage changed")
     partial.update!(state: "finished", finished_at: Time.current)
     triage = EvaluationRun.create!(kind: "triage", scope: { "reason" => "all" }, state: "failed")
     get "/data-sources"

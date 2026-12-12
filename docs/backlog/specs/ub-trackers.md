@@ -36,6 +36,17 @@ Today every freshness reader asks Debian's tracker (`DebianTriage::Freshness`, k
 - the tier qualifier says "not checked against Ubuntu's triage" (honesty rule 3).
 - **The views** follow the approved mockups (UB-MOCKUP).
 
+## As built (UB-TRACKERS, PR on 2026-12-08)
+
+Built on #420's tracker table, with #420's owner items approved on 2026-12-08 (Debian's import and triage rules stay on `for_os`; an unknown tracker stops the boot).
+
+- **Lookup.** `DebianTriage::Releases.for_profile(profile)` maps a profile to `[tracker, release]` through `Ecosystems::TABLE.key(Ecosystems.primary(profile))`, so `Ubuntu:26.04:LTS` and every `+pro` key map to `["ubuntu", "resolute"]`. `DebianTriage::Freshness.statuses` returns one status per tracker and release (still one statement), each with its `tracker`; `Freshness.for_profile(statuses, profile)` is what every per-host reader takes. `DebianTriage::Trackers` holds each tracker's words and whether this server has a source for it (`SOURCED`: Debian's only); a missing tracker's words stop the boot.
+- **Readers moved:** `HostSummary#tracker_status`, the fleet list's cells (`ExposureHelper`), `RiskController` (tracker line and withheld profiles), `HostComplianceRead#tracker_stale?`, `FindingTriage` and the host tab and package page (`tracker_release`), `TriageDataSources` (a panel per tracker). Debian's import, `Backports` and `VulnerabilityTriage::Base` stay on Debian's `for_os`, as #420 item 2 approved.
+- **"Not available".** A tracker with no source and no current data reads as never imported: the tier says "not checked against Ubuntu's triage", the run is withheld ("Ubuntu's triage data is out of date or not imported"), the Risk page counts the host as withheld, and the compliance read carries `tracker_data_stale`. The tab shows the "not available" notice (states.html), no chip, no Ubuntu line, and a legend saying so; the package page reads "Ubuntu triage for resolute (Ubuntu 26.04). Ubuntu's triage is not available". A stale Ubuntu tier reads "Ubuntu's triage data is out of date" (the approved words); Debian's keep "not re-checked against Debian's tracker since …".
+- **Data sources.** Debian's panel as before; Ubuntu's ("Ubuntu's triage: not available", data-sources-states.html#s-tna) once an active host uses `resolute` or Ubuntu data is stored, so a Debian-only page is unchanged in words and statements. "Turned off on this server" for Ubuntu comes with `FLEET_UBUNTU_TRIAGE_URL` in UB-TRIAGE-SOURCE.
+- **Words.** Audit entries of the three triage actions record `tracker` and their label names it (an entry without one is Debian's); the action filter's labels are unchanged. The evaluation run label, the Risk page's withheld line and the run's withheld reason use the words this spec and the words table give, for Debian hosts too. Every other Debian word is unchanged. An Ubuntu release outside the table (24.04) names Ubuntu's triage, by its os id.
+- **Left for later.** UB-TRIAGE-SOURCE: Ubuntu's importer, lines, chip, setting and "turned off" state (it adds `ubuntu` to `Trackers::SOURCED`). UB-DASH: the Risk page's "; Ubuntu 26.04 LTS hosts are scored with the last imported data" after a stale Ubuntu qualifier, which needs its codename-free label.
+
 ## Test notes
 
 - A stale Debian tracker leaves a Ubuntu host's tier, the Risk page's withholding and its compliance read untouched, and the reverse (a Ubuntu tracker row written by hand in the spec).
