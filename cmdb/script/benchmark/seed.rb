@@ -7,6 +7,13 @@
 # not reach in a reasonable time.
 #
 # Every seeded host is named bench-NNNNNNN and tagged "benchmark"; its credential is FleetBenchmark.credential(i).
+#
+# A mixed fleet (UB-SEED, ADR 0036): with --ubuntu-share PERCENT, that share of the hosts run Ubuntu 26.04 LTS, and with
+# --pro-share PERCENT that share of the Ubuntu hosts have Ubuntu Pro with esm-infra and esm-apps (Amendment 1). Each
+# distribution has a template host of its own, built through the API as the Debian one is (Ubuntu's os-release and
+# package listing, Ubuntu advisories, its own CIS results and matching profile), and every host is copied from its
+# distribution's template (FleetSimulator::Phase2.distribution, the same in SQL). The Debian template is host 0; the
+# others are the first host of their distribution. With no share, the seed is exactly what it was before.
 module FleetBenchmark
   class Seed
     DEFAULTS = {
@@ -24,12 +31,16 @@ module FleetBenchmark
       queued_tasks: 1_000,    # hosts with one queued task each, among the first hosts
       # More simulated advisories per source package (VT-FIXABLE #256), so a package host has a realistic number of open
       # findings: 5 gives about 4,450 (the epic's example host has 3,765), most with no fix. 0: the simulator's 450.
-      advisories_per_source: 0
+      advisories_per_source: 0,
+      ubuntu_share: 0,        # percent of the hosts that run Ubuntu 26.04 LTS (UB-SEED)
+      pro_share: 0            # percent of the Ubuntu hosts with Ubuntu Pro, esm-infra and esm-apps (ADR 0036 Amendment 1)
     }.freeze
 
     def initialize(**options)
       @o = DEFAULTS.merge(options.compact)
       @conn = ApplicationRecord.connection
+      raise ArgumentError, "--ubuntu-share and --pro-share are percentages from 0 to 100" unless [ @o[:ubuntu_share], @o[:pro_share] ].all? { |v| v.between?(0, 100) }
+      raise ArgumentError, "--pro-share needs --ubuntu-share" if @o[:pro_share].positive? && @o[:ubuntu_share].zero?
     end
 
     def call
@@ -63,47 +74,117 @@ module FleetBenchmark
 
     def run_sql(sql) = @conn.execute(sql)
 
-    # The template host, through the real API and jobs.
+    def ubuntu? = @o[:ubuntu_share].positive?
+
+    def shares = @o.slice(:ubuntu_share, :pro_share)
+
+    # The template hosts, through the real API and jobs: the Debian one as host 0, then one for each other distribution
+    # the shares give, as the first host of it.
     def template
-      log FleetSimulator::Phase2.prepare!
+      log FleetSimulator::Phase2.prepare!(ubuntu: ubuntu?)
       log more_advisories if @o[:advisories_per_source].positive?
-      host = Host.create!(name: "bench-0000000", hostname: "bench-0000000.example.lan", tags: [ FleetBenchmark::TAG ])
+      @templates = { debian: template_host(0, :debian) }
+      @template_indexes = template_indexes
+      @template_indexes.each { |distribution, index| @templates[distribution] = template_host(index, distribution) }
+      @template = @templates[:debian]
+      @templates.each { |distribution, id| log template_line(distribution, id) }
+    end
+
+    # { ubuntu: 2, ubuntu_pro: 20 }: the first host of each distribution other than Debian, among the seeded hosts.
+    def template_indexes
+      return {} unless ubuntu?
+
+      wanted = FleetSimulator::Phase2::DISTRIBUTIONS - [ :debian ]
+      (1..@o[:hosts]).each_with_object({}) do |index, found|
+        distribution = FleetSimulator::Phase2.distribution(index, **shares)
+        found[distribution] ||= index if wanted.include?(distribution)
+        break found if found.size == wanted.size
+      end
+    end
+
+    def template_host(index, distribution)
+      name = format("bench-%07d", index)
+      # The Debian template records a mixed seed's shares, so queries and load send each host its own reports.
+      tags = [ FleetBenchmark::TAG, *(shares.map { |key, value| "#{key.to_s.tr('_', '-')}-#{value}" } if index.zero? && ubuntu?) ]
+      host = Host.create!(name:, hostname: "#{name}.example.lan", tags:)
       Host.where(id: host.id).update_all(enrollment_state: "active")
-      plaintext = FleetBenchmark.credential(0)
+      plaintext = FleetBenchmark.credential(index)
       key_id, secret = plaintext.split(".")
       AgentCredential.create!(host:, key_id:, secret_digest: AgentApi.digest(secret))
       api = Api.new
-      payloads = Payloads.new
-      api.post!("/api/v1/heartbeat", payloads.heartbeat(0), credential: plaintext)
-      api.post!("/api/v1/reports/inventory", payloads.inventory(0), credential: plaintext)
-      api.post!("/api/v1/reports/config", payloads.config(0), credential: plaintext)
-      api.post!("/api/v1/reports/packages", payloads.packages(0), credential: plaintext)
+      payloads = Payloads.new(shares)
+      api.post!("/api/v1/heartbeat", payloads.heartbeat(index), credential: plaintext)
+      api.post!("/api/v1/reports/inventory", payloads.inventory(index, distribution:), credential: plaintext)
+      api.post!("/api/v1/reports/config", payloads.config(index, distribution:), credential: plaintext)
+      api.post!("/api/v1/reports/packages", payloads.packages(index, distribution:), credential: plaintext)
       FleetSimulator::Phase2.evaluate!([ host.id ])
-      @template = host.id
-      log "template host #{host.id}: #{HostPackageSet.find_by!(host_id: host.id).package_count} packages, #{CisResult.where(host_id: host.id).count} CIS results, " \
-          "#{VulnerabilityFinding.where(host_id: host.id).count} findings"
+      host.id
+    end
+
+    # What a template ended up with, said plainly, so what UB-CIS, UB-AGENT-EVIDENCE or UB-PRO have not built yet shows.
+    def template_line(distribution, id)
+      results = CisResult.where(host_id: id).group(:result).count.sort.map { |result, n| "#{n} #{result}" }.join(", ")
+      profile = HostVulnerabilityEvaluation.where(host_id: id).pick(:ecosystem) || "none"
+      line = "#{distribution} template host #{id}: #{HostPackageSet.find_by!(host_id: id).package_count} packages, CIS results #{results.presence || 'none'}, " \
+             "#{VulnerabilityFinding.where(host_id: id).count} findings, matched on #{profile}"
+      return line if distribution == :debian
+
+      ignored = HostConfig.where(host_id: id).pick(:ignored_keys).to_a & FleetSimulator::Phase2::PRO_FACTS.keys
+      line += "; its Pro facts were #{ignored.any? ? 'ignored, as the server does not know them yet (UB-AGENT-EVIDENCE)' : 'stored'}"
+      line += "; no Ubuntu CIS rules yet (UB-CIS), so every result is not_applicable" unless CisResult.where(host_id: id).where.not(result: "not_applicable").exists?
+      line += "; not on a +pro profile yet (UB-PRO)" if distribution == :ubuntu_pro && !profile.include?("+pro")
+      line + pro_only_caveat(id)
+    end
+
+    # ADR 0036: a fix only in Ubuntu Pro is Needs attention (N3) on a host that cannot install it. Until UB-TRIAGE-RULES and
+    # UB-PRO, the triage puts these findings in a safer bucket, so the seed says which, and no measurement quotes it.
+    def pro_only_caveat(id)
+      pro_only = VulnerabilityFinding.where(host_id: id, advisory_id: Advisory.where("advisory_id LIKE 'SIMU-PRO-%'").select(:id)).where.not(state: "resolved")
+      names = VulnerabilityTriage::BUCKETS.invert
+      safer = pro_only.where("bucket IS DISTINCT FROM ?", VulnerabilityTriage::BUCKETS.fetch("attention")).group(:bucket).count
+      return "" if safer.empty?
+
+      triaged = safer.sort_by { |bucket, _| bucket.to_i }.map { |bucket, n| "#{n} #{VulnerabilityTriage::BUCKET_NAMES.fetch(names[bucket], 'untriaged')}" }.join(", ")
+      "; its Pro-only findings are triaged #{triaged}, not Needs attention (N3, ADR 0036), until UB-TRIAGE-RULES and UB-PRO"
+    end
+
+    def template_ids = @templates.values.join(",")
+
+    # The template a seeded host is copied from (index_sql: its number), as SQL. Without a share, the Debian template's id.
+    def template_of(index_sql)
+      return @template.to_s if @templates.size == 1
+
+      "(CASE #{FleetSimulator::Phase2.distribution_sql(index_sql, **shares)} " \
+        "#{@templates.map { |distribution, id| "WHEN '#{distribution}' THEN #{id}" }.join(' ')} END)"
     end
 
     # advisories_per_source more advisories for every simulated source (BENCH-<source>-<n>, ids no real record uses), each
     # affecting every version below 3.0-1, so they match every package the template has. One in twenty names a fix (the
     # first advisory of every fourth source), as most of a real Debian host's findings have none; the severities cycle.
+    # With a Ubuntu share, the same again for Ubuntu:26.04:LTS (BENCH-U-..., fixed in 3.0-1ubuntu0.1) under the same CVE
+    # ids, as one CVE is published by both distributions.
     def more_advisories
       n = @o[:advisories_per_source]
-      records = Array.new(FleetSimulator::Phase2::SOURCES) do |source|
-        Array.new(n) do |i|
-          events = [ { "introduced" => "0" }, ({ "fixed" => "3.0-1" } if i.zero? && (source % 4).zero?) ].compact
-          # Each names a CVE id no real record uses (CVE-2099-...), so the triage probes can list one in KEV (VT-BUCKETS #259).
-          { "id" => format("BENCH-%03d-%02d", source, i), "aliases" => [ format("CVE-2099-%07d", (source * 100) + i) ], "modified" => "2026-11-01T00:00:00Z", "summary" => "Benchmark advisory #{i} for #{FleetSimulator::Phase2.source_name(source)}",
-            "database_specific" => { "severity" => %w[low medium high critical unknown][(source + i) % 5] },
-            "affected" => [ { "package" => { "ecosystem" => "Debian:13", "name" => FleetSimulator::Phase2.source_name(source) },
-                              "ranges" => [ { "type" => "ECOSYSTEM", "events" => events } ] } ] }
-        end
-      end.flatten
+      ecosystems = { "Debian:13" => [ "BENCH-%03d-%02d", "3.0-1" ] }
+      ecosystems[FleetSimulator::Phase2::UBUNTU] = [ "BENCH-U-%03d-%02d", "3.0-1ubuntu0.1" ] if ubuntu?
+      records = ecosystems.flat_map do |ecosystem, (id, fixed)|
+        Array.new(FleetSimulator::Phase2::SOURCES) do |source|
+          Array.new(n) do |i|
+            events = [ { "introduced" => "0" }, ({ "fixed" => fixed } if i.zero? && (source % 4).zero?) ].compact
+            # Each names a CVE id no real record uses (CVE-2099-...), so the triage probes can list one in KEV (VT-BUCKETS #259).
+            { "id" => format(id, source, i), "aliases" => [ format("CVE-2099-%07d", (source * 100) + i) ], "modified" => "2026-11-01T00:00:00Z",
+              "summary" => "Benchmark advisory #{i} for #{FleetSimulator::Phase2.source_name(source)}",
+              "database_specific" => { "severity" => %w[low medium high critical unknown][(source + i) % 5] },
+              "affected" => [ { "package" => { "ecosystem" => ecosystem, "name" => FleetSimulator::Phase2.source_name(source) },
+                                "ranges" => [ { "type" => "ECOSYSTEM", "events" => events } ] } ] }
+          end
+        end.flatten
+      end
       Dir.mktmpdir("benchmark-osv-") do |dir|
         records.each { |record| File.write(File.join(dir, "#{record['id']}.json"), JSON.generate(record)) }
         Advisories::Import.new(origin: "file", source: "benchmark").call(Advisories::Reader.new(dir))
       end
-      "imported #{records.size} more benchmark advisories (#{n} per source)"
+      "imported #{records.size} more benchmark advisories (#{n} per source#{' and ecosystem' if ubuntu?})"
     end
 
     # Hosts bench-0000001.. as pending (the database's rule for new hosts), then active and online, each with a credential.
@@ -113,7 +194,7 @@ module FleetBenchmark
         INSERT INTO hosts (name, hostname, tags, enrollment_state, created_at, updated_at)
         SELECT 'bench-' || lpad(i::text, 7, '0'), 'bench-' || lpad(i::text, 7, '0') || '.example.lan',
                ARRAY['#{FleetBenchmark::TAG}', 'rack-' || (i % 50)]::varchar[], 'pending', now() - interval '120 days', now()
-        FROM generate_series(1, #{n}) i
+        FROM generate_series(1, #{n}) i#{" WHERE i NOT IN (#{@template_indexes.values.join(',')})" if @template_indexes.any?}
       SQL
       t = Host.find(@template)
       run_sql(<<~SQL)
@@ -121,18 +202,18 @@ module FleetBenchmark
                agent_schema_version = #{t.agent_schema_version}, task_catalog_version = #{t.task_catalog_version.to_i},
                task_types_supported = #{q_array(t.task_types_supported)}, task_types_enabled = #{q_array(t.task_types_enabled)},
                task_services_allowed = #{q_array(t.task_services_allowed)}, task_capabilities_reported_at = now()
-        WHERE name LIKE 'bench-%' AND id <> #{@template}
+        WHERE name LIKE 'bench-%' AND id NOT IN (#{template_ids})
       SQL
       # Online, each heard from within the last 50 seconds (#192: the heartbeat state is in host_liveness).
       run_sql(<<~SQL)
         INSERT INTO host_liveness (host_id, liveness_status, last_seen_at, agent_reported_at)
-        SELECT id, 'online', now() - random() * interval '50 seconds', now() FROM hosts WHERE name LIKE 'bench-%' AND id <> #{@template}
+        SELECT id, 'online', now() - random() * interval '50 seconds', now() FROM hosts WHERE name LIKE 'bench-%' AND id NOT IN (#{template_ids})
       SQL
       run_sql(<<~SQL)
         INSERT INTO agent_credentials (host_id, key_id, secret_digest, state, created_at, updated_at)
         SELECT h.id, split_part(c.plaintext, '.', 1), encode(sha256(convert_to(split_part(c.plaintext, '.', 2), 'UTF8')), 'hex'), 'active', now(), now()
         FROM hosts h CROSS JOIN LATERAL (SELECT #{FleetBenchmark.credential_sql("substr(h.name, 7)::int")} AS plaintext) c
-        WHERE h.name LIKE 'bench-%' AND h.id <> #{@template}
+        WHERE h.name LIKE 'bench-%' AND h.id NOT IN (#{template_ids})
       SQL
     end
 
@@ -157,17 +238,17 @@ module FleetBenchmark
     # and adds up to 2 of 20 hand-installed tools, so the sets share most of their chunks.
     def packages
       @variants = variant_sets
-      ids = "ARRAY[#{@variants.join(',')}]::bigint[]"
       n = "substr(h.name, 7)::int"
+      variant = ->(index_sql) { variant_of(index_sql) }
       run_sql(<<~SQL)
-        UPDATE host_package_sets hps SET package_set_id = (#{ids})[1 + #{n} % #{@variants.size}], content_hash = md5(((#{ids})[1 + #{n} % #{@variants.size}])::text),
-               package_count = (SELECT package_count FROM package_sets s WHERE s.id = (#{ids})[1 + #{n} % #{@variants.size}])
-        FROM hosts h WHERE h.id = hps.host_id AND h.name LIKE 'bench-%' AND h.id <> #{@template} AND #{n} <= #{@o[:package_hosts]}
+        UPDATE host_package_sets hps SET package_set_id = #{variant.(n)}, content_hash = md5((#{variant.(n)})::text),
+               package_count = (SELECT package_count FROM package_sets s WHERE s.id = #{variant.(n)})
+        FROM hosts h WHERE h.id = hps.host_id AND h.name LIKE 'bench-%' AND h.id NOT IN (#{template_ids}) AND #{n} <= #{@o[:package_hosts]}
       SQL
       # The other hosts report an empty package list, so they have no packages and no findings, as before ADR 0028.
       run_sql(<<~SQL)
         UPDATE host_package_sets hps SET package_set_id = #{PackageStore.store!([])}, package_count = 0, content_hash = md5('empty')
-        FROM hosts h WHERE h.id = hps.host_id AND h.name LIKE 'bench-%' AND h.id <> #{@template} AND #{n} > #{@o[:package_hosts]}
+        FROM hosts h WHERE h.id = hps.host_id AND h.name LIKE 'bench-%' AND h.id NOT IN (#{template_ids}) AND #{n} > #{@o[:package_hosts]}
       SQL
       limit = "AND substr(h.name, 7)::int <= #{@o[:package_hosts]}"
       copy("vulnerability_findings", "host_id",
@@ -180,23 +261,47 @@ module FleetBenchmark
       run_sql(<<~SQL)
         UPDATE vulnerability_findings SET state = 'resolved', resolution = 'fixed', resolved_at = now() - (30 + (id % 90)) * interval '1 day',
                bucket = NULL, bucket_rule = NULL, kev = NULL
-        WHERE id % 5 = 0 AND host_id IN (SELECT id FROM hosts WHERE name LIKE 'bench-%' AND id <> #{@template})
+        WHERE id % 5 = 0 AND host_id IN (SELECT id FROM hosts WHERE name LIKE 'bench-%' AND id NOT IN (#{template_ids}))
       SQL
     end
 
-    # The template's set, then package_variants - 1 variants of it, stored through PackageStore; their ids.
+    # The package set of seeded host index_sql (plus offset, for its snapshots), as SQL: one of its distribution's
+    # variants. A Pro host has the Ubuntu packages, so the Ubuntu templates share their sets.
+    def variant_of(index_sql, offset = "0")
+      pick = ->(ids) { "(ARRAY[#{ids.join(',')}]::bigint[])[1 + (#{index_sql} + #{offset}) % #{ids.size}]" }
+      return pick.(@variants.fetch(:debian)) if @variants.size == 1
+
+      "(CASE #{FleetSimulator::Phase2.distribution_sql(index_sql, **shares)} WHEN 'debian' THEN #{pick.(@variants.fetch(:debian))} " \
+        "ELSE #{pick.(@variants.fetch(:ubuntu))} END)"
+    end
+
+    # { debian: ids, ubuntu: ids }: each template's set, then package_variants - 1 variants of it, stored through
+    # PackageStore (the Ubuntu ones from whichever Ubuntu template there is; Pro does not change the packages).
     def variant_sets
-      template = HostPackageSet.find_by!(host_id: @template).package_set_id
+      random = Random.new(196)
+      @templates.slice(:debian, :ubuntu, :ubuntu_pro).to_a.uniq { |distribution, _| distribution == :debian }.to_h do |distribution, id|
+        family = distribution == :debian ? :debian : :ubuntu
+        [ family, variants_of(HostPackageSet.find_by!(host_id: id).package_set_id, random, family) ]
+      end.tap { |sets| log "#{sets.values.sum(&:size)} package sets: #{PackageChunk.count} chunks, #{PackageChunkEntry.count} chunk entries" }
+    end
+
+    # An upgraded package's version: Debian's binNMU suffix (+b1), as before UB-SEED; on Ubuntu, a rebuild as Ubuntu numbers
+    # one, its ubuntu revision bumped (1.4-1ubuntu0.1 -> 1.4-1ubuntu0.2) or, without one, "build1" appended.
+    def self.upgraded(version, family)
+      return "#{version}+b1" if family == :debian
+
+      version.match?(/ubuntu[0-9.]*[0-9]\z/) ? version.sub(/(\d+)\z/) { (Regexp.last_match(1).to_i + 1).to_s } : "#{version}build1"
+    end
+
+    def variants_of(template, random, family)
       base = PackageStore.packages(template)
       sources = base.map { |p| p.source || p.name }.uniq.sort
-      random = Random.new(196)
       variants = Array.new(@o[:package_variants] - 1) do
         upgraded = sources.sample(random.rand(1..12), random:).to_set
-        list = base.map { |p| upgraded.include?(p.source || p.name) ? p.with(version: "#{p.version}+b1") : p }
+        list = base.map { |p| upgraded.include?(p.source || p.name) ? p.with(version: self.class.upgraded(p.version, family)) : p }
         list += Array.new(random.rand(0..2)) { AgentApi::PackageReport::Package.new("bench-tool-#{random.rand(20)}", "amd64", "1.0-1", nil) }
         PackageStore.store!(list.uniq(&:key))
       end
-      log "#{variants.size + 1} package sets: #{PackageChunk.count} chunks, #{PackageChunkEntry.count} chunk entries"
       [ template, *variants ]
     end
 
@@ -207,36 +312,40 @@ module FleetBenchmark
       # Spread over 1.2 windows, so some rows are past the window and retention has work to do.
       spread = ->(count) { "now() - (s::float / #{count}) * #{(window * 1.2).to_i} * interval '1 second'" }
       # Materialised, for the reason given in #copy.
-      template_row = ->(table) { "WITH t AS MATERIALIZED (SELECT * FROM #{table} WHERE host_id = #{@template} ORDER BY received_at DESC LIMIT 1)" }
+      # Each template's newest row; every host takes its own template's.
+      template_row = lambda do |table|
+        "WITH t AS MATERIALIZED (SELECT DISTINCT ON (host_id) * FROM #{table} WHERE host_id IN (#{template_ids}) ORDER BY host_id, received_at DESC)"
+      end
+      from_template = "t.host_id = #{template_of('substr(h.name, 7)::int')}"
       run_sql(<<~SQL)
         #{template_row.('inventory_snapshots')}
         INSERT INTO inventory_snapshots (host_id, stable, warnings, stable_hash, report_id, collected_at, received_at, stored_at)
         SELECT h.id, t.stable, t.warnings, md5(h.id::text || s), gen_random_uuid(), #{spread.(@o[:inventory_snapshots])}, #{spread.(@o[:inventory_snapshots])},
                #{spread.(@o[:inventory_snapshots])}
-        FROM hosts h CROSS JOIN t CROSS JOIN generate_series(1, #{@o[:inventory_snapshots]}) s WHERE #{bench}
+        FROM hosts h JOIN t ON #{from_template} CROSS JOIN generate_series(1, #{@o[:inventory_snapshots]}) s WHERE #{bench}
       SQL
       # A third of the hosts are stable: their inventory has not changed within the window, so every one of their snapshots
       # is older than it and the newest is kept however old (Retention's keep_newest_per_host).
       run_sql(<<~SQL)
         UPDATE inventory_snapshots SET received_at = received_at - #{window} * interval '1 second', collected_at = collected_at - #{window} * interval '1 second',
                stored_at = stored_at - #{window} * interval '1 second'
-        WHERE host_id % 3 = 0 AND host_id <> #{@template}
+        WHERE host_id % 3 = 0 AND host_id NOT IN (#{template_ids})
       SQL
       run_sql(<<~SQL)
         #{template_row.('config_snapshots')}
         INSERT INTO config_snapshots (host_id, facts, content_hash, state_counts, manifest_version, report_id, collected_at, received_at, stored_at)
         SELECT h.id, t.facts, md5(h.id::text || s), t.state_counts, t.manifest_version, gen_random_uuid(), #{spread.(@o[:config_snapshots])}, #{spread.(@o[:config_snapshots])},
                #{spread.(@o[:config_snapshots])}
-        FROM hosts h CROSS JOIN t CROSS JOIN generate_series(1, #{@o[:config_snapshots]}) s WHERE #{bench}
+        FROM hosts h JOIN t ON #{from_template} CROSS JOIN generate_series(1, #{@o[:config_snapshots]}) s WHERE #{bench}
       SQL
       run_sql(<<~SQL)
         #{template_row.('package_snapshots')}
         INSERT INTO package_snapshots (host_id, manager, unsupported_reason, package_count, content_hash, package_set_id, warnings, report_id, collected_at, received_at,
                                        skipped, stored_at)
         SELECT h.id, t.manager, t.unsupported_reason, t.package_count, md5(h.id::text || s),
-               (ARRAY[#{@variants.join(',')}]::bigint[])[1 + (substr(h.name, 7)::int + s) % #{@variants.size}], t.warnings, gen_random_uuid(),
+               #{variant_of('substr(h.name, 7)::int', 's')}, t.warnings, gen_random_uuid(),
                #{spread.(@o[:package_snapshots])}, #{spread.(@o[:package_snapshots])}, t.skipped, #{spread.(@o[:package_snapshots])}
-        FROM hosts h CROSS JOIN t CROSS JOIN generate_series(1, #{@o[:package_snapshots]}) s
+        FROM hosts h JOIN t ON #{from_template} CROSS JOIN generate_series(1, #{@o[:package_snapshots]}) s
         WHERE #{bench} AND substr(h.name, 7)::int BETWEEN 1 AND #{@o[:package_hosts]}
       SQL
       %w[inventory_report_receipts config_report_receipts package_report_receipts].each do |table|
@@ -251,13 +360,24 @@ module FleetBenchmark
                CASE WHEN s % 2 = 0 THEN 'evaluation' ELSE 'heartbeat' END, #{spread.(@o[:status_events])}, #{spread.(@o[:status_events])}
         FROM hosts h CROSS JOIN generate_series(1, #{@o[:status_events]}) s WHERE #{bench}
       SQL
-      rule = CisRule.order(:id).first
-      run_sql(<<~SQL) if rule
-        INSERT INTO cis_result_changes (host_id, cis_rule_id, cis_rule_version_id, from_result, to_result, reason, occurred_at)
-        SELECT h.id, #{rule.id}, #{rule.current_version_id}, CASE WHEN s % 2 = 0 THEN 'pass' ELSE 'fail' END,
-               CASE WHEN s % 2 = 0 THEN 'fail' ELSE 'pass' END, NULL, #{spread.(@o[:config_snapshots])}
-        FROM hosts h CROSS JOIN generate_series(1, #{@o[:config_snapshots]}) s WHERE #{bench}
-      SQL
+      @templates.each do |distribution, template|
+        rule = history_rule(distribution, template)
+        mine = @templates.size == 1 ? "" : "AND #{template_of('substr(h.name, 7)::int')} = #{template}"
+        run_sql(<<~SQL) if rule
+          INSERT INTO cis_result_changes (host_id, cis_rule_id, cis_rule_version_id, from_result, to_result, reason, occurred_at)
+          SELECT h.id, #{rule.id}, #{rule.current_version_id}, CASE WHEN s % 2 = 0 THEN 'pass' ELSE 'fail' END,
+                 CASE WHEN s % 2 = 0 THEN 'fail' ELSE 'pass' END, NULL, #{spread.(@o[:config_snapshots])}
+          FROM hosts h CROSS JOIN generate_series(1, #{@o[:config_snapshots]}) s WHERE #{bench} #{mine}
+        SQL
+      end
+    end
+
+    # The rule whose history a distribution's hosts get: Debian's as before UB-SEED (the first rule); for Ubuntu, the
+    # first rule its template evaluated as anything but not_applicable, or none (no history for a rule that cannot apply).
+    def history_rule(distribution, template)
+      return CisRule.order(:id).first if distribution == :debian
+
+      CisRule.where(id: CisResult.where(host_id: template).where.not(result: "not_applicable").select(:cis_rule_id)).order(:id).first
     end
 
     # The history tables are partitioned by time (ADR 0027): partitions for the past the seed writes into, as a server
@@ -283,7 +403,7 @@ module FleetBenchmark
         SELECT #{operator.id}, '#{type}', '{}', 'explicit', ARRAY[1]::bigint[], '[]', 25, #{catalog.version}, #{q(catalog.digest)}, now() - (b % 90) * interval '1 day'
         FROM generate_series(1, #{[ (@o[:task_hosts] * @o[:tasks_per_host] / 25.0).ceil, 1 ].max}) b RETURNING id
       SQL
-      task_hosts = "SELECT id, row_number() OVER (ORDER BY id) AS n FROM hosts WHERE name LIKE 'bench-%' AND id <> #{@template} ORDER BY id LIMIT #{@o[:task_hosts]}"
+      task_hosts = "SELECT id, row_number() OVER (ORDER BY id) AS n FROM hosts WHERE name LIKE 'bench-%' AND id NOT IN (#{template_ids}) ORDER BY id LIMIT #{@o[:task_hosts]}"
       run_sql(<<~SQL)
         INSERT INTO tasks (task_batch_id, host_id, task_type, parameters, state, timeout_seconds, expires_at, created_at, updated_at)
         SELECT (ARRAY[#{batch_ids.join(',')}]::bigint[])[1 + ((h.n * #{@o[:tasks_per_host]} + s) / 25) % #{batch_ids.size}], h.id, '#{type}', '{}', 'queued', 600,
@@ -318,16 +438,16 @@ module FleetBenchmark
       SQL
     end
 
-    # Copies the template's rows of table to every seeded host (subject to where), replacing host_id.
+    # Copies the rows of table of each host's template to every seeded host (subject to where), replacing host_id.
     def copy(table, host_column, select, columns:, where: "")
       # The template rows are materialised first: read from the table being filled, they would be scanned again for every
       # host, and each scan reads the pages written so far.
       run_sql(<<~SQL)
-        WITH t AS MATERIALIZED (SELECT * FROM #{table} WHERE #{host_column} = #{@template})
+        WITH t AS MATERIALIZED (SELECT * FROM #{table} WHERE #{host_column} IN (#{template_ids}))
         INSERT INTO #{table} (#{host_column}, #{columns})
         SELECT h.id, #{select.split(', ').map { |c| c.include?('(') || c == 'NULL' ? c : "t.#{c}" }.join(', ')}
-        FROM hosts h CROSS JOIN t
-        WHERE h.name LIKE 'bench-%' AND h.id <> #{@template} #{where}
+        FROM hosts h JOIN t ON t.#{host_column} = #{template_of('substr(h.name, 7)::int')}
+        WHERE h.name LIKE 'bench-%' AND h.id NOT IN (#{template_ids}) #{where}
       SQL
     end
 

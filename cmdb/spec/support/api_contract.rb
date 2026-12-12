@@ -107,11 +107,17 @@ module ApiContract
     out
   end
 
-  # Problems with example data that could be real: hostnames, addresses, secrets.
-  def real_data_problems(value, key = nil, out = [])
+  # Real 26.04 package names and versions from UB-SPIKE's container listing (UB-SEED) that read as a hostname or an
+  # address: each exact value, and only as that field of an item directly in a "packages" list. Every other value,
+  # these fields' other values included, is still checked; a new look-alike has to be listed here, where review sees it.
+  PACKAGE_LOOKALIKES = { "name" => %w[login.defs], "version" => %w[1.3.4.20260129-1 1:1.3.dfsg+really1.3.1-1ubuntu3.2], "source" => [] }.freeze
+
+  # Problems with example data that could be real: hostnames, addresses, secrets. item: the hash is an item directly in
+  # a "packages" list (not inherited further down).
+  def real_data_problems(value, key = nil, out = [], item: false)
     case value
-    when Hash then value.each { |k, v| real_data_problems(v, k, out) }
-    when Array then value.each { |v| real_data_problems(v, key, out) }
+    when Hash then value.each { |k, v| item && v.is_a?(String) && PACKAGE_LOOKALIKES.fetch(k, []).include?(v) ? nil : real_data_problems(v, k, out) }
+    when Array then value.each { |v| real_data_problems(v, key, out, item: key == "packages" && v.is_a?(Hash)) }
     when String then string_problems(value, key, out)
     end
     out

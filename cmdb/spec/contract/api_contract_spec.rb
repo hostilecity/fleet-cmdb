@@ -107,6 +107,23 @@ RSpec.describe "Agent API contract (docs/api)" do
       expect(ApiContract.real_data_problems({ "value" => [ "ssh.servicehost.com" ] })).to include(/servicehost\.com/)
     end
 
+    it "accepts only the listed look-alike package values, as that field of a package (UB-SEED)" do
+      package = { "name" => "login.defs", "version" => "1.3.4.20260129-1", "source" => "shadow", "architecture" => "all" }
+      expect(ApiContract.real_data_problems({ "packages" => [ package, package.merge("version" => "1:1.3.dfsg+really1.3.1-1ubuntu3.2") ] })).to eq([])
+      # The same values anywhere else are still flagged: outside a package list, in another field, or deeper down.
+      expect(ApiContract.real_data_problems(package)).to include(/login\.defs/, /1\.3\.4\.20/)
+      expect(ApiContract.real_data_problems({ "packages" => [ { "source" => "login.defs" } ] })).to include(/login\.defs/)
+      expect(ApiContract.real_data_problems({ "packages" => [ { "name" => "x", "in_use" => { "name" => "login.defs" } } ] })).to include(/login\.defs/)
+    end
+
+    it "still flags hostnames and addresses in package fields (review of #422)" do
+      problems = ApiContract.real_data_problems({ "packages" => [ { "name" => "nas.home.arpa", "version" => "10.1.2.3", "source" => "vpn.home.arpa" } ] })
+      expect(problems).to include(/nas\.home\.arpa/, /vpn\.home\.arpa/, /10\.1\.2\.3/)
+      expect(ApiContract.real_data_problems({ "packages" => [ { "name" => "x", "in_use" => { "unit" => { "name" => "nas.home.arpa" } } } ] })).to include(/nas\.home\.arpa/)
+      expect(ApiContract.real_data_problems({ "facts" => { "packages" => { "value" => { "source" => "10.1.2.3" } } } })).to include(/10\.1\.2\.3/)
+      expect(ApiContract.real_data_problems({ "packages" => [ { "version" => "1.3.4.20260129-1 vpn.home.arpa" } ] })).to include(/vpn\.home\.arpa/)
+    end
+
     it "still checks hostname, credential, and address fields that hold a unit name (review of #108)" do
       expect(ApiContract.real_data_problems({ "hostname" => "ssh.service" })).to include(/hostname "ssh\.service"/)
       expect(ApiContract.real_data_problems({ "credential" => "ssh.service" })).to include(/credential value/)

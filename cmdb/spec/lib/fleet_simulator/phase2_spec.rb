@@ -40,6 +40,92 @@ RSpec.describe "fleet simulator, Phase 2 (P2-S12)" do
     end
   end
 
+  describe "a Ubuntu share (UB-SEED)" do
+    let(:phase2) { FleetSimulator::Phase2 }
+
+    it "spreads the Ubuntu and Pro hosts evenly over the indexes, the same in Ruby and in SQL" do
+      [ [ 50, 0 ], [ 50, 20 ], [ 33, 50 ], [ 100, 100 ], [ 0, 0 ], [ 7, 3 ] ].each do |ubuntu_share, pro_share|
+        ruby = (0..300).map { |i| phase2.distribution(i, ubuntu_share:, pro_share:).to_s }
+        sql = ApplicationRecord.connection.select_values("SELECT #{phase2.distribution_sql('i', ubuntu_share:, pro_share:)} FROM generate_series(0, 300) i ORDER BY i")
+        expect(sql).to eq(ruby)
+      end
+      tally = (1..1000).map { |i| phase2.distribution(i, ubuntu_share: 50, pro_share: 20) }.tally
+      expect(tally).to eq(debian: 500, ubuntu: 400, ubuntu_pro: 100)
+      expect((1..6).map { |i| phase2.distribution(i, ubuntu_share: 50) }).to eq(%i[debian ubuntu debian ubuntu debian ubuntu])
+    end
+
+    it "gives a Ubuntu host the container-only 26.04 listing, the signed kernel and the simulated packages with Ubuntu versions" do
+      packages = phase2.packages(2, distribution: :ubuntu)
+      expect(packages.size).to eq(930)
+      expect(packages.find { |p| p["name"] == "linux-image-7.0.0-44-generic" }).to include("source" => "linux-signed", "version" => "7.0.0-44.44")
+      expect(packages.find { |p| p["name"] == "linux-modules-7.0.0-44-generic" }).to include("source" => "linux", "version" => "7.0.0-44.44")
+      simulated = packages.select { |p| p["name"].start_with?("simpkg-") }
+      expect(simulated.map { |p| p["version"] }.tally).to eq("1.4-1ubuntu0.1" => 420, "2.0-1ubuntu0.1" => 350, "1.4-1" => 30)
+      expect(phase2.packages(2, distribution: :ubuntu_pro)).to eq(packages)
+    end
+
+    it "imports Ubuntu advisories with Pro-only fixes, and says the Ubuntu rule file is missing until UB-CIS adds it" do
+      records = phase2.advisory_records(ubuntu: true)
+      expect(records.size).to eq(310)
+      pro = records.find { |r| r["id"] == "SIMU-PRO-0001" }
+      expect(pro["affected"].map { |a| [ a.dig("package", "ecosystem"), a.dig("ranges", 0, "events").last ] })
+        .to eq([ [ "Ubuntu:26.04:LTS", { "introduced" => "0" } ], [ "Ubuntu:Pro:26.04:LTS", { "fixed" => "1.4-1ubuntu0.1~esm1" } ] ])
+      stub_const("FleetSimulator::Phase2::UBUNTU_RULES_FILE", Rails.root.join("tmp/no-such-rules.yml"))
+      expect(phase2.prepare!(ubuntu: true)).to match(/no Ubuntu 26.04 rule file yet \(UB-CIS\).*imported 310 simulated advisories \(150 Debian 13, 150 Ubuntu 26.04, 10 with a fix only in Ubuntu Pro\)\z/)
+      expect(AdvisoryPackage.where(ecosystem: "Ubuntu:Pro:26.04:LTS").count).to eq(10)
+    end
+
+    it "imports Ubuntu's rule file once it exists, and only once" do
+      file = Rails.root.join("tmp/ub-seed-ubuntu-rules-#{SecureRandom.hex(4)}.yml")
+      file.write(<<~YAML)
+        format_version: 1
+        rules:
+          - key: ubuntu-2604-ssh-root-login-off
+            reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.21"
+            title: "SSH does not accept logins as root"
+            severity: high
+            applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
+            fact: "sshd.permitrootlogin"
+            condition: { eq: "no" }
+            remediation: "Set PermitRootLogin no."
+      YAML
+      broken = Rails.root.join("tmp/ub-seed-broken-rules-#{SecureRandom.hex(4)}.yml")
+      broken.write("format_version: 1\nrules: [{ key: 1 }]\n")
+      stub_const("FleetSimulator::Phase2::UBUNTU_RULES_FILE", broken)
+      expect { phase2.ubuntu_rules }.to raise_error(RuntimeError, /did not import/)
+      stub_const("FleetSimulator::Phase2::UBUNTU_RULES_FILE", file)
+      expect(phase2.ubuntu_rules).to eq("imported 1 Ubuntu 26.04 CIS rules")
+      expect(phase2.ubuntu_rules).to eq("kept the existing Ubuntu 26.04 rules")
+    ensure
+      FileUtils.rm_f([ file, broken ].compact)
+    end
+
+    it "builds Ubuntu and Pro hosts that report Ubuntu's os-release, kernel, packages and Pro evidence" do
+      hosts = FleetSimulator::SimHost.build_all(4, ubuntu_share: 50, pro_share: 50, counts: { hostile: 1 })
+      expect(hosts.map(&:distribution)).to eq(%i[debian ubuntu debian ubuntu_pro])
+      now = Time.current
+      inventory = payloads.inventory(hosts[1], now:)
+      expect(inventory).to include("kernel_version" => "7.0.0-44-generic", "os" => include("id" => "ubuntu", "version_id" => "26.04"))
+      expect(payloads.inventory(hosts[3], now:).dig("os", "pretty_name")).to eq(FleetSimulator::Payloads::HOSTILE)
+      expect(payloads.inventory(hosts[0], now:).dig("os", "id")).to eq("debian")
+      expect(payloads.config(hosts[1], now:).dig("facts", "pro.attached", "value")).to be(false)
+      expect(payloads.config(hosts[3], now:).dig("facts", "pro.services", "value")).to eq(%w[esm-apps esm-infra])
+      expect(payloads.config(hosts[0], now:)["facts"]).not_to have_key("pro.attached")
+      expect(payloads.packages(hosts[1], now:)["packages"].size).to eq(930)
+      # A stable change keeps the kernel its packages list (review of #422) and resizes the memory instead.
+      before = payloads.inventory(hosts[1], now:, change_stable: false)
+      changed = payloads.inventory(hosts[1], now:, change_stable: true)
+      expect(changed["kernel_version"]).to eq(before["kernel_version"])
+      expect(changed["memory_total_bytes"] - before["memory_total_bytes"]).to eq(1 << 30)
+    end
+
+    it "checks the shares" do
+      expect(FleetSimulator::Options.parse(%w[--ubuntu-share 50 --pro-share 10])).to have_attributes(ubuntu_share: 50, pro_share: 10)
+      expect { FleetSimulator::Options.parse(%w[--ubuntu-share 101]) }.to raise_error(OptionParser::InvalidArgument, /between 0 and 100/)
+      expect { FleetSimulator::Options.parse(%w[--pro-share 10]) }.to raise_error(OptionParser::InvalidArgument, /--pro-share needs --ubuntu-share/)
+    end
+  end
+
   describe FleetSimulator::Runner do
     it "seeds changed configuration and package reports, then sends both at startup and every report interval" do
       FleetSimulator::Phase2.prepare!
@@ -123,6 +209,32 @@ RSpec.describe "fleet simulator, Phase 2 (P2-S12)" do
       summary = JSON.parse(dir.join("summary.json").read)
       expect(%w[compliance vulnerabilities package_diff].map { |kind| summary.dig("requests", kind, "statuses") }).to eq([ { "200" => 1 } ] * 3)
       expect(summary.dig("phase2", "open_findings")).to be_positive
+    end
+
+    it "runs a fleet half Ubuntu, each host matched against its own distribution's advisories" do
+      out = StringIO.new
+      status = FleetSimulator::CLI.run(%W[--hosts 4 --duration 1m --phase2 --seed-reports 1 --ubuntu-share 50 --pro-share 50 --probe-interval 20m --concurrency 1 --output #{dir}],
+                                       out:, clock:, transport:, state_file: dir.join("credentials.json"))
+      expect(status).to eq(0)
+      expect(out.string).to include("2 of them Ubuntu 26.04 LTS (1 with Pro)", "150 Ubuntu 26.04")
+      Host.where("name LIKE 'sim-%'").find_each do |host|
+        ubuntu = HostInventory.find_by!(host_id: host.id).stable.dig("os", "id") == "ubuntu"
+        expect(HostVulnerabilityEvaluation.find_by!(host_id: host.id).ecosystem).to eq(ubuntu ? "Ubuntu:26.04:LTS" : "Debian:13")
+        ids = VulnerabilityFinding.where(host_id: host.id).joins(:advisory).pluck("advisories.advisory_id")
+        expect(ids).to be_present
+        expect(ids).to all(ubuntu ? start_with("SIMU-") : start_with("SIM-0"))
+      end
+      expect(%w[1 2 3 4].map { |i| Host.find_by!(name: "sim-00#{i}").then { |h| HostInventory.find_by!(host_id: h.id).stable.dig("os", "id") } })
+        .to eq(%w[debian ubuntu debian ubuntu])
+    end
+
+    it "times a Ubuntu host's vulnerabilities page by its own advisories" do
+      out = StringIO.new
+      status = FleetSimulator::CLI.run(%W[--hosts 1 --duration 1m --phase2 --seed-reports 1 --ubuntu-share 100 --probe-interval 20s --concurrency 1 --output #{dir}],
+                                       out:, clock:, transport:, state_file: dir.join("credentials.json"))
+      expect(status).to eq(0)
+      summary = JSON.parse(dir.join("summary.json").read)
+      expect(summary.dig("requests", "vulnerabilities", "statuses")).to eq("200" => summary.dig("requests", "vulnerabilities", "count"))
     end
   end
 end

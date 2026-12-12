@@ -90,17 +90,20 @@ module FleetBenchmark
       request
     end
 
+    # A pool of bodies for each distribution a seeded host can have (UB-SEED), so a Ubuntu host sends Ubuntu's reports.
     def build_bodies(kind)
-      Array.new(POOL) do
-        payload = case kind
-        when "heartbeat" then @payloads.heartbeat(0)
-        when "config" then @payloads.config(0)
-        when "packages" then @payloads.packages(0)
-        else @payloads.task_poll
+      FleetSimulator::Phase2::DISTRIBUTIONS.index_with do |distribution|
+        Array.new(POOL) do
+          payload = case kind
+          when "heartbeat" then @payloads.heartbeat(0)
+          when "config" then @payloads.config(0, distribution:)
+          when "packages" then @payloads.packages(0, distribution:)
+          else @payloads.task_poll
+          end
+          payload["report_id"] = SecureRandom.uuid if payload.key?("report_id")
+          json = JSON.generate(payload)
+          KINDS.fetch(kind).last ? Zlib.gzip(json) : json
         end
-        payload["report_id"] = SecureRandom.uuid if payload.key?("report_id")
-        json = JSON.generate(payload)
-        KINDS.fetch(kind).last ? Zlib.gzip(json) : json
       end
     end
 
@@ -128,7 +131,7 @@ module FleetBenchmark
         host = @first_host + (n % @hosts)
         # An inventory report names its host (hostname, machine id), so it is built for the host it is sent as; the
         # other kinds carry nothing host-specific and come from the pool.
-        body = kind == "inventory" ? JSON.generate(@payloads.inventory(host)) : bodies.fetch(kind)[n % POOL]
+        body = kind == "inventory" ? JSON.generate(@payloads.inventory(host)) : bodies.fetch(kind).fetch(@payloads.distribution(host))[n % POOL]
         request = request_for(kind, host, body)
         started = FleetBenchmark.clock
         begin

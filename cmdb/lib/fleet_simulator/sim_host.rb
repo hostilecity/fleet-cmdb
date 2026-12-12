@@ -11,19 +11,22 @@ module FleetSimulator
   class SimHost
     BEHAVIOURS = %i[stop hostile churn duplicates].freeze
 
-    attr_reader :index, :name, :hostname, :machine_id, :boot_id, :started_at, :behaviour
+    attr_reader :index, :name, :hostname, :machine_id, :boot_id, :started_at, :behaviour, :distribution
     attr_accessor :credential, :host_id, :last_heartbeat_at, :heartbeat_interval, :inventory_interval, :next_heartbeat_at,
                   :next_inventory_at, :silent_at, :generation, :busy, :report_interval, :next_report_at,
                   :config_generation, :package_generation
 
-    # counts: { stop: 1, hostile: 2, ... }.
-    def self.build_all(count, counts: {}, now: Time.current)
+    # counts: { stop: 1, hostile: 2, ... }. ubuntu_share and pro_share: the percentages of hosts that run Ubuntu 26.04
+    # LTS, and of those that have Ubuntu Pro (Phase2.distribution; UB-SEED).
+    def self.build_all(count, counts: {}, now: Time.current, ubuntu_share: 0, pro_share: 0)
       queue = BEHAVIOURS.flat_map { |behaviour| [ behaviour ] * counts.fetch(behaviour, 0) }
       offset = count - queue.size
-      (1..count).map { |index| new(index:, behaviour: index > offset ? queue[index - offset - 1] : nil, now:) }
+      (1..count).map do |index|
+        new(index:, behaviour: index > offset ? queue[index - offset - 1] : nil, now:, distribution: Phase2.distribution(index, ubuntu_share:, pro_share:))
+      end
     end
 
-    def initialize(index:, behaviour: nil, now: Time.current)
+    def initialize(index:, behaviour: nil, now: Time.current, distribution: :debian)
       @index = index
       @name = format("%s%03d", NAME_PREFIX, index)
       @hostname = "#{@name}.example.lan"
@@ -32,11 +35,14 @@ module FleetSimulator
       @boot_id = SecureRandom.uuid
       @started_at = now
       @behaviour = behaviour
+      @distribution = distribution
       @generation = 0
     @config_generation = 0
     @package_generation = 0
       @busy = false
     end
+
+    def ubuntu? = distribution != :debian
 
     def silent?(now) = !silent_at.nil? && now >= silent_at
 
