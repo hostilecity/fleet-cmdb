@@ -17,23 +17,13 @@ Rails.application.configure do
     megabytes.megabytes
   end
 
-  # The release table (config/triage_releases.yml): { ["debian", "13"] => "trixie", ["debian", nil] => "sid" }.
-  # Checked here, so a mistake stops the server from starting rather than importing nothing.
-  triage.releases ||= begin
-    file = Rails.root.join("config/triage_releases.yml")
-    rows = YAML.safe_load_file(file)&.fetch("debian", nil)
-    raise "#{file}: debian must be a list of { id, version_id, release }" unless rows.is_a?(Array) && rows.any?
-
-    rows.each_with_object({}) do |row, table|
-      id, version_id, release = row.is_a?(Hash) ? row.values_at("id", "version_id", "release") : []
-      unless id.is_a?(String) && id.match?(/\A[a-z0-9._-]{1,64}\z/) && (version_id.nil? || version_id.is_a?(String)) &&
-             release.is_a?(String) && release.match?(/\A[a-z][a-z0-9-]{0,31}\z/)
-        raise "#{file}: #{row.inspect} must have an id, a version_id (a string, or null), and a release name"
-      end
-      raise "#{file}: #{id} #{version_id.inspect} is listed twice" if table.key?([ id, version_id ])
-
-      table[[ id, version_id ]] = release
-    end.freeze
+  # The release table (config/triage_releases.yml), keyed by tracker (DEC-36): { "debian" => { ["debian", "13"] => "trixie",
+  # ["debian", nil] => "sid" }, "ubuntu" => { ["ubuntu", "26.04"] => "resolute" } }. Checked here, so a mistake stops the
+  # server from starting rather than importing nothing. releases is Debian's tracker's table, which Debian's import and
+  # every reader of Debian's triage use (DebianTriage::Releases).
+  config.after_initialize do
+    triage.trackers ||= DebianTriage::Releases.load(Rails.root.join("config/triage_releases.yml"))
+    triage.releases ||= triage.trackers.fetch(DebianTriage::TRACKER)
   end
 
   config.after_initialize do

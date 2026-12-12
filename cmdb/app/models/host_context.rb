@@ -15,7 +15,8 @@ class HostContext
   # read it (VT-BUCKETS #259, VulnerabilityTriage::HostFacts).
   attr_reader :host_id, :ecosystem, :reason, :detail, :kernel_version
 
-  # The ecosystems some successful import had data for.
+  # The ecosystems some successful import had data for. A profile is covered once its verdicts ecosystem is among them
+  # (Ecosystems.primary, ADR 0036 section 3): a Pro ecosystem with no records yet means only that no Pro fix is known.
   def self.ecosystems_with_data
     AdvisoryImport.succeeded.from("advisory_imports, unnest(advisory_imports.ecosystems) AS ecosystem").distinct.pluck("ecosystem").to_set
   end
@@ -39,7 +40,7 @@ class HostContext
       elsif package_set.nil? then [ "no_package_report" ]
       elsif manager == "unsupported" then [ "unsupported_package_manager", unsupported_reason ]
       elsif manager == "unreadable" then [ "unreadable_packages", unsupported_reason ]
-      elsif !with_data.include?(@ecosystem) then [ "no_advisory_data", @ecosystem ]
+      elsif !with_data.include?(Ecosystems.primary(@ecosystem)) then [ "no_advisory_data", @ecosystem ]
       end
     @detail = @reason && format(REASONS.fetch(@reason), argument).truncate(512)
   end

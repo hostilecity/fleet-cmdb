@@ -20,6 +20,11 @@ Implementation details for the GitHub issue with this key. The issue states only
   - nothing else without a reason in the file's comment. `linux-tools-*` and `linux-cloud-tools-*` hold userspace programs and are **not** listed, so their findings are triaged as ordinary packages.
 - **The classification of every binary** in UB-SPIKE's `linux` and `linux-signed` listing (`cmdb/spec/fixtures/ubuntu/kernel/archive-binaries.tsv`; it includes a second signed image, `linux-image-uc-<release>`, `linux-lib-rust-<release>`, and `bpftool`, whose version `7.7.0+7.0.0-48.48` is not its source's) goes in the PR as a table: image, companion, no runtime code, or ordinary package, each with its reason. The owner gives an OK, as for #270's Debian list.
 
+**Must fix with Ubuntu's `signed_sources.yml` rows: re-match supersession** (review of #420). A re-match after a `signed_sources.yml` change (`EvaluationRun::Advisories.matching_scope`, `bin/rails vulnerabilities:rematch`) is keyed by ecosystem, and `covers?` needs one run's keys to cover every key of the other. Imports are per feed, so a scope naming both `Debian:13` and `Ubuntu:26.04:LTS` is never superseded by one feed's import: a failed one stays failed on Data sources until someone re-runs it. UB-PROFILE limits the scope to profiles whose family has any row in the table, which is only `Debian:13` today. Once this issue adds Ubuntu's `linux-signed` row, that coarse rule makes every re-match span both families, even `SOURCES=shim`, which only Debian maps. This issue must:
+- narrow the scope to the profiles whose family's table maps something to the given sources (`SignedSources.sources(profile).intersect?(sources)`), with a fallback for a source no row maps (a row just removed), since `matching_scope` returning nil would make the rake task call `start!` with nil;
+- state, in the spec and the run's code comment, that a scope spanning both families is superseded only by a later re-match, never by an import;
+- add specs for a Debian-only, a Ubuntu-only and a two-family re-match, each superseded as stated.
+
 ## UB-S11: Rules
 
 - **I1** covers a companion whose release is installed but not running, as it covers an image.

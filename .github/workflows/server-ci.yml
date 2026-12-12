@@ -108,14 +108,21 @@ jobs:
           retention-days: 14
 
   dpkg-corpus:
-    # The version comparison corpus (P2-S09) must be what Debian 13's dpkg says, not what the sandbox that
-    # generated it says: regenerate it here and fail on any difference.
-    name: dpkg corpus on Debian 13
+    # The version comparison corpus (P2-S09) must be what each fleet distribution's dpkg says, not what the sandbox
+    # that generated it says: regenerate it here, on Debian 13 and on Ubuntu 26.04 LTS (UB-PROFILE, DEC-36), and fail
+    # on any difference. Each leg is a minute on a standard hosted runner, which costs a public repository nothing.
+    name: dpkg corpus on ${{ matrix.name }}
     needs: changes
     if: needs.changes.outputs.server == 'true'
     runs-on: ubuntu-latest
-    container: debian:13
+    container: ${{ matrix.image }}
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Debian 13, image: "debian:13" }
+          - { name: Ubuntu 26.04 LTS, image: "ubuntu:26.04" }
     steps:
       - uses: actions/checkout@v7
         with:

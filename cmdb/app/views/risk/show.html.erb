@@ -67,7 +67,7 @@
 
   <h2 class="section" id="start_h">Where to start</h2>
   <% sources = { signals: @signal_statuses, trackers: @trackers.index_by(&:release) } %>
-  <% advisories_stale = @advisory_freshness.to_h { |status| [ status.ecosystem, status.stale ] } %>
+  <% advisories_stale = Advisories::Freshness.stale_by_profile(@advisory_freshness) %>
   <div class="cols-3">
     <section class="panel" aria-labelledby="exposed" id="exposed_panel">
       <h2 id="exposed">Most exposed hosts</h2>

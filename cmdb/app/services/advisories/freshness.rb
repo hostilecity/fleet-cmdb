@@ -10,18 +10,46 @@ module Advisories
       def never? = updated_at.nil?
     end
 
+    # The advisory feeds this server has a refresh for: a constant, not configuration (Ecosystems::FEEDS lists every feed a
+    # profile may name). A feed whose URL is empty (refresh turned off) stays listed, as Debian's does, so its profile is
+    # still flagged when its data goes stale. UB-OSV adds "ubuntu" here, unconditionally.
+    FEEDS = %w[debian].freeze
+
     module_function
 
-    # One Status per fleet ecosystem, in one query.
+    # One Status per profile a host's os maps to (Ecosystems.supported, ADR 0036 section 3), for its verdicts ecosystem,
+    # in one query. A profile is listed when its feed is one this server has a refresh for (FEEDS, a constant), or once
+    # any import has had data for it: so
+    # until UB-OSV adds Ubuntu's feed, a Debian-only server's notices are as before, and a Ubuntu host is "not
+    # evaluated" for having no advisory data (HostContext) rather than covered by this notice. Data uploaded for Ubuntu
+    # by hand is listed, and goes stale like any.
     def statuses(now: Time.current, max_age: Advisories.config.max_age)
-      updated = AdvisoryImport.succeeded.where(full: true)
+      updated = AdvisoryImport.succeeded
                               .from("advisory_imports, unnest(advisory_imports.ecosystems) AS ecosystem")
-                              .group("ecosystem").maximum(:finished_at)
-      Ecosystems.supported.map do |ecosystem|
+                              .group("ecosystem").pluck(Arel.sql("ecosystem"), Arel.sql("MAX(finished_at) FILTER (WHERE advisory_imports.full)")).to_h
+      Ecosystems.supported.filter_map do |profile|
+        ecosystem = Ecosystems.primary(profile)
+        next unless FEEDS.include?(Ecosystems.feed(profile)) || updated.key?(ecosystem)
+
         at = updated[ecosystem]
-        Status.new(ecosystem:, updated_at: at, stale: at.nil? || at < now - max_age)
+        Status.new(ecosystem: profile, updated_at: at, stale: at.nil? || at < now - max_age)
       end
     end
+
+    # The status that holds for a profile (its verdicts ecosystem's: "Ubuntu:26.04:LTS+pro" reads Ubuntu:26.04:LTS's), or
+    # nil when none is listed.
+    def for_profile(statuses, profile)
+      ecosystem = Ecosystems.primary(profile)
+      statuses.find { |status| status.ecosystem == ecosystem }
+    end
+
+    # Whether a profile's advisory data is stale, for every per-host read (the fleet list, the Risk page, the host tab,
+    # HostComplianceRead): its verdicts ecosystem's status, and stale when none is listed (no profile, or no data and no
+    # refresh), so a profile key is never read literally and a missing status never passes for fresh.
+    def stale_for?(statuses, profile) = for_profile(statuses, profile)&.stale != false
+
+    # { profile => stale } for a page's rows, with stale_for? as the answer for any key: { "Ubuntu:26.04:LTS+pro" => ... }.
+    def stale_by_profile(statuses) = Hash.new { |all, profile| all[profile] = stale_for?(statuses, profile) }
 
     def stale?(**) = statuses(**).any?(&:stale)
 

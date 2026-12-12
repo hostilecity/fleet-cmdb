@@ -164,7 +164,7 @@ class HostVulnerabilitiesController < ApplicationController
     @context = HostContext.load([ @host.id ]).first unless @evaluation
     @freshness = Advisories::Freshness.statuses
     # The run badge is withheld while the advisory data for the host's release is stale (VT-M5 rule 2).
-    @advisories_stale = @freshness.find { |status| status.ecosystem == (@evaluation&.ecosystem || @context&.ecosystem) }&.stale != false
+    @advisories_stale = Advisories::Freshness.stale_for?(@freshness, @evaluation&.ecosystem || @context&.ecosystem)
     @package_set = HostPackageSet.find_by(host_id: @host.id)
   end
 

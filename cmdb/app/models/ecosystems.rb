@@ -1,11 +1,45 @@
-# Which advisory ecosystem a host's distribution belongs to (DEC-01, DEC-11, P2-S11). Advisories are scoped to
-# a distribution release ("Debian:13" in OSV), and a host is matched only against its own release's data, from
-# the os id and version_id its inventory reports. The table is the fleet profile: adding a distribution or
-# release here needs a new decision (DEC-01). The importer keeps only the ecosystems listed here and the ones their
-# backports are built from (BACKPORTS).
+# Which advisory ecosystem a host's distribution belongs to (DEC-01, DEC-11, P2-S11, DEC-36). Advisories are scoped to
+# a distribution release ("Debian:13", "Ubuntu:26.04:LTS" in OSV), and a host is matched only against its own release's
+# data, from the os id and version_id its inventory reports. The table is the fleet profile: adding a distribution or
+# release here needs a new decision (DEC-01; DEC-36 added Ubuntu 26.04 LTS on 2026-12-07). The importer keeps only the
+# ecosystems some matching profile reads (PROFILES).
 module Ecosystems
-  # [os id, version_id] => OSV ecosystem
-  TABLE = { [ "debian", "13" ] => "Debian:13" }.freeze
+  # [os id, version_id] => the host's matching profile (DEC-01, DEC-36). version_id is matched exactly, never parsed as a
+  # number, so "26.10" and "24.04" are not in the profile (HostContext's unmapped_distribution).
+  TABLE = { [ "debian", "13" ] => "Debian:13", [ "ubuntu", "26.04" ] => "Ubuntu:26.04:LTS" }.freeze
+
+  # Matching profiles (ADR 0036 section 3, Amendment 1). A host is matched against one profile; its key is stored as the
+  # ecosystem of the host's evaluation and of chunk evaluations, verdicts and locks. Each profile reads these OSV
+  # ecosystems, each in one role:
+  # - verdicts: the advisories whose ranges give the profile's verdicts and fixes. Exactly one, listed first.
+  # - backports: read only for the release's backports (BACKPORTS, #274, #304).
+  # - pro_fix: read only for the Ubuntu Pro fix beside a verdict (UB-MATCH's pro_fixed_version), never a verdict or a fix.
+  # - pro: the Pro entry decides where it has one in an enabled pocket ("pockets"), otherwise the verdicts entry (UB-PRO).
+  # Every place where a profile meets an ecosystem reads this table: VulnerabilityMatcher::Chunks.touches and restamp!,
+  # AdvisoryImport.covering, HostContext's "no advisory data", Advisories::Freshness, HostComplianceRead's
+  # advisory_data_stale, and SignedSources (by "family"). "feed" names the advisory feed the profile's data comes from.
+  # A profile key is its verdicts ecosystem (the standard profiles, which coincide with their OSV name on purpose), or
+  # "<verdicts ecosystem>+<suffix>", which is never an OSV ecosystem name and which no profile reads (check!, at boot). The +pro keys are listed for UB-PRO, which assigns them; until then
+  # no host has one.
+  PROFILES = {
+    "Debian:13" => { "family" => "Debian", "feed" => "debian",
+                     "reads" => { "Debian:13" => "verdicts", "Debian:14" => "backports", "Debian:15" => "backports" } },
+    "Ubuntu:26.04:LTS" => { "family" => "Ubuntu", "feed" => "ubuntu",
+                            "reads" => { "Ubuntu:26.04:LTS" => "verdicts", "Ubuntu:Pro:26.04:LTS" => "pro_fix" } },
+    "Ubuntu:26.04:LTS+pro" => { "family" => "Ubuntu", "feed" => "ubuntu", "pockets" => %w[esm-infra esm-apps],
+                                "reads" => { "Ubuntu:26.04:LTS" => "verdicts", "Ubuntu:Pro:26.04:LTS" => "pro" } },
+    "Ubuntu:26.04:LTS+pro-infra" => { "family" => "Ubuntu", "feed" => "ubuntu", "pockets" => %w[esm-infra],
+                                      "reads" => { "Ubuntu:26.04:LTS" => "verdicts", "Ubuntu:Pro:26.04:LTS" => "pro" } },
+    "Ubuntu:26.04:LTS+pro-apps" => { "family" => "Ubuntu", "feed" => "ubuntu", "pockets" => %w[esm-apps],
+                                     "reads" => { "Ubuntu:26.04:LTS" => "verdicts", "Ubuntu:Pro:26.04:LTS" => "pro" } }
+  }.freeze
+
+  ROLES = %w[verdicts backports pro_fix pro].freeze
+  POCKETS = %w[esm-infra esm-apps].freeze
+  # The values a profile's "family" (SignedSources' table key) and "feed" (Advisories::Freshness::FEEDS, a subset) may
+  # take: a typo would otherwise drop a profile from freshness or from its signed sources without a word (check!).
+  FAMILIES = %w[Debian Ubuntu].freeze
+  FEEDS = %w[debian ubuntu].freeze
 
   # Backports (#274, ADR 0011; the owner chose matching them against the release they are built from on 2026-11-23). A
   # package from the release's backports suite (trixie-backports) is not the release's own: Debian builds it from the
@@ -35,8 +69,18 @@ module Ecosystems
                                  "tracker" => { "Debian:14" => "forky", "Debian:15" => "duke" } } }.freeze
 
 
-  # The package manager whose version order each ecosystem's ranges use (PackageVersions).
-  MANAGERS = { "Debian:13" => "dpkg", "Debian:14" => "dpkg", "Debian:15" => "dpkg" }.freeze
+  # Ubuntu has no row (ADR 0036 section 5): its version convention cannot tell a backport from other updates, so a
+  # package from resolute-backports is matched as the release's own, and the baseline keeps that suite off.
+
+  # The package manager whose version order each ecosystem's ranges use (PackageVersions). A profile key that is not an
+  # ecosystem uses its verdicts ecosystem's (manager).
+  MANAGERS = { "Debian:13" => "dpkg", "Debian:14" => "dpkg", "Debian:15" => "dpkg",
+               "Ubuntu:26.04:LTS" => "dpkg", "Ubuntu:Pro:26.04:LTS" => "dpkg" }.freeze
+
+  # What the dashboard calls each ecosystem beside its OSV name (P2-D06). A profile key that is not an ecosystem reads as
+  # its verdicts ecosystem's name (display_name; UB-PRO adds "(Pro)" where a page must tell them apart).
+  NAMES = { "Debian:13" => "Debian 13 (trixie)", "Debian:14" => "Debian 14 (forky)", "Debian:15" => "Debian 15 (duke)",
+            "Ubuntu:26.04:LTS" => "Ubuntu 26.04 LTS (resolute)" }.freeze
 
   # The prefixes a distribution puts before a CVE id to name its own record of that CVE (DEBIAN-CVE-2026-1234,
   # UBUNTU-CVE-2026-1234), in advisory ids and in aliases (ADR 0036 section 4, UB-CVE-IDS). AdvisoryCves removes them
@@ -44,15 +88,32 @@ module Ecosystems
   # a change here needs a new version of that function).
   ADVISORY_PREFIXES = %w[DEBIAN- UBUNTU-].freeze
 
-  # What the dashboard calls each ecosystem beside its OSV name (P2-D06).
-  NAMES = { "Debian:13" => "Debian 13 (trixie)", "Debian:14" => "Debian 14 (forky)", "Debian:15" => "Debian 15 (duke)" }.freeze
-
   module_function
 
+  # The profiles a host's os maps to (TABLE): the standard profile of each release in the fleet profile.
   def supported = TABLE.values
 
-  # Not "name", which would hide Module#name (Rails and stub_const call it).
-  def display_name(ecosystem) = NAMES[ecosystem]
+  # Not "name", which would hide Module#name (Rails and stub_const call it). A profile key reads as its distribution.
+  def display_name(ecosystem) = NAMES.fetch(ecosystem) { NAMES[primary(ecosystem)] }
+
+  def profile?(key) = PROFILES.key?(key)
+
+  # { ecosystem => role } a profile reads, or {} for none.
+  def reads(profile) = PROFILES.dig(profile, "reads") || {}
+
+  # The ecosystem whose advisories give a profile's verdicts ("Ubuntu:26.04:LTS+pro" -> "Ubuntu:26.04:LTS"), or nil.
+  # A profile is covered by advisory data once an import had data for it (AdvisoryImport.covering, HostContext).
+  def primary(profile) = reads(profile).key("verdicts")
+
+  # The distribution family a profile belongs to ("Debian", "Ubuntu"), or nil: SignedSources' table is keyed by it.
+  def family(profile) = PROFILES.dig(profile, "family")
+
+  # The advisory feed a profile's data comes from ("debian", "ubuntu"), or nil.
+  def feed(profile) = PROFILES.dig(profile, "feed")
+
+  # [profile, role] for every profile that reads an ecosystem, in the table's order: a change to its advisories touches
+  # those profiles' evaluations (VulnerabilityMatcher::Chunks.touches).
+  def readers(ecosystem) = PROFILES.filter_map { |profile, row| [ profile, row["reads"][ecosystem] ] if row["reads"].key?(ecosystem) }
 
   # How many active hosts (the set the Compliance page lists, owner decision on #129) report each supported
   # ecosystem's distribution, counted in the database:
@@ -66,8 +127,12 @@ module Ecosystems
 
   def supported?(ecosystem) = TABLE.value?(ecosystem)
 
-  # The ecosystems the importer keeps: the fleet's, and those their backports are built from.
-  def imported = (supported + BACKPORTS.keys.flat_map { |ecosystem| backports_releases(ecosystem) }).uniq
+  # The ecosystems the importer keeps: every ecosystem some profile reads.
+  def imported = PROFILES.values.flat_map { |row| row["reads"].keys }.uniq
+
+  # The ecosystems read only for backports (Debian:14, Debian:15): a full import keeps their stored rows when an archive
+  # lacks them (Advisories::Import#held_ecosystems, #304).
+  def backports_ecosystems = PROFILES.values.flat_map { |row| row["reads"].select { |_, role| role == "backports" }.keys }.uniq
 
   def imported?(ecosystem) = imported.include?(ecosystem)
 
@@ -79,7 +144,7 @@ module Ecosystems
   def backports_releases(ecosystem) = BACKPORTS.fetch(ecosystem, {}).values_at("from", "sloppy").compact
 
   # The host ecosystems whose backports can be built from this one ("Debian:14" or "Debian:15" -> ["Debian:13"]).
-  def backports_into(ecosystem) = BACKPORTS.keys.select { |into| backports_releases(into).include?(ecosystem) }
+  def backports_into(ecosystem) = readers(ecosystem).filter_map { |profile, role| profile if role == "backports" }
 
   # Whether the ecosystem is the one a host ecosystem's backports-sloppy builds are built from (#304).
   def sloppy?(ecosystem) = BACKPORTS.values.any? { |b| b["sloppy"] == ecosystem }
@@ -111,5 +176,46 @@ module Ecosystems
     TABLE[[ os["id"].to_s.downcase, os["version_id"].to_s ]]
   end
 
-  def manager(ecosystem) = MANAGERS.fetch(ecosystem)
+  def manager(ecosystem) = MANAGERS.fetch(ecosystem) { MANAGERS.fetch(primary(ecosystem)) { raise KeyError, "no package manager for #{ecosystem}" } }
+
+  # Refuses a malformed fleet profile, so the server does not start with one (config/initializers/ecosystems.rb). Raises
+  # ArgumentError naming the first problem. The tables are arguments so specs can check broken ones.
+  def check!(profiles: PROFILES, table: TABLE, backports: BACKPORTS, managers: MANAGERS, refreshed: Advisories::Freshness::FEEDS)
+    unknown = refreshed - FEEDS
+    raise ArgumentError, "Advisories::Freshness::FEEDS: #{unknown.join(', ')} is not a feed in Ecosystems::FEEDS" if unknown.any?
+
+    read = profiles.values.flat_map { |row| row.is_a?(Hash) && row["reads"].is_a?(Hash) ? row["reads"].keys : [] }
+    profiles.each { |key, row| check_profile!(key, row, read, backports, managers) }
+    table.each do |os, profile|
+      problem = ("is not a profile" unless profiles.key?(profile)) || ("is not its own verdicts ecosystem" unless profiles.dig(profile, "reads")&.first == [ profile, "verdicts" ])
+      raise ArgumentError, "Ecosystems::TABLE: #{os.inspect} maps to #{profile}, which #{problem}" if problem
+    end
+    backports.each_key { |key| raise ArgumentError, "Ecosystems::BACKPORTS: #{key} is not a profile" unless profiles.key?(key) }
+    true
+  end
+
+  def check_profile!(key, row, read, backports, managers)
+    fail = ->(problem) { raise ArgumentError, "Ecosystems::PROFILES: #{key.inspect} #{problem}" }
+    fail.call("must be a { family, feed, reads } row") unless key.is_a?(String) && row.is_a?(Hash) && row["reads"].is_a?(Hash) && row["reads"].any? &&
+                                                              [ row["family"], row["feed"] ].all? { |v| v.is_a?(String) && v.match?(/\A[A-Za-z][A-Za-z0-9-]{0,31}\z/) }
+    fail.call("names an unknown family #{row['family']} (#{FAMILIES.join(', ')})") unless FAMILIES.include?(row["family"])
+    fail.call("names an unknown feed #{row['feed']} (#{FEEDS.join(', ')})") unless FEEDS.include?(row["feed"])
+    roles = row["reads"].values
+    fail.call("reads in an unknown role: #{(roles - ROLES).join(', ')}") unless (roles - ROLES).empty?
+    fail.call("must read exactly one verdicts ecosystem, listed first") unless roles.first == "verdicts" && roles.count("verdicts") == 1
+    own = row["reads"].keys.first
+    fail.call("must be its verdicts ecosystem #{own}, or #{own}+<suffix>") unless key == own || key.match?(/\A#{Regexp.escape(own)}\+[a-z0-9][a-z0-9-]{0,31}\z/)
+    fail.call("is an OSV ecosystem that a profile reads, so it can be mistaken for one") if key != own && read.include?(key)
+    missing = row["reads"].keys.reject { |ecosystem| managers.key?(ecosystem) }
+    fail.call("reads #{missing.join(', ')}, which has no package manager") if missing.any?
+    from = row["reads"].select { |_, role| role == "backports" }.keys
+    fail.call("reads #{from.inspect} for backports, but BACKPORTS builds them from #{backports_releases_in(backports, key).inspect}") unless from == backports_releases_in(backports, key)
+    pockets = row["pockets"]
+    fail.call("must list pockets (#{POCKETS.join(', ')}) exactly when it reads in the pro role") unless pockets.nil? == !roles.include?("pro")
+    fail.call("lists unknown pockets") unless pockets.nil? || (pockets.is_a?(Array) && pockets.any? && (pockets - POCKETS).empty?)
+  end
+
+  def backports_releases_in(backports, key) = backports.fetch(key, {}).values_at("from", "sloppy").compact
+
+  private_class_method :check_profile!, :backports_releases_in
 end

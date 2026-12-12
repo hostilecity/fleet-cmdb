@@ -251,7 +251,7 @@ module Advisories
     # last known data, which then goes stale, never on none, which would resolve their findings. When the import has
     # that release's data, the record's entries for it are really gone, and drop_held! deletes them then. A partial
     # import's record is taken as it is, as before.
-    def held_ecosystems(lost) = @full ? (lost & (Ecosystems.imported - Ecosystems.supported)).to_set : Set.new
+    def held_ecosystems(lost) = @full ? (lost & Ecosystems.backports_ecosystems).to_set : Set.new
 
     # The stored rows of a rewritten record to keep (held_ecosystems); none for a withdrawn record.
     def held!(record, stored_id, old_rows)

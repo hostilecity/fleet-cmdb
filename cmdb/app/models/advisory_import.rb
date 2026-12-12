@@ -20,8 +20,9 @@ class AdvisoryImport < ApplicationRecord
   scope :succeeded, -> { where(state: "succeeded") }
   scope :finished, -> { where.not(state: IN_PROGRESS) }
   scope :in_progress, -> { where(state: IN_PROGRESS) }
-  # Imports that had data for ecosystem: matching treats it as having advisory data (P2-S11).
-  scope :covering, ->(ecosystem) { where("? = ANY (ecosystems)", ecosystem) }
+  # Imports that had data for a profile's verdicts ecosystem (Ecosystems.primary; an OSV ecosystem that is no profile is
+  # taken as it is): matching treats the profile as having advisory data (P2-S11, ADR 0036 section 3).
+  scope :covering, ->(profile) { where("? = ANY (ecosystems)", Ecosystems.primary(profile) || profile) }
 
   def in_progress? = IN_PROGRESS.include?(state)
 
