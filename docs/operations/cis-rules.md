@@ -110,6 +110,35 @@ A rule file's `platforms` header says which systems it covers ([format](../api/r
 - with `debian-13.yml`'s header, `DISABLE_MISSING=1` no longer disables your own Debian rules that apply to every release or to another release (Debian 12): they are outside its platforms and are left enabled. Disable them by hand, or import a file whose `platforms` covers them;
 - a file without `platforms` keeps the old behaviour (every missing rule) while all stored rules and the file name one distribution. That includes disabling across releases of that distribution, since only scoped files are limited to their releases. Once there are rules for more than one, that import is refused, with the reason in the preview, and nothing is written. Add `platforms` to your copy, or import it without `DISABLE_MISSING`.
 
+## The rules list's fleet counts
+
+The rules list and a rule version's page read each rule's counts across the fleet from tables the database keeps as results change ([ADR 0037](../decisions/0037-per-rule-fleet-counts.md), #415): triggers append plus-or-minus counts whenever a result is written or a host joins or leaves the fleet, changes operating system, or sends its first config report, and `CisRuleCountsFoldJob` adds them up every minute. The pages add the ones not folded yet, so they are never behind the results.
+
+**Every day at 5:23** `CisRuleCountsReconcileJob` heals the counts in either direction (review of #424):
+- it syncs any host whose key is out of date;
+- in one snapshot, it adds what the counts lack or takes away what they have too much of, compared with a count from every result;
+- it reports any correction to the log and Sentry (`source: cis_rule_counts`).
+
+So drift, from a write the triggers did not see, lasts at most a day. It reads every result once: about 4 to 5 s at 100,000 hosts.
+
+```sh
+bin/rails rules:check_counts      # compares the counts with a count from every CIS result, in one snapshot; exits 1 and lists any that differ
+bin/rails rules:reconcile_counts  # heals them now, as the daily job does
+bin/rails rules:rebuild_counts    # forgets the counts and counts every host again from its results
+bin/rails rules:backfill_counts   # finishes counting the hosts the upgrade's backfill (or a rebuild) has not reached
+```
+
+**When to reconcile or rebuild.**
+- After anything that wrote results, hosts, inventories or config reports with triggers off (`session_replication_role = replica`, `pg_restore --disable-triggers`, rows copied by hand), or when `check_counts` finds a difference, reconcile, or wait for the night's run.
+- Rebuild only after a load that rewrote much of the fleet.
+- A count below zero is drift too. The pages then count from the results on their own until it is healed, and it is reported, at most once every 15 minutes per process.
+
+**While a rebuild or the upgrade's backfill runs**, the pages count from the results as before (seconds at 100,000 hosts). Two backfills, or a rebuild and a running backfill, share one cursor, so neither ends the other early.
+
+**A rebuild locks the count tables while it empties them.** It waits at most 2 s for them and tries 5 times, so evaluations and agent reports never queue behind it for longer. If they stay busy it changes nothing and says so. Once it has the lock, evaluations and agent reports wait about a second at 100,000 hosts. The counting itself is in batches of 200 hosts.
+
+**Bulk SQL writes of results must not run during a backfill or rebuild** (they can only be counted once their host has a key row; app writers are safe). The reconcile heals one that did. A backup restored with `ops/backup/restore.sh` holds the counts as they were, matching the rest of the dump, so it needs no rebuild; `check_counts` confirms it. `TRUNCATE` of the tables they are built from or kept in is refused.
+
 ## Licensing (DEC-10)
 
 CIS Benchmarks are licensed CC BY-NC-SA 4.0, and CIS's terms for non-members restrict derivative works, reposting, and claiming a compliance level. The repository is public. So, for every rule:

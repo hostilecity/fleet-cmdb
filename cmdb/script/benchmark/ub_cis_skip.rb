@@ -7,6 +7,7 @@
 #   bin/rails runner script/benchmark/ub_cis_skip.rb prune       # CisEvaluation::StaleRows over the old rows (after #406)
 #   bin/rails runner script/benchmark/ub_cis_skip.rb reset       # every CIS result and change deleted
 #
+# prepare and reset write with triggers off, so on code with #415 they end with rules:rebuild_counts.
 # Each command also runs on the code before #406 (prune excepted), so the same database measures both. Until UB-SEED
 # (#401) gives `bin/benchmark seed` an Ubuntu share, `prepare` makes one by giving every host with an even id Ubuntu
 # 26.04's os-release: the hosts are copies of one Debian template, so their facts stay Debian's, which only changes
@@ -51,6 +52,16 @@ module UbCisSkipBenchmark
       abort result.errors.join("\n") unless result.ok?
     end
     puts "prepare: #{flipped} hosts made Ubuntu 26.04 of #{Host.in_fleet.count}; #{CisRule.count} rules"
+    rebuild_counts
+  end
+
+  # The rows above were written with triggers off, so the per-rule fleet counts (#415) are counted again; on code
+  # before #415 there are none (review of #424).
+  def rebuild_counts
+    return unless defined?(CisRuleCounts)
+
+    result = CisRuleCounts.rebuild!
+    puts "rebuild_counts: #{result.hosts} hosts counted again"
   end
 
   def chunk_cap
@@ -118,6 +129,7 @@ module UbCisSkipBenchmark
     connection.execute("SET session_replication_role = DEFAULT")
     connection.execute("VACUUM FULL cis_results")
     puts "reset: no CIS results or changes"
+    rebuild_counts
   end
 end
 
