@@ -37,24 +37,26 @@ module Advisories
   # The result's changed_packages, { "Debian:13" => ["openssl"] }, names every package an added, changed,
   # or withdrawn advisory affects or affected; VulnerabilityMatchJob re-matches them once the import commits (P2-S11).
   class Import
-    Result = Data.define(:import, :changed_packages)
+    # all_changed: the ecosystems every package of which is treated as changed (Changed#all).
+    Result = Data.define(:import, :changed_packages, :all_changed) do
+      def initialize(import:, changed_packages:, all_changed: []) = super
+    end
 
     # The sources an import changed, per ecosystem, for re-matching (P2-S11), bounded (review of #423): past LIMIT
-    # distinct names in an ecosystem, it stops collecting them and marks the ecosystem as all changed (ALL, "*"), which
-    # re-matching reads as every chunk and host on it. So the import's memory no longer grows with the archive's number of
-    # packages, and no user-visible cap is added: an archive that changes that much is matched in full, as a first
-    # import of a release would be anyway. LIMIT is 50,000: the real Ubuntu archive's first import changes a few thousand
-    # distinct sources per ecosystem (all 141,905 of its package rows count once each), and OSV's Debian archive about
-    # as many, so 50,000 is never reached by a real import and caps the set at a few MiB.
+    # distinct names in an ecosystem, it stops collecting them and lists the ecosystem in all, every package of it changed
+    # (an explicit state, never a package name: third review of #423), which re-matching reads as every chunk and host
+    # on the profiles reading it. So the import's memory no longer grows with the archive's number of packages, and no
+    # user-visible cap is added: an archive that changes that much is matched in full, as a first import of a release
+    # would be anyway. LIMIT is 10,000, about four times the most a real import changed (2,369 distinct sources, the real
+    # Ubuntu archive's first import of Ubuntu:26.04:LTS, 2026-12-12; OSV's Debian archive changes as few). A run's
+    # scope then holds at most 10,000 names an ecosystem: 2.6 MB with two ecosystems of 128-character names.
     class Changed
-      ALL = "*".freeze
-      LIMIT = 50_000
+      LIMIT = 10_000
 
-      attr_reader :all
-
+      # all: the ecosystems every package of which is treated as changed, sorted.
       def initialize
         @sets = Hash.new { |hash, key| hash[key] = Set.new }
-        @all = []
+        @all = Set.new
       end
 
       def add(ecosystem, package)
@@ -65,9 +67,12 @@ module Advisories
         return if set.size <= LIMIT
 
         @all << ecosystem
-        @sets[ecosystem] = Set[ALL]
+        @sets.delete(ecosystem)
       end
 
+      def all = @all.sort
+
+      # The named sources of the ecosystems not in all.
       def to_h = @sets.to_h { |ecosystem, packages| [ ecosystem, packages.sort ] }
     end
 
@@ -205,7 +210,8 @@ module Advisories
         first_backports_data! if @full
         @counts["by_ecosystem"] = @ecosystem_records.sort.to_h if @ecosystem_records.any? # Data sources' "22,057 Ubuntu 26.04 LTS"
         changed = @changed.to_h
-        @counts["all_changed"] = @changed.all if @changed.all.any? # past CHANGED_LIMIT: every host on them is re-matched
+        all_changed = @changed.all
+        @counts["all_changed"] = all_changed if all_changed.any? # past Changed::LIMIT: every host reading them is re-matched
         # changed_packages: what re-matching needs to know this import touched, even after its run (ADR 0028 decision 7).
         outcome = { state: "succeeded", feed: @feed, ecosystems: @ecosystems.to_a.sort, counts: @counts, problems: @problems, **@validators, finished_at: Time.current,
                     changed_packages: changed }
@@ -215,10 +221,10 @@ module Advisories
         Audit.record(actor: @operator || Audit::SYSTEM, action: Audit::Actions::ADVISORY_IMPORTED, target: import,
                      changes: { "feed" => @feed, "origin" => @origin, "source" => @source, "full" => @full, "ecosystems" => import.ecosystems.join(", "), "counts" => @counts }.compact)
         # Targeted re-matching (P2-S11), after commit; it also evaluates hosts that had no advisory data yet.
-        VulnerabilityMatchJob.after_import(changed) if changed.any? || @ecosystems.any?
+        VulnerabilityMatchJob.after_import(changed, all_changed) if changed.any? || all_changed.any? || @ecosystems.any?
         # A changed severity queued its hosts' compliance summaries for a recount, after commit (#193, ADR 0026).
         ComplianceSummaryRecountJob.after_import
-        Result.new(import:, changed_packages: changed)
+        Result.new(import:, changed_packages: changed, all_changed:)
       end
     end
 

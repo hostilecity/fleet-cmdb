@@ -37,6 +37,10 @@ module Advisories
     EVENTS = %w[introduced fixed last_affected limit].freeze
     REFERENCE_ORDER = %w[ADVISORY WEB REPORT ARTICLE].freeze
     SUMMARY_LIMIT = 512
+    # How much of details' first line is read for a summary (details_summary).
+    DETAILS_READ = SUMMARY_LIMIT * 4
+    # A character that ends a word: white space or a control character (read as a space).
+    BREAK = /[[:space:]\u0000-\u001f\u007f-\u009f]/
     # The longest RFC 3339 time accepted (a fraction of nanoseconds and an offset fit in 40), so a huge fraction is never
     # converted (review of #423).
     TIME_LIMIT = 64
@@ -68,13 +72,37 @@ module Advisories
     end
 
     # Control characters removed, white space squashed, at most limit characters; nil when nothing is left.
-    # Only the first limit * 4 characters are read (review of #423): a 48 MiB field would otherwise be copied and scanned
-    # whole for a few hundred characters (and could pass Rails' Regexp.timeout); white space beyond that is lost.
+    #
+    # A value longer than CLEAN_CHUNK characters is read CLEAN_CHUNK at a time, only until more than limit characters
+    # are left (third review of #423): the result is the same as cleaning it whole, but a 48 MiB field of white space is
+    # never copied whole nor matched by one regex, which took 938 MiB and passed Rails' Regexp.timeout (the record was
+    # then refused). A value with invalid UTF-8 is cleaned whole, so it fails as it always did.
     def self.clean_text(value, limit)
       return nil unless value.is_a?(String)
+      return value.gsub(CONTROL_CHARACTERS, " ").squish.truncate(limit, omission: "…").presence if value.length <= CLEAN_CHUNK || !value.valid_encoding?
 
-      value[0, limit * 4].gsub(CONTROL_CHARACTERS, " ").squish.truncate(limit, omission: "…").presence
+      cleaned = +""
+      space = false # a run of white space since the last word kept
+      scanner = StringScanner.new(value)
+      while cleaned.length <= limit && (piece = scanner.scan(CLEAN_PIECE))
+        piece = piece.tr(CONTROL_RANGE, " ") # as the gsub above, one character at a time without a match each
+        words = piece.squish
+        if words.empty?
+          space = true
+        else
+          cleaned << " " if !cleaned.empty? && (space || piece.match?(LEADING_SPACE))
+          cleaned << words
+          space = piece.match?(TRAILING_SPACE)
+        end
+      end
+      cleaned.truncate(limit, omission: "…").presence
     end
+
+    CONTROL_RANGE = "\u0000-\u001f\u007f-\u009f".freeze # CONTROL_CHARACTERS, for tr
+    CLEAN_CHUNK = 65_536
+    CLEAN_PIECE = /.{1,#{CLEAN_CHUNK}}/m
+    LEADING_SPACE = /\A[[:space:]]/
+    TRAILING_SPACE = /[[:space:]]\z/
 
     # The id from a parsed document, if it has a valid one, for reporting a malformed record.
     def self.id_of(data) = data.is_a?(Hash) && data["id"].is_a?(String) && data["id"].match?(ID) ? data["id"] : nil
@@ -91,7 +119,7 @@ module Advisories
       @skipped_by_ecosystem = Hash.new(0) # #304: per release, for Data sources and the host tab
       affected = fleet_affected(data["affected"])
       @packages = build_packages(affected)
-      @summary = self.class.clean_text(data["summary"], SUMMARY_LIMIT) || self.class.clean_text(self.class.first_line(data["details"]), SUMMARY_LIMIT)
+      @summary = self.class.clean_text(data["summary"], SUMMARY_LIMIT) || self.class.details_summary(data["details"])
       @aliases = (list(data["aliases"]) + list(data["upstream"])).grep(ID).uniq.first(ALIAS_LIMIT)
       severity = Severity.of(data, affected)
       @severity = severity.level
@@ -103,13 +131,25 @@ module Advisories
 
     def withdrawn? = !withdrawn_at.nil?
 
-    # The first line of a text, read only as far as it goes and at most SUMMARY_LIMIT * 4 characters (review of #423:
-    # `lines.first` split all of a 48 MiB field into lines first, 25 million strings for one of newlines).
-    def self.first_line(value)
+    # The summary taken from details when a record has none: its first line, control characters removed and white
+    # space squashed, at most SUMMARY_LIMIT characters. Only the first DETAILS_READ characters of that line are read
+    # (reviews of #423: `lines.first` split all of a 48 MiB field into lines first, and a field that long is never copied
+    # whole). White space is squashed on that prefix first, so a run of it inside costs nothing visible; then a line too
+    # long, or read only in part, is cut on a word boundary and ends with "…", so a cut summary never reads as complete.
+    # A first line whose first DETAILS_READ characters are blank gives no summary. nil when nothing is left.
+    def self.details_summary(value)
       return nil unless value.is_a?(String)
 
-      line_end = value.index("\n")
-      value[0, [ line_end || value.length, SUMMARY_LIMIT * 4 ].min]
+      length = value.index("\n") || value.length
+      text = value[0, [ length, DETAILS_READ ].min].gsub(CONTROL_CHARACTERS, " ").squish
+      return nil if text.empty?
+      return text if length <= DETAILS_READ && text.length <= SUMMARY_LIMIT
+
+      kept = text[0, SUMMARY_LIMIT - 1]
+      following = kept.length < text.length ? text[kept.length] : value[DETAILS_READ] # the character after the cut
+      space = kept.rindex(" ")
+      kept = kept[0, space] if space && !following.to_s.match?(BREAK) # a word continues past the cut
+      "#{kept.rstrip}…"
     end
 
     # The (ecosystem, package) pairs this record names.

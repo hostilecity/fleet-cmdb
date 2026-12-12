@@ -25,7 +25,8 @@ migrate() {
     if grep -q "fleet-cmdb upgrade step needed" "$log"; then
       echo "fleet-cmdb: the database upgrade needs a step of its own (above); the server is not started. See docs/operations/upgrades.md." >&2
       rm -f "$log"
-      # As PID 1, a bare sleep would ignore SIGTERM, so docker stop and restart would wait for SIGKILL.
+      # Started without --init (deploy.sh passes it), this shell is PID 1, and a bare sleep would ignore SIGTERM, so
+      # docker stop and restart would wait for SIGKILL. With --init the trap does no harm.
       trap 'exit 0' TERM INT
       sleep infinity &
       wait

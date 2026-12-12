@@ -1,6 +1,9 @@
 class EvaluationRun
   # An advisory import (Advisories::Import; scope packages { "Debian:13" => ["openssl"] } and the import's id), matched
-  # by chunk (#196, ADR 0028):
+  # by chunk (#196, ADR 0028). An import that changed more than Advisories::Import::Changed::LIMIT sources of an
+  # ecosystem lists it in the scope's all, ["Ubuntu:26.04:LTS"], instead (third review of #423): every package of it
+  # changed, an explicit state and never a package name, so every chunk and host on the profiles reading it is matched
+  # again:
   #
   # - prepare! (once, as the run fans out, after the import committed; a resume carries on from its checkpoint, #295):
   #   the chunks that hold a changed source are matched again, for each ecosystem they are evaluated in, and then every other evaluation is moved to the newest
@@ -69,13 +72,16 @@ class EvaluationRun
     def self.drop_sets(run_ids) = ActiveRecord.after_all_transactions_commit { AdvisoryRunSet.where(evaluation_run_id: run_ids).delete_all }
 
     def initialize(scope, run_id = nil)
-      @packages = scope["packages"].to_h.transform_values { |sources| Array(sources) }
+      @all = Array(scope["all"]).sort
+      @packages = scope["packages"].to_h.transform_values { |sources| Array(sources) }.except(*@all)
       @changed_after = scope["changed_after"]&.to_i
       @run_id = run_id
     end
 
-    # changed_after: the run's bound (#273), or nil for the rule from before it (every chunk with a changed source).
-    attr_reader :packages, :changed_after
+    # packages: the named sources changed, { ecosystem => [sources] }, of the ecosystems not in all. all: the ecosystems
+    # every package of which changed. changed_after: the run's bound (#273), or nil for the rule from before it (every
+    # chunk with a changed source).
+    attr_reader :packages, :all, :changed_after
 
     # The bound to split with when this run supersedes the runs of others (EvaluationRun#fan_out!): the lowest of theirs
     # and its own, so the hosts on a chunk a superseded import's data changed are batched. nil when this run or one of
@@ -104,7 +110,7 @@ class EvaluationRun
         next if checkpoint.done?(name)
 
         after = checkpoint.after(name)
-        evaluated = list.map { |_, sources, backports| ChunkEvaluation.where(ecosystem:, package_chunk_id: changed_chunks(ecosystem, sources, backports)) }
+        evaluated = list.map { |_, sources, backports| evaluations_touched(ecosystem, sources, backports) }
                         .reduce(:or).then { |rows| after ? rows.where(package_chunk_id: (after + 1)..) : rows }.order(:package_chunk_id).pluck(:package_chunk_id)
         checkpoint.pages!(name, evaluated, MATCH_PAGE) { |slice| VulnerabilityMatcher::Chunks.ensure!(slice, ecosystem, stamp:, force: true) }
       end
@@ -132,12 +138,12 @@ class EvaluationRun
 
     # A later import of the same sources (or more) makes an older run redundant: it finds the same hosts, and
     # matches the newer advisories. A run with a bound (#273) takes the lowest bound of those it supersedes as it splits,
-    # or none when one has none (absorb_bounds).
+    # or none when one has none (absorb_bounds). Per ecosystem: one all-changed covers any sources of it; only all
+    # covers all (third review of #423), so a run superseding another keeps "all" whenever either has it, and an
+    # all-changed run is never superseded by one naming sources, nor by one all-changed on another ecosystem.
     def covers?(other)
-      other.is_a?(Advisories) && other.packages.all? do |ecosystem, sources|
-        mine = packages.fetch(ecosystem, [])
-        mine.include?(::Advisories::Import::Changed::ALL) || (sources - mine).empty?
-      end
+      other.is_a?(Advisories) && (other.all - all).empty? &&
+        other.packages.all? { |ecosystem, sources| all.include?(ecosystem) || (sources - packages.fetch(ecosystem, [])).empty? }
     end
 
     # Whether this run, split already, still covers another (EvaluationRun#fan_out! again: a resume, a retry, or a second
@@ -160,7 +166,7 @@ class EvaluationRun
     end
 
     # An import that changed advisories can change severities with no finding changing state (P2-D05).
-    def refresh_always? = packages.values.any?(&:present?)
+    def refresh_always? = all.any? || packages.values.any?(&:present?)
 
     private
 
@@ -168,23 +174,38 @@ class EvaluationRun
     # a change in Debian:13 touches its chunks with those sources, and one in Debian:14 only Debian:13's chunks with a
     # backport of them (#274), so an advisory naming only Debian:14 (a CVE in code only newer series have) re-matches the
     # hosts holding a backport of its source, not every host with the source.
-    def touches = VulnerabilityMatcher::Chunks.touches(packages)
+    # An all-changed ecosystem's touches have sources VulnerabilityMatcher::Chunks::ALL.
+    def touches = VulnerabilityMatcher::Chunks.touches(VulnerabilityMatcher::Chunks.changes(packages, all))
+
+    # The profile's evaluations of a chunk the change touches: every one of them when every source changed and the
+    # profile reads the ecosystem for its own packages (not only for backports).
+    def evaluations_touched(ecosystem, sources, backports)
+      evaluations = ChunkEvaluation.where(ecosystem:)
+      VulnerabilityMatcher::Chunks::ALL == sources && !backports ? evaluations : evaluations.where(package_chunk_id: changed_chunks(ecosystem, sources, backports))
+    end
 
     # With the signed-template sources built from them (SignedSources): a change to linux's advisories is one to
     # linux-signed-amd64's images.
     def changed_chunks(ecosystem, sources, backports) = VulnerabilityMatcher::Chunks.entries_of(sources, ecosystem, backports).select(:package_chunk_id)
 
     # host_package_sets rows on a set holding a chunk with a changed source (the source index, or the partial index
-    # for backports, then the GIN index).
+    # for backports, then the GIN index). For a profile reading an all-changed ecosystem, every set holding a chunk
+    # evaluated for that profile (third review of #423): every host on it, never every host in the fleet, and never none.
     def affected_hosts
       list = touches
       return HostPackageSet.none.select(:host_id) if list.empty?
 
-      own, backports = list.partition { |_, _, backport| !backport }
+      every, named = list.partition { |_, sources, _| VulnerabilityMatcher::Chunks::ALL == sources }
+      own, backports = named.partition { |_, _, backport| !backport }
       sets = own.any? ? [ PackageSet.holding_sources(own.flat_map { |_, sources, _| sources }.uniq) ] : []
+      sets += every.map do |profile, _, backport|
+        PackageSet.holding_chunks(evaluations_touched(profile, VulnerabilityMatcher::Chunks::ALL, backport).select(:package_chunk_id))
+      end
       sets += backports.map { |ecosystem, sources, _| PackageSet.holding_chunks(changed_chunks(ecosystem, sources, true)) }
       sets.map { |set| HostPackageSet.where(package_set_id: set) }.reduce(:or).select(:host_id)
     end
+
+    public :affected_hosts # AdvisoryUploadImportJob#matching counts them for the upload's page
 
     SETS_SQL = <<~SQL.squish.freeze
       INSERT INTO advisory_run_sets (evaluation_run_id, package_set_id)

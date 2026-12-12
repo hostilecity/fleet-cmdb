@@ -195,7 +195,8 @@ RSpec.describe "Advisories::Import of the Ubuntu feed" do
   end
 
   # Review of #423: the changed-source set is what grew with the archive. Past Changed::LIMIT names in an ecosystem it
-  # becomes "every source" (ALL), which re-matching reads as every chunk on the ecosystem.
+  # lists the ecosystem as all changed, an explicit state and no package name (third review), which re-matching reads as
+  # every chunk on the profiles reading it.
   describe "the changed-source set" do
     let(:many) { ->(n) { { "id" => "USN-1-1", "modified" => "2026-12-01T00:00:00Z", "affected" => Array.new(n) { |k| { "package" => { "ecosystem" => "Ubuntu:26.04:LTS", "name" => "pkg#{k}" } } } } } }
 
@@ -203,18 +204,21 @@ RSpec.describe "Advisories::Import of the Ubuntu feed" do
       stub_const("Advisories::Import::Changed::LIMIT", 3)
       result = import_ubuntu(archive([], "osv/a.json" => many.(3)), full: false)
       expect(result.changed_packages).to eq("Ubuntu:26.04:LTS" => %w[pkg0 pkg1 pkg2])
+      expect(result.all_changed).to eq([])
       expect(result.import.counts).not_to have_key("all_changed")
+      expect(VulnerabilityMatchJob).to have_received(:after_import).with({ "Ubuntu:26.04:LTS" => %w[pkg0 pkg1 pkg2] }, [])
     end
 
     it "marks the ecosystem all changed past the limit, and re-matching then reads every chunk on it" do
       stub_const("Advisories::Import::Changed::LIMIT", 3)
       result = import_ubuntu(archive([], "osv/a.json" => many.(4), "osv/b.json" => many.(1).merge("id" => "USN-2-1", "affected" => [ { "package" => { "ecosystem" => "Ubuntu:Pro:26.04:LTS", "name" => "tar" } } ])), full: false)
-      expect(result.changed_packages).to eq("Ubuntu:26.04:LTS" => [ "*" ], "Ubuntu:Pro:26.04:LTS" => [ "tar" ])
+      expect(result.changed_packages).to eq("Ubuntu:Pro:26.04:LTS" => [ "tar" ])
+      expect(result.all_changed).to eq([ "Ubuntu:26.04:LTS" ])
       expect(result.import.counts["all_changed"]).to eq([ "Ubuntu:26.04:LTS" ])
-      expect(VulnerabilityMatcher::Chunks.entries_of([ "*" ], "Ubuntu:26.04:LTS", false).to_sql).not_to include("COALESCE")
-      wide = EvaluationRun::Advisories.new({ "packages" => { "Ubuntu:26.04:LTS" => [ "*" ] } })
-      narrow = EvaluationRun::Advisories.new({ "packages" => { "Ubuntu:26.04:LTS" => %w[tar curl] } })
-      expect([ wide.covers?(narrow), narrow.covers?(wide) ]).to eq([ true, false ])
+      expect(result.import.changed_packages).to eq("Ubuntu:Pro:26.04:LTS" => [ "tar" ])
+      expect(VulnerabilityMatchJob).to have_received(:after_import).with({ "Ubuntu:Pro:26.04:LTS" => [ "tar" ] }, [ "Ubuntu:26.04:LTS" ])
+      expect(VulnerabilityMatcher::Chunks.entries_of(VulnerabilityMatcher::Chunks::ALL, "Ubuntu:26.04:LTS", false).to_sql).not_to include("COALESCE")
+      expect(VulnerabilityMatcher::Chunks.entries_of([ "*" ], "Ubuntu:26.04:LTS", false).to_sql).to include("COALESCE") # a name, never every entry
     end
   end
 

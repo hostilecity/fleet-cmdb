@@ -51,7 +51,19 @@ module DataSourcesHelper
       near = largest > Advisories::Import::VALUES_WATCH ? ", near the reader's cap of 1,000,000" : ""
       parts << "largest record about #{number_with_delimiter(largest)} JSON values#{near}"
     end
+    parts << import_all_changed_text(import) if import_all_changed_text(import)
     parts.join("; ")
+  end
+
+  # An import that changed more than Advisories::Import::Changed::LIMIT sources of an ecosystem (third review of #423):
+  # "all packages of Ubuntu 26.04 LTS (resolute) treated as changed (more than 10,000 changed names exceeded the
+  # limit)", or nil. Uploads and feed refreshes alike.
+  def import_all_changed_text(import)
+    all = Array(import.counts["all_changed"])
+    return nil if all.empty?
+
+    names = all.map { |ecosystem| Ecosystems.display_name(ecosystem) || ecosystem }.to_sentence
+    "all packages of #{names} treated as changed (more than #{number_with_delimiter(Advisories::Import::Changed::LIMIT)} changed names exceeded the limit)"
   end
 
   # The refused-records error (ADR 0036 honesty rule 9) for one ecosystem, or nil: [heading, detail].
@@ -96,12 +108,13 @@ module DataSourcesHelper
 
     read = "#{number_with_delimiter(counts['records'].to_i)} #{'record'.pluralize(counts['records'].to_i)} read: "
     malformed = counts["malformed"].to_i
+    all = ("; #{import_all_changed_text(import)}" if import_all_changed_text(import))
     if malformed.positive?
       safe_join([ read, "#{number_with_delimiter(import_imported(import))} imported, ",
-                  link_to("#{number_with_delimiter(malformed)} malformed and skipped", advisory_import_path(import, anchor: "skipped")) ])
+                  link_to("#{number_with_delimiter(malformed)} malformed and skipped", advisory_import_path(import, anchor: "skipped")), all ].compact)
     else
       read + "#{number_with_delimiter(counts['created'].to_i)} new, #{number_with_delimiter(counts['updated'].to_i)} changed, " \
-             "#{number_with_delimiter(import_withdrawn(import))} withdrawn"
+             "#{number_with_delimiter(import_withdrawn(import))} withdrawn#{all}"
     end
   end
 
@@ -115,12 +128,17 @@ module DataSourcesHelper
     [ counts["records"].to_i - import_imported(import) - counts.values_at("older", "skipped", "malformed", "skipped_lsn", "other_feed").sum(&:to_i), 0 ].max
   end
 
-  # What re-matching an upload's import does (AdvisoryUploadImportJob#matching).
+  # What re-matching an upload's import does (AdvisoryUploadImportJob#matching): the ecosystems every package of which
+  # changed, by name, and the named packages of the others, with the hosts on them (third review of #423).
   def import_matching_text(matching)
     hosts = pluralize(matching["hosts"].to_i, "host")
-    if matching["packages"] == "all" then "Findings are matched again for every package of the ecosystems it changed most, on #{hosts} in the fleet."
-    elsif matching["packages"].to_i.zero? then "No package's advisories changed."
-    else "Findings are matched again for the #{pluralize(matching['packages'].to_i, 'changed package')}, installed on #{hosts} in the fleet when the import finished."
+    packages = matching["packages"].to_i
+    all = Array(matching["all"]).map { |ecosystem| Ecosystems.display_name(ecosystem) || ecosystem }
+    if all.any?
+      named = packages.positive? ? ", and for the #{pluralize(packages, 'changed package')} of the other releases" : ""
+      "Findings are matched again for every package of #{all.to_sentence}#{named}, on the #{hosts} in the fleet reading them when the import finished."
+    elsif packages.zero? then "No package's advisories changed."
+    else "Findings are matched again for the #{pluralize(packages, 'changed package')}, installed on #{hosts} in the fleet when the import finished."
     end
   end
 

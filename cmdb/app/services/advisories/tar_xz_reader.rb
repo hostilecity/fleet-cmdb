@@ -88,7 +88,6 @@ module Advisories
       raise Unreadable, "#{@name} is larger than #{@max_archive_bytes / 1.megabyte} MiB" if @path.size > @max_archive_bytes
 
       @stats = STATS.index_with(0)
-      @largest_plain = 0
       @total = 0
       @entries = 0
       decoder = Xz::Decoder.new(@path, cpu_seconds: @time_limit, deadline: @deadline)
@@ -181,22 +180,20 @@ module Advisories
     # the first follows its "{", so there are at most as many keys as those bytes, and the estimate is at most twice their
     # count. Below half the cap no key needs counting (the real archive's largest count is 338,266), which spares a scan.
     #
-    # largest_values (owner item 5 of #423) records the full estimate of the entry with the most "{", "[" and ","
-    # bytes so far, keys counted for that entry only, so growth toward the cap shows on Data sources before it bites.
+    # largest_values (owner item 5 of #423) records the largest full estimate so far, so growth toward the cap shows on
+    # Data sources before it bites. An entry's keys are counted when its estimate could pass that too (twice its count
+    # above it; third review of #423: following the entry with the most of those bytes missed one with more keys).
     def values(bytes)
       count = bytes.count("{[,")
-      largest = count > @largest_plain
-      return count if count * 2 <= @limits.values && !largest
+      largest = @stats["largest_values"]
+      return count if count * 2 <= @limits.values && count * 2 <= largest
 
       at = 0
       while count <= @limits.values && (at = bytes.index(KEY, at))
         count += 1
         at += KEY.bytesize
       end
-      if largest
-        @largest_plain = bytes.count("{[,")
-        @stats["largest_values"] = count
-      end
+      @stats["largest_values"] = count if count > largest
       count
     end
 

@@ -43,7 +43,7 @@ class AdvisoryUploadImportJob < ApplicationJob
       reader = Advisories::Reader.new(file.path, name: upload.filename, limits: Advisories::Reader::UPLOAD)
       result = Advisories::Import.new(record: import, allowed_withdrawals: upload.allowed_withdrawals)
                                  .call(reader, time_limit: TIME_LIMIT.to_i, lock_timeout: LOCK_WAIT.to_i)
-      import.update!(matching: matching(result.changed_packages))
+      import.update!(matching: matching(result))
     end
     remove_upload(import_id)
   rescue Advisories::Unreadable => e
@@ -71,13 +71,14 @@ class AdvisoryUploadImportJob < ApplicationJob
 
   def remove_upload(import_id) = AdvisoryUpload.where(advisory_import_id: import_id).delete_all
 
-  # How many changed source packages findings are matched again for, and on how many hosts in the fleet.
-  def matching(changed_packages)
-    sources = changed_packages.values.flatten.uniq
-    # Every source of an ecosystem changed (Advisories::Import::Changed::ALL): every host in the fleet may be matched again.
-    return { "packages" => "all", "hosts" => Host.in_fleet.count } if sources.include?(Advisories::Import::Changed::ALL)
-
-    hosts = sources.empty? ? 0 : Host.in_fleet.where(id: HostPackageSet.where(package_set_id: PackageSet.holding_sources(sources)).select(:host_id)).count
-    { "packages" => sources.size, "hosts" => hosts }
+  # How many changed source packages findings are matched again for, the ecosystems every package of which changed
+  # (Advisories::Import::Changed#all), and on how many hosts in the fleet: those the import's run reads as affected
+  # (EvaluationRun::Advisories#affected_hosts), so an all-changed ecosystem counts the hosts on the profiles reading
+  # it, never every host in the fleet (third review of #423).
+  def matching(result)
+    sources = result.changed_packages.values.flatten.uniq
+    work = EvaluationRun::Advisories.new("packages" => result.changed_packages, "all" => result.all_changed)
+    matching = { "packages" => sources.size, "hosts" => Host.in_fleet.where(id: work.affected_hosts).count }
+    work.all.any? ? matching.merge("all" => work.all) : matching
   end
 end

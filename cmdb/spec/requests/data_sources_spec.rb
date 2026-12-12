@@ -560,6 +560,19 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
       get "/data-sources/imports/#{AdvisoryImport.order(:id).last.id}"
       expect(facts(page.at_css("dl.facts"))["Matching"]).to eq("No package's advisories changed. Hosts not yet evaluated against advisory data are evaluated in full.")
     end
+
+    # Third review of #423: an import past Advisories::Import::Changed::LIMIT names the ecosystem treated as all changed.
+    it "says which ecosystem's packages were all treated as changed" do
+      stub_const("Advisories::Import::Changed::LIMIT", 1)
+      upload(osv_zip("a.json" => osv_record(id: "DSA-9001-1", package: "openssl"), "b.json" => osv_record(id: "DSA-9002-1", package: "curl")))
+      run_import_jobs
+      get "/data-sources/imports/#{AdvisoryImport.order(:id).last.id}"
+      expect(facts(page.at_css("dl.facts"))).to include(
+        "Treated as changed" => "All packages of Debian 13 (trixie) treated as changed (more than 1 changed names exceeded the limit): every host reading them is matched again.",
+        "Matching" => "Findings are matched again for every package of Debian 13 (trixie), on the 0 hosts in the fleet reading them when the import finished. " \
+                      "Hosts not yet evaluated against advisory data are evaluated in full."
+      )
+    end
   end
 
   # Owner decision on #129: a scheduled refresh the withdrawal guard refused is shown as a warning, and an operator

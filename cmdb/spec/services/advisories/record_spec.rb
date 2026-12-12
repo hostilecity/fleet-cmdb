@@ -111,10 +111,62 @@ RSpec.describe Advisories::Record do
       expect(record.summary).to be_nil
       expect(rss - before).to be < 100 # MiB: lines.first made 8 million strings here, about 300 MiB
       expect(parse(osv_record(id: "DSA-1-1", details: "First line\nsecond line")).summary).to eq("First line")
-      expect(parse(osv_record(id: "DSA-1-1", details: "x" * 5000)).summary.length).to eq(512)
-      expect(described_class.first_line("x" * 10_000).length).to eq(2048) # read no further than the summary could use
-      expect(described_class.first_line(nil)).to be_nil
-      expect(described_class.clean_text("#{' ' * 3000}abc", 512)).to be_nil # only the first 2,048 characters are read
+      expect(parse(osv_record(id: "DSA-1-1", details: "x" * 5000)).summary).to eq("#{'x' * 511}…") # one word: cut where it must be
+      expect(described_class.details_summary(nil)).to be_nil
+    end
+
+    # Third review of #423: white space is squashed on the prefix read first, and a summary cut anywhere ends with "…" on
+    # a word boundary, so it never reads as complete.
+    it "squashes the white space of details' first line before cutting it on a word boundary with an ellipsis" do
+      summary = ->(details) { described_class.details_summary(details) }
+      text = "remote code execution lets an attacker run code"
+      expect(summary.("Heap overflow in#{' ' * 2000}#{text}")).to eq("Heap overflow in remote code execution lets an…") # read to "at|tacker"
+      expect(summary.("Heap overflow in#{' ' * 1994}#{text}")).to eq("Heap overflow in remote code execution lets an attacker…") # read to "attacker| ": whole
+      expect(summary.("Title#{"\t" * 1800}#{'x' * 600}")).to eq("Title…") # the word read only in part is dropped
+      expect(summary.("#{'word ' * 200}end")).to eq("#{('word ' * 102).rstrip}…") # 1,003 characters: cut before the word at 511
+      expect(summary.("#{'w' * 510} next")).to eq("#{'w' * 510}…")
+      expect(summary.("a" * 512)).to eq("a" * 512) # fits: no ellipsis
+      expect(summary.("#{'a' * 510} b")).to eq("#{'a' * 510} b") # 512: fits
+      expect(summary.("#{'a' * 510} bc")).to eq("#{'a' * 510}…") # 513: "bc" is cut, so dropped
+      expect(summary.("  First   line\u0007here \nsecond")).to eq("First line here")
+      expect(summary.("#{' ' * 3000}abc")).to be_nil # nothing but blanks in the part read: no summary, never a made-up one
+      expect(summary.("\nsecond line")).to be_nil
+      expect(summary.("é" * 3000)).to eq("#{'é' * 511}…")
+    end
+
+    # Third review of #423: a long value is read a piece at a time, with the same result as cleaning it whole.
+    it "cleans a long value piece by piece exactly as it would whole" do
+      whole = ->(value, limit) { value.gsub(described_class::CONTROL_CHARACTERS, " ").squish.truncate(limit, omission: "…").presence }
+      stub_const("#{described_class}::CLEAN_CHUNK", 3)
+      stub_const("#{described_class}::CLEAN_PIECE", /.{1,3}/m)
+      alphabet = [ "a", "b", "é", "語", " ", " ", "\t", "\n", "\r", "\u0000", "\u0007", "\u0085", "\u00a0", "\u3000" ]
+      random = Random.new(423)
+      2_000.times do
+        value = Array.new(random.rand(4..40)) { alphabet.sample(random:) }.join
+        limit = random.rand(1..12)
+        expect(described_class.clean_text(value, limit)).to eq(whole.(value, limit)), "#{value.inspect} at #{limit}"
+      end
+      expect { described_class.clean_text("abcd\xff".dup.force_encoding("UTF-8"), 3) }.to raise_error(ArgumentError) # as before
+    end
+
+    it "cleans a 47 MiB field of white space in bounded time and memory, never passing Regexp.timeout" do
+      value = "Heap overflow in#{"\t" * 47.megabytes} rest"
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      expect(described_class.clean_text(value, 512)).to eq("Heap overflow in rest")
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 10
+      expect(described_class.clean_text("#{'word ' * 30_000}end", 512)).to eq("#{('word ' * 103).strip[0, 511]}…")
+    end
+
+    # Third review of #423: every other caller (KEV vendor and product, severity's raw text, Debian triage text, import
+    # source names) reads its whole value, as before.
+    it "cleans other text whole, inner white space included" do
+      expect(described_class.clean_text("#{' ' * 3000}abc", 512)).to eq("abc")
+      expect(described_class.clean_text("Summary#{' ' * 2100}rest", 512)).to eq("Summary rest")
+      expect(described_class.clean_text("Title#{"\t" * 1800}#{'x' * 600}", 512)).to eq("Title #{'x' * 505}…")
+      expect(described_class.clean_text("Heap overflow in#{' ' * 2000}remote code execution", 512)).to eq("Heap overflow in remote code execution")
+      expect(described_class.clean_text("a\u0000b\r\nc", 10)).to eq("a b c")
+      expect(described_class.clean_text(" \t ", 10)).to be_nil
+      expect(parse(osv_record(id: "DSA-1-1", summary: "Summary#{' ' * 2100}rest", details: "ignored")).summary).to eq("Summary rest")
     end
 
     it "reads only the start of a long summary, and refuses a time or ignores a CVSS vector that is far too long" do

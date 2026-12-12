@@ -106,6 +106,18 @@ RSpec.describe Advisories::TarXzReader do
     expect(r.stats["largest_values"]).to eq(6) # 2 for "{" and the "," between members, 2 for "[" and its ",", 2 keys
   end
 
+  # Third review of #423: an entry with more of those bytes but fewer keys never hides a larger estimate before it.
+  it "keeps the largest full estimate, not that of the entry with the most brackets and commas" do
+    keyed = JSON.generate((1..500).to_h { |i| [ "k#{i}", i ] }) # 500 "{" and ",", 500 keys: 1,000
+    plain = JSON.generate(Array.new(600, 1)) # 600 "[" and ",", no key: 600
+    r = reader(tar_xz_file(tar_member("osv/a.json", keyed), tar_member("osv/b.json", plain), tar_member("osv/c.json", "[1]")))
+    r.to_a
+    expect(r.stats["largest_values"]).to eq(1000)
+    r = reader(tar_xz_file(tar_member("osv/b.json", plain), tar_member("osv/a.json", keyed)))
+    r.to_a
+    expect(r.stats["largest_values"]).to eq(1000) # counted for the later entry too: 500 * 2 > 600
+  end
+
   it "refuses an entry with more JSON values than the cap, estimated before parsing, like an oversized one" do
     few = limits.with(values: 3)
     entries = read(tar_xz_file(tar_member("osv/a.json", "[{},1]"), tar_member("osv/b.json", "[{},{},{}]"), tar_member("osv/c.json", "[[\"Ubuntu:26.04:LTS\"],{},{}]")), limits: few)

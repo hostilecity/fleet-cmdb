@@ -88,6 +88,7 @@
     <dt>Withdrawn</dt><dd><%= number_with_delimiter(import_withdrawn(@import)) %><% if counts["absent"].to_i.positive? %> (<%= number_with_delimiter(counts["absent"].to_i) %> because the full import did not contain them)<% end %></dd>
     <% if repeated.positive? %><dt>Repeated in the file</dt><dd><%= number_with_delimiter(repeated) %> (an advisory listed more than once; its newest version was used)</dd><% end %>
     <dt>Malformed</dt><dd><%= number_with_delimiter(malformed) %></dd>
+    <% if (all_changed = import_all_changed_text(@import)) %><dt>Treated as changed</dt><dd><%= all_changed.upcase_first %>: every host reading them is matched again.</dd><% end %>
     <% if (matching = @import.matching).is_a?(Hash) %>
       <dt>Matching</dt><dd><%= import_matching_text(matching) %>
         Hosts not yet evaluated against advisory data are evaluated in full.</dd>
