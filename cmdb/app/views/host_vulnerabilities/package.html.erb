@@ -26,7 +26,9 @@
           <dt>Source package</dt><dd><%= package.source ? tag.span(package.source, class: "mono") : tag.span("None recorded", class: "muted") %></dd>
           <dt>Package manager</dt><dd><%= @set&.manager %></dd>
           <dt>Ecosystem</dt><dd><%= @ecosystem ? tag.span(@ecosystem, class: "mono") : tag.span("Not known", class: "muted") %></dd>
-          <dt>Debian triage for</dt><dd><%= @triage_release ? safe_join([ tag.span(@triage_release, class: "mono"), " ", tag.span("(#{triage_os_name(@triage_os)})", class: "muted") ]) : tag.span("No release in the tracker's release table", class: "muted") %></dd>
+          <% triage_name = DebianTriage::Trackers.label(@triage_tracker) %>
+          <dt><%= triage_name %> triage for</dt><dd><%= @triage_release ? safe_join([ tag.span(@triage_release, class: "mono"), " ", tag.span("(#{triage_os_name(@triage_os)})", class: "muted"),
+                                                                              (tag.span(". #{triage_name}'s triage is not available", class: "muted") if triage_not_available?(@triage_status)) ].compact) : tag.span("No release in the tracker's release table", class: "muted") %></dd>
         </dl>
       <% end %>
     <% end %>
@@ -89,8 +91,8 @@
   <% elsif @findings.empty? %>
     <p class="muted" id="package_no_match">No findings of this package match. <%= link_to "Show every finding of this package", package_vulnerabilities_host_path(@host, package: @package) %></p>
   <% else %>
-  <div class="table-wrap"><table id="package_findings"><caption class="visually-hidden">Findings for <%= @package %></caption>
-    <thead><tr><th scope="col">Severity</th><th scope="col">Advisory</th><th scope="col">Package</th><th scope="col">Installed then</th><th scope="col">Fixed in</th><th scope="col">State</th><th scope="col"><%= @triage_release ? "Debian's triage (#{@triage_release})" : "Debian's triage" %></th><th scope="col">History</th><th scope="col">Why this bucket</th></tr></thead><tbody>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Findings for <%= @package %>"><table id="package_findings"><caption class="visually-hidden">Findings for <%= @package %></caption>
+    <thead><tr><th scope="col">Severity</th><th scope="col">Advisory</th><th scope="col">Package</th><th scope="col">Installed then</th><th scope="col">Fixed in</th><th scope="col">State</th><th scope="col"><%= @triage_release ? "#{DebianTriage::Trackers.label(@triage_tracker)}'s triage (#{@triage_release})" : "#{DebianTriage::Trackers.label(@triage_tracker)}'s triage" %></th><th scope="col">History</th><th scope="col">Why this bucket</th></tr></thead><tbody>
     <% @findings.each do |finding| %>
       <tr class="finding <%= finding.state %>"><td><%= severity_tag(finding.advisory.severity) %></td><td><%= advisory_cell(finding.advisory) %></td>
         <td><span class="mono"><%= finding.package %>:<%= finding.architecture %></span></td><td><span class="mono"><%= finding.installed_version %></span></td>

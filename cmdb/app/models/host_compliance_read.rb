@@ -192,14 +192,10 @@ class HostComplianceRead
     }
   end
 
-  # The Debian tracker data of the release the host was evaluated for, as HostSummary#tracker_status reads it: stale or
-  # never imported. A release with no tracker data to read (not in the release table) is no caveat.
-  def tracker_stale?
-    release = DebianTriage::Releases.for_ecosystem(@ecosystem)
-    return false unless release
-
-    @trackers.find { |status| status.release == release }&.stale != false
-  end
+  # The triage data of the host's own tracker and release, for the profile it was evaluated on, as
+  # HostSummary#tracker_status reads it (UB-TRACKERS): stale, never imported, or not available. A profile with no tracker
+  # release to read is no caveat.
+  def tracker_stale? = DebianTriage::Freshness.for_profile(@trackers, @ecosystem)&.stale || false
 
   # Whether one of RECOUNTS has not reached this host yet: its progress table holds the last host id recounted.
   def upgrade_recount_pending?

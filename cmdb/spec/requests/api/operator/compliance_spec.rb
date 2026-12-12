@@ -186,17 +186,19 @@ RSpec.describe "Operator API compliance", type: :request do
     end
 
     # ADR 0036 section 3 and honesty rule 8 (UB-PROFILE): a profile's advisory freshness is its verdicts ecosystem's.
+    # UB-TRACKERS: tracker_data_stale is the host's own tracker's, so a Ubuntu host with no Ubuntu triage carries it
+    # (not available is never fresh), and Debian's fresh tracker says nothing about it.
     it "never takes Debian's advisory data as fresh for a Ubuntu host, and reads a Pro profile's from Ubuntu:26.04:LTS" do
       HostVulnerabilityEvaluation.where(host_id: host.id).update_all(ecosystem: "Ubuntu:26.04:LTS")
-      expect(caveats("vulnerabilities")).to eq([ "advisory_data_stale" ]) # Debian:13's import is fresh, and says nothing about Ubuntu
+      expect(caveats("vulnerabilities")).to eq(%w[advisory_data_stale tracker_data_stale]) # Debian:13's import is fresh, and says nothing about Ubuntu
       at = 1.hour.ago
       AdvisoryImport.create!(origin: "file", source: "ubuntu.zip", full: true, state: "succeeded", ecosystems: %w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS],
                              started_at: at, finished_at: at)
-      expect(caveats("vulnerabilities")).to eq([])
+      expect(caveats("vulnerabilities")).to eq([ "tracker_data_stale" ])
       HostVulnerabilityEvaluation.where(host_id: host.id).update_all(ecosystem: "Ubuntu:26.04:LTS+pro")
-      expect(caveats("vulnerabilities")).to eq([])
+      expect(caveats("vulnerabilities")).to eq([ "tracker_data_stale" ])
       AdvisoryImport.where(source: "ubuntu.zip").update_all(ecosystems: %w[Ubuntu:Pro:26.04:LTS]) # Pro data alone covers no profile
-      expect(caveats("vulnerabilities")).to eq([ "advisory_data_stale" ])
+      expect(caveats("vulnerabilities")).to eq(%w[advisory_data_stale tracker_data_stale])
     end
 
     it "leaves the tracker out for a release with no tracker data to read" do

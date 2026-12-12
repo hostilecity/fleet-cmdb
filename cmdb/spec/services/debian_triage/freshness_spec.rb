@@ -6,10 +6,15 @@ RSpec.describe DebianTriage::Freshness do
     tracker_document("curl" => (1..n).to_h { |i| [ "CVE-2026-#{10_000 + i}", releases.index_with { tracker_release } ] })
   end
 
+  def debian = described_class.statuses.select { |s| s.tracker == "debian" }
+
   it "is never refreshed, then fresh per release stored, then stale past FLEET_ADVISORY_MAX_AGE_HOURS" do
-    expect(described_class.statuses.map { |s| [ s.release, s.never?, s.stale ] }).to eq(%w[bookworm forky sid trixie].map { |r| [ r, true, true ] })
+    expect(described_class.statuses.map { |s| [ s.tracker, s.release, s.never?, s.stale ] })
+      .to eq(%w[bookworm forky sid trixie].map { |r| [ "debian", r, true, true ] } + [ [ "ubuntu", "resolute", true, true ] ])
     import_triage(curl(10))
-    expect(described_class.statuses.map(&:stale)).to all(be(false))
+    expect(debian.map(&:stale)).to all(be(false))
+    # A Debian import never freshens Ubuntu's triage (UB-TRACKERS, honesty rule 8).
+    expect(described_class.statuses.last).to have_attributes(tracker: "ubuntu", release: "resolute", updated_at: nil, stale: true)
     expect(Advisories::Freshness.statuses.sole).to be_never # OSV's freshness is its own
     travel 49.hours do
       expect(described_class.statuses.map(&:stale)).to all(be(true))
@@ -21,7 +26,7 @@ RSpec.describe DebianTriage::Freshness do
     travel 1.hour do
       held = import_triage(curl(10, releases: %w[bookworm]))
       expect(held.state).to eq("held_back")
-      statuses = described_class.statuses.index_by(&:release)
+      statuses = debian.index_by(&:release)
       expect(statuses["bookworm"].updated_at).to be > statuses["trixie"].updated_at
       expect(described_class.held_import).to eq(held)
     end
@@ -33,6 +38,26 @@ RSpec.describe DebianTriage::Freshness do
 
   it "names a held-back import when none has succeeded" do
     TriageImport.create!(tracker: "debian", origin: "feed", source: "x/json", state: "held_back", started_at: Time.current, finished_at: Time.current)
+    expect(described_class.held_import).to be_present
+  end
+
+  # UB-TRACKERS: each tracker's releases go by its own imports, and a profile reads its own tracker's release, mapped
+  # through the fleet profile table, never by splitting its key (review of #420).
+  it "keeps each tracker's freshness apart, and gives each profile its own tracker's status" do
+    at = 1.hour.ago
+    TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "succeeded", releases: %w[resolute], started_at: at, finished_at: at)
+    statuses = described_class.statuses
+    expect(statuses.find { |s| s.tracker == "ubuntu" }).to have_attributes(release: "resolute", stale: false)
+    expect(statuses.select { |s| s.tracker == "debian" }.map(&:stale)).to all(be(true)) # a Ubuntu import says nothing about Debian
+    expect(described_class.for_profile(statuses, "Ubuntu:26.04:LTS")).to have_attributes(tracker: "ubuntu", release: "resolute", stale: false)
+    expect(described_class.for_profile(statuses, "Ubuntu:26.04:LTS+pro")).to have_attributes(tracker: "ubuntu", release: "resolute", stale: false)
+    expect(described_class.for_profile(statuses, "Debian:13")).to have_attributes(tracker: "debian", release: "trixie", stale: true)
+    expect(described_class.for_profile([], "Debian:13")).to have_attributes(tracker: "debian", release: "trixie", updated_at: nil, stale: true)
+    expect(described_class.for_profile(statuses, nil)).to be_nil
+    expect(described_class.for_profile(statuses, "Debian:12")).to be_nil
+    expect(described_class.held_import("ubuntu")).to be_nil
+    TriageImport.create!(tracker: "debian", origin: "feed", source: "x/json", state: "held_back", started_at: at, finished_at: at)
+    expect(described_class.held_import("ubuntu")).to be_nil # another tracker's held import is not Ubuntu's
     expect(described_class.held_import).to be_present
   end
 end

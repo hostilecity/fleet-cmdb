@@ -49,7 +49,7 @@
         <tr id="<%= dom_id(entry) %>">
           <td class="when mono"><time datetime="<%= entry.occurred_at.utc.iso8601(6) %>"><%= audit_time(entry.occurred_at) %></time><% if entry.request_id.present? %> <span class="kind request-id" title="Request id, as in the server log"><%= entry.request_id %></span><% end %></td>
           <td><%= audit_actor(entry, @records) %></td>
-          <td><%= audit_label(entry.action) %></td>
+          <td><%= audit_entry_label(entry) %></td>
           <td><%= audit_target(entry, @records) %></td>
           <td><%= audit_changes(entry, @records) %></td>
         </tr>

@@ -44,9 +44,11 @@ namespace :advisories do
   # Debian's triage beside each finding (P2-S16, ADR 0022). An import that would drop more than
   # FLEET_ADVISORY_WITHDRAW_SHARE of a release's stored entries keeps that release's data and prints the counts,
   # until ALLOW_DROPS names them: ALLOW_DROPS=trixie:120 (release, colon, count; several separated by commas).
-  desc "Import the Debian Security Tracker's JSON document from a file: FILE=... [ALLOW_DROPS=release:count,...]"
+  # TRACKER= names the tracker (UB-TRACKERS); only debian has an importer until UB-TRIAGE-SOURCE (AdvisoriesTask.tracker!).
+  desc "Import a distribution's triage from a file: FILE=... [TRACKER=debian] [ALLOW_DROPS=release:count,...]"
   task triage_import: :environment do
-    path = ENV["FILE"].presence or abort "Usage: bin/rails advisories:triage_import FILE=path/to/json [ALLOW_DROPS=trixie:120]"
+    AdvisoriesTask.tracker!(ENV["TRACKER"])
+    path = ENV["FILE"].presence or abort "Usage: bin/rails advisories:triage_import FILE=path/to/json [TRACKER=debian] [ALLOW_DROPS=trixie:120]"
     source = File.basename(path)
     begin
       import = DebianTriage::Import.new(origin: "file", source:, allowed_drops: AdvisoriesTask.allowance(ENV["ALLOW_DROPS"], "ALLOW_DROPS", "trixie:120"))
@@ -58,9 +60,10 @@ namespace :advisories do
     AdvisoriesTask.print_triage(import, "bin/rails advisories:triage_import FILE=#{path}")
   end
 
-  desc "Refresh Debian's triage from the Debian Security Tracker now (FLEET_DEBIAN_TRACKER_URL) [ALLOW_DROPS=release:count,...]"
+  desc "Refresh a distribution's triage now (Debian's: FLEET_DEBIAN_TRACKER_URL) [TRACKER=debian] [ALLOW_DROPS=release:count,...]"
   # Runs once, without the job's retries; a failure is recorded and audited as the job's last attempt would be.
   task triage_refresh: :environment do
+    AdvisoriesTask.tracker!(ENV["TRACKER"])
     job = DebianTriageRefreshJob.new
     begin
       import = job.perform(allowed_drops: AdvisoriesTask.allowance(ENV["ALLOW_DROPS"], "ALLOW_DROPS", "trixie:120"))
@@ -72,7 +75,7 @@ namespace :advisories do
     AdvisoriesTask.print_triage(import, "bin/rails advisories:triage_refresh")
   end
 
-  desc "Show how fresh each ecosystem's advisory data and each release's Debian triage is"
+  desc "Show how fresh each ecosystem's advisory data and each tracker's triage of each release is"
   task status: :environment do
     max_age = Advisories.config.max_age
     Advisories::Freshness.statuses.each do |status|
@@ -82,16 +85,30 @@ namespace :advisories do
     end
     last = AdvisoryImport.finished.order(finished_at: :desc, id: :desc).first
     puts "Last import: #{last.state} #{last.finished_at.utc.iso8601} from #{last.source}#{": #{last.reason}" if last.reason}" if last
+    # Each tracker's (UB-TRACKERS): one this server has no source for says so rather than "never imported".
     DebianTriage::Freshness.statuses.each do |status|
+      name = DebianTriage::Trackers.label(status.tracker)
+      next puts("#{name} triage, #{status.release}: not available (this server has no triage source for #{name})") if status.stale && !DebianTriage::Trackers.sourced?(status.tracker)
+
       updated = status.never? ? "never imported" : "last updated #{status.updated_at.utc.iso8601}"
-      puts "Debian triage, #{status.release}: #{updated}#{' (older than ' + (max_age / 1.hour).round.to_s + ' hours)' if status.stale}, " \
-           "#{TriageEntry.where(tracker: DebianTriage::TRACKER, release: status.release).count} entries"
+      puts "#{name} triage, #{status.release}: #{updated}#{' (older than ' + (max_age / 1.hour).round.to_s + ' hours)' if status.stale}, " \
+           "#{TriageEntry.where(tracker: status.tracker, release: status.release).count} entries"
     end
   end
 end
 
 module AdvisoriesTask
   module_function
+
+  # TRACKER= of the triage tasks (UB-TRACKERS): empty is Debian's. A tracker the release table may name but this server
+  # has no source for (Ubuntu's until UB-TRIAGE-SOURCE), or an unknown one, stops the task saying so.
+  def tracker!(value)
+    tracker = value.presence || DebianTriage::TRACKER
+    abort "TRACKER must be one of #{DebianTriage::Releases::TRACKERS.join(', ')} (got #{tracker.inspect})" unless DebianTriage::Releases::TRACKERS.include?(tracker)
+    abort "#{DebianTriage::Trackers.label(tracker)}'s triage is not available: this server has no triage source for it yet" unless DebianTriage::Trackers.sourced?(tracker)
+
+    tracker
+  end
 
   # ALLOW_WITHDRAWALS=Debian:13:41,Other:1:3 => { "Debian:13" => 41, "Other:1" => 3 }. The count follows the last
   # colon, since ecosystem names contain colons.

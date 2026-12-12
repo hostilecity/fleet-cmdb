@@ -151,12 +151,18 @@ class HostVulnerabilitiesController < ApplicationController
     super
   end
 
-  # The host's release and its triage freshness, for the freshness line, the stale notice, and the stale reason's
-  # date (T8). One query.
+  # The host's own tracker and release (UB-TRACKERS: Ubuntu's for a Ubuntu host), and its triage freshness, for the
+  # freshness line, the stale or "not available" notice, the legend, and the stale reason's date (T8). One query.
   def load_triage_context
     @triage_os = @host.inventory&.stable&.dig("os")
-    @triage_release = DebianTriage::Releases.for_os(@triage_os)
-    @triage_status = @triage_release && DebianTriage::Freshness.statuses.find { |status| status.release == @triage_release }
+    tracker, @triage_release = DebianTriage::Releases.tracker_release(@triage_os)
+    @triage_tracker = tracker || DebianTriage::Trackers.for_os_id(@triage_os.is_a?(Hash) ? @triage_os["id"] : nil)
+    @triage_status = @triage_release && DebianTriage::Freshness.statuses.find { |status| status.tracker == tracker && status.release == @triage_release }
+    # Debian's chip is shown on Debian hosts only (UB-TRACKERS), so its filter applies on them only.
+    return if @triage_tracker == DebianTriage::TRACKER
+
+    @debian = nil
+    @filters&.delete(:debian)
   end
 
   def load_evaluation

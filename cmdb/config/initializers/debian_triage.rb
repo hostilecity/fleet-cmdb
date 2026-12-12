@@ -24,6 +24,8 @@ Rails.application.configure do
   config.after_initialize do
     triage.trackers ||= DebianTriage::Releases.load(Rails.root.join("config/triage_releases.yml"))
     triage.releases ||= triage.trackers.fetch(DebianTriage::TRACKER)
+    # Each tracker the file may name has its words (UB-TRACKERS), so no page falls back to another tracker's.
+    DebianTriage::Trackers.check!
   end
 
   config.after_initialize do

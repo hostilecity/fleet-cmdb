@@ -57,7 +57,9 @@ RSpec.describe DebianTriageRefreshJob, type: :job do
       import = refresh
       expect(import).to have_attributes(state: "succeeded", counts: { "not_modified" => true }, releases: %w[bookworm forky sid trixie], etag: '"t1"')
       expect(triage_audits.count).to eq(1)
-      expect(DebianTriage::Freshness.statuses.map(&:updated_at)).to all(be_within(1.minute).of(Time.current))
+      debian, others = DebianTriage::Freshness.statuses.partition { |status| status.tracker == "debian" }
+      expect(debian.map(&:updated_at)).to all(be_within(1.minute).of(Time.current))
+      expect(others.map(&:updated_at)).to eq([ nil ]) # Debian's refresh never freshens Ubuntu's triage (UB-TRACKERS)
     end
   end
 

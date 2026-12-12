@@ -128,7 +128,9 @@ RSpec.describe "advisories rake tasks" do
 
   it "shows each ecosystem's freshness and the last import, then each release's Debian triage (P2-S16)" do
     never = %w[bookworm forky sid trixie].map { |r| "Debian triage, #{r}: never imported (older than 48 hours), 0 entries\n" }.join
-    expect(run("advisories:status")).to eq("Debian:13: never refreshed (older than 48 hours), 0 advisories\n#{never}")
+    # Each tracker's (UB-TRACKERS): Ubuntu's has no source on this server, so it says not available.
+    ubuntu = "Ubuntu triage, resolute: not available (this server has no triage source for Ubuntu)\n"
+    expect(run("advisories:status")).to eq("Debian:13: never refreshed (older than 48 hours), 0 advisories\n#{never}#{ubuntu}")
     travel_to(Time.utc(2026, 11, 6, 12)) do
       import_advisories(osv_record(id: "DSA-1-1"), full: true, source: "all.zip")
       import_triage(tracker_document("curl" => { "CVE-2026-0001" => { "trixie" => tracker_release } }))
@@ -140,7 +142,11 @@ RSpec.describe "advisories rake tasks" do
                                               "Debian triage, bookworm: last updated 2026-11-06T12:00:00Z, 0 entries\n" \
                                               "Debian triage, forky: last updated 2026-11-06T12:00:00Z, 0 entries\n" \
                                               "Debian triage, sid: last updated 2026-11-06T12:00:00Z, 0 entries\n" \
-                                              "Debian triage, trixie: last updated 2026-11-06T12:00:00Z, 1 entries\n")
+                                              "Debian triage, trixie: last updated 2026-11-06T12:00:00Z, 1 entries\n#{ubuntu}")
+      # A Ubuntu triage import (written by hand until UB-TRIAGE-SOURCE) is listed by its own tracker.
+      TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "succeeded", releases: %w[resolute], started_at: Time.current, finished_at: Time.current)
+      expect(run("advisories:status")).to end_with("Debian triage, trixie: last updated 2026-11-06T12:00:00Z, 1 entries\n" \
+                                                   "Ubuntu triage, resolute: last updated 2026-11-06T13:00:00Z, 0 entries\n")
     end
   end
 
@@ -193,6 +199,16 @@ RSpec.describe "advisories rake tasks" do
       Host.active.find_each { |host| host.retire!(actor: Audit::SYSTEM) }
       expect(run("advisories:triage_import", "FILE" => sample))
         .to start_with("sample.json: no active host reports a release in the release table (config/triage_releases.yml), so nothing was imported.\n")
+    end
+
+    # UB-TRACKERS: TRACKER= names the tracker; only Debian's has an importer until UB-TRIAGE-SOURCE.
+    it "takes TRACKER=, importing Debian's and refusing a tracker this server has no source for, or an unknown one" do
+      expect(run("advisories:triage_import", "FILE" => sample, "TRACKER" => "debian")).to include("  trixie: 3 entries in the file")
+      expect { expect { run("advisories:triage_import", "FILE" => sample, "TRACKER" => "ubuntu") }.to output(/Ubuntu's triage is not available: this server has no triage source for it yet/).to_stderr }
+        .to raise_error(SystemExit)
+      expect { expect { run("advisories:triage_refresh", "TRACKER" => "ubuntu") }.to output(/Ubuntu's triage is not available/).to_stderr }.to raise_error(SystemExit)
+      expect { expect { run("advisories:triage_refresh", "TRACKER" => "redhat") }.to output(/TRACKER must be one of debian, ubuntu \(got "redhat"\)/).to_stderr }.to raise_error(SystemExit)
+      expect(TriageImport.where(tracker: "ubuntu")).to be_empty
     end
 
     it "records an unreadable file as failed, and explains usage" do
