@@ -126,6 +126,66 @@ RSpec.describe CisRuleCounts do
     expect(exact?).to be(true)
   end
 
+  # A result committed by another session between the kept counts' read and the recount's (review of #424).
+  def write_between_reads
+    allow(CisPlatformCounts).to receive(:scan).and_wrap_original do |original, *args, **options|
+      Thread.new { ActiveRecord::Base.connection_pool.with_connection { fail_result(@hosts.first) } }.join
+      original.call(*args, **options)
+    end
+  end
+
+  it "differences reads the kept counts and the recount in one snapshot, so a write between them is no drift" do
+    setup_fleet
+    write_between_reads
+    expect(described_class.differences).to eq({})
+    allow(CisPlatformCounts).to receive(:scan).and_call_original
+    expect(described_class.differences).to eq({}) # the write, counted by its trigger
+  end
+
+  it "the reconcile corrects only real drift, not a write committed during its snapshot" do
+    setup_fleet
+    c.execute("UPDATE cis_rule_fleet_counts SET hosts = hosts - 1 WHERE result = 'pass'") if described_class.fold!.positive? # an undercount
+    write_between_reads
+    result = described_class.reconcile!
+    allow(CisPlatformCounts).to receive(:scan).and_call_original
+    expect(result.corrected.values).to all(satisfy { |kept, recounted| recounted.to_i - kept.to_i == 1 })
+    expect(exact?).to be(true)
+  end
+
+  it "a rebuild gives up, changing nothing, when the counts stay busy past its tries" do
+    setup_fleet
+    stub_const("#{described_class}::REBUILD_TRIES", 2)
+    stub_const("#{described_class}::REBUILD_PAUSE", 0)
+    release, join = open_transaction { fail_result(@hosts.first) } # an evaluation's chunk, holding its hosts' key rows
+    started = clock
+    expect { described_class.rebuild! }.to raise_error(described_class::Busy)
+    expect(clock - started).to be_between(3.5, 8) # two tries of 2 s, never queued for longer
+    release.call
+    join.call
+    expect(described_class.pending?).to be(false)
+    expect(exact?).to be(true)
+  end
+
+  it "a backfill waiting for a rebuild's lock carries on from the rebuild's new cursor, and never reports done early" do
+    setup_fleet
+    allow(described_class).to receive(:backfill!).and_return(nil)
+    described_class.rebuild! # the backfill pending, nothing counted
+    allow(described_class).to receive(:backfill!).and_call_original
+    release, join = open_transaction do # a rebuild between its reset and its commit
+      c.execute("LOCK TABLE cis_rule_count_backfills, cis_rule_fleet_counts, cis_rule_count_hosts, cis_rule_count_deltas IN EXCLUSIVE MODE")
+      c.execute("DELETE FROM cis_rule_count_backfills")
+      c.execute("INSERT INTO cis_rule_count_backfills (after_host_id, started_at) VALUES (0, now())")
+    end
+    backfill = Thread.new { ActiveRecord::Base.connection_pool.with_connection { described_class.backfill! } }
+    sleep 0.3
+    release.call
+    join.call
+    result = backfill.value
+    expect(result).to have_attributes(done: true, hosts: @hosts.size)
+    expect(described_class.pending?).to be(false)
+    expect(exact?).to be(true)
+  end
+
   it "two folds at once add each delta once" do
     setup_fleet
     @hosts.each { |host| fail_result(host) }

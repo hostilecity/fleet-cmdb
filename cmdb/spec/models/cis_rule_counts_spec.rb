@@ -246,7 +246,13 @@ RSpec.describe CisRuleCounts do
                 "VALUES (#{rules.first.id}, #{rules.first.current_version_id}, 'debian', '13', true, 'fail', -1)")
       allow(Rails.error).to receive(:report)
       expect(described_class.read(CisRule.ids)).to be_nil
-      expect(Rails.error).to have_received(:report).with(an_instance_of(described_class::Drift), handled: true, source: "cis_rule_counts")
+      expect(described_class.read(CisRule.ids)).to be_nil # every page view finds it again, but it is reported once
+      expect(Rails.error).to have_received(:report).with(an_instance_of(described_class::Drift), handled: true, source: "cis_rule_counts").once
+      later = described_class.send(:clock) + described_class::DRIFT_REPORT_SECONDS + 1
+      allow(described_class).to receive(:clock).and_return(later)
+      described_class.read(CisRule.ids)
+      allow(described_class).to receive(:clock).and_call_original
+      expect(Rails.error).to have_received(:report).twice
       expect(CisPlatformCounts.by_rule(rules).fetch(rules.first.id)).to eq("pass" => 1)
       expect(described_class.differences).to eq([ rules.first.id, rules.first.current_version_id, "fail", "debian", "13", true ] => [ -1, nil ])
       described_class.rebuild!
@@ -292,6 +298,88 @@ RSpec.describe CisRuleCounts do
     end
   end
 
+  describe ".reconcile!" do
+    before do
+      host("deb-01", facts: passing)
+      host("deb-02", facts: failing)
+      host("ubu-01", os: ubuntu, facts: passing)
+      evaluate
+      described_class.fold!
+      allow(Rails.error).to receive(:report)
+    end
+
+    def corrected = described_class.reconcile!
+
+    it "heals drift in both directions and a stale host key, in one snapshot, and reports it once (review of #424)" do
+      rule = rules.first
+      c.execute("UPDATE cis_rule_fleet_counts SET hosts = hosts - 1 WHERE cis_rule_id = #{rule.id} AND result = 'fail'") # a missed +: the fleet looks safer
+      c.execute("UPDATE cis_rule_fleet_counts SET hosts = hosts + 2 WHERE cis_rule_id = #{rule.id} AND result = 'pass'") # a doubled +
+      c.execute("UPDATE cis_rule_count_hosts SET reported = false WHERE host_id = (SELECT min(id) FROM hosts)") # a key written with triggers off
+      expect(described_class.differences).not_to be_empty
+      result = corrected
+      expect(result.synced).to eq(1)
+      expect(result.corrected).not_to be_empty
+      expect(described_class.differences).to eq({})
+      expect(tally(described_class.read(CisRule.ids))).to eq(tally(CisPlatformCounts.scan(CisRule.ids)))
+      described_class.fold!
+      expect(tally(described_class.read(CisRule.ids))).to eq(tally(CisPlatformCounts.scan(CisRule.ids)))
+      expect(Rails.error).to have_received(:report).with(an_instance_of(described_class::Drift), handled: true, source: "cis_rule_counts").once
+
+      expect(corrected).to have_attributes(synced: 0, corrected: {}, skipped: false) # nothing left to heal, nothing reported
+      expect(Rails.error).to have_received(:report).once
+    end
+
+    it "heals a count below zero, so the pages read the counts again" do
+      c.execute("UPDATE cis_rule_fleet_counts SET hosts = -1 WHERE cis_rule_id = #{rules.first.id} AND result = 'pass'")
+      expect(described_class.read(CisRule.ids)).to be_nil
+      corrected
+      expect(tally(described_class.read(CisRule.ids))).to eq(tally(CisPlatformCounts.scan(CisRule.ids)))
+    end
+
+    it "does nothing while a backfill is pending" do
+      c.execute("INSERT INTO cis_rule_count_backfills (after_host_id, started_at) VALUES (0, now())")
+      expect(corrected).to have_attributes(skipped: true, synced: 0, corrected: {})
+      expect(deltas).to eq(0)
+    end
+
+    it "holds the backfill's cursor table SHARE in its snapshot, so a rebuild never interleaves with it" do
+      statements = []
+      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| statements << payload[:sql] }
+      corrected
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+      lock = statements.index("LOCK TABLE cis_rule_count_backfills IN SHARE MODE")
+      expect(lock).to be < statements.index { |sql| sql.include?("FROM cis_rule_fleet_counts") }
+    end
+  end
+
+  describe ".rebuild! when the count tables are busy" do
+    before do
+      host("deb-01", facts: passing)
+      evaluate
+      allow(described_class).to receive(:sleep)
+    end
+
+    it "waits at most the lock timeout a try, and tries again" do
+      tries = 0
+      allow(ScopedLockTimeout).to receive(:within).and_wrap_original do |original, *args, &block|
+        tries += 1
+        raise ActiveRecord::LockWaitTimeout if tries <= 2
+
+        original.call(*args, &block)
+      end
+      expect(described_class.rebuild!).to have_attributes(done: true)
+      expect(described_class).to have_received(:sleep).with(described_class::REBUILD_PAUSE).twice
+    end
+
+    it "gives up after its tries, changing nothing, and says why" do
+      before = tally(described_class.read(CisRule.ids))
+      allow(ScopedLockTimeout).to receive(:within).and_raise(ActiveRecord::LockWaitTimeout)
+      expect { described_class.rebuild! }.to raise_error(described_class::Busy, /busy for #{described_class::REBUILD_TRIES} tries of 2s/)
+      allow(ScopedLockTimeout).to receive(:within).and_call_original
+      expect(tally(described_class.read(CisRule.ids))).to eq(before)
+    end
+  end
+
   describe ".backfill! and .rebuild!" do
     before do
       Array.new(3) { |i| host("deb-0#{i}", facts: passing) }
@@ -316,9 +404,30 @@ RSpec.describe CisRuleCounts do
       expect(described_class.backfill!).to have_attributes(hosts: 0, done: true)
     end
 
+    it "never ends early when a rebuild restarts the backfill part-way: no partial count is shown (review of #424)" do
+      stub_const("#{described_class}::BACKFILL_HOSTS", 2)
+      3.times { |i| host("deb-1#{i}", facts: failing) } # six hosts in all: three pass, three fail
+      evaluate
+      allow(described_class).to receive(:backfill!).and_return(nil)
+      described_class.rebuild! # the upgrade's state: nothing counted, the backfill pending
+      allow(described_class).to receive(:backfill!).and_call_original
+      ticks = 0
+      allow(described_class).to receive(:clock).and_wrap_original do |original|
+        ticks += 1
+        described_class.rebuild!(deadline: -1) if ticks == 2 # the job has counted hosts 1 to 4; a rebuild runs one batch
+        original.call
+      end
+      described_class.backfill!(deadline: Float::INFINITY) # the job carries on to the end
+      allow(described_class).to receive(:clock).and_call_original
+      kept = described_class.read(CisRule.ids)
+      expect(kept.nil? || tally(kept) == tally(CisPlatformCounts.scan(CisRule.ids))).to be(true), "kept #{kept.inspect}"
+      described_class.backfill! while described_class.pending?
+      expect(tally(described_class.read(CisRule.ids))).to eq(tally(CisPlatformCounts.scan(CisRule.ids)))
+    end
+
     it "stops at a batch whose hosts stay busy past the lock timeout, leaving it for the next run" do
-      described_class.rebuild!(deadline: -1) # one batch of all three
-      c.execute("INSERT INTO cis_rule_count_backfills (after_host_id, started_at) VALUES (0, now())")
+      described_class.rebuild!(deadline: -1) # one batch of all three; the cursor is left after the last
+      c.execute("UPDATE cis_rule_count_backfills SET after_host_id = 0")
       allow(c).to receive(:execute).and_call_original
       allow(c).to receive(:execute).with(/FOR UPDATE/).and_raise(ActiveRecord::LockWaitTimeout)
       expect(described_class.backfill!).to have_attributes(hosts: 0, batches: 0, done: false)

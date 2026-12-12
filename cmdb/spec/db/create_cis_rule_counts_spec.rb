@@ -87,7 +87,7 @@ RSpec.describe CreateCisRuleCounts do
     allow(CisRuleCountsBackfillJob).to receive(:perform_later).and_raise(ActiveRecord::ConnectionNotEstablished)
     verbose = ActiveRecord::Migration.verbose
     ActiveRecord::Migration.verbose = true
-    expect { described_class.new.migrate(:up) }.to output(/could not enqueue CisRuleCountsBackfillJob.*rules:rebuild_counts/m).to_stdout
+    expect { described_class.new.migrate(:up) }.to output(/could not enqueue CisRuleCountsBackfillJob.*rules:backfill_counts/m).to_stdout
   ensure
     ActiveRecord::Migration.verbose = verbose
   end
@@ -96,6 +96,21 @@ RSpec.describe CreateCisRuleCounts do
     expect(CisRuleCountsBackfillJob.concurrency_limit).to eq(1)
     expect(CisRuleCountsBackfillJob.concurrency_duration).to be > CisRuleCountsBackfillJob::TIME_LIMIT
     expect(CisRuleCountsFoldJob.new.queue_name).to eq("realtime")
+    expect(CisRuleCountsFoldJob::TIME_LIMIT).to eq(2.seconds) # the realtime worker has one thread (review of #424)
+    expect(CisRuleCountsReconcileJob.new.queue_name).to eq("evaluation")
+    expect(CisRuleCountsReconcileJob.concurrency_limit).to eq(1)
+  end
+
+  it "reconciles in the daily job, and leaves it to the next day when a rebuild holds the counts" do
+    fleet(1)
+    c.execute("UPDATE cis_rule_count_hosts SET reported = false")
+    allow(Rails.error).to receive(:report)
+    expect(CisRuleCountsReconcileJob.perform_now).to have_attributes(synced: 1, skipped: false)
+    expect(exact?).to be(true)
+    c.execute("INSERT INTO cis_rule_count_backfills (after_host_id, started_at) VALUES (0, now())")
+    expect(CisRuleCountsReconcileJob.perform_now).to have_attributes(skipped: true)
+    allow(CisRuleCounts).to receive(:reconcile!).and_raise(ActiveRecord::LockWaitTimeout)
+    expect(CisRuleCountsReconcileJob.perform_now).to be_nil
   end
 
   it "folds in the fold job, and leaves the work to the next minute when another fold holds the lock" do

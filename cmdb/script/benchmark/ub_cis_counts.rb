@@ -6,6 +6,7 @@
 #   bin/rails runner script/benchmark/ub_cis_counts.rb readers    # the rules list and a version page, kept and scanned
 #   bin/rails runner script/benchmark/ub_cis_counts.rb evaluate   # evaluation with the triggers on and off, and the fold
 #   bin/rails runner script/benchmark/ub_cis_counts.rb os         # a host's os change (its results move key), on and off
+#   bin/rails runner script/benchmark/ub_cis_counts.rb reconcile  # the daily reconcile, with no drift and with some
 #
 # fill evaluates the first Debian and the first Ubuntu host, copies their rows to every other host of the same
 # platform with the triggers off (the hosts are copies of one template, so their results would be the same), then
@@ -184,6 +185,25 @@ module UbCisCountsBenchmark
     rebuild
   end
 
+  # The daily reconcile (CisRuleCounts.reconcile!), each the median of 3: with nothing to heal, and with drift made by
+  # hand in both directions on 100 keys' counts and 1,000 hosts' key rows (triggers off for those writes).
+  def reconcile
+    CisRuleCounts.fold!
+    quiet = Array.new(3) { timed { CisRuleCounts.reconcile! } }
+    puts "reconcile: nothing to heal, median of 3: #{median(quiet).round(1)} s (min #{quiet.min.round(1)}, max #{quiet.max.round(1)})"
+    drifted = Array.new(3) do
+      connection.execute("UPDATE cis_rule_fleet_counts SET hosts = hosts + (CASE WHEN random() < 0.5 THEN -1 ELSE 1 END) WHERE ctid IN (SELECT ctid FROM cis_rule_fleet_counts WHERE cis_rule_id IS NOT NULL LIMIT 100)")
+      connection.execute("SET session_replication_role = replica")
+      connection.execute("UPDATE cis_rule_count_hosts SET reported = NOT reported WHERE host_id IN (SELECT host_id FROM cis_rule_count_hosts ORDER BY host_id LIMIT 1000)")
+      connection.execute("SET session_replication_role = DEFAULT")
+      result = nil
+      seconds = timed { result = CisRuleCounts.reconcile! }
+      puts "reconcile: drift healed: #{result.synced} host keys synced, #{result.corrected.size} counts corrected in #{seconds.round(1)} s"
+      seconds
+    end
+    puts "reconcile: with drift, median of 3: #{median(drifted).round(1)} s; differences afterwards: #{CisRuleCounts.differences.size}"
+  end
+
   def rebuild
     seconds = timed { CisRuleCounts.rebuild! }
     puts "rebuild: #{seconds.round(1)} s; differences from cis_results: #{CisRuleCounts.differences.size}"
@@ -191,5 +211,5 @@ module UbCisCountsBenchmark
 end
 
 command = ARGV.first.to_s
-abort "Usage: bin/rails runner script/benchmark/ub_cis_counts.rb fill|readers|evaluate|os" unless %w[fill readers evaluate os].include?(command)
+abort "Usage: bin/rails runner script/benchmark/ub_cis_counts.rb fill|readers|evaluate|os|reconcile" unless %w[fill readers evaluate os reconcile].include?(command)
 UbCisCountsBenchmark.public_send(command)

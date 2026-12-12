@@ -47,7 +47,27 @@ Two or three tables, three or four trigger functions, a fold job, a batched back
 - **Row triggers with `WHEN` clauses** on `hosts`, `host_inventories` and `host_configs` (statement triggers only on `cis_results`), so heartbeats, reports with the same os, and every config report after the first call nothing.
 - **Readers fall back** to the count from `cis_results` while the backfill or a rebuild runs, or when a count is below zero (reported as drift), rather than showing a partial count.
 - **Tasks:** `rules:rebuild_counts`, `rules:check_counts`, `rules:backfill_counts` ([cis-rules.md](../../operations/cis-rules.md#the-rules-lists-fleet-counts)); the migration and `CisRuleCountsBackfillJob` follow #412's boot pattern ([upgrades.md](../../operations/upgrades.md#per-rule-fleet-counts-for-the-rules-list-415)).
-- **Specs:** `spec/models/cis_rule_counts_spec.rb` compares the kept counts with `CisPlatformCounts.scan` (and what both pages show, and the version page's count as read before #415) after every step of a walk through UB-CIS-SKIP's states and three random fleets, before and after each fold; `spec/services/cis_rule_counts_concurrency_spec.rb` covers a fold beside an open evaluation, a move and a count in either order, the backfill beside an evaluation, and two folds; `spec/db/create_cis_rule_counts_spec.rb` the migration and jobs. Sixteen mutants of the triggers, the fold, the reader and the backfill each fail them.
+- **From the review of #424:**
+  - **The backfill's cursor row is its one source of truth.** Each batch locks it, reads it, counts the hosts after it, and moves it on. A rebuild locks it first, so a backfill running alongside restarts from the rebuild's cursor instead of ending early. Before this fix, it could end early with 4 of 6 failing hosts counted and no fallback.
+  - **`rules:rebuild_counts` waits at most 2 s for the tables, 5 tries,** then changes nothing and says so.
+  - **`rules:check_counts` reads in one `REPEATABLE READ` snapshot.**
+  - **A daily reconcile** (`CisRuleCountsReconcileJob`, `rules:reconcile_counts`; owner decision 2026-12-12) heals drift in both directions and reports it.
+  - **The fold runs at most about 2 s a minute,** in batches of 10,000 deltas.
+  - **A count below zero is reported at most once every 15 minutes per process.**
+  - **The os is read by one pair of SQL functions,** `cis_rule_counts_os_id` and `cis_rule_counts_os_version`, shared by the triggers, the reconcile and `CisPlatformCounts`, and checked against `CisRules::Evaluator` over edge cases. That check found that `[:space:]` missed Ruby's other blank characters (a no-break space, for example), so the id test now lists Ruby's white space itself. `CisEvaluation::StaleRows` and #412's migration keep their own copy of the old expression (left for #412).
+  - **The recount runs with sorting off and 64 MB of work memory,** only in its own transaction. The planner estimates tens of millions of groups where there are about 150, and its disk sort took 13 to 23 s.
+- **Specs:**
+  - `spec/models/cis_rule_counts_spec.rb` compares the kept counts with `CisPlatformCounts.scan` after every step of a walk through UB-CIS-SKIP's states and three random fleets, before and after each fold. It also compares what both pages show, and the version page's count as read before #415. It covers the rebuild-during-backfill interleaving, the reconcile, the rebuild's retries and the drift report's limit.
+  - `spec/services/cis_rule_counts_concurrency_spec.rb` covers, on committed transactions:
+    - a fold beside an open evaluation;
+    - a move and a count, in either order;
+    - the backfill beside an evaluation, and beside a rebuild;
+    - `differences` and the reconcile with a write committed between their reads;
+    - a rebuild that gives up;
+    - two folds at once.
+  - `spec/models/cis_rule_counts_os_spec.rb` checks the os functions against `CisRules::Evaluator`.
+  - `spec/db/create_cis_rule_counts_spec.rb` covers the migration and the jobs.
+  - Twenty-six mutants fail them: sixteen from #415 and ten from the review's fixes. One more mutant, re-reading the cursor after waiting, survived because that code was dead, so the code was removed.
 
 ## Measured (#415)
 
@@ -69,6 +89,7 @@ Keeping the counts, on 2,000 hosts in 154 chunks (`evaluate`, 4 rounds, triggers
 | A host's os change (its 71 results move key) | 1.2 ms (3.8 ms a host against 2.3 ms without) | |
 | Fold | a first evaluation appended 222 deltas a chunk; folding them took 0.3 ms a chunk | |
 | Backfill / `rules:rebuild_counts` | 100,001 hosts in 501 batches of 200: 11.7 to 21.7 s (about 23 to 43 ms a batch holding its hosts); about 23,000 to 43,000 hosts fit in the migration's 5 s | |
+| Daily reconcile (`reconcile!`, review of #424) | 4.8 s with nothing to heal (median of 3, 4.7 to 5.8); 3.6 s healing 1,000 host keys and 292 counts; 0 differences afterwards. Load average 4 to 7 from other work. Of it: finding out-of-date host keys 0.85 s, the recount about 3.7 to 4.4 s (13.7 to 22.8 s with the planner's own sort) | |
 
 A million hosts waits for UB-SEED and UB-ACCEPT. The kept tables do not grow with hosts, so the readers should stay where they are; the backfill grows linearly (about 2 to 4 minutes, extrapolated).
 

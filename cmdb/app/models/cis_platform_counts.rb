@@ -19,10 +19,11 @@
 # The scan is also the specs' oracle for the kept counts.
 module CisPlatformCounts
   # The os the evaluator matches against, in SQL: an id that is a string that is not blank in Ruby's sense
-  # (CisRules::Evaluator.os_known? and its PRESENT_SQL), and a version_id that is a string (applies? compares it with strings).
-  OS_ID = "CASE WHEN jsonb_typeof(host_inventories.stable -> 'os' -> 'id') = 'string' " \
-          "AND (host_inventories.stable -> 'os' ->> 'id') ~ '#{CisRules::Evaluator::PRESENT_SQL}' THEN host_inventories.stable -> 'os' ->> 'id' END".freeze
-  OS_VERSION = "CASE WHEN jsonb_typeof(host_inventories.stable -> 'os' -> 'version_id') = 'string' THEN host_inventories.stable -> 'os' ->> 'version_id' END".freeze
+  # (CisRules::Evaluator.os_known?, with its PRESENT_SQL), and a version_id that is a string (applies? compares it with
+  # strings). One copy, shared with the counts' triggers and the reconcile (db/functions/cis_rule_counts_os_*; review of
+  # #424); spec/models/cis_rule_counts_os_spec.rb checks that it uses PRESENT_SQL and agrees with the evaluator.
+  OS_ID = "cis_rule_counts_os_id(host_inventories.stable)".freeze
+  OS_VERSION = "cis_rule_counts_os_version(host_inventories.stable)".freeze
   REPORTED = "host_configs.host_id IS NOT NULL".freeze
   JOINS = "LEFT JOIN host_inventories ON host_inventories.host_id = hosts.id LEFT JOIN host_configs ON host_configs.host_id = hosts.id".freeze
 

@@ -16,6 +16,10 @@ development:
   cis_rule_counts_fold:
     class: CisRuleCountsFoldJob
     schedule: every minute
+  # UB-CIS-COUNTS (review of #424): the per-rule fleet counts reconciled with the CIS results, healing any drift.
+  cis_rule_counts_reconcile:
+    class: CisRuleCountsReconcileJob
+    schedule: every day at 5:23am
   liveness_evaluation:
     class: LivenessEvaluationJob
     schedule: every minute
@@ -71,6 +75,10 @@ production:
   cis_rule_counts_fold:
     class: CisRuleCountsFoldJob
     schedule: every minute
+  # UB-CIS-COUNTS (review of #424): the per-rule fleet counts reconciled with the CIS results, healing any drift.
+  cis_rule_counts_reconcile:
+    class: CisRuleCountsReconcileJob
+    schedule: every day at 5:23am
   # FR-1.4: at least once a minute.
   liveness_evaluation:
     class: LivenessEvaluationJob
