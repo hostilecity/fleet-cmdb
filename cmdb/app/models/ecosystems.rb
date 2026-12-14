@@ -13,8 +13,10 @@ module Ecosystems
   # ecosystems, each in one role:
   # - verdicts: the advisories whose ranges give the profile's verdicts and fixes. Exactly one, listed first.
   # - backports: read only for the release's backports (BACKPORTS, #274, #304).
-  # - pro_fix: read only for the Ubuntu Pro fix beside a verdict (UB-MATCH's pro_fixed_version), never a verdict or a fix.
+  # - pro_fix: read only for the Ubuntu Pro fix beside a verdict (UB-MATCH's pro_fixed_version and pro_pocket), never a
+  #   verdict or a fix.
   # - pro: the Pro entry decides where it has one in an enabled pocket ("pockets"), otherwise the verdicts entry (UB-PRO).
+  #   Until UB-PRO builds that, it is read as pro_fix: the Pro fix is stored beside the verdict, never as its fix.
   # Every place where a profile meets an ecosystem reads this table: VulnerabilityMatcher::Chunks.touches and restamp!,
   # AdvisoryImport.covering, HostContext's "no advisory data", Advisories::Freshness, HostComplianceRead's
   # advisory_data_stale, and SignedSources (by "family"). "feed" names the advisory feed the profile's data comes from.
@@ -147,6 +149,17 @@ module Ecosystems
   def backports_ecosystems = PROFILES.values.flat_map { |row| row["reads"].select { |_, role| role == "backports" }.keys }.uniq
 
   def imported?(ecosystem) = imported.include?(ecosystem)
+
+  # The roles in which an ecosystem's entries are Ubuntu Pro fixes, published in a pocket (POCKETS).
+  PRO_ROLES = %w[pro_fix pro].freeze
+
+  # Whether some profile reads the ecosystem for Pro fixes (Ubuntu:Pro:26.04:LTS): the importer keeps each of its
+  # entries' pocket (advisory_packages.pocket, UB-MATCH).
+  def pocketed?(ecosystem) = readers(ecosystem).any? { |_, role| PRO_ROLES.include?(role) }
+
+  # The ecosystems a profile reads for Pro fixes beside its verdicts ("Ubuntu:26.04:LTS" -> ["Ubuntu:Pro:26.04:LTS"]),
+  # [] for none: matching stores their fix as chunk_matches.pro_fixed_version, never as the verdict's fix (UB-MATCH).
+  def pro_fix_ecosystems(profile) = reads(profile).select { |_, role| PRO_ROLES.include?(role) }.keys
 
   # The ecosystem a host ecosystem's backports are built from ("Debian:13" -> "Debian:14"), or nil.
   def backports_from(ecosystem) = BACKPORTS.dig(ecosystem, "from")

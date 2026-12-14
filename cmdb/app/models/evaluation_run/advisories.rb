@@ -39,15 +39,29 @@ class EvaluationRun
   # transitions' check that every chunk is current with the newest import.
   class Advisories
     # The scope of a re-match started because how packages of sources are matched changed, not their advisories
-    # (#270: a row added to config/signed_sources.yml), in every supported profile whose family has rows in that table
-    # (Debian's until Ubuntu's are added, ADR 0036 section 3): the same work as an import that changed them, labelled for
-    # its progress line. nil when no such profile exists or no source is given.
-    def self.matching_scope(sources)
+    # (#270: a row added to config/signed_sources.yml; bin/rails vulnerabilities:rematch): the same work as an import
+    # that changed them, labelled for its progress line. nil when no source is given, or no profile is left.
+    #
+    # Which profiles (UB-MATCH, from the review of #420): with profile, that supported profile alone. Otherwise each
+    # supported profile gets the sources its family's signed-source rows map to (SignedSources.sources), plus every
+    # source no family's rows map, so a re-match after a Debian-only row change (SOURCES=shim) stays Debian's, and one
+    # for a source no row maps (a row just removed, or an ordinary source) reaches every profile, since the family it
+    # mattered to is not known.
+    #
+    # Supersession (covers?): imports are per feed, so an import names one family's ecosystems. A re-match scope naming
+    # profiles of both families (SOURCES=linux: Debian's linux-signed-amd64 and Ubuntu's linux-signed both map to linux)
+    # is therefore never superseded by an import, only by a later re-match that covers it; a failed one stays failed on
+    # Data sources until it is retried or re-run. A scope of one family's profile is superseded by that feed's import of
+    # the same sources, as before.
+    def self.matching_scope(sources, profile: nil)
       sources = Array(sources).compact_blank.uniq.sort
-      profiles = Ecosystems.supported.select { |profile| SignedSources.rules(profile).any? }
-      return nil if sources.empty? || profiles.empty?
+      return nil if sources.empty?
+      raise ArgumentError, "#{profile} is not a profile of the fleet (#{Ecosystems.supported.join(', ')})" if profile && !Ecosystems.supported.include?(profile)
 
-      { "packages" => profiles.index_with { sources }, "reason" => "matching" }
+      mapped = Ecosystems.supported.index_with { |each| SignedSources.sources(each) }
+      unmapped = sources - mapped.values.flatten
+      packages = (profile ? { profile => sources } : mapped.transform_values { |own| (sources & own) | unmapped }).reject { |_, list| list.empty? }
+      packages.empty? ? nil : { "packages" => packages.transform_values(&:sort), "reason" => "matching" }
     end
 
     # The scope of a re-match of every stored backport (#274: bin/rails vulnerabilities:rematch_backports, and the first
@@ -140,7 +154,8 @@ class EvaluationRun
     # matches the newer advisories. A run with a bound (#273) takes the lowest bound of those it supersedes as it splits,
     # or none when one has none (absorb_bounds). Per ecosystem: one all-changed covers any sources of it; only all
     # covers all (third review of #423), so a run superseding another keeps "all" whenever either has it, and an
-    # all-changed run is never superseded by one naming sources, nor by one all-changed on another ecosystem.
+    # all-changed run is never superseded by one naming sources, nor by one all-changed on another ecosystem. An import
+    # names one feed's ecosystems, so it never covers a re-match spanning both families (matching_scope).
     def covers?(other)
       other.is_a?(Advisories) && (other.all - all).empty? &&
         other.packages.all? { |ecosystem, sources| all.include?(ecosystem) || (sources - packages.fetch(ecosystem, [])).empty? }

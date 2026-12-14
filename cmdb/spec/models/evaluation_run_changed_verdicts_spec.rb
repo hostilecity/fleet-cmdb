@@ -157,7 +157,9 @@ RSpec.describe "An import's run re-matches only the hosts whose chunk verdicts c
   end
 
   it "supersedes a failed re-match without a bound, splitting under the rule from before #273, so Data sources clears (review of #332, P1)" do
-    failed = EvaluationRun.create!(kind: "advisories", scope: EvaluationRun::Advisories.matching_scope(%w[linux]), state: "failed", finished_at: Time.current)
+    # A Debian-only re-match: one naming linux in every profile spans both families, which no import supersedes (UB-MATCH).
+    failed = EvaluationRun.create!(kind: "advisories", scope: EvaluationRun::Advisories.matching_scope(%w[linux], profile: "Debian:13"), state: "failed",
+                                   finished_at: Time.current)
     expect(EvaluationRun.shown_for_advisories).to eq(failed)
     run = import_and_run(kernel_cve(fixed: "6.12.88-1", modified: "2026-10-21T00:00:00Z", summary: "Text only"))
     expect(failed.reload).to have_attributes(state: "superseded", superseded_by_id: run.id)

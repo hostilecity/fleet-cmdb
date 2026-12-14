@@ -1,4 +1,5 @@
-# Signed-template source packages (#270): matched as the source package Debian's advisories name.
+# Signed-template source packages (#270): matched as the source package the distribution's advisories name. Rows are
+# per distribution family (Ecosystems::PROFILES' family): Debian's, and Ubuntu's since UB-MATCH (#383).
 #
 # For UEFI Secure Boot, Debian builds some packages twice: the code is built by one source package (linux, shim), and
 # a second "signed template" source package (linux-signed-amd64, shim-signed) repackages the binaries with Debian's
@@ -45,7 +46,21 @@
 # Chunk verdicts are kept until an import changes their sources' advisories, so after adding or changing a row,
 # queue a re-match of its source: bin/rails vulnerabilities:rematch SOURCES=<source> (or a migration, as
 # RematchSignedSources did for these rows).
+#
+# Ubuntu 26.04 LTS (UB-MATCH, ADR 0036 section 3), checked against UB-SPIKE's listing of every amd64 binary of linux,
+# linux-signed and linux-meta in 26.04's archive (cmdb/spec/fixtures/ubuntu/kernel/archive-binaries.tsv, 2026-12-08):
+# - linux-signed builds two binaries per kernel ABI, the signed images linux-image-<abi>-generic and
+#   linux-image-uc-<abi>-generic, each at its kernel's own version (7.0.0-22.22 and 7.0.0-48.48 from linux 7.0.0-22.22
+#   and 7.0.0-48.48; all 26 of the listing's linux-signed rows), so version rule binary holds, as for Debian. Ubuntu's
+#   advisories name the kernel as linux (UBUNTU-CVE-2015-7837 in cmdb/spec/fixtures/ubuntu/osv).
+# - linux-meta is not a signed template: its metapackages carry no kernel code (ADR 0036 section 6) and keep their own
+#   source. linux itself builds the unsigned image, the modules, headers and tools under its own name.
+# - The listing has no other signed source. Ubuntu's shim-signed, grub-efi-amd64-signed and fwupd-signed are outside
+#   it, so their builds are not checked here and they have no row: their packages are matched under their reported
+#   source only, as Debian's grub and fwupd ones are.
 Debian:
   - { signed: linux-signed-amd64, source: linux, version: binary }
   - { signed: linux-signed-arm64, source: linux, version: binary }
   - { signed: shim-signed, source: shim, version: after_signed_version, binaries: [ shim-signed ] }
+Ubuntu:
+  - { signed: linux-signed, source: linux, version: binary }

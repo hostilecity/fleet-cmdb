@@ -26,7 +26,10 @@ module Advisories
 
     LIVEPATCH = /\ALSN-/
 
-    Package = Data.define(:ecosystem, :package, :ranges, :fixed_version)
+    # pocket: where an entry of an ecosystem read for Ubuntu Pro fixes is published (pocket_of), nil for other ecosystems.
+    Package = Data.define(:ecosystem, :package, :ranges, :fixed_version, :pocket) do
+      def initialize(ecosystem:, package:, ranges:, fixed_version:, pocket: nil) = super
+    end
 
     ID = /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/
     # Debian source package names, as dpkg allows them (lower case).
@@ -103,6 +106,32 @@ module Advisories
     CLEAN_PIECE = /.{1,#{CLEAN_CHUNK}}/m
     LEADING_SPACE = /\A[[:space:]]/
     TRAILING_SPACE = /[[:space:]]\z/
+
+    # The pocket of a Ubuntu Pro entry (UB-MATCH, ADR 0036 Amendment 1), from its purl's distro qualifier
+    # ("esm-apps/resolute"): "esm-infra" or "esm-apps" (Ecosystems::POCKETS) for "<pocket>/<release>", "other" for any
+    # other value (the Livepatch entries' "resolute"), nil when no entry has a distro qualifier. When the entries naming
+    # one source disagree, or only some have one, "other": never a host's fix on any profile (A1), the cautious reading.
+    def self.pocket_of(entries)
+      pockets = entries.map { |entry| distro_pocket(entry.dig("package", "purl")) }.uniq
+      return pockets.first if pockets.size == 1
+
+      "other"
+    end
+
+    # The pocket a purl's distro qualifier names, as pocket_of, or nil without one. Qualifiers are percent-decoded
+    # (the purl specification allows "esm-apps%2Fresolute").
+    def self.distro_pocket(purl)
+      return nil unless purl.is_a?(String) && purl.length <= URL_LIMIT
+
+      query = purl.split("#", 2).first.split("?", 2)[1] or return nil
+      value = query.split("&").filter_map { |pair| pair.split("=", 2) }.find { |key, _| key == "distro" }&.last
+      return nil if value.nil?
+
+      pocket, release, extra = URI.decode_uri_component(value).split("/", 3)
+      Ecosystems::POCKETS.include?(pocket) && release.to_s.match?(/\A[a-z]+\z/) && extra.nil? ? pocket : "other"
+    rescue ArgumentError
+      "other"
+    end
 
     # The id from a parsed document, if it has a valid one, for reporting a malformed record.
     def self.id_of(data) = data.is_a?(Hash) && data["id"].is_a?(String) && data["id"].match?(ID) ? data["id"] : nil
@@ -206,7 +235,7 @@ module Advisories
       grouped.map do |(ecosystem, package), entries|
         ranges = entries.flat_map { |entry| ranges_of(entry) }
         fixed = ranges.flatten.filter_map { |event| event["fixed"] }.first
-        Package.new(ecosystem:, package:, ranges:, fixed_version: fixed)
+        Package.new(ecosystem:, package:, ranges:, fixed_version: fixed, pocket: Ecosystems.pocketed?(ecosystem) ? self.class.pocket_of(entries) : nil)
       end
     end
 

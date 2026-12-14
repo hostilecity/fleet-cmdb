@@ -12,6 +12,7 @@ module FleetBenchmark
     end
 
     def call
+      print_profiles
       puts format("%-72s %10s %10s %10s %8s %12s", "job", "median ms", "min ms", "max ms", "units", "ms per unit")
       measurements.each do |name, (units, work, setup, warm)|
         next if @only && !name.include?(@only)
@@ -98,6 +99,48 @@ module FleetBenchmark
           work.prepare!
           work.call(Host.minimum(:id)..Host.maximum(:id))
         }, nil, true ]
+        all.merge!(kernel_measurement(profile, ecosystem, label.(profile)))
+      end
+    end
+
+    # UB-MATCH: an import's run for one changed kernel advisory, as ADR 0034 runs it (rolled back): the bound drawn, a
+    # new advisory for the profile's ecosystem naming linux with a fix above the newest kernel the seed's hosts hold
+    # (a signed image is matched as linux, SignedSources), then the run's prepare (the chunks holding linux matched
+    # again), its split (the sets holding a chunk numbered above the bound) and the transitions of those sets' hosts.
+    # Its units are the hosts the run reaches. Only for a profile whose hosts hold a kernel (the Ubuntu template has the
+    # archive's kernel pair; the Debian template's simulated packages have none).
+    def kernel_measurement(profile, ecosystem, label)
+      entries = PackageChunkEntry.where("COALESCE(source, name) IN (?)", SignedSources.reported(%w[linux], profile))
+                                 .where(package_chunk_id: ChunkEvaluation.where(ecosystem: profile).select(:package_chunk_id))
+      scheme = PackageVersions.for(Ecosystems.manager(profile))
+      newest = entries.distinct.pluck(:version).max { |a, b| scheme.compare(scheme.parse(a), scheme.parse(b)) }
+      return {} unless newest
+
+      reached = nil
+      run = lambda do
+        bound = ChunkEvaluation.next_version
+        advisory = Advisory.create!(advisory_id: "BENCH-KERNEL-#{profile.tr(':', '-')}", source: "benchmark", summary: "A kernel advisory changed by the benchmark",
+                                    aliases: [ "CVE-2099-9999999" ], severity: "high", modified_at: Time.current)
+        advisory.packages.create!(ecosystem:, package: "linux", ranges: [ [ { "introduced" => "0" }, { "fixed" => "#{newest}+bench1" } ] ], fixed_version: "#{newest}+bench1")
+        scope = { "packages" => { ecosystem => %w[linux] }, "changed_after" => bound }
+        record = EvaluationRun.create!(kind: "advisories", scope:)
+        work = EvaluationRun::Advisories.new(scope, record.id)
+        work.prepare!
+        work.record_sets!
+        ids = work.hosts.order(:id).pluck(:id)
+        reached = ids.size
+        ids.each_slice(1_000) { |slice| work.call(slice.first..slice.last) }
+        true
+      end
+      rolled_back { run.call } # untimed: counts the hosts it reaches, for the units
+      { "advisory import#{label}: one changed kernel advisory, its run (per affected host)" => [ reached, -> { rolled_back { run.call } } ] }
+    end
+
+    # The distinct chunks and verdict rows of each profile, printed once (UB-MATCH's "full match" line).
+    def print_profiles
+      ChunkEvaluation.group(:ecosystem).order(:ecosystem).count.each do |profile, chunks|
+        puts format("profile %-24s %8d chunks %10d verdicts %10d hosts", profile, chunks, ChunkMatch.where(ecosystem: profile).count,
+                    HostVulnerabilityEvaluation.where(ecosystem: profile).count)
       end
     end
 

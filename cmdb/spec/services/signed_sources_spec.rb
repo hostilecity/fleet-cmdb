@@ -57,8 +57,9 @@ RSpec.describe SignedSources do
 
     it "loads the repository's table" do
       table = described_class.load(Rails.root.join("config/signed_sources.yml"))
-      expect(table.keys).to eq([ "Debian" ])
+      expect(table.keys).to eq(%w[Debian Ubuntu])
       expect(table["Debian"]["shim-signed"]).to have_attributes(source: "shim", version: "after_signed_version", binaries: [ "shim-signed" ])
+      expect(table["Ubuntu"].values).to eq([ SignedSources::Rule.new(signed: "linux-signed", source: "linux", version: "binary", binaries: nil) ]) # UB-MATCH
       expect(table).to be_frozen
     end
 

@@ -183,22 +183,33 @@ end
 
 namespace :vulnerabilities do
   # After a row is added to config/signed_sources.yml (#270): chunk verdicts are kept until an import changes their
-  # sources' advisories, so the new row has no effect until the chunks holding its sources are matched again.
-  desc "Queue a background re-match of the chunks and hosts holding packages built from SOURCES (comma-separated advisory source names, e.g. SOURCES=linux)"
+  # sources' advisories, so the new row has no effect until the chunks holding its sources are matched again. PROFILE=
+  # (UB-MATCH) limits it to one profile; otherwise each profile gets the sources its family's rows map, and a source no
+  # row maps goes to every profile (EvaluationRun::Advisories.matching_scope). A re-match naming both families is
+  # superseded only by a later re-match, never by an import (imports are per feed).
+  desc "Queue a background re-match of the chunks and hosts holding packages built from SOURCES (comma-separated advisory source names, e.g. SOURCES=linux; " \
+       "optionally PROFILE=Debian:13 or Ubuntu:26.04:LTS)"
   task rematch: :environment do
     items = ENV["SOURCES"].to_s.split(",", -1).map(&:strip)
-    abort "Usage: bin/rails vulnerabilities:rematch SOURCES=linux[,shim] (the source names Debian's advisories use)" if items.all?(&:empty?)
+    usage = "Usage: bin/rails vulnerabilities:rematch SOURCES=linux[,shim] [PROFILE=#{Ecosystems.supported.join('|')}] " \
+            "(the source package names the advisories use; without PROFILE, every profile whose family's signed-source rows map them, " \
+            "and every profile for a source no row maps)"
+    abort usage if items.all?(&:empty?)
     abort "SOURCES has an empty name (#{ENV['SOURCES'].inspect}): separate source names with single commas" if items.any?(&:empty?)
     abort "Not a source package name: #{items.grep_v(SignedSources::NAME).join(', ')}" if items.grep_v(SignedSources::NAME).any?
+    profile = ENV["PROFILE"].presence
+    abort "PROFILE=#{profile} is not a profile of the fleet: use one of #{Ecosystems.supported.join(', ')}" if profile && !Ecosystems.supported.include?(profile)
 
     sources = items.uniq
-    held = PackageChunkEntry.where("COALESCE(source, name) IN (?)", SignedSources.reported(sources)).distinct.pluck(Arel.sql("COALESCE(source, name)"))
-    unknown = sources.reject { |source| held.include?(source) || SignedSources.reported([ source ]).intersect?(held) }
+    held = PackageChunkEntry.where("COALESCE(source, name) IN (?)", SignedSources.reported(sources, profile)).distinct.pluck(Arel.sql("COALESCE(source, name)"))
+    unknown = sources.reject { |source| held.include?(source) || SignedSources.reported([ source ], profile).intersect?(held) }
     warn "Warning: no stored package is built from #{unknown.join(', ')}; check the spelling (the re-match finds nothing to do for it)." if unknown.any?
 
-    scope = EvaluationRun::Advisories.matching_scope(sources)
+    scope = EvaluationRun::Advisories.matching_scope(sources, profile:)
     run = EvaluationRun.start!("advisories", scope)
-    puts "Queued re-match #{run.id} for #{sources.join(', ')} in #{scope['packages'].keys.join(', ')}: its progress is on the Data sources page."
+    families = scope["packages"].keys.map { |each| Ecosystems.family(each) }.uniq
+    puts "Queued re-match #{run.id} for #{scope['packages'].map { |each, list| "#{list.join(', ')} in #{each}" }.join('; ')}: its progress is on the Data sources page."
+    puts "It names more than one distribution, so only a later re-match, never an advisory import, supersedes it." if families.size > 1
   end
 
   # #274: after a rollback and roll forward, or a change to Ecosystems::BACKPORTS. Only the chunks holding a backport

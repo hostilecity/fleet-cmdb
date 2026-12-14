@@ -101,7 +101,7 @@ Everything that depends on the distribution is keyed by an **ecosystem** string,
 | `Ecosystems::PROFILES` (new; replaces `backports_into` for `touches`) | `Debian:13` reads `Debian:13`, plus `Debian:14` and `Debian:15` for backports | `Ubuntu:26.04:LTS`, and `Ubuntu:26.04:LTS+pro`, `+pro-infra` and `+pro-apps` (below; Amendment 1) |
 | `config/triage_releases.yml` | `trixie` | `resolute`, under a new `ubuntu:` tracker |
 | `config/triage_applicability.yml` | `Debian` family | `Ubuntu` family (section 6) |
-| `config/signed_sources.yml` | `linux-signed-amd64`, `shim-signed` | `linux-signed` to `linux`, version rule `binary` (from the package facts above); others after UB-SPIKE's listing |
+| `config/signed_sources.yml` | `linux-signed-amd64`, `shim-signed` | `linux-signed` to `linux`, version rule `binary` (from the package facts above); others after UB-SPIKE's listing (UB-MATCH, #383, checked it: `linux-signed` is its only signed source) |
 | CIS rule files | `config/rules/debian-13.yml` | `config/rules/ubuntu-26.04.yml` (section 7) |
 
 **Matching profiles and Ubuntu Pro.** A host is matched against one **matching profile**. Its key is stored as the host's ecosystem in `host_vulnerability_evaluations`, and as the ecosystem of `chunk_evaluations` and `chunk_matches`. A profile key is its verdicts ecosystem or `<verdicts ecosystem>+<suffix>`: the standard profiles (`Debian:13`, `Ubuntu:26.04:LTS`) coincide with their OSV name on purpose, so code that reads ecosystems literally stays correct for them, and a `+` key is never an OSV ecosystem name and no profile reads one, so it cannot be mistaken for one. The server refuses to boot otherwise (UB-PROFILE, review of #420; owner's OK pending on #420).

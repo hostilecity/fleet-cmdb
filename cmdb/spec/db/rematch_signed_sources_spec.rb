@@ -19,7 +19,8 @@ RSpec.describe RematchSignedSources do
 
     expect { migrate }.to change(EvaluationRun, :count).by(1)
     run = EvaluationRun.last
-    expect(run).to have_attributes(kind: "advisories", scope: { "packages" => { "Debian:13" => %w[linux shim] }, "reason" => "matching" })
+    # Since UB-MATCH, each profile with the sources its family's rows map (Ubuntu's linux-signed row maps linux).
+    expect(run).to have_attributes(kind: "advisories", scope: { "packages" => { "Debian:13" => %w[linux shim], "Ubuntu:26.04:LTS" => %w[linux] }, "reason" => "matching" })
     expect(EvaluationRunJob).to have_been_enqueued.with(run.id)
     perform_enqueued_jobs { EvaluationRunJob.perform_now(run.id) }
     expect(VulnerabilityFinding.with_details.pluck(:package, :source, :state)).to eq([ [ "linux-image-6.12.48+deb13-amd64", "linux", "open" ] ])

@@ -1,9 +1,10 @@
-# Debian's signed-template source packages (#270, ADR 0011): a binary whose reported source is linux-signed-amd64 or
-# shim-signed is matched as linux or shim, the source Debian's advisories name, with that source's version read
-# from the binary's. The table is cmdb/config/signed_sources.yml (SignedSources.table, checked when the server
-# starts), which says why each row is there and why grub and fwupd's signed packages are not. This module is the
-# only place the mapping is made: chunk matching, the resolution of a finding, and finding the chunks and hosts an
-# advisory change touches all go through it.
+# Signed-template source packages (#270, ADR 0011; Ubuntu's since UB-MATCH, ADR 0036 section 3): a binary whose
+# reported source is linux-signed-amd64 or shim-signed on Debian, or linux-signed on Ubuntu, is matched as linux or shim,
+# the source the distribution's advisories name, with that source's version read from the binary's. Rows are per
+# distribution family (Ecosystems.family). The table is cmdb/config/signed_sources.yml (SignedSources.table, checked
+# when the server starts), which says why each row is there and why grub and fwupd's signed packages are not. This
+# module is the only place the mapping is made: chunk matching, the resolution of a finding, and finding the chunks
+# and hosts an advisory change touches all go through it.
 module SignedSources
   # One row: the source the advisories name, the version rule, and the binaries it covers (nil: all of them).
   Rule = Data.define(:signed, :source, :version, :binaries) do
