@@ -29,6 +29,9 @@ RSpec.describe "Distribution-neutral wording" do
     "app/views/agent_installs/show.html.erb" => [ 1, "names both distributions the agent supports (\"Needs Debian 13 or Ubuntu 26.04 LTS\", UB-AGENT-INSTALL)" ],
     "app/helpers/agent_releases_helper.rb" => [ 1, "a comment naming both distributions whose archives carry the install commands' packages" ],
     "app/helpers/debian_triage_helper.rb" => [ 1, "Debian's tracker lines: a comment on the Debian release name the tracker panel shows" ],
+    "app/views/task_creations/confirm.html.erb" => [ 1, "names the fleet profile's two releases (\"Debian 13 or Ubuntu 26.04 LTS, on x86_64\", UB-TASKS)" ],
+    "app/views/task_creations/guides/_apply_package_updates.html.erb" => [ 2, "names both releases the update task runs on (UB-TASKS)" ],
+    "app/helpers/tasks_helper.rb" => [ 1, "the not_in_fleet_profile refusal names the fleet profile's two releases (UB-TASKS)" ],
     "app/helpers/rules_helper.rb" => [ 3, "comments quoting the rule language's platforms (\"debian 13\", \"2 hosts are not debian 13\", the fleet profile's hint), never page words of their own" ]
   }
 

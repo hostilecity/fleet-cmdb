@@ -4,15 +4,18 @@
 #
 # Where the data's publisher does not serve the download itself, the page names who is contacted and, after it, whose
 # data it is (review of #432): by default KEV comes from CISA's mirror on GitHub and EPSS from Empirical Security, not
-# from CISA or FIRST. A host this list does not know is named as it is configured.
+# from CISA or FIRST. A host this list does not know is named as it is configured. Canonical's feed keeps UB-OSV's
+# words, with the host it is downloaded from after them ("Canonical's Ubuntu security data at
+# security-metadata.canonical.com").
 module OutsideSources
-  # [what the privacy page calls it, the setting that turns it on, whether the page names the host it downloads from]
-  # in the order the page names them.
+  # [what the privacy page calls it, the setting that turns it on, how it names the host it downloads from: not at all
+  # (nil), "<who> for <name>" (:for), or "<name> at <host>" (:at)] in the order the page names them.
   SECURITY_INFORMATION = [
-    [ "OSV", -> { Rails.configuration.x.advisories.feed_url }, false ],
-    [ "the Debian Security Tracker", -> { Rails.configuration.x.debian_triage.tracker_url }, false ],
-    [ "CISA's Known Exploited Vulnerabilities catalog", -> { Rails.configuration.x.signals.kev_url }, true ],
-    [ "FIRST's EPSS scores", -> { Rails.configuration.x.signals.epss_url }, true ]
+    [ "OSV", -> { Rails.configuration.x.advisories.feed_url }, nil ],
+    [ "the Debian Security Tracker", -> { Rails.configuration.x.debian_triage.tracker_url }, nil ],
+    [ "Canonical's Ubuntu security data", -> { Rails.configuration.x.advisories.ubuntu_feed_url }, :at ],
+    [ "CISA's Known Exploited Vulnerabilities catalog", -> { Rails.configuration.x.signals.kev_url }, :for ],
+    [ "FIRST's EPSS scores", -> { Rails.configuration.x.signals.epss_url }, :for ]
   ].freeze
 
   # Who a download host is, in words, for the hosts the defaults and CISA's own feed use.
@@ -22,16 +25,17 @@ module OutsideSources
 
   # The sources turned on, in order: "OSV", or "GitHub for CISA's Known Exploited Vulnerabilities catalog".
   def security_information
-    SECURITY_INFORMATION.filter_map do |name, url, by_host|
+    SECURITY_INFORMATION.filter_map do |name, url, style|
       configured = url.call
       next if configured.blank?
 
-      by_host ? "#{host_name(configured)} for #{name}" : name
+      case style
+      when :for then "#{HOSTS.fetch(host(configured)) { host(configured) }} for #{name}"
+      when :at then "#{name} at #{host(configured)}"
+      else name
+      end
     end
   end
 
-  def host_name(url)
-    host = URI.parse(url).host.to_s.downcase
-    HOSTS.fetch(host, host)
-  end
+  def host(url) = URI.parse(url).host.to_s.downcase
 end

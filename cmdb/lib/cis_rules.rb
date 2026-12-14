@@ -14,7 +14,7 @@ module CisRules
   DEFINITION_FIELDS = %w[reference title severity applies_to fact condition remediation].freeze
   # The starter rule file of each release in the fleet profile (Ecosystems::TABLE's profiles; DEC-36, UB-NEUTRAL), as
   # bin/rails rules:import FILE= takes it. The Configuration tab's empty state names the host's own, or every one for a
-  # host outside the profile. ubuntu-26.04.yml comes with UB-CIS.
+  # host outside the profile. A spec checks each file exists.
   STARTER_FILES = { "Debian:13" => "config/rules/debian-13.yml", "Ubuntu:26.04:LTS" => "config/rules/ubuntu-26.04.yml" }.freeze
 
   # Everything a version of a rule says. Its content hash decides whether an import creates a new version.

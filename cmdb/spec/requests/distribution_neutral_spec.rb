@@ -50,8 +50,9 @@ RSpec.describe "Distribution-neutral words (UB-NEUTRAL)", type: :request do
         expect(counts.uniq.size).to eq(1)
       end
 
-      it "names one starter file for each release in the fleet profile" do
+      it "names one starter file for each release in the fleet profile, and every one exists (review of #432)" do
         expect(CisRules::STARTER_FILES.keys).to match_array(Ecosystems.supported)
+        CisRules::STARTER_FILES.each_value { |file| expect(Rails.root.join(file)).to be_file, "#{file} is named on the Configuration tab and in install-server.md, but is missing" }
       end
     end
 
@@ -163,21 +164,23 @@ RSpec.describe "Distribution-neutral words (UB-NEUTRAL)", type: :request do
     it "names every source the server is configured to download, from one list" do
       get privacy_path
       expect(page.at_css("article.privacy").text.squish)
-        .to include("The server downloads public security information (from OSV, the Debian Security Tracker, GitHub for CISA's Known Exploited " \
-                    "Vulnerabilities catalog, and Empirical Security for FIRST's EPSS scores) and agent updates (from GitHub). Nothing about you is sent to them.")
-      expect(page.at_css("article.privacy .muted").text).to eq("Last updated 12 December 2026")
+        .to include("The server downloads public security information (from OSV, the Debian Security Tracker, Canonical's Ubuntu security data at " \
+                    "security-metadata.canonical.com, GitHub for CISA's Known Exploited Vulnerabilities catalog, and Empirical Security for FIRST's EPSS scores) and agent updates (from GitHub). Nothing about you is sent to them.")
+      expect(page.at_css("article.privacy .muted").text).to eq("Last updated 14 December 2026")
     end
 
-    it "names the host it downloads KEV and EPSS from, as configured" do
+    it "names the host it downloads Ubuntu's data, KEV and EPSS from, as configured" do
+      allow(Rails.configuration.x.advisories).to receive(:ubuntu_feed_url).and_return("https://security-metadata.example.lan/osv/osv-all.tar.xz")
       allow(Rails.configuration.x.signals).to receive_messages(kev_url: "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
                                                                epss_url: "https://mirror.example.lan/epss_scores-current.csv.gz")
       get privacy_path
       expect(page.at_css("article.privacy").text.squish)
-        .to include("CISA for CISA's Known Exploited Vulnerabilities catalog, and mirror.example.lan for FIRST's EPSS scores)")
+        .to include("Canonical's Ubuntu security data at security-metadata.example.lan, CISA for CISA's Known Exploited Vulnerabilities catalog, and mirror.example.lan for FIRST's EPSS scores)")
     end
 
     it "leaves out a source whose download is turned off, and says only agent updates when every one is" do
       allow(Rails.configuration.x.debian_triage).to receive(:tracker_url).and_return(nil)
+      allow(Rails.configuration.x.advisories).to receive(:ubuntu_feed_url).and_return(nil)
       allow(Rails.configuration.x.signals).to receive_messages(kev_url: nil, epss_url: "")
       get privacy_path
       expect(page.at_css("article.privacy").text.squish).to include("The server downloads public security information (from OSV) and agent updates (from GitHub).")
