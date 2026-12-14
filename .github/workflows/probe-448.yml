@@ -1,0 +1,44 @@
+# Temporary probe for #448 (deleted after): who holds port 443 on a GitHub runner?
+name: probe-448
+on:
+  push:
+    branches: [probe-448-port443]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - name: Facts
+        run: |
+          docker version --format '{{.Server.Version}}'
+          sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports
+          sudo ss -tanp '( sport = :443 )' || true
+          sudo ss -ltnp
+      - name: Sample local port 443 for 3 minutes
+        run: |
+          hits=0
+          for i in $(seq 1 360); do
+            out="$(sudo ss -tanpH '( sport = :443 )')"
+            if [ -n "$out" ]; then hits=$((hits+1)); echo "t=$i"; echo "$out"; fi
+            sleep 0.5
+          done
+          echo "samples with a local :443 socket: $hits / 360"
+      - name: rm -f then run on 443, 150 times
+        run: |
+          docker pull -q busybox
+          fails=0
+          docker run -d --name t -p 443:3443 busybox sleep 600 >/dev/null
+          for i in $(seq 1 150); do
+            docker rm -f t >/dev/null
+            if ! err="$(docker run -d --name t -p 443:3443 busybox sleep 600 2>&1 >/dev/null)"; then
+              fails=$((fails+1)); echo "iteration $i: $err"; sudo ss -tanp '( sport = :443 )'
+              sleep 1; docker rm -f t >/dev/null 2>&1 || true
+              docker run -d --name t -p 443:3443 busybox sleep 600 >/dev/null
+            fi
+          done
+          echo "refused docker runs: $fails / 150"
