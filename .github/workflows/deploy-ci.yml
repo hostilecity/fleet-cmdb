@@ -70,6 +70,12 @@ jobs:
           echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" .github/workflows/cd.yml .github/workflows/deploy-ci.yml
+          # Production publishes the app on 443: deploy.sh's default stays 443 and cd.yml never sets DEPLOY_HTTPS_PORT,
+          # which only Deploy CI uses (#448). Deploy CI no longer publishes on 443, so nothing else would notice.
+          # shellcheck disable=SC2016 # the line is matched as written
+          grep -qxF 'https_port="${DEPLOY_HTTPS_PORT:-443}"' ops/deploy/deploy.sh \
+            || { echo "::error::deploy.sh's default port is no longer 443"; exit 1; }
+          if grep -q DEPLOY_HTTPS_PORT .github/workflows/cd.yml; then echo "::error::cd.yml sets DEPLOY_HTTPS_PORT"; exit 1; fi
 
       - name: Test #196's upgrade step against a stub docker (the paths the real app below does not reach)
         run: bash ops/test/package-backfill-test.sh
@@ -439,12 +445,15 @@ jobs:
           out="$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db false 2>&1)" && rc=0 || rc=$?
           expect "with no app on the port, the deploy refuses" 1 "$rc"
           contains "before it replaces anything, naming what listens" "port 9443 is in use by another program (listening on 127.0.0.2:9443): the app was not replaced" "$out"
-          # The old app publishes the port on another address, so the deploy removes it, then waits for the port.
+          # The old app is configured to publish the port (on another address), so the pre-check leaves the listener to
+          # it; the deploy removes it, waits for the port, warns, and tries docker run, which Docker refuses.
           docker run -d --name fleet-cmdb -p 127.0.0.1:9443:3443 postgres:17 sleep 300 > /dev/null
           out="$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db false 2>&1)" && rc=0 || rc=$?
           expect "with the port still held once the old app is removed, the deploy fails" 1 "$rc"
-          contains "after waiting, naming what listens" "port 9443 is still in use 30 s after the old container was removed (listening on 127.0.0.2:9443): the new app was not started" "$out"
-          expect "and starts no app" "" "$(docker ps -aq --filter name='^fleet-cmdb$')"
+          contains "after waiting, it warns, naming what listens" "warning: port 9443 is still in use 30 s after the old container was removed (listening on 127.0.0.2:9443); starting the new app anyway" "$out"
+          contains "and prints Docker's own error, naming the step" "starting the app container failed (docker run): " "$out"
+          contains "which is the port's" "address already in use" "$out"
+          docker rm -f fleet-cmdb > /dev/null 2>&1 || true # the container docker run created but could not start
           kill "$squatter"
           wait "$squatter" 2> /dev/null || true
           echo "-- 2 and 3. the backup location is still mounted; a deploy, as cd.yml runs it: install.sh, deploy.sh (here waiting for a backup that holds the lock), first-backup"

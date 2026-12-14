@@ -21,7 +21,10 @@ set -euo pipefail
 [ "$#" -eq 4 ] || { echo "usage: deploy.sh <dir> <sha> <database network> <jobs container: true|false>" >&2; exit 2; }
 dir="$1" sha="$2" network="$3" jobs_container="$4"
 https_port="${DEPLOY_HTTPS_PORT:-443}"
-[[ "$https_port" =~ ^[1-9][0-9]{0,4}$ ]] || { echo "DEPLOY_HTTPS_PORT must be a port number, not '$https_port'" >&2; exit 2; }
+if ! [[ "$https_port" =~ ^[1-9][0-9]{0,4}$ ]] || (( https_port > 65535 )); then
+  echo "DEPLOY_HTTPS_PORT must be a port number from 1 to 65535, not '$https_port'" >&2
+  exit 2
+fi
 cd "$dir"
 echo "==> wait for any backup to finish (the backup lock)"
 lock_file="$HOME/.local/state/fleet-cmdb/backup.lock"
@@ -54,11 +57,22 @@ port_listeners() {
   command -v ss >/dev/null 2>&1 || return 0
   ss -Hltn "sport = :$https_port" | awk '{print $4}' | xargs
 }
-# A program other than the app on the port would make docker run fail once the old app is gone (#448). When the app
-# does not publish the port, anything listening there is another program: refuse now, before anything is replaced.
-if [ -z "$(docker port fleet-cmdb 3443/tcp 2>/dev/null || true)" ] && [ -n "$(port_listeners)" ]; then
-  echo "port $https_port is in use by another program (listening on $(port_listeners)): the app was not replaced. Free the port (as root: ss -ltnp 'sport = :$https_port' names it), then deploy again" >&2
-  exit 1
+# Whether the app container, running or not, is configured to publish its HTTPS listener on the port: its saved
+# configuration (HostConfig.PortBindings), which does not change while it restarts, unlike `docker port`.
+app_binds_port() {
+  docker container inspect -f '{{range (index .HostConfig.PortBindings "3443/tcp")}}{{.HostPort}} {{end}}' fleet-cmdb 2>/dev/null \
+    | tr ' ' '\n' | grep -qx "$https_port"
+}
+# A program other than the app on the port would make docker run fail once the old app is gone (#448). When no
+# fleet-cmdb container is configured to publish the port, anything listening there is another program: refuse now,
+# before anything is replaced. One that is configured to may own the listener (its docker-proxy), so it is left to
+# the wait below and to docker run (review of #456).
+if ! app_binds_port; then
+  listeners="$(port_listeners)"
+  if [ -n "$listeners" ]; then
+    echo "port $https_port is in use by another program (listening on $listeners): the app was not replaced. Free the port (as root: ss -ltnp 'sport = :$https_port' names it), then deploy again" >&2
+    exit 1
+  fi
 fi
 # The jobs container goes first, so no job of the old commit runs against the new commit's migrations. It is
 # removed when FLEET_JOBS_CONTAINER is off too, which goes back to one container. Stopped first (SIGTERM, up to
@@ -66,19 +80,21 @@ fi
 docker stop -t 30 fleet-cmdb-jobs >/dev/null 2>&1 || true
 docker rm -f fleet-cmdb-jobs >/dev/null 2>&1 || true
 docker rm -f fleet-cmdb >/dev/null 2>&1 || true
-# The new app starts only once the old container is gone and nothing listens on the port, waiting up to 30 s
-# (#448): docker run fails with "address already in use" otherwise, after the old app was removed.
+# Waits up to 30 s for the old container to be gone and nothing to listen on the port (#448), then starts the new app
+# whatever it found: the wait only adds time, and docker run decides, its own error printed below if it fails. A
+# listener is not proof that Docker cannot bind (another address, or a daemon without userland proxies), so the wait
+# must never end the service by itself (review of #456).
 for _ in $(seq 1 30); do
-  if ! docker container inspect fleet-cmdb >/dev/null 2>&1 && [ -z "$(port_listeners)" ]; then released=yes; break; fi
+  listeners="$(port_listeners)"
+  if ! docker container inspect fleet-cmdb >/dev/null 2>&1 && [ -z "$listeners" ]; then released=yes; break; fi
   sleep 1
 done
 if [ -z "${released:-}" ]; then
   if docker container inspect fleet-cmdb >/dev/null 2>&1; then
-    echo "the old container fleet-cmdb is still there 30 s after docker rm -f: the new app was not started. Check docker ps -a and the Docker daemon's log, then deploy again" >&2
+    echo "warning: the old container fleet-cmdb is still there 30 s after docker rm -f; starting the new app anyway" >&2
   else
-    echo "port $https_port is still in use 30 s after the old container was removed (listening on $(port_listeners)): the new app was not started. Free the port (as root: ss -ltnp 'sport = :$https_port' names it), then deploy again" >&2
+    echo "warning: port $https_port is still in use 30 s after the old container was removed (listening on $listeners); starting the new app anyway" >&2
   fi
-  exit 1
 fi
 # No capabilities and no privilege gain (setuid): the app binds ports above 1024 and needs neither. --init: Docker's
 # init is PID 1, forwards signals to the app and reaps orphans, such as an `xz -dc` child (UB-OSV) left by a worker
