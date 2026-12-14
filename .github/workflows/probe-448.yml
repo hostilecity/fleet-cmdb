@@ -1,44 +1,611 @@
-# Temporary probe for #448 (deleted after): who holds port 443 on a GitHub runner?
+# Deploy CI (P1-O03): checks the production image the way .github/workflows/cd.yml runs it. Builds it, starts a
+# throwaway PostgreSQL 17 with the role cmdb owning the four databases (as on the server), runs the image with an
+# env file, the database network, and a published port, waits for /up, and checks that the dashboard hostname serves
+# sign-in and refuses /api/v1, also with a forged X-Forwarded-Host. Then runs it as cd.yml does with
+# FLEET_JOBS_CONTAINER=true (#198): the app without jobs, and a jobs container whose realtime worker runs the
+# every-minute liveness evaluation. Then sets up backups as cd.yml does on the VM (#138), with the runner user standing
+# in for the deploy user (lingering on, so its systemd user timer runs): the backup env file, ops/backup/install.sh,
+# and the deploy's first backup (docker.sh first-backup) through the user unit onto a mounted location; checks the
+# set, /health, the restore drill (with an uploaded release, so its download check runs; it fails clearly until the
+# role cmdb has CREATEDB, then passes; also against a second PostgreSQL), and the backup lock; then recovers a lost
+# server in the order of backup-and-restore.md, with ops/deploy/deploy.sh (cd.yml's "Build and run") as the deploy,
+# proving that no empty-state set displaces the good one. Also lints the deploy workflows and ops scripts.
+#
+# Branch protection may require the "Deploy CI" job. It always runs and passes when nothing it checks changed.
 name: probe-448
+
 on:
   push:
     branches: [probe-448-port443]
+
 permissions:
   contents: read
+  pull-requests: read # paths-filter lists PR files through the API
+
+concurrency:
+  group: probe-448-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  probe:
+  changes:
+    name: Detect deployment changes
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.deploy }}
+    steps:
+      - uses: dorny/paths-filter@v4
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            deploy:
+              - 'cmdb/**'
+              - 'docs/api/**'
+              - 'ops/**'
+              - 'agent/trust/**'
+              - '.github/workflows/cd.yml'
+              - '.github/workflows/deploy-ci.yml'
+
+  image:
+    name: Image check
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    env:
+      DASHBOARD: fleet.example.com
+      AGENT: agent.fleet.example.com
     steps:
-      - name: Facts
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Lint (actionlint also shellchecks the workflows' scripts)
         run: |
-          docker version --format '{{.Server.Version}}'
-          sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports
-          sudo ss -tanp '( sport = :443 )' || true
-          sudo ss -ltnp
-      - name: Sample local port 443 for 3 minutes
+          shellcheck -x ops/backup/*.sh ops/deploy/*.sh ops/test/*.sh # -x: docker.sh and package-backfill.sh source lock.sh
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
+          echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" .github/workflows/cd.yml .github/workflows/deploy-ci.yml
+
+      - name: Test #196's upgrade step against a stub docker (the paths the real app below does not reach)
+        run: bash ops/test/package-backfill-test.sh
+
+      - name: Build the image (as cd.yml does)
+        run: docker build -q --build-context api=docs/api --build-context trust=agent/trust --build-context release-keys=agent/release-keys -t fleet-cmdb:ci cmdb
+
+      - name: Start PostgreSQL with the role cmdb and its four databases
         run: |
-          hits=0
-          for i in $(seq 1 360); do
-            out="$(sudo ss -tanpH '( sport = :443 )')"
-            if [ -n "$out" ]; then hits=$((hits+1)); echo "t=$i"; echo "$out"; fi
-            sleep 0.5
+          password="$(openssl rand -hex 24)"
+          echo "DB_PASSWORD=$password" >> "$GITHUB_ENV"
+          docker network create fleet-db
+          docker run -d --name postgres --network fleet-db -e POSTGRES_PASSWORD="$(openssl rand -hex 24)" postgres:17
+          # -h localhost: the image's temporary init server listens on the socket only, so a TCP check waits for the real one.
+          for _ in $(seq 1 60); do docker exec postgres pg_isready -q -h localhost -U postgres && break; sleep 1; done
+          docker exec -i postgres psql -q -v ON_ERROR_STOP=1 -U postgres <<SQL
+          CREATE ROLE cmdb LOGIN PASSWORD '$password';
+          CREATE DATABASE cmdb_production OWNER cmdb;
+          CREATE DATABASE cmdb_production_cache OWNER cmdb;
+          CREATE DATABASE cmdb_production_queue OWNER cmdb;
+          CREATE DATABASE cmdb_production_cable OWNER cmdb;
+          SQL
+
+      - name: Make a throwaway certificate authority and a certificate for the agent hostname
+        # Stands in for the Cloudflare Origin CA certificate (ADR 0024): signed by a CA, for the agent hostname only.
+        run: |
+          tls="$RUNNER_TEMP/tls" && mkdir -p "$tls" && cd "$tls"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=Deploy CI CA" -keyout ca.key -out ca.pem 2>/dev/null
+          openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$AGENT" -keyout server.key -out server.csr 2>/dev/null
+          printf 'subjectAltName=DNS:%s\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' "$AGENT" > ext
+          openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out server.pem 2>/dev/null
+          echo "TLS_DIR=$tls" >> "$GITHUB_ENV"
+
+      - name: Run the image (as cd.yml does) and wait for /up
+        run: |
+          # Kept for the jobs-container check (cd.yml's settings without SOLID_QUEUE_IN_PUMA), deleted there.
+          (umask 077 && printf '%s\n' PGHOST=postgres "DATABASE_PASSWORD=$DB_PASSWORD" \
+            "SECRET_KEY_BASE=$(openssl rand -hex 64)" "FLEET_ENCRYPTION_KEY=$(openssl rand -hex 32)" GOOGLE_CLIENT_ID=ci.apps.googleusercontent.com \
+            GOOGLE_CLIENT_SECRET=ci "FLEET_DASHBOARD_HOST=$DASHBOARD" "FLEET_AGENT_HOST=$AGENT" \
+            "FLEET_TLS_CERT_BASE64=$(base64 -w0 "$TLS_DIR/server.pem")" "FLEET_TLS_KEY_BASE64=$(base64 -w0 "$TLS_DIR/server.key")" \
+            > "$RUNNER_TEMP/fleet-cmdb-nojobs.env"
+           { echo SOLID_QUEUE_IN_PUMA=1; cat "$RUNNER_TEMP/fleet-cmdb-nojobs.env"; } > "$RUNNER_TEMP/fleet-cmdb.env")
+          docker volume create fleet-cmdb_storage
+          docker run -d --name fleet-cmdb -p 127.0.0.1:8443:3443 --network fleet-db \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -v fleet-cmdb_storage:/rails/storage --env-file "$RUNNER_TEMP/fleet-cmdb.env" fleet-cmdb:ci
+          rm -f "$RUNNER_TEMP/fleet-cmdb.env"
+          for _ in $(seq 1 60); do
+            if docker exec fleet-cmdb curl -fsS -o /dev/null http://localhost:3000/up 2>/dev/null; then exit 0; fi
+            sleep 3
           done
-          echo "samples with a local :443 socket: $hits / 360"
-      - name: rm -f then run on 443, 150 times
+          docker logs --tail 200 fleet-cmdb
+          exit 1
+
+      - name: Check HTTPS and both hostnames
         run: |
-          docker pull -q busybox
-          fails=0
-          docker run -d --name t -p 443:3443 busybox sleep 600 >/dev/null
-          for i in $(seq 1 150); do
-            docker rm -f t >/dev/null
-            if ! err="$(docker run -d --name t -p 443:3443 busybox sleep 600 2>&1 >/dev/null)"; then
-              fails=$((fails+1)); echo "iteration $i: $err"; sudo ss -tanp '( sport = :443 )'
-              sleep 1; docker rm -f t >/dev/null 2>&1 || true
-              docker run -d --name t -p 443:3443 busybox sleep 600 >/dev/null
-            fi
+          failed=0
+          expect() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; failed=1; fi; }
+          # As cloudflared and agents connect: to the agent hostname, verifying its certificate against the CA. The tunnel
+          # passes the browser's hostname in Host, so dashboard requests carry the dashboard hostname over the same connection.
+          code() { curl -s -o /dev/null -w '%{http_code}' --cacert "$TLS_DIR/ca.pem" --resolve "$AGENT:8443:127.0.0.1" "$@"; }
+          url="https://$AGENT:8443"
+          expect "the certificate verifies for the agent hostname" 200 "$(code "$url/up")"
+          expect "TLS 1.1 and older are refused" 35 "$(curl -s -o /dev/null --tls-max 1.1 --cacert "$TLS_DIR/ca.pem" --resolve "$AGENT:8443:127.0.0.1" "$url/up"; echo $?)"
+          expect "the deploy's HTTPS readiness check passes (cd.yml)" 0 "$(docker exec fleet-cmdb curl -fsSk -o /dev/null https://localhost:3443/up; echo $?)"
+          expect "plain HTTP is not published" 7 "$(curl -s -o /dev/null http://127.0.0.1:8080/up; echo $?)"
+          expect "the agent API answers on the agent hostname" 401 "$(code -X POST -H "Content-Type: application/json" -d '{}' "$url/api/v1/heartbeat")"
+          expect "the dashboard is 404 on the agent hostname" 404 "$(code "$url/sign_in")"
+          expect "the sign-in page renders" 200 "$(code -H "Host: $DASHBOARD" "$url/sign_in")"
+          expect "the dashboard redirects to sign-in" "302 https://$DASHBOARD/sign_in" \
+            "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --cacert "$TLS_DIR/ca.pem" --resolve "$AGENT:8443:127.0.0.1" -H "Host: $DASHBOARD" "$url/")"
+          expect "/api/v1 on the dashboard hostname is 404" 404 "$(code -X POST -H "Host: $DASHBOARD" "$url/api/v1/heartbeat")"
+          expect "a forged X-Forwarded-Host is ignored" 404 \
+            "$(code -X POST -H "Host: $DASHBOARD" -H "X-Forwarded-Host: $AGENT" "$url/api/v1/heartbeat")"
+          expect "a forged Forwarded host is ignored" 404 \
+            "$(code -X POST -H "Host: $DASHBOARD" -H "Forwarded: host=$AGENT" "$url/api/v1/heartbeat")"
+          expect "/health on the dashboard hostname is 404" 404 "$(code -H "Host: $DASHBOARD" "$url/health")"
+          expect "the storage volume belongs to the app" 1000 "$(docker exec fleet-cmdb stat -c %u /rails/storage/releases)"
+          # Container hardening (server assessment): the app owns only what it writes, has no capabilities, cannot gain
+          # privileges, and the image carries no test or development gems.
+          expect "the app runs as uid 1000" 1000 "$(docker exec fleet-cmdb id -u)"
+          expect "the app has no capabilities" 0000000000000000 "$(docker exec fleet-cmdb sed -n 's/^CapEff:[[:space:]]*//p' /proc/1/status)"
+          expect "the app cannot gain privileges" 1 "$(docker exec fleet-cmdb sed -n 's/^NoNewPrivs:[[:space:]]*//p' /proc/1/status)"
+          # yes or no for the app user creating a file in the directory; the container's shell expands a pattern
+          # first (review of #184), and a directory that is not there is "missing", which fails either way.
+          writable() {
+            docker exec fleet-cmdb sh -c 'for d in $1; do
+              [ -d "$d" ] || { echo missing; exit 0; }
+              if touch "$d/.probe" 2>/dev/null; then rm -f "$d/.probe"; echo yes; else echo no; fi; exit 0
+            done' sh "$1"
+          }
+          for dir in /rails/app /rails/config /rails/bin /usr/local/bundle '/usr/local/bundle/ruby/*/gems'; do
+            expect "the app cannot write $dir" no "$(writable "$dir")"
           done
-          echo "refused docker runs: $fails / 150"
+          for dir in /rails/tmp /rails/log /rails/storage; do
+            expect "the app can write $dir" yes "$(writable "$dir")"
+          done
+          expect "the image has no test gems" 0 "$(docker exec fleet-cmdb sh -c 'ls /usr/local/bundle/ruby/*/gems | grep -c -e "^rspec-core-" -e "^webmock-" -e "^brakeman-"')"
+          health="$(docker exec fleet-cmdb curl -s -w ' %{http_code}' http://localhost:3000/health)"
+          echo "/health: $health"
+          expect "/health is 503 until a backup exists" 503 "${health##* }"
+          if [ "$failed" -ne 0 ]; then docker logs --tail 100 fleet-cmdb; exit 1; fi
+
+      - name: Run jobs in their own container (as cd.yml does with FLEET_JOBS_CONTAINER=true)
+        run: |
+          failed=0
+          expect() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; failed=1; fi; }
+          queue() { docker exec postgres psql -U postgres -d cmdb_production_queue -Atc "$1"; }
+          # Solid Queue's workers inside the app container, as deployed by default: one for realtime, one for the default queue
+          # (and Solid Queue's recurring commands, and realtime when free), and one for fleet-wide evaluation (#197).
+          for _ in $(seq 1 30); do [ "$(queue "SELECT count(*) FROM solid_queue_processes WHERE kind = 'Worker'")" = 3 ] && break; sleep 2; done
+          expect "the app container runs a realtime, a default, and an evaluation worker" "default,solid_queue_recurring,realtime,evaluation,realtime" \
+            "$(queue "SELECT string_agg(metadata::json->>'queues', ',' ORDER BY metadata::json->>'queues') FROM solid_queue_processes WHERE kind = 'Worker'")"
+
+          docker rm -f fleet-cmdb >/dev/null
+          queue "DELETE FROM solid_queue_processes; DELETE FROM solid_queue_jobs" >/dev/null
+          docker run -d --init --name fleet-cmdb -p 127.0.0.1:8443:3443 --network fleet-db \
+            -v fleet-cmdb_storage:/rails/storage --env-file "$RUNNER_TEMP/fleet-cmdb-nojobs.env" fleet-cmdb:ci >/dev/null
+          for _ in $(seq 1 60); do docker exec fleet-cmdb curl -fsS -o /dev/null http://localhost:3000/up 2>/dev/null && break; sleep 3; done
+          # As cd.yml does: the jobs container's settings are the app's without the TLS certificate and key.
+          (umask 077 && grep -v '^FLEET_TLS_' "$RUNNER_TEMP/fleet-cmdb-nojobs.env" > "$RUNNER_TEMP/fleet-cmdb-jobs.env")
+          # --init, as deploy.sh starts it (UB-OSV): Docker's init is PID 1 and reaps an orphaned xz.
+          docker run -d --init --name fleet-cmdb-jobs --network fleet-db --cap-drop ALL --security-opt no-new-privileges \
+            -v fleet-cmdb_storage:/rails/storage --env-file "$RUNNER_TEMP/fleet-cmdb-jobs.env" fleet-cmdb:ci ./bin/jobs >/dev/null
+          rm -f "$RUNNER_TEMP/fleet-cmdb-nojobs.env" "$RUNNER_TEMP/fleet-cmdb-jobs.env"
+          expect "the jobs container has no TLS key or certificate" 0 "$(docker exec fleet-cmdb-jobs env | grep -c '^FLEET_TLS_')"
+          expect "PID 1 is Docker's init in the jobs container" docker-init "$(docker exec fleet-cmdb-jobs cat /proc/1/comm)"
+          expect "the app container still has both" 2 "$(docker exec fleet-cmdb env | grep -c '^FLEET_TLS_')"
+
+          jobs_host="$(docker inspect -f '{{.Config.Hostname}}' fleet-cmdb-jobs)"
+          # The scheduler enqueues the liveness evaluation every minute; the jobs container's realtime worker runs it.
+          for _ in $(seq 1 50); do
+            [ "$(queue "SELECT count(*) FROM solid_queue_jobs WHERE class_name = 'LivenessEvaluationJob' AND finished_at IS NOT NULL")" != 0 ] && break
+            sleep 3
+          done
+          expect "the liveness evaluation ran on the realtime queue" realtime \
+            "$(queue "SELECT string_agg(DISTINCT queue_name, ',') FROM solid_queue_jobs WHERE class_name = 'LivenessEvaluationJob' AND finished_at IS NOT NULL")"
+          expect "every Solid Queue process is in the jobs container" "$jobs_host" "$(queue "SELECT string_agg(DISTINCT hostname, ',') FROM solid_queue_processes")"
+          expect "the jobs container runs a realtime, a default, and an evaluation worker" "default,solid_queue_recurring,realtime,evaluation,realtime" \
+            "$(queue "SELECT string_agg(metadata::json->>'queues', ',' ORDER BY metadata::json->>'queues') FROM solid_queue_processes WHERE kind = 'Worker'")"
+          expect "the jobs container is running" "true 0" "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' fleet-cmdb-jobs)"
+          health="$(docker exec fleet-cmdb curl -s http://localhost:3000/health)"
+          echo "/health: $health"
+          expect "/health sees the jobs container's liveness evaluation" ok "$(printf '%s' "$health" | sed -n 's/.*"job_liveness":"\([a-z]*\)".*/\1/p')"
+          if [ "$failed" -ne 0 ]; then docker logs --tail 100 fleet-cmdb-jobs; exit 1; fi
+
+      - name: Back up, drill, and recover a lost server, as deployed and as the guide says (#138)
+        run: |
+          failed=0
+          expect() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; failed=1; fi; }
+          contains() { if [[ "$3" == *"$2"* ]]; then echo "ok   $1"; else echo "FAIL $1: '$2' not in: $3"; failed=1; fi; }
+          journal() { sudo journalctl --no-pager -n "${1:-40}" _SYSTEMD_USER_UNIT=fleet-cmdb-backup.service || true; }
+          stop() { echo "FAIL $1"; journal 60; docker logs --tail 60 fleet-cmdb || true; exit 1; }
+          health() { docker exec fleet-cmdb curl -s http://localhost:3000/health; }
+          backup_check() { health | sed -n 's/.*"backup":"\([a-z]*\)".*/\1/p'; }
+          wait_backup_ok() { for _ in $(seq 1 20); do [ "$(backup_check)" = ok ] && return 0; sleep 3; done; return 1; }
+          # Waits for the backup unit (started in the background) to finish, and prints its result.
+          wait_unit() {
+            for _ in $(seq 1 120); do
+              [ -n "$(systemctl --user list-jobs --no-legend fleet-cmdb-backup.service)" ] && { sleep 2; continue; } # still queued
+              case "$(systemctl --user is-active fleet-cmdb-backup.service)" in active | activating | reloading) sleep 2 ;; *) break ;; esac
+            done
+            systemctl --user show -p Result --value fleet-cmdb-backup.service
+          }
+          sets() { sudo find "$backups" -maxdepth 1 -name 'fleet-cmdb-*' -printf '%f\n' | sort; }
+          dbs() { docker exec postgres psql -U postgres -Atc "$1"; }
+          wait_up() { for _ in $(seq 1 60); do docker exec fleet-cmdb curl -fsS -o /dev/null http://localhost:3000/up 2>/dev/null && return 0; sleep 3; done; return 1; }
+          backups=/var/backups/fleet-cmdb
+          tool="$HOME/.local/share/fleet-cmdb/backup/docker.sh"
+          backfill="$HOME/.local/share/fleet-cmdb/backup/package-backfill.sh" # #196's upgrade step (docs/operations/upgrades.md)
+          lock="$HOME/.local/state/fleet-cmdb/backup.lock"
+          marker="$HOME/.local/state/fleet-cmdb/restore-incomplete"
+          deploy_dir="$RUNNER_TEMP/deploy"
+          XDG_RUNTIME_DIR="/run/user/$(id -u)" && export XDG_RUNTIME_DIR
+
+          echo "== the image runs xz for the Ubuntu advisory reader (UB-OSV): decompress a small xz stream through the app's decoder"
+          expect "xz decodes in the image" "fleet-cmdb" "$(docker exec fleet-cmdb bin/rails runner '
+            Tempfile.create("sample") do |f|
+              f.binmode; f.write("/Td6WFoAAATm1rRGAgAhARwAAAAQz1jMAQAJZmxlZXQtY21kYgAAAJmaibxOPCzdAAEiChUa4WcftvN9AQAAAAAEWVo=".unpack1("m")); f.flush
+              d = Advisories::Xz::Decoder.new(f.path, cpu_seconds: 10)
+              out = d.read(64); d.read(64); d.close
+              print out
+            end')"
+
+          echo "== data for the drill: an operator (an audit entry), a host, and an uploaded release with its binary"
+          docker exec fleet-cmdb bin/rails operators:allow EMAIL=operator@example.com
+          docker exec fleet-cmdb bin/rails hosts:create DISPLAY_NAME="Deploy CI" VM_HOSTNAME=vm-01.example.lan > /dev/null
+          # Test data only: the row is written directly, without Releases::Import's signature check.
+          docker exec fleet-cmdb bin/rails runner '
+            op = Operator.create!(google_uid: "deploy-ci", email: "operator@example.com")
+            bin = Random.bytes(4096)
+            File.binwrite(Releases.store.path("0.0.1"), bin)
+            AgentRelease.create!(version: "0.0.1", target: Releases::TARGET, sha256: Digest::SHA256.hexdigest(bin), size: bin.bytesize,
+              manifest: "{}", signature: "ci", trusted_comment: "ci", key_id: "0000000000000000", key_role: "current", source: "upload",
+              imported_by: op, imported_at: Time.current)'
+
+          echo "== set up as cd.yml does: the backup env file (no secret), then install.sh"
+          write_backup_env() { # the lines cd.yml writes, plus any given
+            (umask 077 && mkdir -p "$HOME/.config/fleet-cmdb" && printf '%s\n' FLEET_DB_NETWORK=fleet-db "BACKUP_DIR=$backups" BACKUP_PG_IMAGE=postgres:17 "$@" \
+              > "$HOME/.config/fleet-cmdb/backup.env" && chmod 0600 "$HOME/.config/fleet-cmdb/backup.env")
+          }
+          write_backup_env
+          sudo loginctl enable-linger "$USER" # the owner's one-time step on the VM (already on for GitHub's runner user)
+          bash ops/backup/install.sh
+          expect "the timer is enabled" enabled "$(systemctl --user is-enabled fleet-cmdb-backup.timer)"
+          expect "the timer is waiting" active "$(systemctl --user is-active fleet-cmdb-backup.timer)"
+          expect "the backup env file holds no password" 0 "$(grep -c -e PASSWORD -e "$DB_PASSWORD" "$HOME/.config/fleet-cmdb/backup.env" || true)"
+
+          echo "== the backup location is checked on the VM"
+          contains "a missing location is refused" "does not exist" "$("$tool" backup 2>&1 || true)"
+          sudo install -d -m 0700 -o 1000 -g 1000 "$backups"
+          contains "a location that is not a mount point is refused" "not a mount point" "$("$tool" backup 2>&1 || true)"
+          expect "nothing was written" "" "$(sudo ls -A "$backups")"
+          sudo mount -t tmpfs -o size=512m,mode=0700,uid=1000,gid=1000 tmpfs "$backups" # stands in for the off-machine mount
+
+          echo "== the deploy's first backup (cd.yml: docker.sh first-backup), through the systemd unit in the background"
+          contains "the first backup starts" "first backup started" "$("$tool" first-backup 2>&1)"
+          expect "and succeeds" success "$(wait_unit)"
+          journal 20
+          good="$(sets)"
+          expect "one backup set" 1 "$(printf '%s\n' "$good" | grep -c .)"
+          expect "it holds the four databases, the release files, the counts, and checksums" \
+            "SHA256SUMS cable.dump cache.dump counts fleet-cmdb.dump queue.dump releases.tar" "$(sudo ls "$backups/$good" | xargs)"
+          expect "the set belongs to the app's uid, mode 0700" "1000 700" "$(sudo stat -c '%u %a' "$backups/$good")"
+          expect "the release binary is in it" 1 "$(sudo tar -tf "$backups/$good/releases.tar" | grep -c 'fleet-agent' || true)"
+          expect "the counts include the host and the release" "hosts=1 agent_releases=1" \
+            "$(sudo grep -e '^hosts=' -e '^agent_releases=' "$backups/$good/counts" | xargs)"
+          wait_backup_ok || failed=1
+          echo "/health: $(health)"
+          expect "/health reports the backup" ok "$(backup_check)"
+          expect "and is healthy as a whole" 200 "$(docker exec fleet-cmdb curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/health)"
+          expect "the database password is not in the backup's log" 0 "$(sudo journalctl --no-pager _SYSTEMD_USER_UNIT=fleet-cmdb-backup.service | grep -cF "$DB_PASSWORD" || true)"
+          contains "a later deploy takes no first backup" "already holds sets" "$("$tool" first-backup 2>&1)"
+          expect "so there is still one set" 1 "$(sets | grep -c .)"
+
+          echo "== the restore drill"
+          out="$("$tool" restore-drill 2>&1)" && rc=0 || rc=$?
+          echo "$out" | tail -n 3
+          expect "without CREATEDB the drill fails (restore.sh refuses before changing anything: status 64)" 64 "$rc"
+          contains "and says what to run" "ALTER ROLE cmdb CREATEDB;" "$out"
+          dbs "ALTER ROLE cmdb CREATEDB" > /dev/null # the owner's one-time step in PostgreSQL
+          out="$("$tool" restore-drill 2>&1)" && rc=0 || rc=$?
+          echo "$out"
+          expect "the restore drill passes" 0 "$rc"
+          contains "against the restored data" "Restore drill passed." "$out"
+          contains "including the release download" "ok   release 0.0.1: downloads through the agent API" "$out"
+          contains "it names the space it needs" "of free space on the live PostgreSQL server" "$out"
+          expect "no scratch database is left" 0 "$(dbs "SELECT count(*) FROM pg_database WHERE datname LIKE 'cmdb_restore_drill%'")"
+          expect "no scratch volume is left" "" "$(docker volume ls -q --filter name=fleet-cmdb-drill)"
+
+          echo "== the drill against another PostgreSQL server (FLEET_BACKUP_DRILL_HOST)"
+          docker run -d --name postgres-drill --network fleet-db -e POSTGRES_PASSWORD="$(openssl rand -hex 24)" postgres:17 > /dev/null
+          for _ in $(seq 1 60); do docker exec postgres-drill pg_isready -q -h localhost -U postgres && break; sleep 1; done
+          docker exec -i postgres-drill psql -q -v ON_ERROR_STOP=1 -U postgres <<SQL
+          CREATE ROLE cmdb LOGIN CREATEDB PASSWORD '$DB_PASSWORD';
+          SQL
+          write_backup_env BACKUP_DRILL_PGHOST=postgres-drill
+          out="$("$tool" restore-drill 2>&1)" && rc=0 || rc=$?
+          echo "$out" | grep -e 'restore drill:' -e 'Restore drill'
+          expect "the drill on another server passes" 0 "$rc"
+          contains "with its scratch databases there" "on postgres-drill" "$out"
+          write_backup_env
+          docker rm -f postgres-drill > /dev/null
+
+          echo "== one lock: backup, drill, restore, and the deploy"
+          mkdir -p "$deploy_dir/build-$GITHUB_SHA"
+          tar -cf - cmdb docs/api agent/trust agent/release-keys ops/backup ops/deploy | tar -xf - -C "$deploy_dir/build-$GITHUB_SHA"
+          echo "-- a backup that waits for a deploy reads the app's settings and image only once it has the lock"
+          # The review's reproduction: while a deploy holds the lock, it replaces the container with a new image and
+          # removes the old tag (deploy.sh does both). A backup that read the image before waiting would then run the
+          # removed fleet-cmdb:ci, which Docker would try to pull, and fail to update the status file.
+          fifo="$RUNNER_TEMP/deploy-holder-138" && mkfifo "$fifo"
+          # shellcheck disable=SC2016 # expanded by sh
+          flock "$lock" sh -c 'echo "deploy of next (Deploy CI)" > "$1"; read -r _ < "$2"' sh "$lock" "$fifo" & holder=$!
+          sleep 2
+          "$tool" backup > "$RUNNER_TEMP/backup-138.log" 2>&1 & waiter=$!
+          sleep 3
+          (umask 077 && docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' fleet-cmdb | grep . > "$RUNNER_TEMP/next.env")
+          docker tag fleet-cmdb:ci fleet-cmdb:next
+          docker rm -f fleet-cmdb > /dev/null
+          docker run -d --name fleet-cmdb -p 127.0.0.1:8443:3443 --network fleet-db --cap-drop ALL --security-opt no-new-privileges \
+            -v fleet-cmdb_storage:/rails/storage --env-file "$RUNNER_TEMP/next.env" fleet-cmdb:next > /dev/null
+          rm -f "$RUNNER_TEMP/next.env"
+          docker rmi fleet-cmdb:ci > /dev/null
+          wait_up || stop "the replaced app did not start"
+          echo go > "$fifo" # releases the deploy's lock
+          wait "$holder" || true
+          wait "$waiter" && rc=0 || rc=$?
+          cat "$RUNNER_TEMP/backup-138.log"
+          expect "the waiting backup succeeds after the deploy" 0 "$rc"
+          contains "it waited for the deploy" "waiting for: deploy of next" "$(cat "$RUNNER_TEMP/backup-138.log")"
+          contains "and updated the status file with the new image" "status file updated" "$(cat "$RUNNER_TEMP/backup-138.log")"
+          good="$(sets | tail -n 1)" before="$(sets | xargs)"
+          expect "two sets now" 2 "$(sets | grep -c .)"
+          echo "-- #196's upgrade step under the backup lock: waits for a backup, backfills (nothing left here), restarts the app, holds the lock until /up"
+          # shellcheck disable=SC2016 # expanded by sh
+          flock "$lock" sh -c 'echo "backup (Deploy CI) running" > "$1"; sleep 5' sh "$lock" & holder=$!
+          sleep 1
+          before_start="$(docker inspect -f '{{.State.StartedAt}}' fleet-cmdb)"
+          "$backfill" > "$RUNNER_TEMP/backfill-196.log" 2>&1 & backfill_pid=$!
+          # Once it has said "restarting", it is restarting the app or waiting for /up: the lock must still be held.
+          for _ in $(seq 1 300); do grep -q "restarting fleet-cmdb" "$RUNNER_TEMP/backfill-196.log" && break; sleep 0.1; done
+          held="$(flock -n "$lock" true && echo free || echo held)"
+          wait "$backfill_pid" && rc=0 || rc=$?
+          wait "$holder" 2> /dev/null || true
+          out="$(cat "$RUNNER_TEMP/backfill-196.log")"
+          echo "$out"
+          expect "it holds the lock while the app restarts and until /up" held "$held"
+          expect "the backfill step succeeds" 0 "$rc"
+          contains "after waiting for the backup" "waiting for: backup (Deploy CI)" "$out"
+          contains "with nothing left to move" "nothing to move" "$out"
+          contains "and ends once the restarted app serves" "serves again" "$out"
+          expect "the app was restarted" yes "$([ "$(docker inspect -f '{{.State.StartedAt}}' fleet-cmdb)" != "$before_start" ] && echo yes || echo no)"
+          contains "its holder line is #236's" "package backfill since " "$(cat "$lock")"
+          contains "with its pid" ", pid " "$(cat "$lock")"
+          echo "-- #196's upgrade step checks the restore marker again once it holds the lock"
+          # shellcheck disable=SC2016 # expanded by sh
+          flock "$lock" sh -c 'echo "backup (Deploy CI) running" > "$1"; sleep 4' sh "$lock" & holder=$!
+          sleep 1
+          before_start="$(docker inspect -f '{{.State.StartedAt}}' fleet-cmdb)"
+          "$backfill" > "$RUNNER_TEMP/backfill-196-marker.log" 2>&1 & backfill_pid=$!
+          sleep 1
+          echo "the restore of fleet-cmdb-test (Deploy CI) did not finish" > "$marker"
+          wait "$holder" 2> /dev/null || true
+          wait "$backfill_pid" && rc=0 || rc=$?
+          rm -f "$marker"
+          expect "it fails" 1 "$rc"
+          contains "with the marker, read after the wait" "refused: the restore of fleet-cmdb-test (Deploy CI) did not finish" "$(cat "$RUNNER_TEMP/backfill-196-marker.log")"
+          expect "and the app was not restarted" "$before_start" "$(docker inspect -f '{{.State.StartedAt}}' fleet-cmdb)"
+          echo "-- a restore holds the lock"
+          # shellcheck disable=SC2016 # expanded by sh
+          flock "$lock" sh -c 'echo "restore of fleet-cmdb-test (Deploy CI)" > "$1"; sleep 45' sh "$lock" & holder=$!
+          sleep 2
+          contains "a backup refuses during a restore" "busy with restore" "$("$tool" backup 2>&1 || true)"
+          contains "so does the drill" "busy with restore" "$("$tool" restore-drill 2>&1 || true)"
+          contains "and a deploy, before it touches the app" "a restore is in progress" \
+            "$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db false 2>&1 || true)"
+          contains "and install.sh" "a restore is in progress" "$(bash ops/backup/install.sh 2>&1 || true)"
+          contains "and #196's upgrade step" "busy with restore" "$("$backfill" 2>&1 || true)"
+          expect "the app is still the same container" true "$(docker inspect -f '{{.State.Running}}' fleet-cmdb)"
+          wait "$holder" || true # the lock's holder ends by itself
+
+          echo "== recover a lost server, in the guide's order (backup-and-restore.md, Restore)"
+          echo "-- 1. the VM and PostgreSQL come back: the role cmdb with its four databases, empty"
+          (umask 077 && { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' fleet-cmdb | grep .; echo SOLID_QUEUE_IN_PUMA=1; } > "$RUNNER_TEMP/app.env")
+          docker rm -f fleet-cmdb-jobs fleet-cmdb > /dev/null
+          docker volume rm fleet-cmdb_storage > /dev/null
+          docker exec -i postgres psql -q -v ON_ERROR_STOP=1 -U postgres <<'SQL'
+          DROP DATABASE cmdb_production WITH (FORCE);
+          DROP DATABASE cmdb_production_cache WITH (FORCE);
+          DROP DATABASE cmdb_production_queue WITH (FORCE);
+          DROP DATABASE cmdb_production_cable WITH (FORCE);
+          CREATE DATABASE cmdb_production OWNER cmdb;
+          CREATE DATABASE cmdb_production_cache OWNER cmdb;
+          CREATE DATABASE cmdb_production_queue OWNER cmdb;
+          CREATE DATABASE cmdb_production_cable OWNER cmdb;
+          ALTER ROLE cmdb CREATEDB;
+          SQL
+          echo "-- 2 and 3. the backup location is still mounted; a deploy, as cd.yml runs it: install.sh, deploy.sh (here waiting for a backup that holds the lock), first-backup"
+          cp "$RUNNER_TEMP/app.env" "$deploy_dir/fleet-cmdb.env"
+          bash "$deploy_dir/build-$GITHUB_SHA/ops/backup/install.sh" > /dev/null
+          # shellcheck disable=SC2016 # expanded by sh
+          flock "$lock" sh -c 'echo "backup (Deploy CI) running" > "$1"; sleep 10' sh "$lock" & holder=$!
+          sleep 2
+          # With the jobs container, as cd.yml runs it with FLEET_JOBS_CONTAINER=true, so both of deploy.sh's docker runs
+          # are exercised (third review of #423).
+          out="$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db true 2>&1)" && rc=0 || rc=$?
+          wait "$holder" 2> /dev/null || true
+          echo "$out" | grep '==>'
+          expect "the deploy succeeds" 0 "$rc"
+          contains "after waiting for the running backup" "waiting for: backup (Deploy CI)" "$out"
+          contains "and starts the jobs container" "start the jobs container" "$out"
+          # --init (UB-OSV): Docker's init is PID 1 in both, forwarding signals and reaping an orphaned xz.
+          expect "PID 1 is Docker's init in the app container" docker-init "$(docker exec fleet-cmdb cat /proc/1/comm)"
+          expect "PID 1 is Docker's init in the jobs container" docker-init "$(docker exec fleet-cmdb-jobs cat /proc/1/comm)"
+          # The rest of the recovery runs on one container (its env file has SOLID_QUEUE_IN_PUMA=1), as before.
+          docker stop -t 30 fleet-cmdb-jobs > /dev/null && docker rm fleet-cmdb-jobs > /dev/null
+          expect "its env file is deleted" no "$([ -e "$deploy_dir/fleet-cmdb.env" ] && echo yes || echo no)"
+          contains "the deploy takes no first backup: the good set is there" "already holds sets" "$("$tool" first-backup 2>&1)"
+          expect "the new app is empty" 0 "$(docker exec fleet-cmdb bin/rails runner 'print Host.count')"
+          expect "and /health says it has no backup" failing "$(backup_check)"
+          echo "-- the nightly backup before the restore refuses the empty databases, so the good set stays the newest"
+          systemctl --user start fleet-cmdb-backup.service && rc=0 || rc=1
+          expect "the timer's backup fails" 1 "$rc"
+          contains "because the database has fewer hosts than the newest set" "refused: the database holds 0 hosts" "$(journal 10)"
+          expect "no set was written" "$before" "$(sets | xargs)"
+          expect "/health still says it has no backup" failing "$(backup_check)"
+          echo "-- even a forced backup of the empty state cannot be drilled or restored by mistake"
+          "$tool" backup --force > /dev/null || stop "the forced backup failed"
+          contains "the drill refuses an empty newest set" "holds no host and no audit entry" "$("$tool" restore-drill 2>&1 || true)"
+          empty="$(sets | tail -n 1)"
+          echo "-- 4. stop the app, drop the new databases, restore the good set, start the app"
+          contains "the restore refuses while the app runs" "stop the app first" "$("$tool" restore "$good" 2>&1 || true)"
+          docker stop fleet-cmdb > /dev/null
+          contains "the restore refuses an empty set" "holds no host and no audit entry" "$("$tool" restore "$empty" 2>&1 || true)"
+          contains "and migrated databases" "holds data" "$("$tool" restore "$good" 2>&1 || true)"
+          expect "a restore that refused before changing anything leaves no marker" no "$([ -e "$marker" ] && echo yes || echo no)"
+          echo "-- a restore that fails part-way leaves its marker, and backups and deploys refuse until a restore succeeds"
+          # Into the four empty databases a freshly provisioned PostgreSQL has (reused, so a failure leaves them filled).
+          for db in cmdb_production cmdb_production_queue cmdb_production_cache cmdb_production_cable; do
+            docker exec postgres dropdb -U postgres "$db"
+            docker exec postgres createdb -U postgres -O cmdb "$db"
+          done
+          # A set whose cache dump is damaged but whose checksums match: the primary and queue restore, the cache fails.
+          damaged=fleet-cmdb-20000101T000000Z
+          sudo cp -a "$backups/$good" "$backups/$damaged"
+          sudo dd if=/dev/urandom of="$backups/$damaged/cache.dump" bs=100 count=1 conv=notrunc status=none
+          sudo sh -c 'cd "$1" && sha256sum fleet-cmdb.dump queue.dump cache.dump cable.dump releases.tar counts > SHA256SUMS && chown 1000:1000 SHA256SUMS' sh "$backups/$damaged"
+          out="$("$tool" restore "$damaged" 2>&1)" && rc=0 || rc=$?
+          echo "$out" | tail -n 3
+          expect "the damaged set's restore fails" 1 "$rc"
+          contains "part-way" "failed part-way" "$out"
+          expect "and leaves its marker" yes "$([ -e "$marker" ] && echo yes || echo no)"
+          out="$("$tool" backup 2>&1 || true)"
+          contains "the backup refuses" "did not finish" "$out"
+          contains "with the databases to drop" "dropdb -U postgres --if-exists" "$out"
+          contains "install.sh refuses" "did not finish" "$(bash ops/backup/install.sh 2>&1 || true)"
+          contains "#196's upgrade step refuses" "did not finish" "$("$backfill" 2>&1 || true)"
+          cp "$RUNNER_TEMP/app.env" "$deploy_dir/fleet-cmdb.env"
+          contains "the deploy refuses" "did not finish" \
+            "$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db false 2>&1 || true)"
+          rm -f "$deploy_dir/fleet-cmdb.env"
+          expect "and the stopped app was left alone" false "$(docker inspect -f '{{.State.Running}}' fleet-cmdb)"
+          echo "-- the review's case: a re-run that refuses (the primary is restored) keeps the earlier marker"
+          contains "the re-run says the earlier restore still stands" "earlier unfinished restore still stands" \
+            "$("$tool" restore "$good" 2>&1 || true)"
+          expect "and keeps its marker" yes "$([ -e "$marker" ] && echo yes || echo no)"
+          contains "so the backup still refuses" "$damaged did not finish" "$("$tool" backup 2>&1 || true)"
+          echo "-- as the marker says: drop the four databases, then restore again"
+          for db in cmdb_production cmdb_production_queue cmdb_production_cache cmdb_production_cable; do
+            docker exec postgres dropdb -U postgres --if-exists "$db"
+          done
+          out="$("$tool" restore "$good" 2>&1)" || { echo "$out"; stop "docker.sh restore failed"; }
+          echo "$out"
+          expect "the successful restore removes the marker" no "$([ -e "$marker" ] && echo yes || echo no)"
+          docker start fleet-cmdb > /dev/null
+          wait_up || stop "the restored app did not start"
+          rm -f "$RUNNER_TEMP/app.env"
+          expect "the restored app has the host" 1 "$(docker exec fleet-cmdb bin/rails runner 'print Host.where(hostname: "vm-01.example.lan").count')"
+          expect "and the operator" 1 "$(docker exec fleet-cmdb bin/rails runner 'print OperatorAllowlistEntry.count')"
+          expect "and the release" 1 "$(docker exec fleet-cmdb bin/rails runner 'print AgentRelease.where(version: "0.0.1").count')"
+          expect "and its binary" 4096 "$(docker exec fleet-cmdb sh -c 'stat -c %s /rails/storage/releases/fleet-agent-0.0.1-*' 2> /dev/null || true)"
+          wait_backup_ok || failed=1
+          echo "/health: $(health)"
+          expect "the restore's own backup makes /health report it again" ok "$(backup_check)"
+          expect "four sets: the two good ones, the forced empty one, and the restored state" 4 "$(sets | grep -c .)"
+          contains "the newest set cannot be deleted" "is the newest set" "$("$tool" delete "$(sets | tail -n 1)" 2>&1 || true)"
+          "$tool" delete "$empty" > /dev/null || stop "docker.sh delete failed"
+          expect "an older set can" "" "$(sets | grep -x "$empty" || true)"
+          expect "retention pruned the damaged copy by the time in its name" "" "$(sets | grep -x "$damaged" || true)"
+          contains "a set that does not exist is refused" "there is no set" "$("$tool" delete fleet-cmdb-20000101T000000Z 2>&1 || true)"
+          out="$("$tool" restore-drill 2>&1)" && rc=0 || rc=$?
+          echo "$out" | tail -n 2
+          expect "the drill of the newest set (the restored state) passes" 0 "$rc"
+          if [ "$failed" -ne 0 ]; then docker logs --tail 100 fleet-cmdb; exit 1; fi
+
+      - name: The audit log's guard, installed by the superuser, then a real backup as cmdb and its restore (ADR 0027)
+        # The one-time superuser step of docs/operations/install-server.md, on the migrated database: /health's audit_guard
+        # turns from warning to ok, and the app's role can no longer detach an audit partition. Then the nightly backup
+        # (docker.sh backup, pg_dump as cmdb) still works after the step (review 3 of #239, B3), and its set, which holds the
+        # event triggers, restores with ops/backup/restore.sh as the app's role (it leaves the guard out; only a superuser
+        # can create an event trigger), and the step runs on the restore.
+        run: |
+          failed=0
+          expect() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; failed=1; fi; }
+          check() { docker exec fleet-cmdb curl -s http://localhost:3000/health | sed -n "s/.*\"$1\":\"\([a-z]*\)\".*/\1/p"; }
+          as_cmdb() { docker exec -e PGPASSWORD="$DB_PASSWORD" "$@"; }
+          expect "/health: the partitions are ok after boot" ok "$(check partitions)"
+          expect "/health: audit_guard warns before the superuser step" warning "$(check audit_guard)"
+          # The command in docs/operations/install-server.md for PostgreSQL 17 (this image), as the container's superuser
+          # whatever it is called: connected with event triggers off and search_path pinned (final check of #249, B1).
+          pin='-c event_triggers=off -c search_path=pg_catalog,pg_temp -c role=none -c client_min_messages=warning'
+          out="$(docker exec -i -e PGOPTIONS="$pin" postgres sh -c 'psql -X -At -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d postgres' < ops/postgres/audit-guard-precheck.sql)"
+          expect "the precheck finds no sign that cmdb is or was a superuser" "no sign that cmdb is or was a superuser (this is not proof: see install-server.md)" "$out"
+          out="$(docker exec -i postgres sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d cmdb_production' < ops/postgres/audit-guard.sql 2>&1)" && rc=0 || rc=$?
+          expect "the step refuses a session that connected with event triggers on" "3 1" "$rc $(printf '%s' "$out" | grep -c 'connect with event triggers off')"
+          docker exec -i -e PGOPTIONS="$pin" postgres sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d cmdb_production' < ops/postgres/audit-guard.sql
+          docker exec -i -e PGOPTIONS="$pin" postgres sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d cmdb_production' < ops/postgres/audit-guard.sql # safe to run again
+          # cmdb, as the database's owner, may set role and client_min_messages for every session: the pin overrides both.
+          as_cmdb postgres psql -h 127.0.0.1 -U cmdb -d cmdb_production -qc "ALTER DATABASE cmdb_production SET role = cmdb" -c "ALTER DATABASE cmdb_production SET client_min_messages = error"
+          out="$(docker exec -i -e PGOPTIONS="$pin" postgres sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d cmdb_production' < ops/postgres/audit-guard-recover.sql 2>&1)"
+          expect "the recovery file, with nothing to recover, says so and changes nothing" 1 "$(printf '%s' "$out" | grep -c 'nothing dropped')"
+          as_cmdb postgres psql -h 127.0.0.1 -U cmdb -d cmdb_production -qc "ALTER DATABASE cmdb_production RESET role" -c "ALTER DATABASE cmdb_production RESET client_min_messages"
+          expect "/health: audit_guard is ok after it" ok "$(check audit_guard)"
+          partition="$(docker exec postgres psql -U postgres -d cmdb_production -Atc "SELECT inhrelid::regclass FROM pg_inherits WHERE inhparent = 'audit_entries'::regclass LIMIT 1")"
+          expect "the app's role cannot detach an audit partition" 1 \
+            "$(as_cmdb postgres psql -h 127.0.0.1 -U cmdb -d cmdb_production -c "ALTER TABLE audit_entries DETACH PARTITION $partition" 2>&1 | grep -c 'the audit log is append-only')"
+
+          # The nightly backup, as the timer runs it: docker.sh reads cmdb's password from the app's container and dumps as cmdb.
+          tool="$HOME/.local/share/fleet-cmdb/backup/docker.sh"
+          backups=/var/backups/fleet-cmdb
+          out="$("$tool" backup --force 2>&1)" && rc=0 || rc=$?
+          echo "$out" | tail -n 3
+          expect "the backup as cmdb works after the superuser step" 0 "$rc"
+          set="$(sudo find "$backups" -maxdepth 1 -name 'fleet-cmdb-*' -printf '%f\n' | sort | tail -n 1)"
+          docker exec postgres psql -q -U postgres -c "ALTER ROLE cmdb CREATEDB"
+          docker cp ops/backup/restore.sh postgres:/tmp/restore.sh
+          sudo tar -C "$backups/$set" -cf - . | docker exec -i postgres sh -c 'rm -rf /tmp/set && mkdir /tmp/set && tar -xf - -C /tmp/set'
+          expect "the backup's dump holds the event triggers" 2 "$(docker exec postgres sh -c 'pg_restore --list /tmp/set/fleet-cmdb.dump | grep -c " EVENT TRIGGER "')"
+          expect "and the id trigger and the default partition, which the restore leaves out" 2 \
+            "$(docker exec postgres sh -c 'pg_restore --list /tmp/set/fleet-cmdb.dump | grep -c -E "TABLE public audit_entries_default |TRIGGER public audit_entries audit_entries_id_from_sequence "')"
+          as_cmdb -e PGHOST=127.0.0.1 -e PGUSER=cmdb postgres bash /tmp/restore.sh /tmp/set cmdb_restore_ci /tmp/releases
+          expect "the restore has every audit entry" "$(docker exec postgres psql -U postgres -d cmdb_production -Atc 'SELECT count(*) FROM audit_entries')" \
+            "$(docker exec postgres psql -U postgres -d cmdb_restore_ci -Atc 'SELECT count(*) FROM audit_entries')"
+          expect "the restore has no event trigger until the superuser runs the step again" 0 \
+            "$(docker exec postgres psql -U postgres -d cmdb_restore_ci -Atc 'SELECT count(*) FROM pg_event_trigger')"
+          expect "the restore has no copy of the guard's schema owned by the app's role" 0 \
+            "$(docker exec postgres psql -U postgres -d cmdb_restore_ci -Atc "SELECT count(*) FROM pg_namespace WHERE nspname = 'fleet_audit_guard'")"
+          expect "the restore has no default partition until the superuser runs the step again" 0 \
+            "$(docker exec postgres psql -U postgres -d cmdb_restore_ci -Atc "SELECT count(*) FROM pg_class WHERE relname = 'audit_entries_default'")"
+          docker exec -i -e PGOPTIONS="$pin" postgres sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d cmdb_restore_ci' < ops/postgres/audit-guard.sql
+          expect "the superuser step works on the restored database" 2 \
+            "$(docker exec postgres psql -U postgres -d cmdb_restore_ci -Atc 'SELECT count(*) FROM pg_event_trigger')"
+          expect "and makes its own default partition" t \
+            "$(docker exec postgres psql -U postgres -d cmdb_restore_ci -Atc "SELECT r.rolsuper FROM pg_partitioned_table p JOIN pg_class c ON c.oid = p.partdefid JOIN pg_roles r ON r.oid = c.relowner WHERE p.partrelid = 'audit_entries'::regclass")"
+          expect "the restored database dumps as cmdb after the step" 0 \
+            "$(as_cmdb postgres sh -c 'pg_dump -h 127.0.0.1 -U cmdb -Fc -f /tmp/again.dump cmdb_restore_ci > /dev/null 2>&1; echo $?')"
+          if [ "$failed" -ne 0 ]; then docker logs --tail 100 fleet-cmdb; exit 1; fi
+
+      - name: Probe report
+        if: always()
+        run: sudo cat /probe-448.txt 2>/dev/null || echo "PROBE-448: no refused docker run"
+
+  gate:
+    name: Deploy CI
+    needs: [changes, image]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check result
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          IMAGE: ${{ needs.image.result }}
+        run: |
+          echo "changes=$CHANGES image=$IMAGE"
+          if [ "$CHANGES" != "success" ]; then exit 1; fi
+          if [ "$IMAGE" = "failure" ] || [ "$IMAGE" = "cancelled" ]; then exit 1; fi

@@ -53,9 +53,28 @@ docker rm -f fleet-cmdb >/dev/null 2>&1 || true
 # No capabilities and no privilege gain (setuid): the app binds ports above 1024 and needs neither. --init: Docker's
 # init is PID 1, forwards signals to the app and reaps orphans, such as an `xz -dc` child (UB-OSV) left by a worker
 # that was killed outright (an OOM kill, or Solid Queue's exit! after its shutdown timeout).
-docker run -d --init --name fleet-cmdb -p 443:3443 --network "$network" --restart unless-stopped \
-  --cap-drop ALL --security-opt no-new-privileges \
-  -v fleet-cmdb_storage:/rails/storage --env-file fleet-cmdb.env "fleet-cmdb:$sha" >/dev/null
+probe_diag() {
+  echo "PROBE-448 diag at $(date -u +%T.%N)"
+  sudo ss -tanpe '( sport = :443 )' || true
+  sudo ss -uanp '( sport = :443 )' || true
+  sudo ss -ltnp || true
+  docker ps -a --format '{{.Names}} {{.Status}} {{.Ports}}' || true
+  pgrep -a docker-proxy || true
+  sudo nft list ruleset 2>/dev/null | grep -n 443 || true
+  sudo journalctl -u docker --since "-2min" --no-pager | tail -n 30 || true
+}
+probe_diag > "$HOME/probe-448-before.txt" 2>&1
+for attempt in $(seq 1 30); do
+  if err="$(docker run -d --init --name fleet-cmdb -p 443:3443 --network "$network" --restart unless-stopped \
+    --cap-drop ALL --security-opt no-new-privileges \
+    -v fleet-cmdb_storage:/rails/storage --env-file fleet-cmdb.env "fleet-cmdb:$sha" 2>&1 >/dev/null)"; then
+    [ "$attempt" = 1 ] || echo "PROBE-448: docker run succeeded on attempt $attempt" | sudo tee -a /probe-448.txt
+    break
+  fi
+  { echo "PROBE-448: attempt $attempt failed: $err"; cat "$HOME/probe-448-before.txt"; probe_diag; } 2>&1 | sudo tee -a /probe-448.txt >&2
+  docker rm -f fleet-cmdb >/dev/null 2>&1 || true
+  sleep 1
+done
 echo "==> wait for /up (the first start creates and migrates the databases)"
 for _ in $(seq 1 60); do
   if docker exec fleet-cmdb curl -fsS -o /dev/null http://localhost:3000/up 2>/dev/null; then up=yes; break; fi
