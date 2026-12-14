@@ -7,7 +7,7 @@ require "fugit" # Solid Queue's own parser for config/recurring.yml schedules
 class AdvisoryDataSources
   RECENT_IMPORTS = 10
 
-  Ecosystem = Data.define(:status, :name, :current, :withdrawn, :hosts)
+  Ecosystem = Data.define(:status, :name, :current, :withdrawn, :hosts, :unsynced)
   # A release kept only to match a fleet ecosystem's backports (#274, #304): into, the fleet's ecosystem; status, its
   # Backports::Status (freshness, completeness, and whether full imports arrive without it).
   Backports = Data.define(:into, :status, :name, :current, :withdrawn)
@@ -42,7 +42,8 @@ class AdvisoryDataSources
     hosts = Ecosystems.host_counts
     statuses.map do |status|
       e = status.ecosystem
-      Ecosystem.new(status:, name: Ecosystems.display_name(e), current: counts.fetch([ e, true ], 0), withdrawn: counts.fetch([ e, false ], 0), hosts: hosts.fetch(e, 0))
+      Ecosystem.new(status:, name: Ecosystems.display_name(e), current: counts.fetch([ e, true ], 0), withdrawn: counts.fetch([ e, false ], 0), hosts: hosts.fetch(e, 0),
+                    unsynced: hosts.fetch(SummaryDistributionBackfill::UNSYNCED))
     end
   end
 

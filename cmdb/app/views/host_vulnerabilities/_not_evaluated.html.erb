@@ -1,7 +1,14 @@
-<%# Why a host's vulnerabilities are not known (P2-D04): the matcher's reason, or that matching has not run yet. Locals: host, evaluation, context, open_count (open findings from an earlier evaluation). %>
+<%# Why a host's vulnerabilities are not known (P2-D04): the matcher's reason, or that matching has not run yet. Locals: host, evaluation, context, open_count (open findings from an earlier evaluation), summary (HostSummary).
+    A host whose inventory names a release outside the fleet profile says so in the approved mockup's words (ubuntu/states.html#off-profile; UB-DASH, review of #437), from that inventory's commit on, before its next match does. %>
 <% reason, detail = evaluation ? [ evaluation.reason, evaluation.detail ] : [ context.reason, context.detail ] %>
+<% off_profile = summary.off_profile_reason %>
 <div class="notice" role="status" id="not_evaluated">
-  <% if reason %>
+  <% if off_profile %>
+    <strong>Not evaluated.</strong>
+    <p><%= off_profile %> This is not "no findings". Inventory, package and config reports go on as before.</p>
+    <% if open_count.positive? %><p>The <%= pluralize(number_with_delimiter(open_count), "finding") %> below <%= open_count == 1 ? "is" : "are" %> kept from its last evaluation and <%= open_count == 1 ? "is" : "are" %> not re-checked: a package upgraded since then does not resolve its findings, and new advisories are not matched. They keep the buckets they had then.</p><% end %>
+    <p class="muted">Reason <span class="mono">unmapped_distribution</span>. <%= not_evaluated_next_step(host, "unmapped_distribution") %></p>
+  <% elsif reason %>
     <strong><%= open_count.positive? ? "Not evaluated now. The open findings below are from an earlier evaluation." : "Not evaluated: this host's vulnerabilities are unknown, not zero." %></strong>
     <p><%= detail %></p>
     <p class="muted">Reason <span class="mono"><%= reason %></span>. <%= not_evaluated_next_step(host, reason) %></p>

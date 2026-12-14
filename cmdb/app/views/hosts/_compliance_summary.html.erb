@@ -17,6 +17,8 @@
   </p>
   <%# VT-SCORES (#262, VT-D06): the same findings by triage bucket, and the work items, each bucket linking to the fleet list filtered by it (the Compliance page until #335). %>
   <% unless totals.vulns_evaluated.zero? && totals.vulns_open.zero? %>
-    <p id="fleet_buckets"><%= bucket_totals_line(totals, ->(bucket) { root_path(vulns: bucket) }, current:) %></p>
+    <p id="fleet_buckets"><%= bucket_totals_line(totals, ->(bucket) { root_path(vulns: bucket) }, current:) %><% if totals.off_profile_hosts.positive? %>
+      <%# UB-DASH (#392; approved mockup ubuntu/fleet.html): the counts above include the findings kept on hosts outside the fleet profile, which are not re-checked. %>
+      <span id="off_profile_kept"><%= link_to pluralize(number_with_delimiter(totals.off_profile_hosts), "host"), root_path(distribution: FleetDistributions::NOT_IN_PROFILE) %> not in the fleet profile <%= totals.off_profile_hosts == 1 ? "adds" : "add" %> <%= pluralize(number_with_delimiter(totals.off_profile_kept), "finding") %> kept from before <%= totals.off_profile_hosts == 1 ? "its upgrade" : "their upgrades" %>, not re-checked.</span><% end %></p>
   <% end %>
 </section>

@@ -128,7 +128,7 @@ RSpec.describe KeysetPage do
       cursor = hosts[2].id.to_s
       FleetList::SORTS.each_key do |sort|
         %w[asc desc].each do |dir|
-          index = sort
+          index = { "distribution" => "distribution_name" }.fetch(sort, sort) # by display name (UB-DASH, review of #437)
           [ {}, { after: cursor }, { before: cursor } ].each do |at|
             explained = plan(FleetList.new(sort:, dir:, **at))
             if sort == "last_seen" # no index: last_seen_at changes on every heartbeat, so the fleet is sorted (ADR 0029)

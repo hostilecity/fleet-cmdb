@@ -83,10 +83,10 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
       expect(row[4]).to eq("2 hosts")
       # Linked to the same active hosts on Compliance, filtered to the distribution (owner decision on #129).
       link = page.at_css("#ecosystems tbody td:nth-child(5) a")
-      expect(link["href"]).to eq("/compliance?ecosystem=Debian%3A13")
+      expect(link["href"]).to eq("/compliance?distribution=debian-13")
       get link["href"]
       expect(response).to have_http_status(:ok)
-      expect(page.at_css("#ecosystem_filter").text.squish).to start_with("Showing hosts running Debian:13.")
+      expect(page.at_css("#distribution_filter").text.squish).to start_with("Showing hosts running Debian 13.")
       expect(page.css("#compliance_table tbody tr[id^='compliance_host_']").size).to eq(2)
       expect(page.at_css("#advisory_freshness")).to be_nil # CIS-aligned checks only since #335: the advisory data's freshness is on the fleet list and Risk
     end
@@ -150,8 +150,8 @@ RSpec.describe "Advisory data sources", :signed_in, type: :request do
     expect(notice["class"]).to eq("notice")
     expect(notice["role"]).to eq("alert")
     expect(page.at_css("#advisory_freshness_off").text.squish).to include("Automatic advisory refresh is off for Ubuntu.") # its own feed's state
-    expect(notice.text.squish).to eq("Vulnerability data is out of date. Debian:13 advisory data was last updated 3 days ago (#{last.finished_at.utc.strftime('%Y-%m-%d %H:%M UTC')}), " \
-                                     "so findings may be missing. The last 3 refreshes failed; see the imports below, or the failed jobs page.")
+    expect(notice.text.squish).to eq("Vulnerability data is out of date. Debian 13 advisory data was last updated 3 days ago (#{last.finished_at.utc.strftime('%Y-%m-%d %H:%M UTC')}), " \
+                                     "so findings on Debian hosts may be missing. The last 3 refreshes failed; see the imports below, or the failed jobs page.")
     expect(notice.at_css("a")["href"]).to eq("/jobs/failed")
     expect(page.at_css("#ecosystems tbody td:nth-child(2)").text.squish).to eq("Stale: older than 48 hours")
     expect(page.css("#imports .lamp.fail").size).to eq(3)

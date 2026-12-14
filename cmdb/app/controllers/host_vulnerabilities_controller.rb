@@ -93,10 +93,10 @@ class HostVulnerabilitiesController < ApplicationController
     # Debian's triage for the open and reopened rows drawn on the page (T5); none on the resolved list, nor for a Fix
     # available row's witnesses, which are not drawn (review of #321, N3).
     @triage = @sections && FindingTriage.load(@sections.drawn)
-    @advisory_count = AdvisoryPackage.where(ecosystem: @evaluation.ecosystem).distinct.count(:advisory_id) if @evaluation && !@evaluation.not_evaluated?
+    @advisory_count = AdvisoryPackage.where(ecosystem: @evaluation.ecosystem).distinct.count(:advisory_id) if @summary.vulnerabilities_evaluated?
     # Backports are matched against the release they are built from too (#274): the tab says which, and where that
     # release's data names nothing for one.
-    @backports = HostBackports.new(@evaluation.ecosystem, @package_set&.package_set_id, host_id: @host.id) if @evaluation && !@evaluation.not_evaluated?
+    @backports = HostBackports.new(@evaluation.ecosystem, @package_set&.package_set_id, host_id: @host.id) if @summary.vulnerabilities_evaluated?
   end
 
   # One package's findings, paged (#283). With no filter, every finding of the package in every state, as before. The
@@ -128,7 +128,7 @@ class HostVulnerabilitiesController < ApplicationController
     @tab_drawn = @state == "resolved" ? HostTriageSections::RESOLVED_NESTED_MAX : HostTriageSections::NESTED_MAX
     @findings = @page.findings
     @set = @package_set
-    @evaluated = @evaluation.present? && !@evaluation.not_evaluated?
+    @evaluated = @summary.vulnerabilities_evaluated? # not while the inventory names a release outside the fleet profile
     # The package and advisory pairs the matcher could not compare for this package, and whether the list it keeps was cut
     # short, so that this package may be among the ones it no longer shows (review of #120).
     @unchecked = @evaluated ? @evaluation.not_evaluated.select { |entry| entry["package"] == @package } : []

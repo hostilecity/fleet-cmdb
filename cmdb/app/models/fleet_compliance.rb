@@ -2,7 +2,8 @@
 # rate and its open CIS-aligned check failures by severity, and the same counts for the whole fleet. CIS-aligned checks
 # only, since the owner's decision of 2026-12-03 (#335): the open vulnerability findings, their triage buckets, and their
 # filters are on the Risk page and the fleet list. Built from query parameters so every view is linkable, as FleetList
-# is: q (name or hostname), tag, ecosystem (a distribution release such as Debian:13), status, cis (a severity, from the
+# is: q (name or hostname), tag, distribution (FleetDistributions, UB-DASH #392: a fleet profile release such as
+# debian-13, not_in_profile or not_reported, read from the summary's indexed copy), status, cis (a severity, from the
 # fleet-wide counts), sort, and a keyset cursor, after or before (#193).
 #
 # The counts are each host's HostComplianceSummary, which the database keeps from the rows the host pages show: CIS
@@ -48,8 +49,11 @@ class FleetCompliance
               exposure_tier exposure_points vuln_kev_advisories vuln_fix_critical vuln_attention_undecided vuln_attention vuln_fix
               work_upgrades work_kernel_install work_reboot work_items fixable_critical_since no_fixable_critical_since].uniq.freeze
   COLUMNS = COUNTS.map { |column| "summaries.#{column}" }.freeze
-  # The Compliance page's: the CIS counts only.
-  CIS_COLUMNS = %w[cis_passed cis_counted cis_critical cis_high cis_medium cis_low].map { |column| "summaries.#{column}" }.freeze
+  # The host's distribution and its release as reported (UB-DASH #392), for the distribution line and the reasons of a
+  # host outside the fleet profile.
+  DISTRIBUTION_COLUMNS = %w[distribution distribution_name os_id os_version_id].map { |column| "summaries.#{column}" }.freeze
+  # The Compliance page's: the CIS counts only, and the distribution.
+  CIS_COLUMNS = [ *%w[cis_passed cis_counted cis_critical cis_high cis_medium cis_low].map { |column| "summaries.#{column}" }, *DISTRIBUTION_COLUMNS ].freeze
   # Both, so the planner can use the fleet list's index for lowest pass rate (partial on hosts in the fleet).
   ACTIVE = "summaries.enrollment_state = 'active' AND summaries.enrollment_state <> 'retired'".freeze
 
@@ -97,32 +101,39 @@ class FleetCompliance
   # Fleet-wide open counts over every active host, whatever the filters, so they equal the sum of the unfiltered table.
   # buckets: open findings per bucket (kept findings of hosts not evaluated now included, as the severity counts);
   # work_items: the work items of the hosts_scored hosts (evaluated, every open finding triaged). The fleet list's panel.
-  Totals = Data.define(:hosts, :cis_evaluated, :cis_passed, :cis_counted, :cis, :vulns_evaluated, :vulns, :buckets, :work_items, :hosts_scored) do
+  # off_profile_hosts and off_profile_kept: the active hosts outside the fleet profile that have open findings, and those
+  # findings, which are kept from their last evaluation and not re-checked (UB-DASH; approved mockup ubuntu/fleet.html).
+  Totals = Data.define(:hosts, :cis_evaluated, :cis_passed, :cis_counted, :cis, :vulns_evaluated, :vulns, :buckets, :work_items, :hosts_scored,
+                       :off_profile_hosts, :off_profile_kept) do
     def cis_failed = cis.values.sum
     def vulns_open = vulns.values.sum
     def pass_rate = cis_counted.positive? ? cis_passed.fdiv(cis_counted) : nil
     def vulns_not_evaluated = hosts - vulns_evaluated
   end
 
-  # The Compliance page's: the CIS part of Totals.
-  CisTotals = Data.define(:hosts, :cis_evaluated, :cis_passed, :cis_counted, :cis) do
+  # The Compliance page's: the CIS part of Totals, and by_distribution: { summary distribution => [active hosts, CIS
+  # evaluated] } for the distributions with an active host (UB-DASH), from the same statement.
+  CisTotals = Data.define(:hosts, :cis_evaluated, :cis_passed, :cis_counted, :cis, :by_distribution) do
     def pass_rate = cis_counted.positive? ? cis_passed.fdiv(cis_counted) : nil
+
+    # [[distribution, hosts, evaluated]] in the fleet views' order: the profile's distributions, other, not reported.
+    def distributions = by_distribution.sort_by { |distribution, _| FleetCompliance.distribution_rank(distribution) }.map(&:flatten)
   end
 
-  attr_reader :q, :tag, :ecosystem, :status, :cis, :sort
+  attr_reader :q, :tag, :distribution, :status, :cis, :sort
 
   def initialize(params = {})
     @q = params[:q].to_s.strip.first(QUERY_MAX).presence
     @tag = params[:tag].present? ? Host.normalize_tag(params[:tag]) : nil
     @status = STATUSES.key?(params[:status]) ? params[:status] : nil
     @cis = CIS_FILTERS.key?(params[:cis]) ? params[:cis] : nil
-    @ecosystem = Ecosystems.supported?(params[:ecosystem]) ? params[:ecosystem] : nil
+    @distribution = FleetDistributions.parse(params[:distribution])
     @sort = SORTS.key?(params[:sort]) ? params[:sort] : "worst"
     @cursor = KeysetPage.cursor(params)
   end
 
   # Hosts with their summary's counts as extra attributes; scope narrows the hosts (FleetList passes its own).
-  def self.with_counts(scope) = scope.joins(SUMMARIES).select("hosts.*", *COLUMNS)
+  def self.with_counts(scope) = scope.joins(SUMMARIES).select("hosts.*", *COLUMNS, *DISTRIBUTION_COLUMNS)
 
   # { host_id => Row } for hosts loaded through with_counts: one more query for their vulnerability evaluations and
   # last reports, and HostContext for the ones matching has not run on.
@@ -159,36 +170,46 @@ class FleetCompliance
   # One sum over the active hosts' summaries, every count: the fleet list's panel.
   def self.totals
     sums = [ *CIS_SUMS, "count(*) FILTER (WHERE vuln_evaluated)", *VULN_SEVERITIES.map { |s| "sum(vuln_#{s})" },
-             *BUCKETS.values.map { |column| "sum(#{column})" }, "sum(work_items)", "count(*) FILTER (WHERE exposure_tier IS NOT NULL)" ]
+             *BUCKETS.values.map { |column| "sum(#{column})" }, "sum(work_items)", "count(*) FILTER (WHERE exposure_tier IS NOT NULL)",
+             "count(*) FILTER (WHERE #{OFF_PROFILE} AND vuln_open > 0)", "sum(vuln_open) FILTER (WHERE #{OFF_PROFILE})" ]
     values = active_sums(sums)
     cis = cis_totals_from(values)
     vulns_evaluated = values.shift
     vulns = VULN_SEVERITIES.zip(values.shift(VULN_SEVERITIES.size)).to_h
     buckets = BUCKETS.keys.zip(values.shift(BUCKETS.size)).to_h
-    work_items, hosts_scored = values
-    Totals.new(**cis.to_h, vulns_evaluated:, vulns:, buckets:, work_items:, hosts_scored:)
+    work_items, hosts_scored, off_profile_hosts, off_profile_kept = values
+    Totals.new(**cis.to_h.except(:by_distribution), vulns_evaluated:, vulns:, buckets:, work_items:, hosts_scored:, off_profile_hosts:, off_profile_kept:)
   end
 
-  # One sum over the active hosts' summaries, CIS counts only: the Compliance page's.
-  def self.cis_totals = cis_totals_from(active_sums(CIS_SUMS))
+  OFF_PROFILE = "distribution = '#{Ecosystems::DISTRIBUTION_OTHER}'".freeze
+
+  # One sum over the active hosts' summaries, CIS counts only: the Compliance page's. Grouped by distribution in the
+  # same statement, so the totals line says how many hosts of each it counts (UB-DASH); the fleet's totals are the
+  # groups' sums (a plain GROUP BY, which can scan in parallel as the ungrouped sum did).
+  def self.cis_totals
+    groups = HostComplianceSummary.where(enrollment_state: "active").group(:distribution)
+                                  .pluck(:distribution, *CIS_SUMS.map { |sql| Arel.sql("COALESCE(#{sql}, 0)") })
+                                  .to_h { |distribution, *values| [ distribution, values.map(&:to_i) ] }
+    totals = groups.values.transpose.map(&:sum).presence || Array.new(CIS_SUMS.size, 0)
+    cis_totals_from(totals, by_distribution: groups.transform_values { |hosts, evaluated| [ hosts, evaluated ] })
+  end
+
+  # The order of the fleet views' distributions: the profile's (Ecosystems.supported), then other, then not reported.
+  # Rows not copied yet (FleetDistributions::UNSYNCED) come last.
+  def self.distribution_rank(distribution)
+    after = { Ecosystems::DISTRIBUTION_OTHER => 0, nil => 1, FleetDistributions::UNSYNCED => 2 }
+    Ecosystems.supported.index(distribution) || (Ecosystems.supported.size + after.fetch(distribution, 3))
+  end
 
   def self.active_sums(sums)
     HostComplianceSummary.where(enrollment_state: "active").pick(*sums.map { |sql| Arel.sql("COALESCE(#{sql}, 0)") }).map(&:to_i)
   end
 
-  def self.cis_totals_from(values)
+  def self.cis_totals_from(values, by_distribution: {})
     hosts, cis_evaluated, cis_passed, cis_counted = values.shift(4)
-    CisTotals.new(hosts:, cis_evaluated:, cis_passed:, cis_counted:, cis: CIS_SEVERITIES.zip(values.shift(CIS_SEVERITIES.size)).to_h)
+    CisTotals.new(hosts:, cis_evaluated:, cis_passed:, cis_counted:, cis: CIS_SEVERITIES.zip(values.shift(CIS_SEVERITIES.size)).to_h, by_distribution:)
   end
   private_class_method :active_sums, :cis_totals_from
-
-  # The ids of hosts whose inventory reports a distribution release in the ecosystem (Ecosystems::TABLE, DEC-01), as a
-  # subquery: the Data sources page's "Hosts using it" links here (owner decision on #128).
-  def self.running(ecosystem)
-    releases = Ecosystems::TABLE.select { |_, e| e == ecosystem }.keys
-    releases.map { |id, version| HostInventory.where("lower(stable -> 'os' ->> 'id') = ? AND stable -> 'os' ->> 'version_id' = ?", id, version) }
-            .reduce(:or).select(:host_id)
-  end
 
   def self.tags = FleetList.tags_of(HostComplianceSummary.where(enrollment_state: "active"))
 
@@ -197,15 +218,31 @@ class FleetCompliance
     hosts = Host.active
     hosts = hosts.where("hosts.name ILIKE :p OR hosts.hostname ILIKE :p", p: "%#{Host.sanitize_sql_like(q)}%") if q
     hosts = hosts.tagged(tag) if tag
-    hosts = hosts.where(id: self.class.running(ecosystem)) if ecosystem
-    relation = hosts.joins(SUMMARIES).select("hosts.*", *CIS_COLUMNS).where(ACTIVE)
+    summary_filters(hosts.joins(SUMMARIES).select("hosts.*", *CIS_COLUMNS))
+  end
+
+  # The filters on the summaries alone (distribution, status, cis), active hosts only.
+  def summary_filters(relation)
+    relation = relation.where(ACTIVE)
+    relation = relation.where(FleetDistributions.condition(distribution)) if distribution
     relation = relation.where(STATUS_FILTERS.fetch(status)) if status
     relation = relation.where(CIS_FILTERS.fetch(cis)) if cis
     relation
   end
 
   # Hosts matching the filters: the page's "of N".
-  def total = @total ||= scope.count(:all)
+  # totals: the page's cis_totals, already read. With the distribution the only filter, its grouped sum has the answer
+  # (no statement); with no filter on hosts' own columns (search, tag), a count over the summaries alone, without the
+  # join to hosts (review of #437: two thirds of the count at 1,000,000 hosts); otherwise the page's scope.
+  def total(totals = nil)
+    @total ||= if totals && distribution && [ q, tag, status, cis ].none?
+                 totals.by_distribution.fetch(FleetDistributions.values.fetch(distribution), [ 0 ]).first
+    elsif q.nil? && tag.nil?
+                 summary_filters(HostComplianceSummary.from("host_compliance_summaries summaries")).count(:all)
+    else
+                 scope.count(:all)
+    end
+  end
 
   def page
     @page ||= KeysetPage.new(scope:, keys: KEYS.fetch(sort), lookup: Host.joins(SUMMARIES), per_page: PER_PAGE, **@cursor)
@@ -225,7 +262,7 @@ class FleetCompliance
     end
   end
 
-  def filtered? = [ q, tag, ecosystem, status, cis ].any?
+  def filtered? = [ q, tag, distribution, status, cis ].any?
 
   # Whether the page was asked for by a cursor (Previous or Next), so an empty page may only mean its hosts moved on.
   def cursor? = @cursor.any?
@@ -233,7 +270,7 @@ class FleetCompliance
   # Query parameters for a link, keeping the filters and the sort unless changed (nil removes one). Defaults are left out,
   # and so is the cursor: a changed filter or sort starts at the first page.
   def params_with(**changes)
-    { q:, tag:, ecosystem:, status:, cis:, sort: (sort unless sort == "worst") }.merge(changes).compact
+    { q:, tag:, distribution:, status:, cis:, sort: (sort unless sort == "worst") }.merge(changes).compact
   end
 
   def aria_sort(column) = sort == column ? "ascending" : "none"

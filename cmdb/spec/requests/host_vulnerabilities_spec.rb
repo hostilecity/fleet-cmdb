@@ -70,7 +70,7 @@ RSpec.describe "Host vulnerabilities", :signed_in, type: :request do
       expect(words(page.at_css("#glance_exposure"))).to eq("Vulnerability exposure Not triaged yet The re-triage after an upgrade has not reached this host yet")
       expect(words(page.at_css("#glance_work"))).to eq("Work remaining Not counted yet Counted once its findings are triaged")
       expect(page.at_css("#glance_exposure")["href"]).to eq("/hosts/#{host.id}/vulnerabilities")
-      expect(page.at_css("#advisory_freshness").text.squish).to start_with("Advisory data last updated: Debian:13")
+      expect(page.at_css("#advisory_freshness").text.squish).to start_with("Advisory data last updated: Debian 13")
     end
 
     it "filters by severity on single advisories, and by state and text, keeping the filters in the URL" do
@@ -402,7 +402,9 @@ RSpec.describe "Host vulnerabilities", :signed_in, type: :request do
                                  "Reason no_inventory . It is evaluated as soon as the agent sends its first inventory and package reports.")
       alpine = debian_host(os: { "id" => "alpine", "version_id" => "3.20", "pretty_name" => "Alpine" })
       match(alpine)
-      expect(notice(alpine)).to include("alpine 3.20 is not in the fleet profile (DEC-01)", "Reason unmapped_distribution . Adding a distribution needs a new decision")
+      # In the approved mockup's words (ubuntu/states.html#off-profile; review of #437), not the matcher's stored detail.
+      expect(notice(alpine)).to include("Not evaluated. Alpine 3.20 is not in the fleet profile (Debian 13 and Ubuntu 26.04 LTS on x86_64), so no advisory data is matched " \
+                                        "for it. This is not \"no findings\".", "Reason unmapped_distribution . Adding a distribution needs a new decision")
       unreported = debian_host(packages: nil)
       match(unreported)
       expect(notice(unreported)).to include("The host has not reported its packages.", "Reason no_package_report . Request a package report or wait for the next scheduled one.")
@@ -475,7 +477,7 @@ RSpec.describe "Host vulnerabilities", :signed_in, type: :request do
     host = debian_host(os: { "id" => HOSTILE, "version_id" => "1", "pretty_name" => HOSTILE })
     match(host)
     get "/hosts/#{host.id}/vulnerabilities"
-    expect(page.at_css("#not_evaluated").text).to include(HOSTILE.downcase, "is not in the fleet profile")
+    expect(page.at_css("#not_evaluated").text).to include("#{FleetDistributions.release_name(HOSTILE, '1')} is not in the fleet profile")
     expect(page.css("script:not([nonce])")).to be_empty
     expect(page.css("img[onerror]")).to be_empty
   end

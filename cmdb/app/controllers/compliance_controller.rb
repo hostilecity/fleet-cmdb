@@ -7,10 +7,10 @@ class ComplianceController < ApplicationController
   reads_from_replica only: %i[index] # a caught-up replica when one is configured (#198)
 
   def index
-    @compliance = FleetCompliance.new(params.permit(:q, :tag, :ecosystem, :status, :cis, :sort, :after, :before))
+    @compliance = FleetCompliance.new(params.permit(:q, :tag, :distribution, :status, :cis, :sort, :after, :before))
     @totals = FleetCompliance.cis_totals
     @rows = @totals.hosts.zero? ? [] : @compliance.rows
-    @total = @compliance.filtered? ? @compliance.total : @totals.hosts
+    @total = @compliance.filtered? ? @compliance.total(@totals) : @totals.hosts
     @tags = FleetCompliance.tags
     @rules_defined = CisRule.exists?
   end

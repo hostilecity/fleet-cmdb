@@ -18,6 +18,13 @@
         <% else %>
           <%= inventory_fact(nil, warnings, "os") %>
         <% end %>
+        <%# UB-DASH (#392, O18, approved mockup ubuntu/edge-overview.html): the fleet profile's name and whether the host is in it. %>
+        <dt>Distribution</dt>
+        <% if stable.dig("os", "id").present? %>
+          <dd id="inventory_distribution"><%= inventory_distribution(stable["os"]) %></dd>
+        <% else %>
+          <dd id="inventory_distribution"><span class="unavailable"><%= FleetDistributions::NOT_REPORTED_NAME %></span></dd>
+        <% end %>
         <dt>Kernel</dt><%= inventory_fact(stable["kernel_version"], warnings, "kernel_version", mono: true) %>
         <dt>Architecture</dt><%= inventory_fact(stable["architecture"], warnings, "architecture", mono: true) %>
         <%# Each independently nullable fact gets its own row, so one unreadable part never hides another or its warning (review of #53). %>

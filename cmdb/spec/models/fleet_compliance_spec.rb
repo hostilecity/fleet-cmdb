@@ -117,7 +117,7 @@ RSpec.describe FleetCompliance do
     expect(totals.vulns_open).to eq(8)
     # The Compliance page's totals are the CIS part, from one sum that reads no vulnerability count (#335).
     cis = described_class.cis_totals
-    expect(cis.to_h).to eq(totals.to_h.slice(*FleetCompliance::CisTotals.members))
+    expect(cis.to_h.except(:by_distribution)).to eq(totals.to_h.slice(*FleetCompliance::CisTotals.members))
     expect(cis.pass_rate).to eq(totals.pass_rate)
     sql = capture_sql { described_class.cis_totals }.join
     expect(sql).not_to match(/vuln_|exposure|work_items/)
@@ -189,12 +189,17 @@ RSpec.describe FleetCompliance do
     expect(described_class.totals).to have_attributes(buckets: { "fix" => 3, "attention" => 1, "low_risk" => 8, "ignorable" => 0 }, work_items: 1)
   end
 
-  it "filters by the distribution release an ecosystem covers, from the inventory, for the Data sources page's link" do
+  it "filters by distribution from the summary's copy (UB-DASH), for the select and the Data sources page's link" do
     record_inventory(media)
     record_inventory(web, os: { "id" => "alpine", "version_id" => "3.20", "pretty_name" => "Alpine Linux v3.20" })
-    expect(names(ecosystem: "Debian:13", sort: "name")).to eq([ "Build runner", "Media server" ])
-    expect(names(ecosystem: "Debian:12").size).to eq(6) # not in the fleet profile: ignored
-    expect(described_class.new(ecosystem: "Debian:13").params_with).to eq(ecosystem: "Debian:13")
+    expect(names(distribution: "debian-13", sort: "name")).to eq([ "Build runner", "Media server" ])
+    expect(names(distribution: "not_in_profile")).to eq([ "Web A" ])
+    expect(names(distribution: "not_reported", sort: "name")).to eq([ "Backup target", "DNS resolver", "Old findings" ])
+    expect(names(distribution: "ubuntu-26.04")).to be_empty
+    expect(names(distribution: "Debian:13").size).to eq(6) # not a filter value: ignored
+    expect(names(ecosystem: "Debian:13").size).to eq(6) # the parameter before UB-DASH: ignored
+    expect(described_class.new(distribution: "debian-13").params_with).to eq(distribution: "debian-13")
+    expect(described_class.new(distribution: "debian-13")).to be_filtered
   end
 
   it "lists the tags of active hosts only" do

@@ -19,9 +19,12 @@ module ComplianceHelper
     format(line, row.vuln_ecosystem)
   end
 
-  def cis_reason_line(row, rules_defined)
+  # long: the Compliance page's cell, which says in full why a host outside the fleet profile has no result (UB-DASH;
+  # approved mockup ubuntu/compliance.html).
+  def cis_reason_line(row, rules_defined, long: false)
     return "No rules are defined" unless rules_defined
     return "No config report yet" unless row.config_report?
+    return "No rule applies to #{host_release(row.host)}#{': it is not in the fleet profile. This is not zero failures.' if long}" if off_profile?(row.host)
 
     "No check has a pass or fail result yet"
   end
@@ -64,7 +67,12 @@ module ComplianceHelper
   # The fleet list's CIS pass rate cell (owner decision Q8): a link to the host's results.
   def fleet_cis_cell(host, row, rules_defined)
     return tag.span("Not tracked", class: "muted") unless row
-    return tag.span(safe_join([ "Not evaluated", tag.span(": #{cis_reason_line(row, rules_defined).downcase_first}", class: "visually-hidden") ]), class: "not-eval") unless row.cis_evaluated?
+    unless row.cis_evaluated?
+      # A host outside the fleet profile says why in words (UB-DASH, approved mockup ubuntu/fleet.html); the others as before.
+      return safe_join([ tag.span("Not evaluated", class: "not-eval"), tag.span(cis_reason_line(row, rules_defined), class: "reason-line") ]) if off_profile?(row.host) && rules_defined && row.config_report?
+
+      return tag.span(safe_join([ "Not evaluated", tag.span(": #{cis_reason_line(row, rules_defined).downcase_first}", class: "visually-hidden") ]), class: "not-eval")
+    end
 
     detail = row.cis_failed.zero? ? tag.span("None failing", class: "none-open") : [ "#{row.cis_failed} failing", worst_severe(row.cis) ].compact.join(", ")
     safe_join([ link_to(pass_percent(row.pass_rate), config_host_path(host, anchor: "results")), tag.span(detail, class: "rate-detail") ])

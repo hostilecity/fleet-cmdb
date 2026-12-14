@@ -5,7 +5,8 @@
     its last success}; UB-OSV: each status is its feed's, so a Debian failure is never reported for Ubuntu's data);
     triage: Debian's triage freshness to add to the line (P2-D08), on its own line when the advisory data has a notice.
     The exploitation signals (VT-D03, #257) follow the same way: KEV's and EPSS's freshness, off, or not imported, always shown;
-    signal_statuses: those statuses when the page has read them already (the Vulnerabilities tab, for its reasons). %>
+    signal_statuses: those statuses when the page has read them already (the Vulnerabilities tab, for its reasons).
+    Each distribution is named as the fleet views name it ("Ubuntu 26.04 LTS", never a feed key; UB-DASH #392, approved words table). %>
 <% signals = local_assigns[:signal_statuses] ? signal_freshness_line(local_assigns[:signal_statuses]) : signal_freshness_line %>
 <% triage = local_assigns[:triage] %>
 <% stale = statuses.select(&:stale) %>
@@ -19,7 +20,7 @@
     <% some = Advisories::Feeds.all.any?(&:configured?) %>
     <strong>Automatic advisory refresh is off<%= " for #{off.map { |status| Advisories::Feeds.for(Ecosystems.feed(status.ecosystem)).name }.uniq.to_sentence}" if some %>.</strong>
     <p><%= some ? "No feed is configured on the server for it, so its advisory data changes only when a file is imported." : "No feed is configured on the server, so advisory data changes only when you upload a file." %>
-      <% off.each do |status| %><span class="mono"><%= status.ecosystem %></span> <%= status.never? ? "has never been updated from a full import" : "was last updated #{seen_ago(status.updated_at)}, which is older than #{hours}" %>. <% end %>
+      <% off.each do |status| %><%= Ecosystems.distribution_name(status.ecosystem) %> <%= status.never? ? "has never been updated from a full import" : "was last updated #{seen_ago(status.updated_at)}, which is older than #{hours}" %>. <% end %>
       <% unless here %><%= link_to "Upload a file", data_sources_path(anchor: "up") %>.<% end %></p>
   </div>
 <% end %>
@@ -28,7 +29,7 @@
     <strong><%= on.all?(&:never?) ? "Vulnerability data has never been refreshed." : "Vulnerability data is out of date." %></strong>
     <% on.each do |status| %>
       <% failed = failed_by[Ecosystems.feed(status.ecosystem)].to_i %>
-      <p><span class="mono"><%= status.ecosystem %></span> advisory data <%= status.never? ? "has never been updated from the feed or a full import" : "was last updated #{seen_ago(status.updated_at)} (#{utc(status.updated_at)})" %>, so findings may be missing.
+      <p><%= Ecosystems.distribution_name(status.ecosystem) %> advisory data <%= status.never? ? "has never been updated from the feed or a full import" : "was last updated #{seen_ago(status.updated_at)} (#{utc(status.updated_at)})" %>, so findings on <%= Ecosystems.family(status.ecosystem) %> hosts may be missing.
         <% if here %>
           <% if failed.positive? %><%= failed == 1 ? "The last refresh failed" : "The last #{failed} refreshes failed" %>; see the imports below, or the <%= link_to "failed jobs page", failed_jobs_path %>.<% end %>
         <% else %>
@@ -38,8 +39,10 @@
   </div>
 <% end %>
 <% if stale.empty? %>
-  <p class="muted" id="advisory_freshness">Advisory data last updated: <%= safe_join(statuses.map { |status| safe_join([ tag.span(status.ecosystem, class: "mono"), " #{seen_ago(status.updated_at)}" ]) }, ", ") %>.<% if triage.present? %> <span id="triage_freshness"><%= triage %></span><% end %> <span id="signal_freshness"><%= signals %></span></p>
+  <p class="muted" id="advisory_freshness">Advisory data last updated: <%= statuses.map { |status| "#{Ecosystems.distribution_name(status.ecosystem)} #{seen_ago(status.updated_at)}" }.join(", ") %>.<% if triage.present? %> <span id="triage_freshness"><%= triage %></span><% end %> <span id="signal_freshness"><%= signals %></span></p>
 <% end %>
+<%# The distributions whose data is current stay named under the notice (approved mockup ubuntu/states.html#fleet-stale, review of #437). %>
+<% if stale.any? && (fresh = statuses.reject(&:stale)).any? %><p class="muted" id="advisory_fresh">Advisory data last updated: <%= fresh.map { |status| "#{Ecosystems.distribution_name(status.ecosystem)} #{seen_ago(status.updated_at)}" }.join(", ") %>.</p><% end %>
 <% if triage.present? && stale.any? %><p class="muted" id="triage_freshness"><%= triage %></p><% end %>
 <% if stale.any? %><p class="muted" id="signal_freshness"><%= signals %></p><% end %>
 <%# A feed refresh the withdrawal guard held back (review of #129): not a failed job, but the data stays as it was and may be going stale.

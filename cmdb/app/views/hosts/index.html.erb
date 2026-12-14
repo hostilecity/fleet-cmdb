@@ -21,6 +21,8 @@
   <label>Search name or hostname<%= search_field_tag :q, @fleet.q, placeholder: "vm-01 or Media server", maxlength: 100 %></label>
   <label>Tag<%= select_tag :tag, options_for_select(@tags, @fleet.tag), include_blank: "All tags" %></label>
   <label>Status<%= select_tag :status, options_for_select(FleetList::STATUSES.invert, @fleet.status), include_blank: "All statuses" %></label>
+  <%# UB-DASH (#392, ADR 0036 decision 3): the fleet profile's distributions, then the hosts outside it and those not reported. %>
+  <label id="distribution_filter">Distribution<%= select_tag :distribution, options_for_select(FleetDistributions.options, @fleet.distribution), include_blank: "All distributions" %></label>
   <%# #232: hosts whose agent would stop for good after a crash loop, until their units are refreshed. %>
   <label>Recovery mode<%= select_tag :recovery, options_for_select(FleetList::RECOVERY_FILTERS.invert, @fleet.recovery), include_blank: "Any" %></label>
   <%# VT-SCORES (#262, VT-D06); the buckets and severities moved here from the Compliance page (#335). %>
@@ -68,7 +70,7 @@
   </div>
 <% elsif @hosts.empty? %>
   <div class="sheet empty">
-    <p><strong>No hosts match <%= [ (@fleet.q && %("#{@fleet.q}")), (@fleet.tag && %(tag "#{@fleet.tag}")), (@fleet.status && "status #{FleetList::STATUSES[@fleet.status]}"), (@fleet.recovery && "recovery mode not set up"), (@fleet.restarts && "restarted #{FleetList.restart_filter_label.downcase}"), (@fleet.terminated && "likely terminated"), (@fleet.vulns && %(vulnerabilities "#{FleetList::VULN_FILTERS.dig(@fleet.vulns, 0)}")) ].compact.to_sentence(two_words_connector: " with ", last_word_connector: ", and ") %>.</strong></p>
+    <p><strong>No hosts match <%= [ (@fleet.q && %("#{@fleet.q}")), (@fleet.tag && %(tag "#{@fleet.tag}")), (@fleet.status && "status #{FleetList::STATUSES[@fleet.status]}"), (@fleet.distribution && %(distribution "#{FleetDistributions.name(@fleet.distribution)}")), (@fleet.recovery && "recovery mode not set up"), (@fleet.restarts && "restarted #{FleetList.restart_filter_label.downcase}"), (@fleet.terminated && "likely terminated"), (@fleet.vulns && %(vulnerabilities "#{FleetList::VULN_FILTERS.dig(@fleet.vulns, 0)}")) ].compact.to_sentence(two_words_connector: " with ", last_word_connector: ", and ") %>.</strong></p>
     <p><%= link_to "Clear the search and filters", root_path %></p>
   </div>
 <% elsif @fleet.terminated %>

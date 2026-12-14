@@ -80,8 +80,8 @@ RSpec.describe "Compliance", :signed_in, type: :request do
       get "/compliance"
       expect(strip("cis_totals")).to eq("Critical" => 1, "High" => 1, "Medium" => 2, "Low" => 2)
       expect(page.css("#cis_totals .sevstrip a").map { |a| a["href"] }).to eq(%w[critical high medium low].map { |s| "/compliance?cis=#{s}" })
-      expect(words(page.at_css("#cis_totals .strip-title .muted"))).to eq("3 of 4 hosts evaluated. Not evaluated hosts are not counted.")
-      expect(words(page.at_css("#fleet_pass_rate"))).to eq("Fleet pass rate: 80.6%, 29 of 36 checks pass on the 3 hosts evaluated.")
+      expect(words(page.at_css("#cis_totals .strip-title .muted"))).to eq("3 of 4 hosts evaluated: 1 Debian 13, 2 not reported. Not evaluated hosts are not counted.")
+      expect(words(page.at_css("#fleet_pass_rate"))).to eq("Fleet pass rate: 80.6%, 29 of 36 checks pass on the 3 hosts evaluated. Each host is counted against the rules for its own distribution.")
       expect(words(page.at_css(".page-head p"))).to eq("CIS-aligned check results for the 4 active hosts. Retired hosts are not counted.")
       expect(page.css("#vuln_totals, #fleet_buckets, #bucket_filter, #advisory_freshness, select[name=bucket], input[name=vuln], .fix-detail, th .reason-line")).to be_empty
       expect(words(page.at_css("main"))).not_to match(/vulnerab|advisor|fix available|need(s)? attention|low risk|ignorable/i)
@@ -178,16 +178,28 @@ RSpec.describe "Compliance", :signed_in, type: :request do
       expect(words(page.at_css("#compliance_pager"))).to eq("1 of 4 active hosts.")
     end
 
-    it "filters by distribution from the URL, as the Data sources page links to it" do
+    it "filters by distribution with a visible select, from the URL as the Data sources page links to it (UB-DASH)" do
       record_inventory(web)
-      get "/compliance", params: { ecosystem: "Debian:13", sort: "name" }
+      get "/compliance", params: { distribution: "debian-13", sort: "name" }
       expect(row_names).to eq([ "Build runner", "Web A" ])
-      expect(page.at_css("input[name=ecosystem]")["value"]).to eq("Debian:13")
-      expect(words(page.at_css("#ecosystem_filter"))).to eq("Showing hosts running Debian:13. Show every distribution")
-      expect(query(page.at_css("#ecosystem_filter a"))).to eq("sort" => "name")
-      expect(query(page.at_css("th a[href*='sort=pass_rate']"))).to eq("ecosystem" => "Debian:13", "sort" => "pass_rate")
-      get "/compliance", params: { ecosystem: "Debian:13", tag: "storage" }
-      expect(words(page.at_css("#no_matches strong"))).to eq(%(No hosts match tag "storage" with distribution Debian:13.))
+      select = page.at_css("form.filters select[name=distribution]")
+      expect(select.ancestors("label").first.children.first.text).to eq("Distribution")
+      expect(select.css("option").map { |o| [ o.text, o["value"] ] }).to eq([ [ "All distributions", "" ], [ "Debian 13", "debian-13" ], [ "Ubuntu 26.04 LTS", "ubuntu-26.04" ],
+                                                                             [ "Not in the fleet profile", "not_in_profile" ], [ "Not reported", "not_reported" ] ])
+      expect(select.at_css("option[selected]")["value"]).to eq("debian-13")
+      expect(page.css("form.filters label").map { |l| l.children.first.text.strip }).to eq([ "Search name or hostname", "Tag", "Distribution", "Status", "Sort" ])
+      expect(page.css("input[name=distribution], input[name=ecosystem]")).to be_empty
+      expect(words(page.at_css("#distribution_filter"))).to eq("Showing hosts running Debian 13. Show every distribution")
+      expect(query(page.at_css("#distribution_filter a"))).to eq("sort" => "name")
+      expect(query(page.at_css("th a[href*='sort=pass_rate']"))).to eq("distribution" => "debian-13", "sort" => "pass_rate")
+      get "/compliance", params: { distribution: "debian-13", tag: "storage" }
+      expect(words(page.at_css("#no_matches strong"))).to eq(%(No hosts match tag "storage" with distribution "Debian 13".))
+      get "/compliance", params: { distribution: "not_in_profile" }
+      expect(words(page.at_css("#no_matches strong"))).to eq(%(No hosts match distribution "Not in the fleet profile".))
+      expect(words(page.at_css("#distribution_filter"))).to eq("Showing hosts not in the fleet profile. Show every distribution")
+      get "/compliance", params: { distribution: "not_reported", sort: "name" }
+      expect(row_names).to eq([ "Backup target", "DNS resolver" ])
+      expect(words(page.at_css("#distribution_filter"))).to eq("Showing hosts whose distribution is not reported. Show every distribution")
     end
 
     # #335: the vulnerability filters moved to the fleet list; their parameters are ignored here, as any unknown one is.

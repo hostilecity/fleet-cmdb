@@ -6,7 +6,7 @@
 <% open = @findings.reject { |f| f.state == "resolved" } %>
 <%= render "hosts/advisory_freshness", statuses: @freshness, signal_statuses: @signals %>
 <% unless @evaluated %>
-  <%= render "host_vulnerabilities/not_evaluated", host: @host, evaluation: @evaluation, context: @context, open_count: open_count %>
+  <%= render "host_vulnerabilities/not_evaluated", host: @host, evaluation: @evaluation, context: @context, open_count: open_count, summary: @summary %>
 <% end %>
 <p><%= link_to "← Vulnerabilities", vulnerabilities_host_path(@host) %></p>
 <h2 class="page-title mono"><%= @package %></h2>

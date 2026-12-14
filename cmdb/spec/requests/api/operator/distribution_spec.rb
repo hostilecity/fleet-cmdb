@@ -135,9 +135,13 @@ RSpec.describe "Operator API distribution", type: :request do
     revoked = own_host(kinds["debian 13"].first, hostname: "vm-02.example.lan")
     revoked.revoke!(actor: Audit::SYSTEM)
 
+    # The dashboard's copy (the summary, UB-DASH #392) follows the same rule at every step (review of #437).
+    summary = -> { HostComplianceSummary.find(host.id).attributes.values_at("distribution", "distribution_name") }
+    expect(summary.call).to eq([ "Debian:13", "Debian 13" ])
     op_post("/hosts/#{host.id}/reenroll")
     expect_contract("host-token.response")
     expect(json["host"]).to include("enrollment_state" => "pending", "distribution" => nil)
+    expect(summary.call).to eq([ nil, "Not reported" ])
     token = json.dig("enrollment_token", "token")
     op_get("/hosts/#{host.id}")
     expect(json["host"]).to include("enrollment_state" => "pending", "distribution" => nil)
@@ -146,6 +150,7 @@ RSpec.describe "Operator API distribution", type: :request do
     expect(response).to have_http_status(:created)
     op_get("/hosts/#{host.id}")
     expect(json["host"]).to include("enrollment_state" => "active", "distribution" => nil) # the inventory is the old machine's
+    expect(summary.call).to eq([ nil, "Not reported" ])
     op_get("/hosts", { hostname: "vm-01.example.lan" })
     expect(json["hosts"].sole["distribution"]).to be_nil
     op_get("/hosts/#{host.id}/compliance")
@@ -158,6 +163,7 @@ RSpec.describe "Operator API distribution", type: :request do
     record_inventory(host.reload, os: kinds["ubuntu 26.04"].first, hostname: "vm-01.example.lan")
     op_get("/hosts/#{host.id}")
     expect(json.dig("host", "distribution")).to eq(expected(kinds["ubuntu 26.04"].first))
+    expect(summary.call).to eq([ "Ubuntu:26.04:LTS", "Ubuntu 26.04 LTS" ])
     op_get("/hosts/#{host.id}/compliance")
     expect(json["distribution"]).to eq(expected(kinds["ubuntu 26.04"].first))
     expect(json.dig("cis", "caveats")).not_to include({ "code" => "distribution_not_in_profile", "scope" => "host" })

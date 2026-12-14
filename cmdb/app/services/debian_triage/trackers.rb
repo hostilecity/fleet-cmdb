@@ -7,16 +7,17 @@ module DebianTriage
   # available": its hosts are triaged from the advisory data alone, and their tier says "not checked against" it. A
   # tracker's words are fixed text, never data.
   module Trackers
+    # data: the Risk page's "By distribution" table names the data with it (UB-DASH, approved mockup ubuntu/risk.html).
     # rules: the triage rules that read the tracker (ADR 0036 section 5's table; a one-item array is quoted), for the
     # "not available" legend.
     WORDS = {
       "debian" => {
         name: "Debian", source: "the Debian Security Tracker", table: "the Debian Security Tracker's release table", heading: "Debian Security Tracker", setting: "FLEET_DEBIAN_TRACKER_URL",
-        qualifier: "Debian's tracker", rules: [ "F2, I3, I4, I5, N3, N4, L2, L3" ], who: "the Debian security team's own note", from: "the Debian Security Tracker", anchor: "tracker"
+        qualifier: "Debian's tracker", data: "Debian's tracker", rules: [ "F2, I3, I4, I5, N3, N4, L2, L3" ], who: "the Debian security team's own note", from: "the Debian Security Tracker", anchor: "tracker"
       }.freeze,
       "ubuntu" => {
         name: "Ubuntu", source: "Ubuntu's triage", table: "the release table of Ubuntu's triage", heading: "Ubuntu Security (VEX)", setting: "FLEET_UBUNTU_TRIAGE_URL",
-        qualifier: "Ubuntu's triage", rules: [ "F2, I3, I4, N3 for ", [ "ignored" ], ", L4" ], who: "Ubuntu Security's own status", from: "Canonical's VEX data", anchor: "ubuntu_triage",
+        qualifier: "Ubuntu's triage", data: "Ubuntu's VEX data", rules: [ "F2, I3, I4, N3 for ", [ "ignored" ], ", L4" ], who: "Ubuntu Security's own status", from: "Canonical's VEX data", anchor: "ubuntu_triage",
         # The approved words for a stale Ubuntu tier (UB-MOCKUP's words table, owner 2026-12-08); Debian's keep their date.
         stale: "Ubuntu's triage data is out of date"
       }.freeze

@@ -5,7 +5,7 @@
 <% risk = @risk %>
 <% totals = risk.totals %>
 <div class="page-head"><div><h1>Risk</h1>
-  <p>Open vulnerability findings on the <%= pluralize(number_with_delimiter(totals.hosts), "active host") %>, by what can be done about them.
+  <p>Open vulnerability findings on the <%= hosts_by_distribution(totals, risk.by_distribution) %>, by what can be done about them.
     <%= number_with_delimiter(totals.evaluated) %> of <%= number_with_delimiter(totals.hosts) %> evaluated now<% if totals.not_evaluated.positive? %>; <%= link_to "#{number_with_delimiter(totals.not_evaluated)} not evaluated", root_path(vulns: "not_evaluated"), id: "not_evaluated_link" %><% end %>.</p></div>
   <div class="actions"><%= link_to "Data sources", data_sources_path, class: "btn quiet", id: "data_sources_link" %></div></div>
 <%= render "hosts/advisory_freshness", statuses: @advisory_freshness, signal_statuses: @signal_statuses,
@@ -40,12 +40,31 @@
     <% end %>
   </p>
   <p class="propbar-legend" id="fleet_buckets_note">Sums of each active host's precomputed bucket and severity counts, as on the fleet list: findings, so the buckets add up to the open count<% if totals.untriaged.positive? %>, less <%= number_with_delimiter(totals.untriaged) %> not triaged yet<% end %>; the severities add up to the open count. A host not evaluated now adds the findings kept from its last evaluation, and nothing to the work. Accepted risks stay in Needs attention.</p>
+  <%# UB-DASH (#392, approved mockup ubuntu/risk.html): the strip's sums per distribution, from the same statement, with each one's own data date (honesty rule 8). No distribution filter: the fleet list has it. %>
+  <section aria-labelledby="by_dist_h" id="by_distribution">
+    <h2 class="section" id="by_dist_h">By distribution</h2>
+    <div class="table-wrap"><table class="by-dist"><caption class="visually-hidden">Open findings and data dates per distribution</caption>
+      <thead><tr><th scope="col">Distribution</th><th scope="col" class="num">Active hosts</th><th scope="col" class="num">Evaluated</th><% FleetCompliance::BUCKETS.each_key do |bucket| %><th scope="col" class="num"><%= VulnerabilityTriage::BUCKET_NAMES.fetch(bucket) %></th><% end %><th scope="col">Data</th></tr></thead>
+      <tbody>
+        <% risk.by_distribution.each do |distribution, group| %>
+          <tr><th scope="row"><% if (slug = FleetDistributions.slug_for(distribution)) %><%= link_to FleetDistributions.name_for(distribution), root_path(distribution: slug) %><% else %><%= FleetDistributions.name_for(distribution) %><% end %></th>
+            <td class="num"><%= number_with_delimiter(group.hosts) %></td><td class="num"><%= number_with_delimiter(group.evaluated) %></td>
+            <% FleetCompliance::BUCKETS.each_key do |bucket| %><td class="num"><%= number_with_delimiter(group.bucket(bucket)) %></td><% end %>
+            <td><% if Ecosystems.supported.include?(distribution) %><%= distribution_data_cell(distribution, Advisories::Freshness.for_profile(@advisory_freshness, distribution), DebianTriage::Freshness.for_profile(@tracker_statuses, distribution)) %>
+              <% else %><%= distribution_group_reason(distribution, group) %><% end %></td></tr>
+        <% end %>
+      </tbody>
+      <tfoot><tr><th scope="row">All</th><td class="num"><%= number_with_delimiter(totals.hosts) %></td><td class="num"><%= number_with_delimiter(totals.evaluated) %></td>
+        <% FleetCompliance::BUCKETS.each_key do |bucket| %><td class="num"><%= number_with_delimiter(totals.bucket(bucket)) %></td><% end %><td></td></tr></tfoot>
+    </table></div>
+    <p class="state-note">Sums of each host's precomputed bucket counts, grouped by the summary's distribution in the same statement as the strip above. A Pro host is counted under its release. Each distribution's data date is the newest successful import of the sources its own hosts use, so a stale Debian tracker never marks Ubuntu's row, and the reverse. A host not evaluated now, such as one outside the fleet profile, adds the findings kept from its last evaluation; they are not re-checked.</p>
+  </section>
   <p id="fleet_tiers"><strong>Hosts per tier:</strong>
     <% VulnerabilityExposure::TIERS.keys.sort.reverse.each do |tier| %>
       <span class="nowrap"><%= tier == 4 && totals.tier(4).positive? ? link_to(tier_label(tier), root_path(vulns: "known_exploited")) : tier_label(tier) %> <%= number_with_delimiter(totals.tier(tier)) %></span><%= " · " unless tier.zero? %>
     <% end %>
     <span class="muted">(<%= number_with_delimiter(totals.scored) %> of <%= pluralize(number_with_delimiter(totals.hosts), "active host") %> scored<% if (unscored = totals.hosts - totals.scored).positive? %>; <%= number_with_delimiter(unscored) %> not evaluated or not triaged yet, with no tier<% end %>)</span>
-    <% if (qualifiers = VulnerabilityExposure.qualifiers(signals: @signal_statuses) + @trackers.flat_map { |status| VulnerabilityExposure.qualifiers(signals: [], tracker: status).map { |q| "#{q} (#{status.release})" } }).any? %>
+    <% if (qualifiers = VulnerabilityExposure.qualifiers(signals: @signal_statuses) + tracker_tier_qualifiers(@tracker_profiles)).any? %>
       <span class="state-note" id="tier_qualifiers">Tiers and points: <%= qualifiers.join("; ") %>. A tier is never shown lower for that.</span>
     <% end %>
   </p>
@@ -75,7 +94,7 @@
         <ol class="rank">
           <% risk.exposed.each do |host| %>
             <% row = risk.rows.fetch(host.id) %>
-            <li><%= link_to host.name, vulnerabilities_host_path(host, anchor: "score") %> <%= fleet_exposure_cell(host, row, sources:, badges: @badges, package_interval: @package_interval) %><% if row.scores.vuln_attention_undecided.positive? %><span class="rate-detail"><%= pluralize(number_with_delimiter(row.scores.vuln_attention_undecided), "advisory") %> without a decision</span><% end %></li>
+            <li><%= link_to host.name, vulnerabilities_host_path(host, anchor: "score") %> <%= fleet_exposure_cell(host, row, sources:, badges: @badges, package_interval: @package_interval, distribution: true) %><% if row.scores.vuln_attention_undecided.positive? %><span class="rate-detail"><%= pluralize(number_with_delimiter(row.scores.vuln_attention_undecided), "advisory") %> without a decision</span><% end %></li>
           <% end %>
         </ol>
       <% else %>
@@ -114,7 +133,7 @@
         <% end %>
       <% end %>
       <% if risk.quick_wins_built_at %>
-        <p class="state-note" id="quick_wins_as_of">By source package, so one row covers every binary package it builds. Built once a day from the open Fix available findings of scored hosts; as of <%= utc(risk.quick_wins_built_at) %>.</p>
+        <p class="state-note" id="quick_wins_as_of">By source package and distribution, so one row is one upgrade on hosts that share the same fixed version, and covers every binary package it builds. Built once a day from the open Fix available findings of scored hosts; as of <%= utc(risk.quick_wins_built_at) %>.</p>
       <% end %>
       <% if (tidy = risk.quick_win("tidy")) %>
         <p class="state-note" id="tidy_up">Tidy-up, not risk: after their reboots, removing kernels that are not running on <%= pluralize(number_with_delimiter(tidy.hosts), "host") %> would clear <%= pluralize(number_with_delimiter(tidy.findings), "ignorable finding") %>. It changes no exposure score.</p>

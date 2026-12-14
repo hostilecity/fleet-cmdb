@@ -10,7 +10,10 @@ class RiskController < ApplicationController
     # Every tracker release's status (one query), and the fleet's profiles' own (UB-TRACKERS: Ubuntu's for Ubuntu
     # profiles; never imported when the statuses have none for it), for the freshness line and the tier qualifiers.
     @tracker_statuses = DebianTriage::Freshness.statuses
-    @trackers = @advisory_freshness.filter_map { |status| DebianTriage::Freshness.for_profile(@tracker_statuses, status.ecosystem) }.uniq
+    # [[profile, its tracker's status]], for the tier qualifiers, which name the profile's distribution (UB-DASH).
+    @tracker_profiles = @advisory_freshness.filter_map { |status| (tracker = DebianTriage::Freshness.for_profile(@tracker_statuses, status.ecosystem)) && [ status.ecosystem, tracker ] }
+                                           .uniq { |_, tracker| tracker }
+    @trackers = @tracker_profiles.map(&:last)
     @badges = Setting.vulnerability_badges
     @package_interval = ReportSchedule.intervals.fetch("packages")
     @risk = FleetRisk.new(badges: @badges, stale_ecosystems: stale_ecosystems)

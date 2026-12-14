@@ -107,7 +107,7 @@ RSpec.describe "Debian's triage in the dashboard", :signed_in, type: :request do
       expect(row.at_css(".triage q").text).to eq("Minor issue")
       expect(row.at_css(".triage .lamp, .triage .sev")).to be_nil # no lamp and no severity colour (T1)
       expect(page.at_css("#untriaged_counts").text.squish).to eq("1 finding: 1 high")
-      expect(page.at_css("#advisory_freshness").text.squish).to eq("Advisory data last updated: Debian:13 less than 5 seconds ago. Debian's triage for trixie: less than 5 seconds ago. Data sources " \
+      expect(page.at_css("#advisory_freshness").text.squish).to eq("Advisory data last updated: Debian 13 less than 5 seconds ago. Debian's triage for trixie: less than 5 seconds ago. Data sources " \
                                                                    "Known exploited (CISA KEV): not imported yet. Exploit prediction (FIRST EPSS): not imported yet.")
       expect(page.at_css("#triage_freshness a")["href"]).to eq("/data-sources#tracker")
       expect(page.at_css("#triage_legend").text.squish).to eq(
@@ -368,7 +368,7 @@ RSpec.describe "Debian's triage in the dashboard", :signed_in, type: :request do
       # The split by no-DSA reason is a closed disclosure, reachable by keyboard and touch (review of #173).
       split = panel.at_css("#tracker_releases td:nth-child(4) details")
       expect([ split["open"], split.at_css("summary").text, split.at_css("p").text ]).to eq([ nil, "1 open", "1 no-DSA, 0 postponed, 0 ignored" ])
-      expect(panel.at_css("#tracker_releases a")["href"]).to eq("/compliance?ecosystem=Debian%3A13")
+      expect(panel.at_css("#tracker_releases a")["href"]).to eq("/compliance?distribution=debian-13")
       expect(panel.at_css("#tracker_schedule").text.squish)
         .to eq("From security-tracker.example.org/tracker/data/json. Not scheduled in this environment; Refresh now above refreshes it too.")
       expect(panel.css("form, input[type=file], button")).to be_empty # no upload and no button of its own (T2)

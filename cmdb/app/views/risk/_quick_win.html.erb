@@ -3,7 +3,7 @@
 <% when "upgrade" %>
   <% severe = [ ("#{number_with_delimiter(win.critical)} critical" if win.critical.positive?), ("#{number_with_delimiter(win.high)} high" if win.high.positive?) ].compact %>
   <li><strong>Upgrade <span class="mono"><%= win.source %></span></strong><% if win.fixed_version %> to <span class="mono"><%= win.fixed_version %></span><% end %>
-    <span class="line">clears <%= pluralize(number_with_delimiter(win.findings), "finding") %><%= " (#{severe.join(', ')})" if severe.any? %> on <%= pluralize(number_with_delimiter(win.hosts), "host") %><% if win.ecosystem %> · <span class="mono"><%= win.ecosystem %></span><% end %></span></li>
+    <span class="line">clears <%= pluralize(number_with_delimiter(win.findings), "finding") %><%= " (#{severe.join(', ')})" if severe.any? %> on <%= pluralize(number_with_delimiter(win.hosts), "host") %><% if win.ecosystem %> · <%= Ecosystems.distribution_name(win.ecosystem) || win.ecosystem %><% end %></span></li>
 <% when "reboot" %>
   <li><strong>Reboot <%= pluralize(number_with_delimiter(win.hosts), "host") %></strong> into the kernel already installed, or as the agent reports is required
     <span class="line"><%= win.findings.positive? ? "clears #{pluralize(number_with_delimiter(win.findings), 'finding')} on their running kernels" : "no finding names the kernel; the agent reports a reboot is required" %></span></li>

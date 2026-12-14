@@ -17,8 +17,9 @@ class TriageDataSources
   SCHEDULE_KEY = "debian_triage_refresh".freeze
 
   # status: DebianTriage::Freshness::Status. name: "Debian 13". ecosystem: the OSV ecosystem of the same release,
-  # or nil. held: the latest held-back import kept this release's previous data.
-  Release = Data.define(:status, :name, :ecosystem, :hosts, :entries, :open, :no_dsa, :postponed, :ignored, :held) do
+  # or nil. held: the latest held-back import kept this release's previous data. unsynced: the active hosts whose
+  # summary the backfill after #392's upgrade has not copied yet, which may use this release (review of #437).
+  Release = Data.define(:status, :name, :ecosystem, :hosts, :entries, :open, :no_dsa, :postponed, :ignored, :held, :unsynced) do
     def release = status.release
   end
 
@@ -30,11 +31,15 @@ class TriageDataSources
     DebianTriage::Releases::TRACKERS.map { |tracker| new(now:, tracker:, statuses:, os_counts:) }.select(&:shown?)
   end
 
-  # Active hosts (the set Compliance lists) per [os id, version_id], counted in the database.
+  # Active hosts (the set Compliance lists) per [os id, version_id], counted in the database from the summaries' copies
+  # (UB-DASH #392), never the inventories. The rows the backfill after #392's upgrade has not copied yet are counted in
+  # the same statement, under UNSYNCED_KEY (their os copy is NULL), so the page says how many are not counted yet rather
+  # than show a smaller count as known (review of #437).
+  UNSYNCED_KEY = [ nil, nil ].freeze
+
   def self.active_os_counts
-    os_id = Arel.sql("lower(host_inventories.stable -> 'os' ->> 'id')")
-    version = Arel.sql("host_inventories.stable -> 'os' ->> 'version_id'")
-    HostInventory.joins(:host).merge(Host.active).group(os_id, version).count
+    HostComplianceSummary.where(enrollment_state: "active").where("os_id IS NOT NULL OR distribution = ?", SummaryDistributionBackfill::UNSYNCED)
+                         .group(:os_id, :os_version_id).count
   end
 
   attr_reader :tracker
@@ -54,7 +59,7 @@ class TriageDataSources
   def available? = DebianTriage::Trackers.sourced?(tracker)
 
   # Debian's panel always; another's once an active host uses one of its releases or one of its releases has stored data.
-  def shown? = debian? || host_counts.values.any?(&:positive?) || statuses.any? { |status| !status.never? }
+  def shown? = debian? || host_counts.values.any?(&:positive?) || unsynced.positive? || statuses.any? { |status| !status.never? }
 
   def configured? = !DebianTriage::Trackers.url(tracker).nil?
 
@@ -70,7 +75,7 @@ class TriageDataSources
   def releases
     @releases ||= begin
       hosts = host_counts
-      used = statuses.select { |status| hosts[status.release].to_i.positive? }
+      used = statuses.select { |status| used?(status.release) }
       counts = entry_counts(used.map(&:release))
       held = held_import&.counts&.fetch("releases", {}) || {}
       used.map do |status|
@@ -78,22 +83,33 @@ class TriageDataSources
         entries, open, no_dsa, postponed, ignored = counts.fetch(status.release, [ 0, 0, 0, 0, 0 ])
         Release.new(status:, name: [ id.to_s.capitalize, version_id ].compact.join(" "), ecosystem: Ecosystems::TABLE[[ id.to_s, version_id.to_s ]],
                     hosts: hosts[status.release], entries:, open:, no_dsa:, postponed:, ignored:,
-                    held: held.dig(status.release, "outcome") == "held_back")
+                    held: held.dig(status.release, "outcome") == "held_back", unsynced:)
       end
     end
   end
 
   # The statuses of the releases active hosts use, for the page's freshness line. A tracker with no source reads none of
   # its entries or imports for it (review of #428): its statuses and the shared host counts are already read.
-  def freshness_statuses = available? ? releases.map(&:status) : statuses.select { |status| host_counts[status.release].positive? }
+  def freshness_statuses = available? ? releases.map(&:status) : statuses.select { |status| used?(status.release) }
 
   # Active hosts (the set Compliance lists) per release of this tracker in the release table, counted in the database.
   def host_counts
-    @host_counts ||= (@os_counts || self.class.active_os_counts).each_with_object(Hash.new(0)) do |((id, version_id), count), hosts|
+    @host_counts ||= os_counts.each_with_object(Hash.new(0)) do |((id, version_id), count), hosts|
+      next if [ id, version_id ] == UNSYNCED_KEY
+
       own, release = DebianTriage::Releases.tracker_release("id" => id, "version_id" => version_id)
       hosts[release] += count if own == tracker
     end
   end
+
+  # { [os id, version_id] => active hosts }, shared by the panels (one statement), with UNSYNCED_KEY.
+  def os_counts = @os_counts ||= self.class.active_os_counts
+
+  # Active hosts whose summary is not copied yet: each could use one of this tracker's releases (review of #437).
+  def unsynced = os_counts.fetch(UNSYNCED_KEY, 0)
+
+  # Whether an active host may use the release: one is counted, or some are not counted yet.
+  def used?(release) = host_counts[release].positive? || unsynced.positive?
 
   # Imports in the order they finished, newest first.
   def imports = TriageImport.where(tracker:).includes(:operator).order(finished_at: :desc, id: :desc).limit(RECENT_IMPORTS).to_a
