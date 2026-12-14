@@ -13,7 +13,8 @@ pub(crate) struct TestKey {
 impl TestKey {
     pub(crate) fn generate() -> Self {
         Self {
-            pair: minisign::KeyPair::generate_unencrypted_keypair().expect("generate a key"),
+            pair: minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+                .expect("generate a key"),
         }
     }
 
