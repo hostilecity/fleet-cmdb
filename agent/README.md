@@ -280,7 +280,7 @@ The agent runs as root, so every dependency is attack surface and audit work: ke
 
 | Need | Choice | Why |
 |---|---|---|
-| HTTP client | `ureq` with its `rustls` backend (`ring` provider), default features off | Small, blocking (the agent does one request at a time), no OpenSSL; `rustls` builds cleanly for static musl. The `rustls` feature also links Mozilla's root list (`webpki-roots`), which the agent does not use |
+| HTTP client | `ureq` with its `rustls-no-provider` feature, default features off, plus `rustls` with the `ring` provider passed to it explicitly | Small, blocking (the agent does one request at a time), no OpenSSL; `rustls` builds cleanly for static musl. The provider is named in `src/client.rs`, not left to ureq's feature defaults: ureq 3.6 made its `rustls` feature use `aws-lc-rs`, a C library, and link Mozilla's root list (`webpki-roots`), neither of which the agent wants |
 | TLS roots | The system store (Debian's or Ubuntu's) plus the optional CA bundle from config | Follows OS root updates; supports a private CA (FR-1.6). Verification cannot be disabled |
 | Serialisation | `serde`, `serde_json` | Standard; payloads are checked against `docs/api/` schemas (P0-CONTRACT) |
 | Config | `toml`, parse only | Config file format |
@@ -297,6 +297,6 @@ The agent runs as root, so every dependency is attack surface and audit work: ke
 | Compression | `flate2` with its `rust_backend` (`miniz_oxide`), default features off | Gzip for the package report body (P2-S08). rust-lang's crate; the backend is pure Rust, so no C zlib is built or linked. It brings `miniz_oxide`, `adler2`, `simd-adler32`, and `crc32fast`. `ureq`'s own gzip feature only decodes responses, which the agent does not need |
 | QR code | `qrcodegen` | The installer prints a QR code of the approval page (P1-AGENT-INSTALL). Nayuki's reference encoder: pure Rust, no dependencies, `forbid(unsafe_code)`, about 1,200 lines |
 
-Test-only dependencies (`[dev-dependencies]`, never in the binary): `jsonschema` (default features off, so it never fetches remote schemas), which with `serde_json` checks payloads against the API contract in [`docs/api`](../docs/api/README.md) (in a test, use `assert_conforms` from `tests/support/contract.rs`); `rcgen` plus `rustls`, which run a local TLS server with a certificate authority generated per test, so no certificate or key is checked in; and `minisign`, which generates throwaway release keys and signs test manifests, so no release key is checked in either.
+Test-only dependencies (`[dev-dependencies]`, never in the binary): `jsonschema` (default features off, so it never fetches remote schemas), which with `serde_json` checks payloads against the API contract in [`docs/api`](../docs/api/README.md) (in a test, use `assert_conforms` from `tests/support/contract.rs`); `rcgen`, which with `rustls` (also a normal dependency, as the TLS provider) runs a local TLS server with a certificate authority generated per test, so no certificate or key is checked in; and `minisign`, which generates throwaway release keys and signs test manifests, so no release key is checked in either.
 
 Changing a choice in this table needs a note in the pull request that does it. CI runs a dependency audit on every pull request.
