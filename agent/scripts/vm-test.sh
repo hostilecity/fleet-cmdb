@@ -104,10 +104,11 @@
 #                            package is not upgraded, has fvt-lib's library loaded; fvt-lib moves to 1.1,
 #                            the service keeps its main PID and needrestart's list names it. On Ubuntu,
 #                            fvt-phased 1.1 is published with Phased-Update-Percentage 0: apt keeps it back
-#                            and the result reports it held back and phased. Then, on Ubuntu, the positive
-#                            control: fvt-lib 1.2 upgraded by hand with apt-get and no NEEDRESTART_SUSPEND,
-#                            and needrestart's hook (Ubuntu mode) restarts fvt-loadlib.service, so the kept
-#                            PID above is the agent's control, not a hook that never runs.
+#                            and the result reports it held back and phased, while fvt-phsec 1.1, also at 0%
+#                            but from a -security suite, is installed (apt's exemption). Then, on Ubuntu, the
+#                            controls, each an fvt-lib upgrade in a unit with the task units' properties:
+#                            with NEEDRESTART_SUSPEND alone the PID is kept, with neither the hook restarts it,
+#                            and as the task runs but without the suspension what the hook does is recorded.
 #   lock contention          another process holds the dpkg frontend lock: lock_timeout, nothing run.
 #                            A release waits 300 s for the lock (LOCK_WAIT, D3). In the packages group
 #                            fleet-agent-1.0.0 is the fault build (`--cfg fleet_vm_fault`), which reads
@@ -1423,7 +1424,7 @@ updates_setup() {
         $p build fvt-victim 1.0 && $p build fvt-rm 1.0 && $p build fvt-rm 1.1 '' 'Conflicts: fvt-victim'
         $p build fvt-slow 1.0 && $p build fvt-slow 1.1 'sleep 45' && $p build fvt-slow 1.2
         $p build fvt-hang 1.0 && $p build fvt-hang 1.1 'sleep 900'
-        $p build fvt-lib 1.0 && $p build fvt-lib 1.1 && $p build fvt-lib 1.2 && $p build fvt-loadlib 1.0
+        $p build fvt-lib 1.0 && $p build fvt-lib 1.1 && $p build fvt-lib 1.2 && $p build fvt-lib 1.3 && $p build fvt-lib 1.4 && $p build fvt-loadlib 1.0
         $p build fvt-phased 1.0 && $p build fvt-phased 1.1 && echo 'Phased-Update-Percentage: 0' > /srv/fvt/debs/fvt-phased_1.1_all.deb.index
         $p build fvt-phsec 1.0 && $p build fvt-phsec 1.1 && echo 'Phased-Update-Percentage: 0' > /srv/fvt/debs/fvt-phsec_1.1_all.deb.index
         dpkg -i /srv/fvt/debs/fvt-demo_1.0_all.deb /srv/fvt/debs/fvt-held_1.0_all.deb \
@@ -1463,7 +1464,13 @@ all=(--property=Type=exec --property=KillMode=control-group --property=WorkingDi
     "--property=InaccessiblePaths=-/etc/fleet-agent -/var/lib/fleet-agent" --property=PrivateTmp=yes --property=ProtectKernelLogs=yes
     --property=LockPersonality=yes --property=RestrictRealtime=yes --setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin --setenv=LANG=C
     --setenv=DEBIAN_FRONTEND=noninteractive --setenv=NEEDRESTART_MODE=l --setenv=APT_LISTCHANGES_FRONTEND=none --setenv=UCF_FORCE_CONFFOLD=1)
-in_task_unit() { systemd-run --quiet --wait --pipe --collect "${all[@]}" -- "$@"; }
+# DROP names one property to leave out, ADD one to add (the positive control's variants).
+in_task_unit() {
+    local props=() p
+    for p in "${all[@]}"; do [ "$p" = "${DROP:-}" ] || props+=("$p"); done
+    [ -z "${ADD:-}" ] || props+=("$ADD")
+    systemd-run --quiet --wait --pipe --collect "${props[@]}" -- "$@"
+}
 EOF
 
 cat > "$tmp/phasing-probe.sh" << 'EOF'
@@ -1570,21 +1577,41 @@ packages_upgraded() {
     agent_limits "apply_package_updates and its package report"
     local result="succeeded: $upgraded upgraded ($names), held back $held, phased $phased, reboot_required; library user kept its PID and was listed"
     if [ "$distro" = ubuntu-26.04 ]; then
-        # The positive control: the same kind of upgrade, in a transient unit with the task units' own properties
-        # and fixed environment (task-unit.sh), but without NEEDRESTART_SUSPEND=1, and needrestart's hook in Ubuntu
-        # mode restarts the library's user. Only the variable under test differs, so the kept PID above comes from
-        # it, not from the unit (review of #436: apt already behaves differently in such a unit).
-        vm 'bash /tmp/vm-test-packages.sh publish fvt-lib_1.2_all.deb'
+        # The controls (review of #436): the same kind of upgrade in a transient unit with the task units' own
+        # properties and fixed environment (task-unit.sh), one variable changed at a time, each a new fvt-lib.
+        #   A  as the task, without NEEDRESTART_SUSPEND: measured, recorded (does NEEDRESTART_MODE=l stop -m u here?)
+        #   B  without NEEDRESTART_MODE=l, with NEEDRESTART_SUSPEND=1: the library's user keeps its PID
+        #   C  without NEEDRESTART_MODE=l and without NEEDRESTART_SUSPEND: the hook restarts it
+        # B against C is the variable alone, in the same unit; C shows the unit itself does not stop the hook.
+        local hook mode_only
+        control() { # VERSION DROP ADD: upgrades fvt-lib to VERSION in a task-like unit; prints the hook's lines
+            vm "bash /tmp/vm-test-packages.sh publish fvt-lib_$1_all.deb && apt-get -q update > /dev/null && . /tmp/vm-test-task-unit.sh && DROP='$2' ADD='$3' in_task_unit /usr/bin/apt-get -q -y -o Dpkg::Options::=--force-confold upgrade 2>&1 | tail -n 12"
+        }
+        installed() { [ "$(version_of fvt-lib)" = "$1" ] || fail "the control upgrade did not install fvt-lib $1"; }
         pid=$(main_pid fvt-loadlib)
-        local hook
-        hook=$(vm 'apt-get -q update > /dev/null && . /tmp/vm-test-task-unit.sh && in_task_unit /usr/bin/apt-get -q -y -o Dpkg::Options::=--force-confold upgrade 2>&1 | tail -n 15')
-        echo "the upgrade in a task-like unit, without NEEDRESTART_SUSPEND (last lines):"
-        printf '%s\n' "$hook"
-        [ "$(version_of fvt-lib)" = 1.2 ] || fail "the control upgrade did not install fvt-lib 1.2"
-        wait_until "needrestart's hook to restart fvt-loadlib.service" 30 vm_ok "[ \"\$(systemctl show -p MainPID --value fvt-loadlib)\" != '$pid' ]"
+        hook=$(control 1.2 '' '')
+        installed 1.2
+        echo "control A (as the task, without NEEDRESTART_SUSPEND):"; printf '%s\n' "$hook"
+        sleep 5
+        if [ "$(main_pid fvt-loadlib)" = "$pid" ]; then
+            mode_only="NEEDRESTART_MODE=l alone kept the hook to listing"
+        else
+            mode_only="NEEDRESTART_MODE=l alone did not stop the hook: it restarted fvt-loadlib.service"
+            pid=$(main_pid fvt-loadlib)
+        fi
+        echo "control A: $mode_only"
+        hook=$(control 1.3 --setenv=NEEDRESTART_MODE=l --setenv=NEEDRESTART_SUSPEND=1)
+        installed 1.3
+        echo "control B (without NEEDRESTART_MODE, with NEEDRESTART_SUSPEND):"; printf '%s\n' "$hook"
+        sleep 5
+        [ "$(main_pid fvt-loadlib)" = "$pid" ] || fail "with NEEDRESTART_SUSPEND=1 and without NEEDRESTART_MODE=l, fvt-loadlib.service was restarted (PID $pid, now $(main_pid fvt-loadlib))"
+        hook=$(control 1.4 --setenv=NEEDRESTART_MODE=l '')
+        installed 1.4
+        echo "control C (without either):"; printf '%s\n' "$hook"
+        wait_until "needrestart's hook to restart fvt-loadlib.service in the unit" 30 vm_ok "[ \"\$(systemctl show -p MainPID --value fvt-loadlib)\" != '$pid' ]"
         [ "$(boot_id)" = "$boot" ] || fail "the VM rebooted"
-        echo "control: in a task-like unit without NEEDRESTART_SUSPEND, Ubuntu mode restarted fvt-loadlib.service (PID $pid, now $(main_pid fvt-loadlib))"
-        result+="; control: in a task-like unit without NEEDRESTART_SUSPEND the hook restarted it"
+        echo "controls: B kept PID $pid with NEEDRESTART_SUSPEND alone; C restarted it (now $(main_pid fvt-loadlib)) with neither; A: $mode_only"
+        result+="; controls in a task-like unit: SUSPEND alone kept the PID, neither restarted it; $mode_only"
     fi
     printf '%s' "$result" > "$tmp/last-result"
 }
