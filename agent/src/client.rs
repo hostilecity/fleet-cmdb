@@ -264,8 +264,14 @@ impl Client {
     ) -> Result<Self, TrustError> {
         let roots = trust_roots(system_bundle, ca_file)?;
         // Verification is always on: the agent never calls `disable_verification`.
+        // The crypto provider is named here, not left to ureq's feature defaults: ureq 3.6
+        // switched its `rustls` feature to aws-lc-rs, which would compile a C library into the
+        // static binary. The agent keeps ring (owner, 2026-12-14).
+        #[allow(deprecated)]
+        let crypto = Arc::new(rustls::crypto::ring::default_provider());
         let tls = TlsConfig::builder()
             .provider(TlsProvider::Rustls)
+            .unversioned_rustls_crypto_provider(crypto)
             .root_certs(RootCerts::Specific(Arc::new(roots)))
             .build();
         let agent: ureq::Agent = ureq::Agent::config_builder()

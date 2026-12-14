@@ -47,7 +47,10 @@ tracing = "0.1.44"
 # Text formatter only: no ANSI colours, no env-filter (regex), no `log` bridge.
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 # rustls with the ring provider; no gzip (request bodies are compressed with flate2). Roots come from the system store plus `ca_file`.
-ureq = { version = "3.5.0", default-features = false, features = ["rustls"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider"] }
+# Named here so the provider is ring whatever ureq's `rustls` feature defaults to (ureq 3.6
+# moved that default to aws-lc-rs, a C library). The client passes ring explicitly.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 
 # Test-only, never in the binary.
 # jsonschema validates payloads against the API contract in docs/api (P0-CONTRACT); no default
