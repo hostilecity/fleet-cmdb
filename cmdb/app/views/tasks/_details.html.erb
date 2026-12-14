@@ -6,5 +6,10 @@
   <dt>Services using old libraries</dt>
   <dd><% services = Array(details["services_needing_restart"]) %><% if services.any? %><%= safe_join(services.map { |name| tag.span(name, class: "mono") }, ", ") %>. Not restarted; the task never restarts services.<% else %>None<% end %></dd>
 <% end %>
+<% if details.key?("packages_upgraded") %><dt>Packages upgraded</dt><dd><%= details["packages_upgraded"] %></dd><% end %>
+<% if details.key?("packages_held_back") %>
+  <dt>Held back</dt>
+  <dd id="held_back"><% held = task_held_back(details) %><% if held.any? %><%= safe_join(held.map { |name| tag.span(name, class: "mono") }, ", ") %>. Not upgraded: on hold, still being phased in by the distribution (phased; the task never forces those), or the upgrade would need a new package or a removal.<% else %>None<% end %></dd>
+<% end %>
 <% if details.key?("unit_active") %><dt>Active after the restart</dt><dd><%= details["unit_active"] ? "Yes" : "No" %></dd><% end %>
 <% if details.key?("reports_sent") %><dt>Reports sent</dt><dd><%= Array(details["reports_sent"]).join(", ").presence || "None" %></dd><% end %>

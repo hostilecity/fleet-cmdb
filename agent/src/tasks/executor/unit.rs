@@ -175,6 +175,35 @@ pub trait Units: Send + Sync {
     fn remove(&self, name: &Generated);
 }
 
+/// `systemd-run`'s arguments for `program` as the unit `name`: the fixed properties, then the program's own
+/// fixed `--setenv=` properties ([`Program::unit_setenv`]; anything else there is dropped), then `--` and the
+/// program's vector.
+pub fn start_args<'a>(
+    name: &'a Generated,
+    runtime: &'a Generated,
+    program: &'a Program,
+) -> Vec<Arg<'a>> {
+    let mut args = vec![
+        Arg::Fixed("--unit"),
+        Arg::Generated(name),
+        Arg::Fixed("--description=Fleet agent task"),
+        Arg::Fixed("--quiet"),
+        Arg::Generated(runtime),
+    ];
+    args.extend(PROPERTIES.iter().map(|p| Arg::Fixed(p)));
+    args.extend(
+        program
+            .unit_setenv
+            .iter()
+            .filter(|p| p.starts_with("--setenv="))
+            .map(|p| Arg::Fixed(p)),
+    );
+    args.push(Arg::Fixed("--"));
+    args.push(Arg::Fixed(program.path));
+    args.extend(program.argv());
+    args
+}
+
 /// The real systemd, through its command-line tools, run like any task program.
 pub struct Systemd;
 
@@ -217,17 +246,7 @@ impl Units for Systemd {
         runtime_max_seconds: u64,
     ) -> Result<(), String> {
         let runtime = Generated::runtime_max(runtime_max_seconds);
-        let mut args = vec![
-            Arg::Fixed("--unit"),
-            Arg::Generated(name),
-            Arg::Fixed("--description=Fleet agent task"),
-            Arg::Fixed("--quiet"),
-            Arg::Generated(&runtime),
-        ];
-        args.extend(PROPERTIES.iter().map(|p| Arg::Fixed(p)));
-        args.push(Arg::Fixed("--"));
-        args.push(Arg::Fixed(program.path));
-        args.extend(program.argv());
+        let args = start_args(name, &runtime, program);
         Self::call(SYSTEMD_RUN, &args).map(drop)
     }
 
@@ -549,5 +568,73 @@ mod tests {
         }
         assert!(PROPERTIES.contains(&"--setenv=NEEDRESTART_MODE=l"));
         assert!(PROPERTIES.contains(&"--property=TimeoutStopSec=60"));
+        // NEEDRESTART_SUSPEND is the upgrade step's alone (UB-TASKS): the agent's own needrestart call
+        // must still run, so it is not in the fixed set.
+        assert!(!PROPERTIES.iter().any(|p| p.contains("NEEDRESTART_SUSPEND")));
+    }
+
+    #[test]
+    fn only_the_upgrade_unit_suspends_needrestarts_apt_hook() {
+        use crate::tasks::apply_updates::{Manager, apt::Apt};
+        use crate::tasks::executor::spawn::Arg;
+        let name = Generated::task_unit("00000000-0000-4000-8000-000000000001", 2).unwrap();
+        let runtime = Generated::runtime_max(60);
+        let words = |program: &Program| -> Vec<String> {
+            start_args(&name, &runtime, program)
+                .iter()
+                .map(|a: &Arg<'_>| a.as_str().to_owned())
+                .collect()
+        };
+        let upgrade = Apt.upgrade();
+        let args = words(&upgrade);
+        let suspend = args
+            .iter()
+            .position(|a| a == "--setenv=NEEDRESTART_SUSPEND=1")
+            .expect("the upgrade's unit suspends the hook");
+        let end = args.iter().position(|a| a == "--").unwrap();
+        // A property of the unit, before the program; never an argument of apt-get.
+        assert!(suspend < end, "{args:?}");
+        assert_eq!(args[end + 1], "/usr/bin/apt-get");
+        assert!(args.iter().any(|a| a == "--setenv=NEEDRESTART_MODE=l"));
+        struct Present;
+        impl crate::tasks::apply_updates::System for Present {
+            fn installed(
+                &self,
+                _: &crate::shutdown::Shutdown,
+            ) -> Result<std::collections::BTreeMap<String, String>, String> {
+                Err("unused".into())
+            }
+            fn exists(&self, _: &str) -> bool {
+                true
+            }
+            fn locked(&self, _: &str) -> bool {
+                false
+            }
+        }
+        for other in [
+            Apt.refresh(),
+            Apt.pending(),
+            Apt.restart_check(&Present).unwrap(),
+        ] {
+            assert!(
+                !words(&other)
+                    .iter()
+                    .any(|a| a.contains("NEEDRESTART_SUSPEND")),
+                "{:?}",
+                other.args
+            );
+        }
+        // Anything but a --setenv= there is never passed on.
+        let odd = Program {
+            unit_setenv: &["--property=ProtectSystem=no", "NEEDRESTART_SUSPEND=1"],
+            ..Apt.refresh()
+        };
+        let args = words(&odd);
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.contains("ProtectSystem=no") || a == "NEEDRESTART_SUSPEND=1"),
+            "{args:?}"
+        );
     }
 }

@@ -63,6 +63,11 @@
 <h2>Hosts</h2>
 <p id="confirm_targeted"><strong><%= count %> <%= count == 1 ? "gets" : "get" %> the task:</strong>
   <% @preview.targeted.each_with_index do |host, index| %><%= ", " if index.positive? %><%= link_to host.name, host_path(host) %><% if host.liveness_status.in?(%w[offline stale]) %> <span class="muted">(<%= host.liveness_status %>: runs when it returns, if within <%= task_duration(expiry) %>)</span><% end %><% end %>.</p>
+<% if @outside_profile.present? %>
+  <p id="confirm_outside_profile" class="state-sub warn"><strong><%= @outside_profile.size %> of them <%= @outside_profile.size == 1 ? "runs" : "run" %> a release outside the fleet profile: the agent will refuse.</strong>
+    <%= safe_join(@outside_profile.map { |row| safe_join([ link_to(row.host.name, host_path(row.host)), " (#{[ row.id, row.version_id ].compact.join(' ').presence || 'system not reported'})" ]) }, ", ") %>.
+    Their agents refuse tasks that change the VM on a release outside the fleet profile (Debian 13 or Ubuntu 26.04 LTS, on x86_64), with nothing run; the task is still sent, and the agent's check decides.</p>
+<% end %>
 <% if @preview.excluded.any? %>
   <p id="confirm_excluded"><strong><%= @preview.excluded.size %> <%= @preview.excluded.size == 1 ? "is" : "are" %> left out:</strong>
     <%= @preview.excluded.map { |exclusion| host = hosts_by_id.fetch(exclusion.host_id); "#{host.name} (#{task_exclusion_short(exclusion.reason, host)})" }.join(", ") %>. <%= link_to "Reasons", targets_link + "#excluded" %></p>

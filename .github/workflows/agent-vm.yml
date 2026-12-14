@@ -3,7 +3,8 @@
 # allows it, TCG otherwise), installs the agent with the install page's commands and the real installer,
 # and kills the update supervisor and restarts the VM in the middle of updates (agent/scripts/vm-test.sh);
 # runs the apply_package_updates task for real against a local repository of test packages
-# (P3-AGENT-UPDATES; on Debian only until UB-TASKS), and makes a confirmed agent crash-loop into recovery
+# (P3-AGENT-UPDATES; on Ubuntu with needrestart in Ubuntu's own mode and a phased update, UB-TASKS), checks
+# restart_service's refusals and the fleet profile's (UB-TASKS), and makes a confirmed agent crash-loop into recovery
 # mode (#180, ADR 0030).
 #
 # The scenarios run in independent groups, each on a VM of its own, side by side (#288): see the GROUP
@@ -41,8 +42,6 @@ on:
         default: groups
         options: [groups, all, install, updates-a, updates-b, packages, recovery]
       distro:
-        # The packages group runs on Debian only until UB-TASKS: Ubuntu with "packages" excludes every job, and
-        # GitHub then refuses the run at startup ("Matrix must define at least one vector").
         description: System, or "both"
         type: choice
         default: both
@@ -88,10 +87,6 @@ jobs:
         # The builds each group needs are in the build step below.
         distro: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.distro != 'both') && format('["{0}"]', inputs.distro) || '["debian-13", "ubuntu-26.04"]') }}
         group: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.group != 'groups') && format('["{0}"]', inputs.group) || '["install", "updates-a", "updates-b", "packages", "recovery"]') }}
-        exclude:
-          # apply_package_updates on Ubuntu needs UB-TASKS's control over needrestart's apt hook.
-          - distro: ubuntu-26.04
-            group: packages
     defaults:
       run:
         working-directory: agent

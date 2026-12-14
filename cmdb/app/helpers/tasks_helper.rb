@@ -22,7 +22,8 @@ module TasksHelper
     "not_enabled_locally" => [ "not enabled on this VM", "The task type is not turned on in the VM's agent configuration. Enabling it is an edit on the VM itself, never from the dashboard. Nothing ran." ],
     "not_allowed_locally" => [ "not in this VM's own allowlist", "The service is not listed in [tasks] allowed_services in /etc/fleet-agent/config.toml on the VM. Nothing ran." ],
     "not_allowed_on_server" => [ "no longer allowed", "The service is not on the server's restart allowlist for this host any more. Nothing ran." ],
-    "protected_service" => [ "protected service", "The agent itself, SSH, systemd-*, networking, and D-Bus are never restarted remotely. Nothing ran." ]
+    "protected_service" => [ "protected service", "The agent itself, SSH, systemd-*, networking, and D-Bus are never restarted remotely. Nothing ran." ],
+    "not_in_fleet_profile" => [ "outside the fleet profile", "The VM runs a release or architecture outside the fleet profile (Debian 13 or Ubuntu 26.04 LTS, on x86_64), for example after an in-place release upgrade, so its agent refuses every task that may change it. Nothing ran. Its reports go on, and its findings carry the \"not in the fleet profile\" caveat. The output says what the agent found." ]
   }.freeze
 
   # The batch counts strip (mockup batch.html, Q14): a cell for every state, Waiting being queued and claimed.
@@ -73,6 +74,28 @@ module TasksHelper
 
   # The reason as a headline and a sentence.
   def task_reason(reason) = REASONS.fetch(reason) { [ reason.to_s.humanize(capitalize: false), "" ] }
+
+  # What the agent's refusal says it read (agent/src/tasks/fleet_profile.rs): "this VM runs <PRETTY_NAME> (os-release
+  # ID ...". Only that line, at most 100 characters of the name, never anything else of the output.
+  OUTSIDE_PROFILE_FOUND = /\Athis VM runs (?<system>[^\n]{1,100}?) \(os-release ID /
+
+  # For a task refused with not_in_fleet_profile (UB-TASKS): "This host runs Ubuntu 26.10, outside the fleet profile;
+  # the agent refuses this task", with the system the agent itself read when it refused, from its output. Never the
+  # host's inventory, which may be newer, older or another machine's (review of #436). Without that line (an output the
+  # agent could not write, or cut), it names no system.
+  def task_outside_profile_sentence(task)
+    found = task.output.to_s[OUTSIDE_PROFILE_FOUND, :system]
+    return "This host runs #{found}, outside the fleet profile; the agent refused this task." if found
+
+    "The agent found this host outside the fleet profile and refused this task; its output says what it read."
+  end
+
+  # The packages an update held back, each as text, with the phased ones marked (UB-TASKS): an update the
+  # distribution is still phasing in, which apt keeps back and the task never forces.
+  def task_held_back(details)
+    phased = Array(details["packages_phased"])
+    Array(details["packages_held_back"]).map { |name| phased.include?(name) ? "#{name} (phased)" : name }
+  end
 
   def task_deadline(task) = task.started_at && (task.started_at + task.timeout)
 

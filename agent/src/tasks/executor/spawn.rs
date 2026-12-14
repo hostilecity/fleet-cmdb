@@ -81,6 +81,11 @@ pub struct Program {
     /// catalog privilege is at least this, and a `package_manager` program runs in a transient
     /// unit outside the agent's sandbox ([`super::unit`]).
     pub privilege: Privilege,
+    /// More fixed `--setenv=NAME=value` properties for this program's transient unit, after the fixed
+    /// environment every task gets ([`super::unit::PROPERTIES`]); empty for most programs. Only a
+    /// `package_manager` program runs in a unit, so only there does it mean anything (checked by the
+    /// unit's tests). The upgrade step's `NEEDRESTART_SUSPEND=1` is the one use (UB-TASKS).
+    pub unit_setenv: &'static [&'static str],
 }
 
 /// An argument made from a task parameter by a validator in this file. Its field is private, so no
@@ -427,6 +432,7 @@ mod tests {
             args: &["restart"],
             operand: ValidatedArg::service_unit("nginx.service"),
             privilege: Privilege::ServiceManager,
+            unit_setenv: &[],
         };
         let argv = program.argv();
         let argv: Vec<&str> = argv.iter().map(Arg::as_str).collect();

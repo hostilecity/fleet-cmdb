@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "agent_version": "0.3.0",
+  "report_id": "00000000-0000-4000-8000-000000000001",
+  "outcome": "refused",
+  "reason": "not_in_fleet_profile",
+  "started_at": null,
+  "finished_at": "2026-01-01T12:00:01Z",
+  "output": "this VM runs Ubuntu 26.10 (os-release ID \"ubuntu\", VERSION_ID \"26.10\"), architecture x86_64, outside the fleet profile (Debian 13 or Ubuntu 26.04 LTS on x86_64), so the agent refuses the tasks that change the VM (ADR 0036 decision 16) and ran nothing. Its reports go on; findings carry the \"not in the fleet profile\" caveat.",
+  "output_truncated": false,
+  "details": null
+}

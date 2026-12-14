@@ -227,6 +227,7 @@ impl RestartJob {
             args,
             operand: Some(self.unit.clone()),
             privilege: Privilege::ServiceManager,
+            unit_setenv: &[],
         }
     }
 
@@ -384,6 +385,7 @@ mod tests {
             settings,
             // Never asked: a service_manager program runs as a child, not in a transient unit.
             Box::new(crate::tasks::executor::unit::Systemd),
+            std::sync::Arc::new(crate::tasks::fleet_profile::Fixed(None)),
         )
     }
 
@@ -594,6 +596,8 @@ mod tests {
             // Threat model C5: a glob, and other unit types.
             (json!({"service": "ssh*.service"}), "invalid_params"),
             (json!({"service": "reboot.target"}), "invalid_params"),
+            // Ubuntu starts SSH from ssh.socket: refused by the name check, never handled as a socket
+            // (UB-TASKS pins the reason, so nobody adds .socket handling).
             (json!({"service": "ssh.socket"}), "invalid_params"),
             (json!({"service": "nginx.service\n"}), "invalid_params"),
             (json!({"service": ""}), "invalid_params"),

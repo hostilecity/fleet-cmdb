@@ -356,6 +356,24 @@ RSpec.describe "Task API", type: :request do
       expect(entries(Audit::Actions::TASK_REFUSED, task).sole).to have_attributes(actor_type: "host", changeset: include("reason" => "not_enabled_locally"))
     end
 
+    it "records a refusal outside the fleet profile with what the agent found (UB-TASKS)" do
+      task = queued_task
+      poll
+      found = "this VM runs Ubuntu 26.10 (os-release ID \"ubuntu\", VERSION_ID \"26.10\"), architecture x86_64, outside the fleet profile"
+      report(task, result_payload(outcome: "refused", reason: "not_in_fleet_profile", exit_status: nil, started_at: nil, output: found, details: nil))
+      expect(json).to include("applied" => true, "state" => "refused")
+      expect(task.reload).to have_attributes(state: "refused", reason: "not_in_fleet_profile", output: found)
+      expect(entries(Audit::Actions::TASK_REFUSED, task).sole.changeset).to include("reason" => "not_in_fleet_profile")
+    end
+
+    it "keeps the phased packages an update held back (UB-TASKS)" do
+      task = running_task(type: "apply_package_updates")
+      details = { "packages_held_back" => %w[acme-daemon libgstreamer-plugins-base1.0-0], "packages_phased" => %w[libgstreamer-plugins-base1.0-0] }
+      report(task, result_payload(details:))
+      expect(response).to have_http_status(:ok)
+      expect(task.reload.result_details).to include(details)
+    end
+
     it "records an interrupted task the agent found started but unacknowledged after a restart (P3-A02)" do
       task = queued_task
       poll

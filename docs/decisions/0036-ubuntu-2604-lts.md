@@ -266,7 +266,7 @@ op-works builds the hardened Ubuntu image. These are the assumptions this design
 | B6 | needrestart in list mode: `$nrconf{restart} = 'l'` in `/etc/needrestart/conf.d/` (decision 5) | Otherwise Ubuntu mode restarts, after the next `unattended-upgrades` run (B5, daily), every service still mapping replaced libraries, including those the agent's task left listed, at a time no operator chose. The explicit setting is what LP #2068543's fix honours. It also keeps `services_needing_restart` meaningful, as on Debian | `needrestart.mode` (effective, section 8) | `needrestart_not_list` when the effective mode is anything but `l` (`ubuntu_auto` included) |
 | B7 | No snaps (snapd purged) | Snap packages are invisible to dpkg, so their flaws would go unseen | `snaps.count` | `snaps_installed` with the count |
 | B8 | AppArmor enabled (Ubuntu's default); no AppArmor profile for the agent | The systemd sandbox confines the agent, as on Debian | CIS-aligned rule | A CIS-aligned failure, not a baseline caveat |
-| B9 | Phased updates left at Ubuntu's default | Security updates are never phased | none needed | none |
+| B9 | Phased updates left at Ubuntu's default (the update task holds every phased update until fully released: Amendment 2, proposed) | Security updates are never phased | none needed | none |
 | B10 | The fleet agent installed through op-works' opt-in, as today | ADR 0033, op-works | enrollment | none |
 
 **Debian hosts** (decision 10) have one baseline item only, their package sources: B3's rule with Debian's suites (`trixie`, `trixie-updates`, `trixie-security`, and `trixie-backports`, which Debian's matching supports), its components, and the vendor repositories allow-listed for Debian, in `config/baselines/debian-13.yml`. They carry `apt_sources_outside_baseline` and `vendor_packages_untracked` as Ubuntu hosts do, and none of the other codes.
@@ -410,6 +410,19 @@ Decided here (conservative; approved by the owner on 2026-12-08):
 - The date is compared with the server's clock each time the host's baseline is evaluated, on every config report, not only on a changed snapshot, so a lapse is seen within one config report interval (6 hours by default) without a new fact.
 - A status file with no expiry date, or one the reader cannot parse, changes nothing above: the services decide, and the Pro state line says "Contract expiry is not checked" (`baseline_unknown` only when the date is present but unreadable, as A5).
 - What the public status file shows for an expired contract, and whether it carries the date, is confirmed on UB-SPIKE's VM checklist (an expired-contract capture, asked on #407). Until then, every Pro state line says "Contract expiry is not checked yet".
+
+## Amendment 2 (proposed, awaiting the owner's OK): phased updates held until fully released
+
+*Not yet approved. Written by UB-TASKS (PR #436) after its Ubuntu VM leg; the owner's OK and its date go here when given.*
+
+1. **What was found.** In the update task's transient unit, apt does not phase. Any property that gives the unit its own mount namespace (`PrivateTmp=`, `InaccessiblePaths=`, `ProtectKernelLogs=`, which C11 and the privilege table need) makes apt treat itself as in a chroot and include every phased update. The task would then install phased updates early, against decided here 8.
+2. **The change.** The task's upgrade and simulation set `APT::Get::Never-Include-Phased-Updates=true`. A phased update is held back and reported phased (`packages_phased`) on every VM until Ubuntu releases it to all machines. This replaces baseline B9's "left at Ubuntu's default", and section 8's row, for the task only. `unattended-upgrades` still phases per machine.
+3. **Security is not held.** apt exempts a version from an archive whose name ends in `-security` before it reads `Never-Include` (`pkgDepCache::PhasingApplied`, `IsSecurityUpdate`). This covers `resolute-security` and ESM's `-security` pockets, and the VM leg pins it. Two cases remain:
+   - (a) sources without the security pocket under its real suite name (B3's `apt_sources_outside_baseline`);
+   - (b) a CVE fix shipped only as an update in `-updates`, which waits until phasing completes. If Ubuntu halts the phasing, it waits until a new upload.
+
+   #453 makes the host page say so beside "fix available".
+4. **Not chosen.** `-o Dir::Bin::ischroot=/bin/false` is a fixed argument that may restore per-machine phasing, since apt asks that program whether it runs in a chroot. It is unproven on apt 3.2. The other alternative was a weaker sandbox, which C11 rules out.
 
 ### Which issues the amendment affects
 

@@ -429,6 +429,36 @@ mod tests {
     }
 
     #[test]
+    fn ubuntu_2604s_ssh_systemd_networking_and_dbus_units_are_protected() {
+        // UB-TASKS: DEC-15's list is unchanged on Ubuntu 26.04; its own names for the same services all
+        // match it. SSH runs as ssh.service (started from ssh.socket, which the name check refuses as not a
+        // service), networking is systemd-networkd under netplan, name resolution systemd-resolved.
+        for unit in [
+            "ssh.service",
+            "ssh@.service",
+            "sshd.service",
+            "systemd-networkd.service",
+            "systemd-networkd-wait-online.service",
+            "systemd-resolved.service",
+            "systemd-timesyncd.service",
+            "systemd-logind.service",
+            "dbus.service",
+            "dbus-broker.service",
+        ] {
+            assert!(protected(unit).is_some(), "{unit}");
+        }
+        assert!(!is_service_unit("ssh.socket"));
+        // Not a protected service, here as on Debian: restarting them stops no session or network.
+        for unit in [
+            "unattended-upgrades.service",
+            "cron.service",
+            "rsyslog.service",
+        ] {
+            assert!(protected(unit).is_none(), "{unit}");
+        }
+    }
+
+    #[test]
     fn protected_services_are_refused_even_when_listed() {
         // DEC-15: the agent's own unit, SSH, systemd, networking, and D-Bus.
         for unit in [

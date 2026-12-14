@@ -12,13 +12,15 @@
 //!    (unattended-upgrades, apt-daily, an administrator), then fails `lock_timeout` with nothing run.
 //! 3. Step 1, `apt-get update`; step 2, `apt-get upgrade` ([`apt`] for the exact vectors and why each
 //!    option is there). Each runs in its own transient unit outside the agent's sandbox
-//!    (`package_manager`, [`super::executor::unit`]). A lock taken by another program between the
+//!    (`package_manager`, [`super::executor::unit`]); the upgrade's unit also has
+//!    `NEEDRESTART_SUSPEND=1`, so needrestart's apt hook does not run ([`apt`], UB-TASKS). A lock taken by another program between the
 //!    check and the step fails it with apt's lock message, read as `lock_timeout`.
 //! 4. Lists the packages again: the difference is what was upgraded.
-//! 5. Step 3, a simulation that changes nothing, for what `upgrade` held back (holds, or upgrades that
-//!    would need a new package); step 4, `needrestart` in list mode when the VM has it, for the
+//! 5. Step 3, a simulation that changes nothing, for what `upgrade` held back (holds, upgrades that
+//!    would need a new package, and, on Ubuntu, updates still being phased in, which both the upgrade's
+//!    and the simulation's output list under their own header: `packages_phased`, UB-TASKS); step 4, `needrestart` in list mode when the VM has it, for the
 //!    services running old code and the kernel.
-//! 6. `reboot_required`: the Debian flag file, a kernel newer than the running one (needrestart), or
+//! 6. `reboot_required`: the flag file (Debian's and Ubuntu's), a kernel newer than the running one (needrestart), or
 //!    an upgraded kernel package. Then a package report is requested ([`PackageReport`]).
 //!
 //! The agent writes `$ <program>` before each step's output, and a summary at the end.
@@ -68,6 +70,7 @@ const NAMED_IN_SUMMARY: usize = 40;
 /// The contract's limits on `services_needing_restart` and `packages_held_back`.
 const MAX_SERVICES: usize = 64;
 const MAX_HELD_BACK: usize = 64;
+const MAX_PHASED: usize = 64;
 
 /// What one package manager runs and how its output reads (issue #163: one implementation per
 /// manager). Every program is fixed in the implementation: nothing from the task reaches it.
@@ -83,6 +86,9 @@ pub trait Manager: Send + Sync {
     /// A simulation, changing nothing, of what is still upgradable.
     fn pending(&self) -> Program;
     fn read_pending(&self, output: &str) -> Vec<String>;
+    /// The updates the manager keeps back while they are being phased in (Ubuntu), from the upgrade's or
+    /// the simulation's output. They are held back too.
+    fn read_phased(&self, output: &str) -> Vec<String>;
     /// A check of services running old code, if the host has one.
     fn restart_check(&self, system: &dyn System) -> Option<Program>;
     fn read_restart_check(&self, output: &str) -> RestartCheck;
@@ -96,6 +102,11 @@ pub trait Manager: Send + Sync {
     fn reboot_flag(&self) -> &'static str;
     /// Whether upgrading `package` (a name, maybe with `:arch`) needs a reboot to take effect.
     fn is_kernel(&self, package: &str) -> bool;
+    /// Whether `package`, held back, is how a new kernel arrives (a kernel image or a kernel metapackage). Such an
+    /// upgrade always needs a new package, which DEC-16 never installs.
+    fn brings_a_kernel(&self, package: &str) -> bool;
+    /// A note for the output after a successful upgrade, if the manager has one (needrestart's deferred hook).
+    fn after_upgrade_note(&self, system: &dyn System) -> Option<&'static str>;
 }
 
 /// What a restart check found.
@@ -222,7 +233,7 @@ impl TaskImpl for ApplyUpdates {
     fn prepare(&self, parameters: &Value, _: &TaskSettings) -> Result<Box<dyn Job>, &'static str> {
         let _: NoParams = super::executor::parse(parameters)?;
         if !self.manager.present(&*self.system) {
-            // Debian only (DEC-01): a host without apt runs nothing.
+            // apt only (DEC-01, DEC-36): a host without apt runs nothing.
             return Err("not_supported");
         }
         Ok(Box::new(UpdateJob {
@@ -397,7 +408,7 @@ impl Job for UpdateJob {
         let upgraded = run.program_output(&upgrade);
         // From here packages may have changed, however the step ended.
         self.reports.request_package_report();
-        let (exit, output, _) = match upgraded {
+        let (exit, output, upgrade_cut) = match upgraded {
             Ok(ran) => ran,
             Err(Stop::TimedOut) => {
                 run.note(&self.repair_note);
@@ -409,6 +420,8 @@ impl Job for UpdateJob {
             return Ok(self.failed(run, exit, &output, true));
         }
 
+        // Updates still being phased in (Ubuntu): apt lists them under a header of their own.
+        let mut phased = self.manager.read_phased(&output);
         let after = self.installed(run);
         let upgraded: Option<Vec<String>> = before.as_ref().zip(after.as_ref()).map(|(b, a)| {
             a.iter()
@@ -422,7 +435,17 @@ impl Job for UpdateJob {
         run.heading(&pending);
         // Output that was cut may lack some of the packages: then the list is not known.
         let held_back = match run.program_output(&pending) {
-            Ok((exit, output, false)) if exit.success() => Some(self.manager.read_pending(&output)),
+            Ok((exit, output, false)) if exit.success() => {
+                phased.extend(self.manager.read_phased(&output));
+                phased.sort_unstable();
+                phased.dedup();
+                let mut held_back = self.manager.read_pending(&output);
+                // A phased update is held back, whichever output named it.
+                held_back.extend(phased.iter().cloned());
+                held_back.sort_unstable();
+                held_back.dedup();
+                Some(held_back)
+            }
             Ok(_) => None,
             Err(Stop::Failed(_)) => None,
             Err(stop) => return Err(stop),
@@ -458,7 +481,12 @@ impl Job for UpdateJob {
         if let Some(held_back) = &held_back {
             let mut held_back = held_back.clone();
             held_back.truncate(MAX_HELD_BACK);
+            // Only those of the list sent: packages_phased is always part of packages_held_back.
+            let mut phased: Vec<&String> =
+                phased.iter().filter(|p| held_back.contains(p)).collect();
+            phased.truncate(MAX_PHASED);
             details.insert("packages_held_back".into(), json!(held_back));
+            details.insert("packages_phased".into(), json!(phased));
         }
         if let Some(check) = &check {
             let mut services = check.services.clone();
@@ -479,13 +507,33 @@ impl Job for UpdateJob {
         match &held_back {
             Some(names) if names.is_empty() => {}
             Some(names) => run.note(&format!(
-                "{} held back (on hold, or the upgrade needs a new package or a removal), not upgraded: {}",
+                "{} held back (on hold, still being phased in, or the upgrade needs a new package or a removal), not upgraded: {}",
                 count(names.len(), "package"),
                 listed(names)
             )),
             None => run.note(
                 "which packages were held back is not known: the simulation failed or printed too much",
             ),
+        }
+        if held_back
+            .iter()
+            .flatten()
+            .any(|name| self.manager.brings_a_kernel(name))
+        {
+            run.note("a new kernel is available, but it comes as a new package, and this task never installs one (DEC-16): install it by hand (apt-get install on the kernel metapackage) and reboot");
+        }
+        if let Some(note) = self.manager.after_upgrade_note(&*self.system) {
+            run.note(note);
+        }
+        if !phased.is_empty() {
+            run.note(&format!(
+                "{} still being phased in by the distribution, so apt kept {} back; the task never forces phased updates: {}",
+                count(phased.len(), "update"),
+                if phased.len() == 1 { "it" } else { "them" },
+                listed(&phased)
+            ));
+        } else if upgrade_cut && held_back.is_none() {
+            run.note("whether any update is still being phased in is not known: the upgrade's output was cut and the simulation failed");
         }
         let mut why = Vec::new();
         if flag {

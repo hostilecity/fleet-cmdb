@@ -58,6 +58,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use super::catalog::{Catalog, Privilege};
+use super::fleet_profile::FleetProfile;
 use super::ledger::{self, Outcome};
 use super::settings::TaskSettings;
 use crate::shutdown::Shutdown;
@@ -116,6 +117,9 @@ pub enum Recovered {
     Ended(Execution),
 }
 
+/// The refusal of a task that may change a VM outside the fleet profile (UB-TASKS, ADR 0036 decision 16).
+pub const NOT_IN_FLEET_PROFILE: &str = "not_in_fleet_profile";
+
 /// Runs task types (P3-A03's registry).
 pub trait Executor: Send + Sync {
     /// Whether this agent version has an implementation of `task_type`.
@@ -123,6 +127,12 @@ pub trait Executor: Send + Sync {
 
     /// The type's own checks, with nothing run. `Err` is the refusal reason code.
     fn check(&self, task: &Delivered) -> Result<(), &'static str>;
+
+    /// The output of a refusal with `reason`, saying what the agent found; empty for most reasons. Only
+    /// `not_in_fleet_profile` says more: the operating system and architecture it read (UB-TASKS).
+    fn refusal_output(&self, _reason: &str) -> String {
+        String::new()
+    }
 
     /// Runs the task. Called once per task id, ever, after `started` is durable and the server
     /// accepted `start`. Returns when the task ends, or when the agent stops: then with what it
@@ -390,6 +400,7 @@ pub struct Registry {
     tasks: Vec<Box<dyn TaskImpl>>,
     settings: TaskSettings,
     units: Box<dyn unit::Units>,
+    profile: Arc<dyn FleetProfile>,
 }
 
 impl Registry {
@@ -407,18 +418,25 @@ impl Registry {
             Box::new(super::apply_updates::ApplyUpdates::production(reports)),
             // --- end of #37's block ---
         ];
-        Self::new(tasks, settings, Box::new(unit::Systemd))
+        Self::new(
+            tasks,
+            settings,
+            Box::new(unit::Systemd),
+            Arc::new(super::fleet_profile::Host),
+        )
     }
 
     pub fn new(
         tasks: Vec<Box<dyn TaskImpl>>,
         settings: TaskSettings,
         units: Box<dyn unit::Units>,
+        profile: Arc<dyn FleetProfile>,
     ) -> Self {
         Self {
             tasks,
             settings,
             units,
+            profile,
         }
     }
 
@@ -442,6 +460,15 @@ impl Registry {
 
     fn prepare(&self, task: &Delivered) -> Result<Box<dyn Job>, &'static str> {
         let implementation = self.get(&task.task_type).ok_or("not_supported")?;
+        // ADR 0036 decision 16 (owner, 2026-12-07): on a VM outside the fleet profile, every task that may
+        // change it is refused before its own checks; one that only reads is not. A type missing from the
+        // catalog counts as one that changes the VM: defence in depth, since every implemented type has an entry
+        // today (a test with a type outside the catalog pins it, review of #436).
+        let changes_the_vm =
+            Self::entry(&task.task_type).is_none_or(|entry| entry.privilege != Privilege::ReadOnly);
+        if changes_the_vm && self.profile.outside().is_some() {
+            return Err(NOT_IN_FLEET_PROFILE);
+        }
         implementation.prepare(&task.parameters, &self.settings)
     }
 }
@@ -453,6 +480,17 @@ impl Executor for Registry {
 
     fn check(&self, task: &Delivered) -> Result<(), &'static str> {
         self.prepare(task).map(drop)
+    }
+
+    fn refusal_output(&self, reason: &str) -> String {
+        if reason == NOT_IN_FLEET_PROFILE {
+            // Read again: the answer of the check a moment ago, or, if the VM changed since, the newer one.
+            self.profile.outside().unwrap_or_else(|| {
+                "the VM was outside the fleet profile when the task was checked, and is in it now; nothing was run".to_owned()
+            })
+        } else {
+            String::new()
+        }
     }
 
     fn run(&self, task: &Delivered, control: &dyn Control) -> Option<Execution> {
@@ -469,10 +507,21 @@ impl Executor for Registry {
             output_truncated: false,
             details: Map::new(),
         };
-        // Checked again: run is reached only after check passed, but the job comes from here.
-        let (Some(entry), Ok(job)) = (Self::entry(&task.task_type), self.prepare(task)) else {
-            execution.finished_at = SystemTime::now();
-            return Some(execution);
+        // Checked again: run is reached only after check passed, but the job comes from here. A check that fails
+        // now (the VM left the fleet profile in between, say) still says why (review of #436).
+        let (entry, job) = match (Self::entry(&task.task_type), self.prepare(task)) {
+            (Some(entry), Ok(job)) => (entry, job),
+            (_, prepared) => {
+                if let Err(why) = prepared {
+                    let more = self.refusal_output(why);
+                    execution.output = format!(
+                        "[fleet-agent: the task was not run: its checks failed when it was about to start ({why}){}{more}]",
+                        if more.is_empty() { "" } else { ": " }
+                    );
+                }
+                execution.finished_at = SystemTime::now();
+                return Some(execution);
+            }
         };
         let timeout = task.timeout_seconds.min(entry.timeout_seconds).max(1);
         let mut run = Run {

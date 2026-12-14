@@ -54,6 +54,7 @@ class TaskCreationsController < ApplicationController
     @preview = TaskBatches.preview(@request)
     return render_targets(errors: [], status: :unprocessable_content) if @preview.targeted.empty?
 
+    @outside_profile = TaskCreation.outside_profile(@preview.targeted, @entry)
     @token = TaskConfirmation.issue(@request, @preview.targeted_ids, operator: current_operator)
   rescue TaskBatches::Refused => e
     render_targets(errors: e.errors, status: :unprocessable_content)
@@ -145,6 +146,7 @@ class TaskCreationsController < ApplicationController
     @entry = @preview.entry
     raise TaskBatches::Refused, [ { "pointer" => "/target", "problem" => "selects no host that can run this task type now" } ] if @preview.targeted.empty?
 
+    @outside_profile = TaskCreation.outside_profile(@preview.targeted, @entry)
     @token = TaskConfirmation.issue(@request, @preview.targeted_ids, operator: current_operator)
     @typed_count = params[:confirm_host_count].to_s.first(16)
     render :confirm, status:
