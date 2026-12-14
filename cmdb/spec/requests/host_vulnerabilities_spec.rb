@@ -146,12 +146,17 @@ RSpec.describe "Host vulnerabilities", :signed_in, type: :request do
       expect(page.css("#package_list td:last-child a").map { |a| [ a.text, a["href"] ] }.first).to eq([ "2 open", "/hosts/#{host.id}/vulnerabilities/package?package=acme-daemon" ])
     end
 
-    it "lists packages it could not check" do
+    it "lists packages it could not check, by package, architecture, and advisory (#435)" do
+      # DSA-9100-1's advisory row gets new index entries after DSA-9101-1's (an indexed column changes and changes back,
+      # so the update cannot stay in place), as rows do in a long suite run: the matcher reads them in that order.
+      %w[acme-moved acme].each { |name| AdvisoryPackage.where(advisory: Advisory.find_by!(advisory_id: "DSA-9100-1")).update_all(package: name) }
       report_packages(host, [ [ "acme-daemon", "1.0-1", "acme" ], [ "weird", "x:1", "acme" ] ])
       match(host)
       get "/hosts/#{host.id}/vulnerabilities"
       expect(words(page.at_css("#unchecked_packages"))).to start_with("2 package and advisory pairs could not be checked.")
-      expect(page.css("#unchecked_list tbody tr").first.css("td").first(3).map { |td| words(td) }).to eq([ "weird:amd64", "x:1", "DSA-9100-1" ])
+      expect(page.css("#unchecked_list tbody tr").map { |row| row.css("td").first(3).map { |td| words(td) } }).to eq([
+        [ "weird:amd64", "x:1", "DSA-9100-1" ], [ "weird:amd64", "x:1", "DSA-9101-1" ]
+      ])
     end
   end
 
