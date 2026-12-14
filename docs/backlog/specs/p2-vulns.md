@@ -87,6 +87,7 @@ Stale vulnerability data fails silently: the dashboard would report zero finding
   - The re-matches of how packages are matched (`vulnerabilities:rematch`, `vulnerabilities:rematch_backports`, and #270's migration) have no bound and keep the rule from before #273: the hosts on sets holding a chunk with a changed source.
   - Measured in [upgrades.md](../../operations/upgrades.md#re-matching-only-the-hosts-whose-chunk-verdicts-changed-273).
 - Time budget: 20 s for 50 hosts by 2,000 packages. Measured (`spec/services/vulnerability_matcher_performance_spec.rb`, sandbox, PostgreSQL on the same machine), with 600 advisories over 300 source packages and 20,000 findings opened: 5.0 s and 354 queries (about 7 per host). Matching again, with nothing changing, takes 2.5 s.
+  - Since #429 the budget is the CPU time of the matching process (20 CPU seconds), not wall time, which also counts waiting for a CPU: alone about 6 s, but 21 to 38 s with other suites on the same 2 CPUs, and GitHub's `bin/ci` failed it once at 20.42 s. The matcher had not slowed: on one shared 2-CPU machine (load about 4.5), main from 2026-11-18 (the spec's current workload, ADR 0028) to 2026-12-14 took 7.1 to 9.9 CPU seconds in Ruby and 2.7 to 3.7 in PostgreSQL, with no trend between commits, in 164 to 174 queries. PostgreSQL's share is not in the budget: the fixed number of queries (under 20 + 12 a host) guards it.
 
 ### Acceptance criteria
 
