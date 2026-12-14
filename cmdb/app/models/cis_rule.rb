@@ -32,6 +32,12 @@ class CisRule < ApplicationRecord
   # state is never applied to another (P2-D06).
   def self.state_digest = Digest::SHA256.hexdigest(JSON.generate(order(:id).pluck(:id, :enabled, :current_version_id)))
 
+  # The distributions the stored rules' current versions apply to, enabled or not (CisRules::Scope, UB-S20). One
+  # statement, bounded by the number of rules.
+  def self.distributions
+    CisRuleVersion.where(id: select(:current_version_id)).distinct.pluck(Arel.sql("jsonb_array_elements(applies_to) ->> 'distribution'"))
+  end
+
   # Creates the rule, or a new version of it when the definition differs from its current one. Returns
   # :created, :versioned, or :unchanged. Must run inside a transaction. source: one of SOURCES, or nil.
   def self.define!(definition, actor:, enabled: true, source: nil)
