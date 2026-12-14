@@ -1,0 +1,44 @@
+# Temporary check of #434's fix (deleted after): the sandbox smoke test, 25 times on each of 8 runners.
+name: probe-434-verify
+on:
+  push:
+    branches: [probe-434-verify]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+          key: sandbox
+      - run: scripts/build-release.sh x86_64-unknown-linux-musl
+      - name: Run the smoke test 25 times
+        run: |
+          pass=0 fail=0
+          for i in $(seq 1 25); do
+            if sudo scripts/sandbox-smoke.sh target/x86_64-unknown-linux-musl/release/fleet-agent src/install/fleet-agent.service > /tmp/smoke.log 2>&1; then
+              pass=$((pass+1)); r=pass
+            else
+              fail=$((fail+1)); r=FAIL
+            fi
+            echo "== run $i: $r $(grep -h 'OOM kills in the oomchild' /tmp/smoke.log)"
+            [ "$r" = pass ] || grep 'sandbox-smoke:' /tmp/smoke.log | tail -n 3
+          done
+          echo "PROBE-434-VERIFY: $pass passed, $fail failed"
