@@ -1,0 +1,47 @@
+# Temporary probe for #434 (deleted after): who is the OOM victim in the sandbox smoke test's oomchild run, and why?
+name: probe-434
+on:
+  push:
+    branches: [probe-434-oom]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+          key: sandbox
+      - run: scripts/build-release.sh x86_64-unknown-linux-musl
+      - name: Run the smoke test 25 times
+        run: |
+          pass=0 fail=0
+          for i in $(seq 1 25); do
+            since=$(date +%s)
+            if sudo scripts/sandbox-smoke.sh target/x86_64-unknown-linux-musl/release/fleet-agent src/install/fleet-agent.service > /tmp/smoke.log 2>&1; then
+              pass=$((pass+1)); r=pass
+            else
+              fail=$((fail+1)); r=FAIL; grep 'sandbox-smoke:' /tmp/smoke.log | tail -n 3
+            fi
+            # The kernel's OOM report for the oomchild cgroup: the victim and every task's size.
+            report=$(sudo journalctl -k --since "@$since" --no-pager -o short-monotonic | grep -B60 'oom_memcg=/system.slice/fleet-agent-smoke-oomchild.service' | grep -E 'invoked oom-killer|memory: usage|anon |file |kernel |sock |shmem |slab |^.*\[ *[0-9]+\]|oom-kill:|Memory cgroup out of memory' || true)
+            echo "== run $i: $r"
+            printf '%s\n' "$report" | sed -n '/invoked oom-killer/,$p' | grep -E 'invoked|usage|anon |file |kernel |shmem |\[ *[0-9]+\] |oom-kill|out of memory' | cut -c1-220
+          done
+          echo "PROBE-434: $pass passed, $fail failed"
