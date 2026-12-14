@@ -56,6 +56,12 @@ module CisRules
     # Whether the host reported an operating system to match applies_to against.
     def os_known?(os) = os.is_a?(Hash) && os["id"].is_a?(String) && os["id"].present?
 
+    # os_known?'s present? in SQL, for a PostgreSQL regular expression (~): a character that is not blank in Ruby's sense.
+    # Ruby's blank is the Unicode white space listed in the bracket, whatever the database's locale; [:space:] would miss
+    # a no-break space, so an id of only such characters would read as known in SQL and unknown here (found in #424).
+    # The same list as #424's cis_rule_counts_os_id function; spec/lib/cis_rules/evaluator_os_known_spec.rb checks it.
+    PRESENT_SQL = '[^\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]'.freeze
+
     # Whether a rule's applies_to matches the host's os-release id and version_id (CisEvaluation reads facts only
     # where it does).
     def applies?(platforms, os)

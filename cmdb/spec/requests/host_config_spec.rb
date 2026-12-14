@@ -199,12 +199,16 @@ RSpec.describe "Host configuration", :signed_in, type: :request do
     it "opens on Needs attention, grouped by area, with severity, observed and expected values, and remediation (Q4)" do
       get "/hosts/#{host.id}/config"
       expect(page.css(".chips a").map { |a| [ a.text.squish, a["aria-current"] ] }).to eq(
-        [ [ "Needs attention 2", "true" ], [ "Fail 1", nil ], [ "Not readable 1", nil ], [ "Pass 2", nil ], [ "Not applicable 1", nil ], [ "Not evaluated 1", nil ], [ "All 6", nil ] ]
+        # The Ubuntu rule cannot apply to this Debian host (UB-CIS-SKIP): neither counted nor listed until asked for.
+        [ [ "Needs attention 2", "true" ], [ "Fail 1", nil ], [ "Not readable 1", nil ], [ "Pass 2", nil ], [ "Not applicable 0", nil ], [ "Not evaluated 1", nil ], [ "All 5", nil ] ]
       )
-      expect(page.css("#results_section .group-head").map { |head| words(head) }).to eq([ "SSH server 1 of 4 checks needs attention", "Login and password policy 1 of 1 check needs attention" ])
+      expect(page.css("#results_section .group-head").map { |head| words(head) }).to eq([ "SSH server 1 of 3 checks needs attention", "Login and password policy 1 of 1 check needs attention" ]) # the hidden Ubuntu rule not counted
       expect(check_cells("ssh-max-auth-tries")).to eq([ "Fail", "Medium", "SSH limits authentication attempts CIS Debian Linux 13 v1.0.0 5.1.16 · ssh-max-auth-tries · rule v1 Remediation Set PermitRootLogin to no.", "Observed 6 Expected at most 4" ])
       expect(check_row("ssh-root-login-off")).to be_nil
-      expect(words(page.at_css("#checks_pager"))).to eq("2 checks need attention. The other 4 are filtered out. Show all 6")
+      expect(words(page.at_css("#checks_pager"))).to eq("2 checks need attention. The other 3 are filtered out. Show all 5")
+      expect(words(page.at_css("#other_systems"))).to eq("1 rule for other systems is not counted or listed here: it cannot apply to this host's operating system. " \
+                                                         "Show the 1 rule for other systems")
+      expect(page.at_css(".chips + #other_systems")).to be_present # beside the chips whose counts it explains
     end
 
     it "shows an unreadable fact's reason in the facts list and, naming the fact, in the check that depends on it (AC-2.5)" do
@@ -216,7 +220,16 @@ RSpec.describe "Host configuration", :signed_in, type: :request do
 
     it "filters by result, severity, and text, keeping the filter in the URL" do
       get "/hosts/#{host.id}/config", params: { result: "all" }
+      expect(page.css("tr.check").map { |row| row["id"] }).to eq(%w[check_ssh-max-auth-tries check_ssh-root-login-off check_ssh-later check_password-min-length check_shadow-file-mode])
+      show_other = page.at_css("#other_systems a")["href"]
+      expect(Rack::Utils.parse_query(URI(show_other).query)).to eq("result" => "all", "other" => "1")
+
+      get "/hosts/#{host.id}/config", params: { result: "all", other: "1" }
       expect(page.css("tr.check").map { |row| row["id"] }).to eq(%w[check_ssh-max-auth-tries check_ssh-root-login-off check_ubuntu-crash-reports-off check_ssh-later check_password-min-length check_shadow-file-mode])
+      expect(words(page.at_css("#other_systems"))).to eq("Counted and listed: 1 rule for other systems, which cannot apply to this host's operating system. Hide the rules for other systems")
+      expect(page.css(".chips a").map { |a| a.text.squish }).to include("Not applicable 1", "All 6")
+      expect(page.at_css("#check_filters input[name=other]")["value"]).to eq("1") # filtering keeps them shown
+      expect(Rack::Utils.parse_query(URI(page.at_css("#other_systems a")["href"]).query)).to eq("result" => "all")
       expect(check_cells("ubuntu-crash-reports-off").last).to eq("Applies to ubuntu 24.04; this host runs debian 13.")
       expect(check_cells("ssh-later").last).to eq(CisEvaluation::DISABLED)
       expect(check_cells("shadow-file-mode").last).to eq(%(Observed {"mode":"0640","group":"shadow","owner":"root"} Expected mode at most 0640, owner equals "root", group is one of "root", "shadow"))
@@ -227,12 +240,19 @@ RSpec.describe "Host configuration", :signed_in, type: :request do
       expect(page.at_css("#check_filters input[name=result]")["value"]).to eq("pass")
       expect(page.at_css("#check_filters select[name=severity] option[selected]")["value"]).to eq("high")
       expect(page.at_css("#check_filters input[name=q]")["value"]).to eq("SHADOW")
-      expect(words(page.at_css("#checks_pager"))).to eq("1 check shown. The other 5 are filtered out. Show all 6")
+      expect(words(page.at_css("#checks_pager"))).to eq("1 check shown. The other 4 are filtered out. Show all 5")
       chip = page.css(".chips a").find { |a| a.text.start_with?("Fail") }["href"]
       expect(Rack::Utils.parse_query(URI(chip).query)).to eq("result" => "fail", "severity" => "high", "q" => "SHADOW")
 
+      # A chip that only matches the hidden rules offers them.
+      get "/hosts/#{host.id}/config", params: { result: "not_applicable" }
+      expect(page.css("tr.check")).to be_empty
+      expect(words(page.at_css("#no_checks"))).to eq("No checks match. Show the 1 matching rule for other systems · Show all 5 checks")
+      expect(Rack::Utils.parse_query(URI(page.at_css("#no_checks a")["href"]).query)).to eq("result" => "not_applicable", "other" => "1")
+      expect(page.at_css("#check_filters input[name=other]")).to be_nil
+
       get "/hosts/#{host.id}/config", params: { q: "nothing like this", result: "bogus", severity: "bogus" }
-      expect(words(page.at_css("#no_checks"))).to eq("No checks match. Show all 6 checks")
+      expect(words(page.at_css("#no_checks"))).to eq("No checks match. Show all 5 checks")
       expect(page.at_css(".chips a[aria-current]").text).to start_with("Needs attention")
     end
 

@@ -24,7 +24,7 @@ Each rule applies to its own release only, so a Debian host shows every Ubuntu r
 - **File permissions**: `passwd`, `group`, `shadow`, and `gshadow` and their backups, `sudoers`, `grub.cfg`, `crontab` and the cron directories, and the login banners.
 - **Services**: cron, auditd, AppArmor, and the journal run; mDNS, printing, SNMP, DHCP, NFS, rpcbind, Samba, FTP, web servers, telnet, and rsh do not.
 
-Import them on a running server (import the Ubuntu file once the fleet has Ubuntu hosts; until then it only adds not applicable results, at a cost described below):
+Import them on a running server. Importing the Ubuntu file on a Debian-only fleet costs almost nothing (below):
 
 ```sh
 bin/rails rules:import FILE=config/rules/debian-13.yml
@@ -32,13 +32,16 @@ bin/rails rules:import FILE=config/rules/ubuntu-26.04.yml
 bin/rails rules:list
 ```
 
-**What importing the other distribution's file costs.** The evaluator stores a result for every host and rule, applicable or not, so importing `ubuntu-26.04.yml` on a Debian fleet changes no pass rate but:
+**What a release file costs on the hosts it is not for** (#406, [UB-CIS-SKIP](../backlog/specs/ub-cis-skip.md), ADR 0036 section 7). The evaluator stores no result where a rule cannot apply to the host's operating system (its `applies_to` names another distribution or release), and writes no history for it. Every page and the operator API work those results out from the host's os instead, so a Debian host still shows each Ubuntu rule as not applicable, and every count and pass rate is what it was. So each release file costs, on the hosts of other releases:
 
-- adds 73 not applicable results per host: on each Debian host's Configuration tab and in its summary total, and as `cis_results` rows (about 190 bytes each);
-- writes, during the import's re-evaluation, one `cis_result_changes` row per host and rule (no result to `not_applicable`), all in that day's partition, kept until retention drops it;
-- about doubles a full evaluation's time, because the work per host grows with every rule and each chunk takes fewer hosts (`CisEvaluation` sizes chunks by 1,000 evaluations: 14 hosts with 71 rules, 6 with 144).
+- no `cis_results` or `cis_result_changes` rows, and no evaluation work beyond reading the host's os;
+- a chunk is sized by the rules one platform can have (73 with both starter files, so 13 hosts a chunk), not by every rule.
 
-The figures for 5,000 hosts are in #390's PR (UB-CIS). The follow-up, #406 ([UB-CIS-SKIP](../backlog/specs/ub-cis-skip.md), Ubuntu 26.04 LTS milestone, blocking UB-ACCEPT), skips rules that cannot apply to a host's platform.
+On a Debian host's Configuration tab, the rules for other systems are neither counted in the result chips nor listed unless asked for: the note beside the chips says how many there are, with a link to show them ("Show the 73 rules for other systems"), and a filter that only they match offers them.
+
+On the rules list, a rule's hosts are counted from their platform: Not applicable only where the host's os cannot match the rule. A host the rule can apply to that has not been evaluated for it yet (a new rule, a widened `applies_to`, a run not finished or failed) is "Not evaluated yet", and while any are left the list never says the rule passes on all hosts.
+
+When a host's os changes (or a rule's `applies_to` is edited), the rows that no longer apply are deleted, and the history keeps a change to not applicable only where the host had a real result (pass, fail, or not readable). The figures, measured at 100,000 hosts, are in #412 and ADR 0036 (`script/benchmark/ub_cis_skip.rb` reproduces them).
 
 Or, in the dashboard, open **Rules**, then **Import rules file**: the file is checked as a whole and previewed (what it would add, change, enable or disable, leave unchanged, and the rules it does not list) before anything is written. The server keeps the uploaded file for 15 minutes so **Apply import** applies exactly what was previewed; if any rule changed in the meantime, nothing is applied and the file is previewed again.
 

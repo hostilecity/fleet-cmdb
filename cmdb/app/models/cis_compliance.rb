@@ -17,25 +17,70 @@ module CisCompliance
 
   module_function
 
+  # A result the evaluator keeps no row for, because its rule cannot apply to the host's os (UB-CIS-SKIP): what it
+  # would have stored (CisEvaluation.derived), read like a CisResult. version is the rule's current version.
+  Derived = Data.define(:result, :reason, :cis_rule_version) do
+    def observed = nil
+    def config_snapshot_id = nil
+    def evaluated_at = nil
+    def stored? = false
+
+    # A Derived result's version names the rule's current version only where the evaluator would have (not_applicable);
+    # a not_evaluated result names none.
+    def cis_rule_version_id = cis_rule_version&.id
+  end
+
+  # Where each host stands for rules that cannot apply to it: { host_id => [os, reported] }, os from its inventory (nil
+  # when it has none) and reported when it has sent a config report (HostConfig). One query.
+  def platforms(host_ids)
+    return {} if host_ids.empty?
+
+    Host.where(id: host_ids).left_joins(:inventory, :host_config)
+        .pluck(:id, Arel.sql("host_inventories.stable -> 'os'"), Arel.sql("host_configs.id IS NOT NULL")).to_h { |id, os, reported| [ id, [ os, reported ] ] }
+  end
+
+  # The result a rule has on a host with no stored row: the derived one when the rule cannot apply, else nil (not
+  # evaluated yet).
+  def derived(rule, os, reported)
+    version = rule.current_version
+    outcome = CisEvaluation.derived(version, enabled: rule.enabled, reported:, os:)
+    outcome && Derived.new(result: outcome.result, reason: outcome.reason, cis_rule_version: (version if outcome.result == "not_applicable"))
+  end
+
   def for_host(host_id) = for_hosts([ host_id ]).fetch(host_id)
 
   # The rows of a host's Configuration tab (HostConfigsController), which the operator API's compliance read counts too
   # (OP-COMPLIANCE #348), so the two always count the same rows: every rule that has a current version, by key, each with
-  # the host's stored CisResult for it, or nil when it has none yet (the tab shows that as not evaluated). Four queries
-  # (the rules, their current versions, the host's results, their rule versions), bounded by the number of rules.
-  def tab_rows(host_id)
+  # the host's stored CisResult for it; a Derived result when the rule cannot apply to the host's os (UB-CIS-SKIP); or
+  # nil when it has none yet (the tab shows that as not evaluated). Five queries (the rules, their current versions, the
+  # host's results, their rule versions, and the host's os and report, unless the caller gives platform as [os,
+  # reported]), bounded by the number of rules.
+  def tab_rows(host_id, platform: nil)
     rules = CisRule.includes(:current_version).order(:key).to_a.select(&:current_version)
     results = CisResult.where(host_id:).includes(:cis_rule_version).index_by(&:cis_rule_id)
-    rules.map { |rule| [ rule, results[rule.id] ] }
+    os, reported = platform || platforms([ host_id ]).fetch(host_id, [ nil, false ])
+    rules.map { |rule| [ rule, results[rule.id] || derived(rule, os, reported) ] }
   end
 
-  # { host_id => Summary } for each id, in two queries whatever the number of hosts. Results are counted only
-  # for the rules read first, so a rule created between the two queries is in neither (review of #110).
+  # { host_id => Summary } for each id, in three queries whatever the number of hosts: the rules, the hosts' stored
+  # results (one row each, bounded by hosts times rules; called for one host), and their os and report (platforms).
+  # Results are counted only for the rules read first, so a rule created between the queries is in neither (review of
+  # #110). A rule with no stored row that cannot apply to the host counts as the evaluator would have stored it (Derived):
+  # not_applicable, or not_evaluated when it is disabled or the host has sent no config report.
   def for_hosts(host_ids)
-    rule_ids = CisRule.ids
-    counts = CisResult.where(host_id: host_ids, cis_rule_id: rule_ids).group(:host_id, :result).count
+    rules = CisRule.joins(:current_version).pluck(:id, :enabled, "cis_rule_versions.applies_to")
+    rule_ids = rules.map(&:first)
+    stored = CisResult.where(host_id: host_ids, cis_rule_id: rule_ids).pluck(:host_id, :cis_rule_id, :result).group_by(&:first)
+    platforms = platforms(host_ids)
     host_ids.index_with do |host_id|
-      values = COLUMNS.to_h { |result, name| [ name, counts.fetch([ host_id, result ], 0) ] }
+      rows = stored.fetch(host_id, [])
+      counts = rows.map(&:last).tally
+      values = COLUMNS.to_h { |result, name| [ name, counts.fetch(result, 0) ] }
+      os, reported = platforms.fetch(host_id, [ nil, false ])
+      with_row = rows.to_set { |row| row[1] }
+      values[:not_applicable] += rules.count do |id, enabled, applies_to|
+        enabled && reported && !with_row.include?(id) && !CisEvaluation.stored?(applies_to, os)
+      end
       values[:not_evaluated] += rule_ids.size - values.values.sum
       Summary.new(**values)
     end

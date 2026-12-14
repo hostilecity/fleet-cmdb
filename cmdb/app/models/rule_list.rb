@@ -1,8 +1,10 @@
 # The rules list (P2-D06, approved mockup rules.html): every CIS-aligned rule with its current version and what it
 # does across the fleet, built from query parameters so every view is linkable: q (title, key, or reference),
 # severity, status, applies (a distribution, or distribution:release), result, sort (name, severity, status), dir,
-# and page. Three queries whatever the number of rules: the rules, their current versions, and the results of hosts
-# in the fleet counted by rule and result in the database.
+# and page. Three queries whatever the number of rules: the rules, their current versions, and one statement counting
+# the fleet's hosts by result for every rule (CisPlatformCounts: a rule that cannot apply to a host's platform has no
+# stored row there, UB-CIS-SKIP, and is counted from the platform; a host the rule can apply to with no row is not
+# evaluated, never not applicable).
 class RuleList
   PER_PAGE = 50
   QUERY_MAX = 100
@@ -12,12 +14,15 @@ class RuleList
   SORTS = %w[name severity status].freeze
   EVALUATED = %w[pass fail not_readable not_applicable].freeze
 
-  # What one rule does across the fleet: hosts by result (only hosts in the fleet), and evaluated, the hosts with a
-  # real result (every host that has sent a config report, once the rule has been evaluated).
+  # What one rule does across the fleet: hosts by result (only hosts in the fleet), evaluated, the hosts with a real
+  # result (every host that has sent a config report, once the rule has been evaluated), and awaiting, the hosts that
+  # have reported, can have the rule apply, and have not been evaluated for it yet (CisPlatformCounts).
   Fleet = Data.define(:counts) do
     def [](result) = counts.fetch(result, 0)
 
     def evaluated = EVALUATED.sum { |result| self[result] }
+
+    def awaiting = self["awaiting"]
   end
 
   Row = Data.define(:rule, :version, :fleet)
@@ -38,9 +43,8 @@ class RuleList
   def all_rows
     @all_rows ||= begin
       rules = CisRule.includes(:current_version).to_a.select(&:current_version)
-      counts = CisResult.joins(:host).merge(Host.in_fleet).where(cis_rule_id: rules.map(&:id)).group(:cis_rule_id, :result).count
-      by_rule = counts.each_with_object(Hash.new { |hash, key| hash[key] = {} }) { |((rule_id, result), count), out| out[rule_id][result] = count }
-      rules.map { |rule| Row.new(rule:, version: rule.current_version, fleet: Fleet.new(counts: by_rule[rule.id])) }
+      counts = CisPlatformCounts.by_rule(rules)
+      rules.map { |rule| Row.new(rule:, version: rule.current_version, fleet: Fleet.new(counts: counts.fetch(rule.id))) }
     end
   end
 
@@ -111,7 +115,7 @@ class RuleList
 
     case result
     when "fail", "not_readable" then row.fleet[result].positive?
-    else row.fleet["pass"].positive? && row.fleet["fail"].zero? && row.fleet["not_readable"].zero?
+    else row.fleet["pass"].positive? && row.fleet["fail"].zero? && row.fleet["not_readable"].zero? && row.fleet.awaiting.zero?
     end
   end
 

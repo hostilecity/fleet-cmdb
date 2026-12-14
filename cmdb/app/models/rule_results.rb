@@ -1,11 +1,15 @@
 # One rule's results on every host in the fleet (P2-D06, rule.html "Results on hosts" and "Fleet effect", and the
-# disable confirmation). A host with no stored result yet shows as not evaluated, with why. Three queries whatever
-# the fleet size: the hosts, their results for this rule with the versions, and which hosts have a config report.
+# disable confirmation). A host with no stored result yet shows as not evaluated, with why, unless the rule cannot apply
+# to its os: the evaluator keeps no row for those (UB-CIS-SKIP), and they show what it would have stored (not applicable,
+# or not evaluated when the rule is disabled or the host has sent no config report). Four queries whatever the fleet
+# size: the hosts with their os, their results for this rule, those results' versions, and which hosts have a config
+# report.
 class RuleResults
   ORDER = %w[fail not_readable pass not_applicable not_evaluated].freeze
 
-  # result is the stored result, or "not_evaluated" when there is none; stored is the CisResult or nil.
-  Row = Data.define(:host, :stored, :result, :reason)
+  # result is the stored result, the derived one (UB-CIS-SKIP), or "not_evaluated" when there is none; stored is the
+  # CisResult or nil; version is the rule version the result names (a derived not_applicable names the current one).
+  Row = Data.define(:host, :stored, :result, :reason, :version)
 
   def initialize(rule)
     @rule = rule
@@ -13,13 +17,14 @@ class RuleResults
 
   def rows
     @rows ||= begin
-      hosts = Host.in_fleet.to_a
+      hosts = Host.in_fleet.left_joins(:inventory).select("hosts.*", "host_inventories.stable -> 'os' AS cis_os").to_a
       results = CisResult.where(cis_rule_id: @rule.id, host_id: hosts.map(&:id)).includes(:cis_rule_version).index_by(&:host_id)
       reporting = Partitions.with_set_aside(ConfigSnapshot).where(host_id: hosts.map(&:id)).distinct.pluck(:host_id).to_set
       hosts.map do |host|
         stored = results[host.id]
-        reason = stored ? stored.reason : (reporting.include?(host.id) ? "The rule has not been evaluated on this host yet." : CisEvaluation::NO_REPORT)
-        Row.new(host:, stored:, result: stored&.result || "not_evaluated", reason:)
+        derived = stored ? nil : CisCompliance.derived(@rule, host["cis_os"], reporting.include?(host.id))
+        reason = stored&.reason || derived&.reason || (reporting.include?(host.id) ? "The rule has not been evaluated on this host yet." : CisEvaluation::NO_REPORT)
+        Row.new(host:, stored:, result: stored&.result || derived&.result || "not_evaluated", reason:, version: stored ? stored.cis_rule_version : derived&.cis_rule_version)
       end.sort_by { |row| [ ORDER.index(row.result), row.host.name.downcase, row.host.id ] }
     end
   end

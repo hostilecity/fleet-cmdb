@@ -22,8 +22,10 @@ class HostConfigsController < ApplicationController
   HISTORY_ALL_LIMIT = 200
   QUERY_MAX = 100
 
-  # One rule on this host: its current result (not evaluated when it has none yet) and the rule version shown.
-  Check = Data.define(:rule, :version, :result, :observed, :reason) do
+  # One rule on this host: its current result (not evaluated when it has none yet) and the rule version shown. other:
+  # the rule cannot apply to the host's os (UB-CIS-SKIP: a Debian host and an Ubuntu rule) and holds no real result, so
+  # the tab lists it only on request (?other=1), saying how many there are.
+  Check = Data.define(:rule, :version, :result, :observed, :reason, :other) do
     def area = ConfigArea.of(version.fact)
     def attention? = ATTENTION.include?(result)
   end
@@ -60,17 +62,27 @@ class HostConfigsController < ApplicationController
 
   def load_checks
     # The rows the operator API's compliance read counts too (CisCompliance.tab_rows, OP-COMPLIANCE #348).
-    @checks = CisCompliance.tab_rows(@host.id).map do |rule, result|
-      Check.new(rule:, version: result&.cis_rule_version || rule.current_version, result: result&.result || "not_evaluated",
-                observed: result&.observed, reason: result ? result.reason : "The rule has not been evaluated on this host yet.")
+    os, reported = CisCompliance.platforms([ @host.id ]).fetch(@host.id, [ nil, false ])
+    @checks = CisCompliance.tab_rows(@host.id, platform: [ os, reported ]).map do |rule, result|
+      shown = result&.result || "not_evaluated"
+      Check.new(rule:, version: result&.cis_rule_version || rule.current_version, result: shown,
+                observed: result&.observed, reason: result ? result.reason : "The rule has not been evaluated on this host yet.",
+                other: !CisEvaluation.stored?(rule.current_version.applies_to, os) && !CisEvaluation::REAL_RESULTS.include?(shown))
     end
-    @result_counts = @checks.map(&:result).tally
+    @show_other = params[:other] == "1"
+    @other_count = @checks.count(&:other)
+    # The chips count what the list can show (review of #412): without ?other=1, the other systems' rules are neither
+    # counted nor listed, and the note beside the chips says how many there are.
+    @listable = @show_other ? @checks : @checks.reject(&:other)
+    @result_counts = @listable.map(&:result).tally
     @result_filter = RESULT_FILTERS.include?(params[:result]) ? params[:result] : "attention"
     @severity = SEVERITY_ORDER.include?(params[:severity]) ? params[:severity] : nil
     @query = params[:q].to_s.strip.first(QUERY_MAX)
-    @shown_checks = @checks.select { |check| show_check?(check) }.sort_by do |check|
+    @shown_checks = @listable.select { |check| show_check?(check) }.sort_by do |check|
       [ RESULT_ORDER.index(check.result), SEVERITY_ORDER.index(check.version.severity) || 9, check.rule.key ]
     end
+    # Hidden rules for other systems that this filter would show, so an empty list can offer them.
+    @other_matching = @show_other ? 0 : @checks.count { |check| check.other && show_check?(check) }
   end
 
   def show_check?(check)

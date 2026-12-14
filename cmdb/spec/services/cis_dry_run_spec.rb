@@ -114,7 +114,9 @@ RSpec.describe CisDryRun do
     it "for a disabled rule enabled with applies_to narrowed, where hosts with no real result yet are only counted" do
       save(rule.merge("enabled" => false))
       preview = expect_same_as_saving(rule.merge("enabled" => true, "applies_to" => [ { "distribution" => "debian", "versions" => [ "12" ] } ]))
-      expect(preview.counts).to have_attributes(changed: 1, to_not_applicable: 0, other_changes: 1, not_applicable: 6, unlisted_changes: 6)
+      # UB-CIS-SKIP: the hosts it cannot apply to keep no row, so saving records nothing for them (it used to record
+      # not_evaluated to not_applicable, 6 unlisted changes).
+      expect(preview.counts).to have_attributes(changed: 1, to_not_applicable: 0, other_changes: 1, not_applicable: 6, unlisted_changes: 0)
       expect(listed(preview)).to eq("bare-01" => %w[not_evaluated not_readable])
     end
 
@@ -123,7 +125,8 @@ RSpec.describe CisDryRun do
       expect(preview).to be_new_rule
       expect(preview).to have_attributes(rule_id: nil, current_version: nil, next_version: 1, currently_enabled: nil, enabled: true)
       expect(preview.changes.map(&:from).uniq).to eq([ nil ])
-      expect(preview.counts).to have_attributes(hosts: 8, changed: 6, not_applicable: 1, no_report: 1, unlisted_changes: 2, unchanged: 0)
+      # UB-CIS-SKIP: ubuntu-01 gets no row, so no change is recorded for it (it used to record none to not_applicable).
+      expect(preview.counts).to have_attributes(hosts: 8, changed: 6, not_applicable: 1, no_report: 1, unlisted_changes: 1, unchanged: 0)
     end
 
     it "for a rule disabled by the definition, and enabled again" do
@@ -131,8 +134,11 @@ RSpec.describe CisDryRun do
       expect(preview).to have_attributes(next_version: nil, currently_enabled: true, enabled: false)
       expect(preview.changes.map(&:to).uniq).to eq([ "not_evaluated" ])
       expect(preview.changes.map(&:reason).uniq).to eq([ CisEvaluation::DISABLED ])
-      expect(preview.counts).to have_attributes(changed: 7, no_report: 1) # a disabled rule is not evaluated, so not applicable either
-      expect(expect_same_as_saving(edited.merge("enabled" => true)).counts).to have_attributes(changed: 6, not_applicable: 1, unlisted_changes: 1)
+      # A disabled rule is not evaluated, so not applicable either; ubuntu-01 has no row (UB-CIS-SKIP), so its derived
+      # result changes but nothing is recorded: it is counted unchanged, not listed (it used to be listed, 7 changes).
+      expect(preview.counts).to have_attributes(changed: 6, no_report: 1, unchanged: 1)
+      # Enabled again: ubuntu-01 still has no row, so nothing is recorded for it (it used to be 1 unlisted change).
+      expect(expect_same_as_saving(edited.merge("enabled" => true)).counts).to have_attributes(changed: 6, not_applicable: 1, unlisted_changes: 0)
     end
 
     it "for a disabled rule edited without enabling it, which stays not evaluated" do
@@ -158,7 +164,7 @@ RSpec.describe CisDryRun do
 
     new_rule = described_class.call(cis_rule_hash).preview # every host would change, from none
     expect(new_rule.changes.map(&:host_id)).not_to include(@hosts[:silent].id, @hosts[:ubuntu].id)
-    expect(new_rule.counts).to have_attributes(not_applicable: 1, no_report: 1, unlisted_changes: 2)
+    expect(new_rule.counts).to have_attributes(not_applicable: 1, no_report: 1, unlisted_changes: 1) # the silent host only (UB-CIS-SKIP)
   end
 
   it "leaves every table unchanged and enqueues no job" do
