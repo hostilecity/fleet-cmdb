@@ -448,12 +448,14 @@ jobs:
           # The old app is configured to publish the port (on another address), so the pre-check leaves the listener to
           # it; the deploy removes it, waits for the port, warns, and tries docker run, which Docker refuses.
           docker run -d --name fleet-cmdb -p 127.0.0.1:9443:3443 postgres:17 sleep 300 > /dev/null
+          cp "$RUNNER_TEMP/app.env" "$deploy_dir/fleet-cmdb.env" # docker run reads it, as in the deploy below
           out="$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db false 2>&1)" && rc=0 || rc=$?
           expect "with the port still held once the old app is removed, the deploy fails" 1 "$rc"
           contains "after waiting, it warns, naming what listens" "warning: port 9443 is still in use 30 s after the old container was removed (listening on 127.0.0.2:9443); starting the new app anyway" "$out"
           contains "and prints Docker's own error, naming the step" "starting the app container failed (docker run): " "$out"
           contains "which is the port's" "address already in use" "$out"
           docker rm -f fleet-cmdb > /dev/null 2>&1 || true # the container docker run created but could not start
+          rm -f "$deploy_dir/fleet-cmdb.env"
           kill "$squatter"
           wait "$squatter" 2> /dev/null || true
           echo "-- 2 and 3. the backup location is still mounted; a deploy, as cd.yml runs it: install.sh, deploy.sh (here waiting for a backup that holds the lock), first-backup"
