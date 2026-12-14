@@ -32,7 +32,17 @@
 //! `InaccessiblePaths=`, `ProtectKernelLogs=`) makes apt include every phased update, as it does in a chroot,
 //! so the task would have installed them early. So the upgrade and the simulation set
 //! `APT::Get::Never-Include-Phased-Updates=true`: a phased update is held back on every VM until it is no
-//! longer phased (Ubuntu then publishes it at 100%). Security updates are never phased, so none waits.
+//! longer phased (Ubuntu then publishes it at 100%). A security fix does not wait, by apt's own rule rather than
+//! Ubuntu's policy: `pkgDepCache::PhasingApplied` exempts a version found in an archive whose name ends in
+//! `-security` (the candidate, or a version between it and the installed one) before it reads `Never-Include`, so
+//! `resolute-security` and ESM's `*-infra-security`/`*-apps-security` are never held (the Ubuntu VM leg pins this
+//! with a 0% update from a local `fvt-security` suite, UB-TASKS). That holds only while the VM's sources carry the
+//! security pocket under its real suite name; a mirror that renames it loses the exemption. A CVE fix that 26.04
+//! gets only as an update in `-updates` is phased like any update, and waits on every VM until Ubuntu finishes
+//! phasing it (#453 makes the host page say so beside "fix available").
+//!
+//! Per-machine phasing in the unit may be possible with the fixed option `-o Dir::Bin::ischroot=/bin/false`, since
+//! apt asks that program whether it runs in a chroot; that is not proven on apt 3.2 and not used.
 //!
 //! Held back packages are found afterwards with a simulation that changes nothing (`--simulate`), with
 //! holds ignored and new packages allowed, so it lists every package `upgrade` left behind and why
@@ -52,6 +62,11 @@ use crate::tasks::executor::Program;
 const APT_GET: &str = "/usr/bin/apt-get";
 /// What the upgrade's unit gets beside the fixed environment: needrestart's apt hook does not run.
 pub const UPGRADE_SETENV: &[&str] = &["--setenv=NEEDRESTART_SUSPEND=1"];
+
+/// needrestart's apt hook, suspended for the upgrade, is deferred and not cancelled: `apt-pinvoke` returns before it
+/// removes `/run/needrestart/unpacked`, so the next apt run without the variable runs it (review of #436). The
+/// agent leaves that file alone. On a VM in list mode (baseline B6) that run only lists.
+pub const DEFERRED_HOOK: &str = "needrestart's apt hook was suspended for this upgrade, not cancelled: the next apt run on this VM without NEEDRESTART_SUSPEND runs it, and unless needrestart is in list mode ($nrconf{restart} = 'l') it may restart the services listed below";
 
 /// The optional restart checker (Debian package `needrestart`).
 pub const NEEDRESTART: &str = "/usr/sbin/needrestart";
@@ -174,6 +189,23 @@ impl Manager for Apt {
 
     fn is_kernel(&self, package: &str) -> bool {
         package.starts_with("linux-image-")
+    }
+
+    fn brings_a_kernel(&self, package: &str) -> bool {
+        let name = package.split_once(':').map_or(package, |(name, _)| name);
+        // Images (Debian's linux-image-amd64, Ubuntu's linux-image-virtual) and Ubuntu's kernel metapackages.
+        name.starts_with("linux-image-")
+            || [
+                "linux-generic",
+                "linux-virtual",
+                "linux-cloud-tools-virtual",
+            ]
+            .iter()
+            .any(|meta| name == *meta || name.starts_with(&format!("{meta}-hwe-")))
+    }
+
+    fn after_upgrade_note(&self, system: &dyn System) -> Option<&'static str> {
+        system.exists(NEEDRESTART).then_some(DEFERRED_HOOK)
     }
 }
 

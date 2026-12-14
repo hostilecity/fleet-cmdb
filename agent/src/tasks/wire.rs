@@ -97,7 +97,18 @@ impl TaskApi for Api<'_> {
     }
 
     fn result(&self, id: &str, body: &Value) -> Result<Reply, ApiError> {
-        Ok(match final_or_retry(self.0.post(&result_path(id), body))? {
+        let sent = match self.0.post(&result_path(id), body) {
+            // A server older than UB-TASKS refuses the reason it does not know with 400. Retried as is, the result
+            // would never be accepted: it goes once more as `not_supported`, the nearest code such a server knows,
+            // with a line saying so before the output that names what the agent found (review of #436).
+            Err(ApiError::Rejected { status: 400, .. })
+                if body["reason"] == crate::tasks::executor::NOT_IN_FLEET_PROFILE =>
+            {
+                self.0.post(&result_path(id), &older_server_refusal(body))
+            }
+            sent => sent,
+        };
+        Ok(match final_or_retry(sent)? {
             Ok(_) => Reply::Accepted,
             Err(rejected) => rejected,
         })
@@ -107,6 +118,18 @@ impl TaskApi for Api<'_> {
         let response = self.0.post(&progress_path(id), &progress_body(percent))?;
         parse_progress(id, &response.body).map_err(ApiError::InvalidResponse)
     }
+}
+
+/// `body`, a `not_in_fleet_profile` refusal, as a server that predates the code takes it: `not_supported`, with
+/// the reason named first in the output. Always the same for the same body, so a retry is a duplicate.
+fn older_server_refusal(body: &Value) -> Value {
+    let mut body = body.clone();
+    body["reason"] = Value::from("not_supported");
+    let output = body["output"].as_str().unwrap_or_default();
+    body["output"] = Value::from(format!(
+        "[fleet-agent: not_in_fleet_profile, sent as not_supported because this server does not know that code yet]\n{output}"
+    ));
+    body
 }
 
 /// An answered request (`Ok(Ok)`), a refusal that is final (`Ok(Err)`), or an error to retry.
@@ -493,6 +516,65 @@ mod tests {
             parse_start(&json!({"state": "cancelled", "run": false})).unwrap(),
             Reply::Rejected("cancelled".into())
         );
+    }
+
+    #[test]
+    fn an_older_server_that_refuses_not_in_fleet_profile_gets_it_as_not_supported_once() {
+        let id = "00000000-0000-4000-8000-0000000000a2";
+        let refused = |reason: &str| {
+            json!({"schema_version": 1, "agent_version": "0.3.0", "report_id": "00000000-0000-4000-8000-000000000001",
+                   "outcome": "refused", "reason": reason, "started_at": null, "finished_at": "2026-01-01T12:00:01Z",
+                   "output": "this VM runs Ubuntu 26.10", "output_truncated": false, "details": null})
+        };
+        let bad_request = || {
+            Err(ApiError::Rejected {
+                status: 400,
+                code: "validation_failed".into(),
+                message: String::new(),
+                request_id: None,
+            })
+        };
+        let transport = FakeTransport::new(vec![bad_request(), ok(json!({"applied": true}))]);
+        assert_eq!(
+            Api(&transport)
+                .result(id, &refused("not_in_fleet_profile"))
+                .unwrap(),
+            Reply::Accepted
+        );
+        let sent = transport.sent();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].1["reason"], "not_in_fleet_profile");
+        assert_eq!(sent[1].1["reason"], "not_supported");
+        assert!(
+            sent[1].1["output"]
+                .as_str()
+                .unwrap()
+                .starts_with("[fleet-agent: not_in_fleet_profile, sent as not_supported")
+        );
+        assert!(
+            sent[1].1["output"]
+                .as_str()
+                .unwrap()
+                .ends_with("this VM runs Ubuntu 26.10")
+        );
+        assert_conforms("v1", "task-result.request", &sent[1].1);
+        // Any other 400 is retried as before, and is never rewritten.
+        let transport = FakeTransport::new(vec![bad_request()]);
+        assert!(
+            Api(&transport)
+                .result(id, &refused("protected_service"))
+                .is_err()
+        );
+        assert_eq!(transport.sent().len(), 1);
+        // A current server never sees the fallback.
+        let transport = FakeTransport::new(vec![ok(json!({"applied": true}))]);
+        assert_eq!(
+            Api(&transport)
+                .result(id, &refused("not_in_fleet_profile"))
+                .unwrap(),
+            Reply::Accepted
+        );
+        assert_eq!(transport.sent().len(), 1);
     }
 
     #[test]

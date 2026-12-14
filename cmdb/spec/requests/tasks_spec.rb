@@ -213,30 +213,38 @@ RSpec.describe "Tasks pages", type: :request do
       expect(page.at_css("#result h2").text).to eq("Timed out: no result from the agent")
       expect(rows("#task_timeline").last.text).to include("No result within the time limit")
 
-      # UB-TASKS: the agent's refusal outside the fleet profile, with the system the host reported.
+      # UB-TASKS: the agent's refusal outside the fleet profile, with the system the agent read when it refused, never
+      # the host's inventory (review of #436): here the inventory, older, still says 26.04.
       upgraded = task_host(name: "sim-041")
-      HostInventory.create!(host: upgraded, stable: { "os" => { "id" => "ubuntu", "version_id" => "26.10", "pretty_name" => "Ubuntu 26.10" } }, volatile: {},
-                            stable_hash: SecureRandom.hex(32), report_id: SecureRandom.uuid, schema_version: 1, collected_at: Time.current, received_at: Time.current)
+      HostInventory.create!(host: upgraded, stable: { "os" => { "id" => "ubuntu", "version_id" => "26.04", "pretty_name" => "Ubuntu 26.04 LTS" } }, volatile: {},
+                            stable_hash: SecureRandom.hex(32), report_id: SecureRandom.uuid, schema_version: 1, collected_at: 1.day.ago, received_at: 1.day.ago)
+      found = 'this VM runs Ubuntu 26.10 (os-release ID "ubuntu", VERSION_ID "26.10"), architecture x86_64, outside the fleet profile ' \
+              "(Debian 13 or Ubuntu 26.04 LTS on x86_64), so the agent refuses the tasks that change the VM (ADR 0036 decision 16) and ran nothing."
       off_profile = run(create_task(upgraded, type: "apply_package_updates"))
-      off_profile.refuse!(actor: upgraded, reason: "not_in_fleet_profile", output: "this VM runs Ubuntu 26.10 ...", report: report)
+      off_profile.refuse!(actor: upgraded, reason: "not_in_fleet_profile", output: found, report: report)
       get "/tasks/#{off_profile.id}"
       expect(page.at_css("#result h2").text).to eq("Refused: outside the fleet profile")
-      expect(page.at_css("#outside_profile").text).to eq("This host runs Ubuntu 26.10, outside the fleet profile; the agent refuses this task.")
+      expect(page.at_css("#outside_profile").text).to eq("This host runs Ubuntu 26.10, outside the fleet profile; the agent refused this task.")
       expect(page.at_css("#result").text).to include("Nothing ran.", "not in the fleet profile")
-      expect(page.at_css("#task_output").text).to eq("this VM runs Ubuntu 26.10 ...")
+      expect(page.at_css("#result").text).not_to include("runs Ubuntu 26.04")
+      expect(page.at_css("#task_output").text).to eq(found)
       get "/tasks", params: { state: "problem" }
       expect(page.at_css("#task_list").text).to include("Outside the fleet profile.")
-      unknown = run(create_task(task_host(name: "sim-042")))
-      unknown.refuse!(actor: unknown.host, reason: "not_in_fleet_profile", report: report)
-      get "/tasks/#{unknown.id}"
-      expect(page.at_css("#outside_profile").text).to eq("This host runs a system, outside the fleet profile; the agent refuses this task.")
-      bare = task_host(name: "sim-043")
-      HostInventory.create!(host: bare, stable: { "os" => { "id" => "debian", "version_id" => "14" } }, volatile: {},
-                            stable_hash: SecureRandom.hex(32), report_id: SecureRandom.uuid, schema_version: 1, collected_at: Time.current, received_at: Time.current)
-      no_name = run(create_task(bare))
-      no_name.refuse!(actor: bare, reason: "not_in_fleet_profile", report: report)
-      get "/tasks/#{no_name.id}"
-      expect(page.at_css("#outside_profile").text).to start_with("This host runs debian 14, outside")
+      # Without the agent's line (no output, an unreadable os-release, or another text), no system is named.
+      [ nil, "the operating system is not known: os-release cannot be read (/etc/os-release: gone), outside the fleet profile",
+        "this VM runs <b>x</b> without the rest",
+        # Only the agent's first line counts, and the name is one line.
+        "something else first\nthis VM runs Ubuntu 99 (os-release ID \"ubuntu\")", "this VM runs Ubuntu\n99 (os-release ID \"ubuntu\")" ].each do |output|
+        unknown = run(create_task(task_host))
+        unknown.refuse!(actor: unknown.host, reason: "not_in_fleet_profile", output:, report: report)
+        get "/tasks/#{unknown.id}"
+        expect(page.at_css("#outside_profile").text).to eq("The agent found this host outside the fleet profile and refused this task; its output says what it read.")
+      end
+      # What the agent read is shown as text.
+      escaped = run(create_task(task_host))
+      escaped.refuse!(actor: escaped.host, reason: "not_in_fleet_profile", output: 'this VM runs <b>Evil</b> (os-release ID "x", VERSION_ID "1")', report: report)
+      get "/tasks/#{escaped.id}"
+      expect(page.at_css("#outside_profile").inner_html).to include("runs &lt;b&gt;Evil&lt;/b&gt;,")
 
       expired = create_task(task_host(name: "sim-004"))
       expired.expire!(actor: Audit::SYSTEM)

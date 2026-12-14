@@ -332,6 +332,7 @@ RSpec.describe "Creating a task", type: :request do
       expect(page.css(".runs ol").text).to include("configured Debian or Ubuntu sources", "listed as phased until Ubuntu releases it to every machine",
                                                    "Debian 13 or Ubuntu 26.04 LTS on x86_64")
       expect(page.css(".runs .never").text).to include("It does not reboot", "change the Debian or Ubuntu release")
+      expect(page.at_css("#never_kernel").text).to start_with("It never installs a new kernel (DEC-16)")
     end
 
     it "names the targeted hosts whose agent will refuse because they run a release outside the fleet profile (UB-TASKS)" do

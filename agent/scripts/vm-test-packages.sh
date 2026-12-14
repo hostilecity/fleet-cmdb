@@ -80,26 +80,30 @@ case ${1:?} in
         rm -rf "$d"
         ;;
     publish)
+        # FVT_REPO and FVT_SUITE pick another repository: the security-pocket check uses /srv/fvt/secrepo, suite
+        # fvt-security (UB-TASKS).
         shift
-        rm -rf /srv/fvt/repo
-        mkdir -p /srv/fvt/repo
+        repo=${FVT_REPO:-/srv/fvt/repo} suite=${FVT_SUITE:-fvt-updates}
+        rm -rf "$repo"
+        mkdir -p "$repo"
         for deb in "$@"; do
-            cp "/srv/fvt/debs/$deb" /srv/fvt/repo/
+            cp "/srv/fvt/debs/$deb" "$repo/"
             {
-                dpkg-deb -f "/srv/fvt/repo/$deb"
+                dpkg-deb -f "$repo/$deb"
                 echo "Filename: ./$deb"
-                echo "Size: $(stat -c %s "/srv/fvt/repo/$deb")"
-                echo "SHA256: $(sha256sum "/srv/fvt/repo/$deb" | cut -d' ' -f1)"
+                echo "Size: $(stat -c %s "$repo/$deb")"
+                echo "SHA256: $(sha256sum "$repo/$deb" | cut -d' ' -f1)"
                 # Fields only an archive's index carries, never the package (Phased-Update-Percentage, UB-TASKS).
                 [ ! -s "/srv/fvt/debs/$deb.index" ] || cat "/srv/fvt/debs/$deb.index"
                 echo
-            } >> /srv/fvt/repo/Packages
+            } >> "$repo/Packages"
         done
-        # A Release file, as a real archive has, naming an -updates suite (never -security, which apt never phases).
+        # A Release file, as a real archive has. Its suite is the archive name apt reads: one ending in -security is
+        # exempt from phasing (apt's IsSecurityUpdate), so the default is an -updates suite.
         {
-            printf 'Origin: fvt\nLabel: fvt\nSuite: fvt-updates\nCodename: fvt\nDate: %s\nSHA256:\n' "$(date -u -R)"
-            printf ' %s %s Packages\n' "$(sha256sum /srv/fvt/repo/Packages | cut -d' ' -f1)" "$(stat -c %s /srv/fvt/repo/Packages)"
-        } > /srv/fvt/repo/Release
+            printf 'Origin: fvt\nLabel: fvt\nSuite: %s\nCodename: fvt\nDate: %s\nSHA256:\n' "$suite" "$(date -u -R)"
+            printf ' %s %s Packages\n' "$(sha256sum "$repo/Packages" | cut -d' ' -f1)" "$(stat -c %s "$repo/Packages")"
+        } > "$repo/Release"
         chmod -R a+rX /srv/fvt
         ;;
     *)

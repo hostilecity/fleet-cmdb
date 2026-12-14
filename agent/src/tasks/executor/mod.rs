@@ -462,7 +462,8 @@ impl Registry {
         let implementation = self.get(&task.task_type).ok_or("not_supported")?;
         // ADR 0036 decision 16 (owner, 2026-12-07): on a VM outside the fleet profile, every task that may
         // change it is refused before its own checks; one that only reads is not. A type missing from the
-        // catalog counts as one that changes the VM.
+        // catalog counts as one that changes the VM: defence in depth, since every implemented type has an entry
+        // today (a test with a type outside the catalog pins it, review of #436).
         let changes_the_vm =
             Self::entry(&task.task_type).is_none_or(|entry| entry.privilege != Privilege::ReadOnly);
         if changes_the_vm && self.profile.outside().is_some() {
@@ -506,10 +507,21 @@ impl Executor for Registry {
             output_truncated: false,
             details: Map::new(),
         };
-        // Checked again: run is reached only after check passed, but the job comes from here.
-        let (Some(entry), Ok(job)) = (Self::entry(&task.task_type), self.prepare(task)) else {
-            execution.finished_at = SystemTime::now();
-            return Some(execution);
+        // Checked again: run is reached only after check passed, but the job comes from here. A check that fails
+        // now (the VM left the fleet profile in between, say) still says why (review of #436).
+        let (entry, job) = match (Self::entry(&task.task_type), self.prepare(task)) {
+            (Some(entry), Ok(job)) => (entry, job),
+            (_, prepared) => {
+                if let Err(why) = prepared {
+                    let more = self.refusal_output(why);
+                    execution.output = format!(
+                        "[fleet-agent: the task was not run: its checks failed when it was about to start ({why}){}{more}]",
+                        if more.is_empty() { "" } else { ": " }
+                    );
+                }
+                execution.finished_at = SystemTime::now();
+                return Some(execution);
+            }
         };
         let timeout = task.timeout_seconds.min(entry.timeout_seconds).max(1);
         let mut run = Run {

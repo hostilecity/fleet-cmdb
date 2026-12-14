@@ -947,7 +947,11 @@ fn the_production_registry_implements_only_the_built_types() {
         (ran.outcome, ran.reason),
         (Outcome::Failed, Some("agent_error"))
     );
-    assert!(ran.output.is_empty());
+    // The run's own check failed: the result says why, and nothing ran (review of #436).
+    assert_eq!(
+        ran.output,
+        "[fleet-agent: the task was not run: its checks failed when it was about to start (not_supported)]"
+    );
     // Neither type runs in a transient unit, so recovery asks systemd nothing about them.
     for id in ["refresh_reports", "restart_service"] {
         assert_eq!(registry.recover(&ledger_task(id)), Recovered::Nothing);
@@ -1226,4 +1230,75 @@ fn in_the_fleet_profile_the_tasks_run_their_own_checks() {
             .refusal_output(NOT_IN_FLEET_PROFILE)
             .contains("is in it now; nothing was run")
     );
+}
+
+#[test]
+fn a_type_outside_the_catalog_counts_as_one_that_changes_the_vm() {
+    // Review of #436: defence in depth for the guard's catalog half. Such a type cannot be implemented today, but
+    // if one were, it would be refused off-profile like any type that may change the VM.
+    let dir = crate::test_support::TempDir::new();
+    let marker = dir.path("ran");
+    let registry = Registry::new(
+        vec![Box::new(Fixed::new(
+            "not_in_the_catalog",
+            vec![sh(format!("touch '{}'", marker.display()))],
+        ))],
+        TaskSettings::default(),
+        Box::new(Shared(fake_units())),
+        Arc::new(crate::tasks::fleet_profile::Fixed(Some("outside"))),
+    );
+    assert_eq!(
+        registry.check(&delivered("not_in_the_catalog", json!({}), 60)),
+        Err(NOT_IN_FLEET_PROFILE)
+    );
+    assert!(!marker.exists());
+}
+
+/// In the profile for the first `inside` checks, outside after.
+struct Leaves {
+    inside: std::sync::atomic::AtomicU32,
+}
+
+impl crate::tasks::fleet_profile::FleetProfile for Leaves {
+    fn outside(&self) -> Option<String> {
+        let left = self
+            .inside
+            .fetch_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |n| n.checked_sub(1),
+            )
+            .is_err();
+        left.then(|| "this VM runs Ubuntu 26.10, outside the fleet profile".to_owned())
+    }
+}
+
+#[test]
+fn a_vm_that_leaves_the_profile_between_the_check_and_the_run_says_why() {
+    // Review of #436: run checks again; when that check fails, the result still names the reason and what was found.
+    let dir = crate::test_support::TempDir::new();
+    let marker = dir.path("ran");
+    let units = fake_units();
+    let registry = Registry::new(
+        vec![Box::new(Fixed::new(
+            "apply_package_updates",
+            vec![sh(format!("touch '{}'", marker.display()))],
+        ))],
+        TaskSettings::default(),
+        Box::new(Shared(units)),
+        Arc::new(Leaves { inside: 1.into() }),
+    );
+    let task = delivered("apply_package_updates", json!({}), 60);
+    assert_eq!(registry.check(&task), Ok(()));
+    let ran = registry.run(&task, &TestControl::default()).unwrap();
+    assert_eq!(
+        (ran.outcome, ran.reason),
+        (Outcome::Failed, Some("agent_error"))
+    );
+    assert_eq!(
+        ran.output,
+        "[fleet-agent: the task was not run: its checks failed when it was about to start (not_in_fleet_profile): this VM runs Ubuntu 26.10, outside the fleet profile]"
+    );
+    assert!(!marker.exists());
+    assert!(units.calls().is_empty());
 }

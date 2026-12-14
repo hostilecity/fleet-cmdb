@@ -1421,14 +1421,15 @@ updates_setup() {
     vm "$p build fvt-demo 1.0 && $p build fvt-demo 1.1 'touch /run/reboot-required'
         $p build fvt-held 1.0 && $p build fvt-held 1.1
         $p build fvt-victim 1.0 && $p build fvt-rm 1.0 && $p build fvt-rm 1.1 '' 'Conflicts: fvt-victim'
-        $p build fvt-slow 1.0 && $p build fvt-slow 1.1 'sleep 45'
+        $p build fvt-slow 1.0 && $p build fvt-slow 1.1 'sleep 45' && $p build fvt-slow 1.2
         $p build fvt-hang 1.0 && $p build fvt-hang 1.1 'sleep 900'
         $p build fvt-lib 1.0 && $p build fvt-lib 1.1 && $p build fvt-lib 1.2 && $p build fvt-loadlib 1.0
         $p build fvt-phased 1.0 && $p build fvt-phased 1.1 && echo 'Phased-Update-Percentage: 0' > /srv/fvt/debs/fvt-phased_1.1_all.deb.index
+        $p build fvt-phsec 1.0 && $p build fvt-phsec 1.1 && echo 'Phased-Update-Percentage: 0' > /srv/fvt/debs/fvt-phsec_1.1_all.deb.index
         dpkg -i /srv/fvt/debs/fvt-demo_1.0_all.deb /srv/fvt/debs/fvt-held_1.0_all.deb \
             /srv/fvt/debs/fvt-slow_1.0_all.deb /srv/fvt/debs/fvt-hang_1.0_all.deb \
             /srv/fvt/debs/fvt-victim_1.0_all.deb /srv/fvt/debs/fvt-rm_1.0_all.deb \
-            /srv/fvt/debs/fvt-lib_1.0_all.deb /srv/fvt/debs/fvt-loadlib_1.0_all.deb /srv/fvt/debs/fvt-phased_1.0_all.deb > /dev/null
+            /srv/fvt/debs/fvt-lib_1.0_all.deb /srv/fvt/debs/fvt-loadlib_1.0_all.deb /srv/fvt/debs/fvt-phased_1.0_all.deb /srv/fvt/debs/fvt-phsec_1.0_all.deb > /dev/null
         apt-mark hold fvt-held > /dev/null
         rm -f /run/reboot-required
         systemd-run --quiet --unit=fvt-demo /usr/lib/fvt-demo/sleep 1000000
@@ -1455,7 +1456,18 @@ package_report_since() {
 
 main_pid() { vm "systemctl show -p MainPID --value $1"; }
 
+# In the guest: the task units' properties (unit.rs PROPERTIES and the fixed environment, without
+# NEEDRESTART_SUSPEND), and in_task_unit COMMAND..., which runs COMMAND in a transient unit with them and waits.
+cat > "$tmp/task-unit.sh" << 'EOF'
+all=(--property=Type=exec --property=KillMode=control-group --property=WorkingDirectory=/ --property=StandardInput=null
+    "--property=InaccessiblePaths=-/etc/fleet-agent -/var/lib/fleet-agent" --property=PrivateTmp=yes --property=ProtectKernelLogs=yes
+    --property=LockPersonality=yes --property=RestrictRealtime=yes --setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin --setenv=LANG=C
+    --setenv=DEBIAN_FRONTEND=noninteractive --setenv=NEEDRESTART_MODE=l --setenv=APT_LISTCHANGES_FRONTEND=none --setenv=UCF_FORCE_CONFFOLD=1)
+in_task_unit() { systemd-run --quiet --wait --pipe --collect "${all[@]}" -- "$@"; }
+EOF
+
 cat > "$tmp/phasing-probe.sh" << 'EOF'
+. /tmp/vm-test-task-unit.sh
 probe() {
     local out
     out=$("$@" /usr/bin/apt-get -q -s ${EXTRA:-} upgrade 2>&1)
@@ -1464,10 +1476,6 @@ probe() {
     else echo "NOT deferred"; fi
 }
 echo "  root shell: $(probe env)"
-all=(--property=Type=exec --property=KillMode=control-group --property=WorkingDirectory=/ --property=StandardInput=null
-    "--property=InaccessiblePaths=-/etc/fleet-agent -/var/lib/fleet-agent" --property=PrivateTmp=yes --property=ProtectKernelLogs=yes
-    --property=LockPersonality=yes --property=RestrictRealtime=yes --setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin --setenv=LANG=C
-    --setenv=DEBIAN_FRONTEND=noninteractive --setenv=NEEDRESTART_MODE=l --setenv=APT_LISTCHANGES_FRONTEND=none --setenv=UCF_FORCE_CONFFOLD=1)
 echo "  transient unit, every task property: $(probe systemd-run --quiet --wait --pipe --collect "${all[@]}" --)"
 echo "  transient unit, no property: $(probe systemd-run --quiet --wait --pipe --collect --)"
 for one in "${all[@]}"; do echo "  transient unit, $one: $(probe systemd-run --quiet --wait --pipe --collect "$one" --)"; done
@@ -1479,19 +1487,27 @@ packages_upgraded() {
     # fvt-rm 1.1 conflicts with the installed fvt-victim: its upgrade would need a removal, so it is
     # kept back, and reported held back. fvt-lib 1.1 replaces the library fvt-loadlib.service has loaded. On
     # Ubuntu, fvt-phased 1.1 is still being phased in at 0%: apt keeps it back (Debian's apt would too, but
-    # Debian's archive phases nothing, so its leg leaves it out).
+    # Debian's archive phases nothing, so its leg leaves it out). fvt-phsec 1.1, also at 0%, comes from a second
+    # repository whose suite is fvt-security: apt exempts a version from a -security archive from phasing, even
+    # under the task's Never-Include (review of #436), so the task installs it.
     local publish='fvt-demo_1.1_all.deb fvt-held_1.1_all.deb fvt-rm_1.1_all.deb fvt-lib_1.1_all.deb' held='["fvt-held", "fvt-rm"]' phased='[]'
+    local upgraded=2 names='fvt-demo, fvt-lib'
     if [ "$distro" = ubuntu-26.04 ]; then
         publish+=' fvt-phased_1.1_all.deb'
         held='["fvt-held", "fvt-phased", "fvt-rm"]'
         phased='["fvt-phased"]'
+        upgraded=3 names='fvt-demo, fvt-lib, fvt-phsec'
+        vm 'FVT_REPO=/srv/fvt/secrepo FVT_SUITE=fvt-security bash /tmp/vm-test-packages.sh publish fvt-phsec_1.1_all.deb
+            echo "deb [trusted=yes] file:/srv/fvt/secrepo ./" > /etc/apt/sources.list.d/fvt-security.list'
     fi
     vm "bash /tmp/vm-test-packages.sh publish $publish"
     if [ "$distro" = ubuntu-26.04 ]; then
         vm 'apt-get -q update > /dev/null'
         echo "apt's view of fvt-phased before the task: $(vm 'apt-cache policy fvt-phased | tr "\n" " "')"
+        echo "apt's view of fvt-phsec before the task: $(vm 'apt-cache policy fvt-phsec | tr "\n" " "')"
         # Whether apt phases fvt-phased in a root shell, and in a transient unit with the task units' properties
         # (unit.rs PROPERTIES), all together and one at a time: a simulation each, which changes nothing.
+        put "$tmp/task-unit.sh" /tmp/vm-test-task-unit.sh
         put "$tmp/phasing-probe.sh" /tmp/vm-test-phasing-probe.sh
         echo "apt's phasing, by where apt-get runs (deferred = phasing applied):"
         vm 'bash /tmp/vm-test-phasing-probe.sh'
@@ -1510,8 +1526,11 @@ packages_upgraded() {
     [ "$(version_of fvt-loadlib)" = 1.0 ] || fail "fvt-loadlib's own package changed: $(version_of fvt-loadlib)"
     [ "$(version_of fvt-held)" = 1.0 ] || fail "the held fvt-held was upgraded to $(version_of fvt-held)"
     [ "$(version_of fvt-phased)" = 1.0 ] || fail "fvt-phased, phased at 0%, was upgraded to $(version_of fvt-phased)"
+    if [ "$distro" = ubuntu-26.04 ]; then
+        [ "$(version_of fvt-phsec)" = 1.1 ] || fail "fvt-phsec 1.1, phased at 0% but from a -security suite, was not installed ($(version_of fvt-phsec)): apt's security exemption did not hold under Never-Include"
+    fi
     task_result | jq -e '.details.reboot_required == true' > /dev/null || fail "reboot_required is not true"
-    task_result | jq -e '.details.packages_upgraded == 2' > /dev/null || fail "packages_upgraded is not 2"
+    task_result | jq -e --argjson n "$upgraded" '.details.packages_upgraded == $n' > /dev/null || fail "packages_upgraded is not $upgraded"
     [ "$(version_of fvt-rm)" = 1.0 ] || fail "fvt-rm was upgraded, removing fvt-victim"
     vm_ok 'dpkg-query -W fvt-victim' || fail "fvt-victim was removed"
     if ! task_result | jq -e --argjson want "$held" '.details.packages_held_back == $want' > /dev/null; then
@@ -1532,7 +1551,7 @@ packages_upgraded() {
     output_has 'Unpacking fvt-demo (1.1) over (1.0)'
     output_has 'Unpacking fvt-lib (1.1) over (1.0)'
     output_has '$ /usr/sbin/needrestart -b -r l'
-    output_has '2 packages upgraded: fvt-demo, fvt-lib'
+    output_has "$upgraded packages upgraded: $names"
     output_has 'the task never reboots'
     if [ "$distro" = ubuntu-26.04 ]; then
         output_has '1 update still being phased in by the distribution, so apt kept it back'
@@ -1549,22 +1568,23 @@ packages_upgraded() {
     vm 'rm -f /run/reboot-required'
     echo "fvt-demo and fvt-lib upgraded, held back $held (phased $phased), reboot required and not done, fvt-demo.service and fvt-loadlib.service named and not restarted (fvt-loadlib keeps PID $pid), package report sent"
     agent_limits "apply_package_updates and its package report"
-    local result="succeeded: 2 upgraded, held back $held, phased $phased, reboot_required; library user kept its PID and was listed"
+    local result="succeeded: $upgraded upgraded ($names), held back $held, phased $phased, reboot_required; library user kept its PID and was listed"
     if [ "$distro" = ubuntu-26.04 ]; then
-        # The positive control: the same kind of upgrade by hand, without the agent's NEEDRESTART_SUSPEND=1, and
-        # needrestart's hook in Ubuntu mode restarts the library's user. Without it, the kept PID above could
-        # mean only that the hook never runs here.
+        # The positive control: the same kind of upgrade, in a transient unit with the task units' own properties
+        # and fixed environment (task-unit.sh), but without NEEDRESTART_SUSPEND=1, and needrestart's hook in Ubuntu
+        # mode restarts the library's user. Only the variable under test differs, so the kept PID above comes from
+        # it, not from the unit (review of #436: apt already behaves differently in such a unit).
         vm 'bash /tmp/vm-test-packages.sh publish fvt-lib_1.2_all.deb'
         pid=$(main_pid fvt-loadlib)
         local hook
-        hook=$(vm 'DEBIAN_FRONTEND=noninteractive apt-get -q update > /dev/null && DEBIAN_FRONTEND=noninteractive apt-get -q -y -o Dpkg::Options::=--force-confold upgrade 2>&1 | tail -n 15')
-        echo "the upgrade by hand, without NEEDRESTART_SUSPEND (last lines):"
+        hook=$(vm 'apt-get -q update > /dev/null && . /tmp/vm-test-task-unit.sh && in_task_unit /usr/bin/apt-get -q -y -o Dpkg::Options::=--force-confold upgrade 2>&1 | tail -n 15')
+        echo "the upgrade in a task-like unit, without NEEDRESTART_SUSPEND (last lines):"
         printf '%s\n' "$hook"
         [ "$(version_of fvt-lib)" = 1.2 ] || fail "the control upgrade did not install fvt-lib 1.2"
         wait_until "needrestart's hook to restart fvt-loadlib.service" 30 vm_ok "[ \"\$(systemctl show -p MainPID --value fvt-loadlib)\" != '$pid' ]"
         [ "$(boot_id)" = "$boot" ] || fail "the VM rebooted"
-        echo "control: without NEEDRESTART_SUSPEND, Ubuntu mode restarted fvt-loadlib.service (PID $pid, now $(main_pid fvt-loadlib))"
-        result+="; control: without NEEDRESTART_SUSPEND the hook restarted it"
+        echo "control: in a task-like unit without NEEDRESTART_SUSPEND, Ubuntu mode restarted fvt-loadlib.service (PID $pid, now $(main_pid fvt-loadlib))"
+        result+="; control: in a task-like unit without NEEDRESTART_SUSPEND the hook restarted it"
     fi
     printf '%s' "$result" > "$tmp/last-result"
 }
@@ -1659,8 +1679,13 @@ outside_profile() {
         *) fake='PRETTY_NAME="Debian GNU/Linux 14 (forky)"\nNAME="Debian GNU/Linux"\nVERSION_ID="14"\nID=debian\n' ;;
     esac
     trap os_release_restore EXIT
+    # An upgrade would have something to do here, whatever 372 and 373 left (review of #436): fvt-slow 1.2 is
+    # installed nowhere yet, and fvt-hang, which 373 leaves half configured on purpose, is removed so apt would not
+    # stop at "dpkg was interrupted". The simulation proves the upgrade is pending before the refusal.
+    vm 'dpkg --remove --force-remove-reinstreq fvt-hang > /dev/null 2>&1 || true'
+    vm 'bash /tmp/vm-test-packages.sh publish fvt-slow_1.2_all.deb && apt-get -q update > /dev/null'
+    vm_ok "apt-get -q -s upgrade | grep -q '^Inst fvt-slow '" || fail "no fvt-slow upgrade is pending, so a refusal would prove nothing: $(vm 'apt-get -q -s upgrade 2>&1 | tail -n 5')"
     vm "mv /etc/os-release /root/vm-test-os-release && printf '$fake' > /etc/os-release"
-    vm 'bash /tmp/vm-test-packages.sh publish fvt-slow_1.1_all.deb'
     pid=$(main_pid fvt-loadlib)
     local slow_version
     slow_version=$(version_of fvt-slow)
@@ -1671,9 +1696,13 @@ outside_profile() {
         *) output_has 'this VM runs Debian GNU/Linux 14 (forky) (os-release ID "debian", VERSION_ID "14"), architecture x86_64, outside the fleet profile' ;;
     esac
     echo "the refusal's output: $(task_result | jq -r .output)"
+    # Nothing started: no start time, and no program line in the output.
+    task_result | jq -e '.started_at == null' > /dev/null || fail "the refused update has a start time: $(task_result | jq -c .started_at)"
+    task_result | jq -e '.output | test("\\$ /usr/bin/apt-get") | not' > /dev/null || fail "apt-get ran although the update was refused"
     run_task "$(($1 * 10 + 2))" 300 restart_service '{"service": "fvt-loadlib.service"}'
     expect_task refused not_in_fleet_profile
     [ "$(version_of fvt-slow)" = "$slow_version" ] || fail "fvt-slow changed from $slow_version to $(version_of fvt-slow): the update ran"
+    [ "$slow_version" != 1.2 ] || fail "fvt-slow was already 1.2"
     [ "$(main_pid fvt-loadlib)" = "$pid" ] || fail "fvt-loadlib.service was restarted"
     no_task_units || fail "a task unit is left"
     # refresh_reports, which only reads, is not refused for the profile; that is a unit test's (executor/tests.rs),
@@ -1698,19 +1727,23 @@ ubuntu_archive_measured() {
     # apt does not stop at "dpkg was interrupted".
     vm 'dpkg --remove --force-remove-reinstreq fvt-hang > /dev/null 2>&1 || true'
     # shellcheck disable=SC2016 # expanded in the guest
-    vm 'rm -f /etc/apt/sources.list.d/fvt.list /run/reboot-required /run/reboot-required.pkgs
+    vm 'rm -f /etc/apt/sources.list.d/fvt.list /etc/apt/sources.list.d/fvt-security.list /run/reboot-required /run/reboot-required.pkgs
         for f in /root/vm-test-sources/*; do
             case $f in */sources.list) cp "$f" /etc/apt/sources.list ;; *) cp "$f" /etc/apt/sources.list.d/ ;; esac
         done'
     echo "--- needrestart's stock files"
     vm 'dpkg-query -W needrestart; ls -l /etc/needrestart/conf.d/ 2>&1; cat /etc/apt/apt.conf.d/99needrestart; grep -nE "nrconf\{(restart|ui|kernelhints|ucodehints)\}" /etc/needrestart/needrestart.conf' 2>&1 || true
     echo "--- what is pending, by the simulation"
-    local simulated phased_now
+    local simulated never phased_now per_machine
     simulated=$(vm 'DEBIAN_FRONTEND=noninteractive apt-get -q update > /dev/null; apt-get -q -s upgrade' 2>&1 || true)
+    never=$(vm 'apt-get -q -s -o APT::Get::Never-Include-Phased-Updates=true upgrade' 2>&1 || true)
     printf '%s\n' "$simulated" | grep -E "^(Inst|Not upgrading|The following|  )" | head -n 80 || true
-    # The packages apt's simulation defers for phasing just before the task: the task must report the same ones.
-    phased_now=$(printf '%s\n' "$simulated" | awk '/^(The following upgrades have been deferred due to phasing:|Not upgrading yet due to phasing:)$/ {on = 1; next} on && /^ / {for (i = 1; i <= NF; i++) print $i; next} {on = 0}' | sort -u | jq -R . | jq -sc .)
-    echo "--- phased for this VM, by the simulation: $phased_now"
+    phased_of() { awk '/^(The following upgrades have been deferred due to phasing:|Not upgrading yet due to phasing:)$/ {on = 1; next} on && /^ / {for (i = 1; i <= NF; i++) print $i; next} {on = 0}' | sort -u | jq -R . | jq -sc .; }
+    # What the task must report is what apt defers under the task's own Never-Include, just before it (review of
+    # #436); the per-machine set a root shell defers can be smaller, and is recorded beside it as a measurement.
+    phased_now=$(printf '%s\n' "$never" | phased_of)
+    per_machine=$(printf '%s\n' "$simulated" | phased_of)
+    echo "--- phased under Never-Include, by the simulation: $phased_now; per machine, in a root shell: $per_machine"
     run_task "$1" 3600
     wait_until "the result of the task against Ubuntu's archive" 1500 task_done
     set_plan '{}'

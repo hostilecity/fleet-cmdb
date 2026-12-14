@@ -1141,6 +1141,14 @@ fn phased_updates_are_reported_held_back_and_phased_and_never_forced() {
     );
     assert!(held.contains(&"linux-image-virtual".to_owned()));
     assert_eq!(ran.details["reboot_required"], json!(false));
+    // Kernel metapackages held back: the output says loudly that no kernel comes from this task (review of #436).
+    assert!(ran.output.contains("a new kernel is available, but it comes as a new package, and this task never installs one (DEC-16)"), "{}", ran.output);
+    assert!(
+        ran.output
+            .contains("needrestart's apt hook was suspended for this upgrade, not cancelled"),
+        "{}",
+        ran.output
+    );
     assert!(
         ran.output.contains("10 updates still being phased in by the distribution, so apt kept them back; the task never forces phased updates: dirmngr, gnupg,"),
         "{}",
@@ -1273,5 +1281,45 @@ fn a_70_kernel_upgrade_on_ubuntu_needs_a_reboot_and_none_is_done() {
     assert_eq!(
         ran.details["services_needing_restart"],
         json!(["systemd-journald.service"])
+    );
+}
+
+#[test]
+fn kernels_held_back_are_told_apart_from_other_packages() {
+    for kernel in [
+        "linux-image-virtual",
+        "linux-image-amd64",
+        "linux-image-7.0.0-48-generic:amd64",
+        "linux-virtual",
+        "linux-generic",
+        "linux-generic-hwe-26.04",
+    ] {
+        assert!(apt::Apt.brings_a_kernel(kernel), "{kernel}");
+    }
+    for other in [
+        "linux-headers-generic",
+        "linux-libc-dev",
+        "linux-tools-common",
+        "acme-daemon",
+        "linux-virtualbox",
+    ] {
+        assert!(!apt::Apt.brings_a_kernel(other), "{other}");
+    }
+    // Without a kernel held back, and without needrestart, neither note appears.
+    let rig = debian();
+    rig.host.remove(apt::NEEDRESTART);
+    rig.host.listing(&[("a:amd64", "1")]);
+    rig.host.listing(&[("a:amd64", "1")]);
+    rig.apt.reply(SIMULATE, 0, SIMULATED);
+    let ran = rig.run(3600, &TestControl::default()).unwrap();
+    assert!(
+        !ran.output.contains("a new kernel is available"),
+        "{}",
+        ran.output
+    );
+    assert!(
+        !ran.output.contains("needrestart's apt hook was suspended"),
+        "{}",
+        ran.output
     );
 }

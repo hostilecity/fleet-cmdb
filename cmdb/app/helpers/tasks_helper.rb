@@ -75,14 +75,19 @@ module TasksHelper
   # The reason as a headline and a sentence.
   def task_reason(reason) = REASONS.fetch(reason) { [ reason.to_s.humanize(capitalize: false), "" ] }
 
+  # What the agent's refusal says it read (agent/src/tasks/fleet_profile.rs): "this VM runs <PRETTY_NAME> (os-release
+  # ID ...". Only that line, at most 100 characters of the name, never anything else of the output.
+  OUTSIDE_PROFILE_FOUND = /\Athis VM runs (?<system>[^\n]{1,100}?) \(os-release ID /
+
   # For a task refused with not_in_fleet_profile (UB-TASKS): "This host runs Ubuntu 26.10, outside the fleet profile;
-  # the agent refuses this task", the system from the host's latest inventory, as the agent reported it. Without one,
-  # the sentence names no system rather than guess.
+  # the agent refuses this task", with the system the agent itself read when it refused, from its output. Never the
+  # host's inventory, which may be newer, older or another machine's (review of #436). Without that line (an output the
+  # agent could not write, or cut), it names no system.
   def task_outside_profile_sentence(task)
-    os = task.host.inventory&.stable.to_h["os"].to_h
-    name = os["pretty_name"].presence || [ os["id"], os["version_id"] ].compact.join(" ").presence
-    system = name ? "runs #{name}" : "runs a system"
-    "This host #{system}, outside the fleet profile; the agent refuses this task."
+    found = task.output.to_s[OUTSIDE_PROFILE_FOUND, :system]
+    return "This host runs #{found}, outside the fleet profile; the agent refused this task." if found
+
+    "The agent found this host outside the fleet profile and refused this task; its output says what it read."
   end
 
   # The packages an update held back, each as text, with the phased ones marked (UB-TASKS): an update the

@@ -102,6 +102,11 @@ pub trait Manager: Send + Sync {
     fn reboot_flag(&self) -> &'static str;
     /// Whether upgrading `package` (a name, maybe with `:arch`) needs a reboot to take effect.
     fn is_kernel(&self, package: &str) -> bool;
+    /// Whether `package`, held back, is how a new kernel arrives (a kernel image or a kernel metapackage). Such an
+    /// upgrade always needs a new package, which DEC-16 never installs.
+    fn brings_a_kernel(&self, package: &str) -> bool;
+    /// A note for the output after a successful upgrade, if the manager has one (needrestart's deferred hook).
+    fn after_upgrade_note(&self, system: &dyn System) -> Option<&'static str>;
 }
 
 /// What a restart check found.
@@ -509,6 +514,16 @@ impl Job for UpdateJob {
             None => run.note(
                 "which packages were held back is not known: the simulation failed or printed too much",
             ),
+        }
+        if held_back
+            .iter()
+            .flatten()
+            .any(|name| self.manager.brings_a_kernel(name))
+        {
+            run.note("a new kernel is available, but it comes as a new package, and this task never installs one (DEC-16): install it by hand (apt-get install on the kernel metapackage) and reboot");
+        }
+        if let Some(note) = self.manager.after_upgrade_note(&*self.system) {
+            run.note(note);
         }
         if !phased.is_empty() {
             run.note(&format!(
