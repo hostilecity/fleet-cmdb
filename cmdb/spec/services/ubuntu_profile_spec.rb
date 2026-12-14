@@ -196,8 +196,13 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
         imported: Ecosystems.imported, releases: DebianTriage::Releases.table }
     end
 
+    # Both runs start every sequence at the same value, so their records get the same ids (setval is not rolled back with
+    # the savepoint). Otherwise a one-digit id on a fresh database escapes body_of's renumbering, or shares a token with a
+    # constant in an attribute, and the two renders differ (review of #424).
     def run(tables = {})
       result = nil
+      ActiveRecord::Base.connection.execute("SELECT setval(c.oid, 100000, false) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " \
+                                            "WHERE c.relkind = 'S' AND n.nspname = 'public'")
       ActiveRecord::Base.transaction(requires_new: true) do
         RSpec::Mocks.with_temporary_scope do
           tables.each { |name, value| stub_const(name, value) }

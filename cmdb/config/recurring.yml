@@ -12,6 +12,14 @@
 # Recurring jobs run by Solid Queue's scheduler. Later issues add their jobs here
 # (for example the liveness evaluation job, one entry per environment that needs it).
 development:
+  # UB-CIS-COUNTS (#415): the per-rule fleet counts' deltas, folded (readers add the rest, so this only keeps reads small).
+  cis_rule_counts_fold:
+    class: CisRuleCountsFoldJob
+    schedule: every minute
+  # UB-CIS-COUNTS (review of #424): the per-rule fleet counts reconciled with the CIS results, healing any drift.
+  cis_rule_counts_reconcile:
+    class: CisRuleCountsReconcileJob
+    schedule: every day at 5:23am
   liveness_evaluation:
     class: LivenessEvaluationJob
     schedule: every minute
@@ -63,6 +71,14 @@ development:
     schedule: every hour at minute 12
 
 production:
+  # UB-CIS-COUNTS (#415): the per-rule fleet counts' deltas, folded (readers add the rest, so this only keeps reads small).
+  cis_rule_counts_fold:
+    class: CisRuleCountsFoldJob
+    schedule: every minute
+  # UB-CIS-COUNTS (review of #424): the per-rule fleet counts reconciled with the CIS results, healing any drift.
+  cis_rule_counts_reconcile:
+    class: CisRuleCountsReconcileJob
+    schedule: every day at 5:23am
   # FR-1.4: at least once a minute.
   liveness_evaluation:
     class: LivenessEvaluationJob
