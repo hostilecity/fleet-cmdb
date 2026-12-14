@@ -593,7 +593,8 @@ jobs:
 
       - name: Probe report
         if: always()
-        run: sudo cat /probe-448.txt 2>/dev/null || echo "PROBE-448: no refused docker run"
+        run: |
+          sudo cat /probe-448.txt 2>/dev/null || echo "PROBE-448 - no refused docker run"
 
   gate:
     name: Deploy CI
