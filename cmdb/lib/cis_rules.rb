@@ -12,6 +12,10 @@ module CisRules
   SCHEMA_PATH = Pathname(ENV.fetch("FLEET_RULES_SCHEMA_DIR") { Rails.root.join("../docs/api/rules").to_s }).expand_path.join("v1/cis-rules.schema.json")
   SEVERITIES = %w[low medium high critical].freeze
   DEFINITION_FIELDS = %w[reference title severity applies_to fact condition remediation].freeze
+  # The starter rule file of each release in the fleet profile (Ecosystems::TABLE's profiles; DEC-36, UB-NEUTRAL), as
+  # bin/rails rules:import FILE= takes it. The Configuration tab's empty state names the host's own, or every one for a
+  # host outside the profile. A spec checks each file exists.
+  STARTER_FILES = { "Debian:13" => "config/rules/debian-13.yml", "Ubuntu:26.04:LTS" => "config/rules/ubuntu-26.04.yml" }.freeze
 
   # Everything a version of a rule says. Its content hash decides whether an import creates a new version.
   Definition = Data.define(:key, :reference, :title, :severity, :applies_to, :fact, :condition, :remediation) do
@@ -24,6 +28,10 @@ module CisRules
   end
 
   module_function
+
+  # The starter files to name for a host matched to this profile (Ecosystems.for_os): its own, or every one when the
+  # host is outside the fleet profile or has not reported its os (nil).
+  def starter_files(profile) = STARTER_FILES.key?(profile) ? [ STARTER_FILES[profile] ] : STARTER_FILES.values
 
   # JSON with object keys sorted at every level, so equal definitions hash equally whatever the file's order.
   def canonical_json(value) = JSON.generate(canonical(value))

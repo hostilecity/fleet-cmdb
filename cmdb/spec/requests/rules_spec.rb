@@ -570,7 +570,7 @@ RSpec.describe "Rules", :signed_in, type: :request do
       post "/rules/preview", params: new_rule_params(fact: "nope.fact")
       expect(page.at_css("#rule_fact_error").text).to eq("nope.fact is not in the fact manifest")
       post "/rules/preview", params: { rule: { "key" => "x" } }
-      expect(page.at_css("#rule_applies_to_error").text).to eq("is required")
+      expect(page.at_css("#rule_applies_to_error").text).to eq("Choose a distribution. A rule with none applies to no host.")
     end
 
     it "refuses a key someone else added between the check and the save" do

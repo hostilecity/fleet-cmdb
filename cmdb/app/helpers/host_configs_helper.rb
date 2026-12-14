@@ -12,6 +12,14 @@ module HostConfigsHelper
   TRUNCATED = /… \(truncated from [\d,]+ bytes\)\z/
   LONG_VALUE = 120 # characters of JSON past which an observed value gets a scrolling box
 
+  # The import command for the host's own starter rule file, or for every one when the host is outside the fleet
+  # profile (UB-NEUTRAL; approved words, docs/mockups/ubuntu/words.html, "No rules defined"). The inventory is loaded
+  # with the host (HostTab), so this sends no statement.
+  def starter_rule_commands(host)
+    profile = Ecosystems.for_os(host.inventory&.stable&.dig("os"))
+    safe_join(CisRules.starter_files(profile).map { |file| tag.span("bin/rails rules:import FILE=#{file}", class: "mono") }, " and ")
+  end
+
   # JSON for display: unlike to_json, it leaves < > & as they are, so the page escapes them as text once.
   def json(value) = JSON.generate(value)
 

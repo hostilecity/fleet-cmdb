@@ -51,7 +51,7 @@
       ],
       "properties": {
         "id": {
-          "description": "`ID`, for example `debian`.",
+          "description": "`ID`, for example `debian` or `ubuntu`.",
           "type": [
             "string",
             "null"
