@@ -336,10 +336,29 @@ RSpec.describe CisRuleCounts do
       expect(tally(described_class.read(CisRule.ids))).to eq(tally(CisPlatformCounts.scan(CisRule.ids)))
     end
 
-    it "does nothing while a backfill is pending" do
+    it "does nothing while a backfill is pending, but enqueues the backfill again in case its job died (review of #424)" do
       c.execute("INSERT INTO cis_rule_count_backfills (after_host_id, started_at) VALUES (0, now())")
-      expect(corrected).to have_attributes(skipped: true, synced: 0, corrected: {})
+      expect { expect(corrected).to have_attributes(skipped: true, synced: 0, busy: 0, corrected: {}) }.to have_enqueued_job(CisRuleCountsBackfillJob)
       expect(deltas).to eq(0)
+    end
+
+    it "skips a slice whose hosts stay locked, and leaves those hosts out of the correction until their key is synced (review of #424)" do
+      stale = Host.order(:id).first
+      c.execute("UPDATE cis_rule_count_hosts SET reported = false WHERE host_id = #{stale.id}") # its key, written with triggers off
+      c.execute("UPDATE cis_rule_fleet_counts SET hosts = hosts + 1 WHERE cis_rule_id = #{rules.first.id} AND result = 'pass'") # drift elsewhere
+      tries = 0
+      allow(ScopedLockTimeout).to receive(:within).and_wrap_original do |original, *args, &block|
+        (tries += 1) == 1 ? raise(ActiveRecord::LockWaitTimeout) : original.call(*args, &block)
+      end
+      expect(corrected).to have_attributes(synced: 0, busy: 1, skipped: false)
+      allow(ScopedLockTimeout).to receive(:within).and_call_original
+      # Healed but for the busy host: its rows still count under its old key, which a sync then moves exactly once.
+      left = described_class.differences
+      expect(left).not_to be_empty
+      expect(left.keys.map { |key| key.last(3) }.uniq).to contain_exactly([ "debian", "13", true ], [ "debian", "13", false ])
+      expect(described_class.read(CisRule.ids)).not_to be_nil # nothing below zero meanwhile
+      expect(corrected).to have_attributes(synced: 1, busy: 0)
+      expect(described_class.differences).to eq({})
     end
 
     it "holds the backfill's cursor table SHARE in its snapshot, so a rebuild never interleaves with it" do
@@ -374,7 +393,7 @@ RSpec.describe CisRuleCounts do
     it "gives up after its tries, changing nothing, and says why" do
       before = tally(described_class.read(CisRule.ids))
       allow(ScopedLockTimeout).to receive(:within).and_raise(ActiveRecord::LockWaitTimeout)
-      expect { described_class.rebuild! }.to raise_error(described_class::Busy, /busy for #{described_class::REBUILD_TRIES} tries of 2s/)
+      expect { described_class.rebuild! }.to raise_error(described_class::Busy, /busy for #{described_class::REBUILD_TRIES} tries of 2s \(the daily reconcile, CisRuleCountsReconcileJob at 5:23,/)
       allow(ScopedLockTimeout).to receive(:within).and_call_original
       expect(tally(described_class.read(CisRule.ids))).to eq(before)
     end

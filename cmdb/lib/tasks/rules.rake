@@ -55,8 +55,8 @@ namespace :rules do
   desc "Heal the rules list's fleet counts from the CIS results now, as the daily job does (reads every result)"
   task reconcile_counts: :environment do
     result = CisRuleCounts.reconcile!
-    abort "The counts are being backfilled; nothing to reconcile until it ends." if result.skipped
-    puts "Synced #{result.synced} host keys; corrected #{result.corrected.size} counts."
+    abort "The counts are being backfilled; nothing to reconcile until it ends (CisRuleCountsBackfillJob enqueued)." if result.skipped
+    puts "Synced #{result.synced} host keys; corrected #{result.corrected.size} counts.#{" #{result.busy} busy hosts left for the next run." if result.busy.positive?}"
   end
 
   desc "Compare the rules list's fleet counts with a count from the CIS results (reads every result)"

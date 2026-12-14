@@ -23,6 +23,8 @@ ADR 0026 keeps per-host summaries by recounting each changed host at commit, and
   - In one `REPEATABLE READ` snapshot, it compares the kept counts, including the deltas not folded yet, with a count from `cis_results`. It appends the difference (recount minus kept) as correction deltas. This is sound because deltas add up in any order, and the deltas of transactions that commit after the snapshot describe only their own changes.
   - It reports any correction to the log and Sentry.
 
+  The `SHARE` lock waits at most 2 s, set in the snapshot's own transaction before the lock and the snapshot. Out-of-date hosts whose rows stay locked are skipped slice by slice, and left out of that run's correction until their key is synced, so their rows are never counted twice. While a backfill is pending, the reconcile enqueues `CisRuleCountsBackfillJob` again, so a backfill whose job died resumes within a day (review of #424).
+
   So drift in either direction, an undercount included (the direction that makes the fleet look safer), lasts at most a day and is always reported. It takes `SHARE` on the cursor's table, so a rebuild never interleaves with it. While a backfill is pending it does nothing.
 - **Safety net besides:** `bin/rails rules:check_counts` compares the counts with a count from `cis_results` in one snapshot; `rules:reconcile_counts` runs the reconcile now; `rules:rebuild_counts` empties the tables and counts again, readers counting from `cis_results` meanwhile, and waits at most 2 s a try for the tables (5 tries), so evaluations never queue behind it for longer; `TRUNCATE` is refused on the tables the counts are built from or kept in. Specs keep the count from `cis_results` (`CisPlatformCounts.scan`) as the oracle over every state UB-CIS-SKIP covers and random fleets.
 
@@ -37,7 +39,11 @@ Rejected:
 - The rules list and a version page read a table of a few hundred to a few thousand rows (146 on the 100,000-host benchmark fleet), flat in fleet size: about 15 ms for the rules list and under a millisecond for a version page's count, against 3 to 4 s and about 1 s ([UB-CIS-COUNTS](../backlog/specs/ub-cis-counts.md#measured-415)).
 - Every write that changes a result's key appends a few rows; evaluation with nothing changed appends nothing. Measured at 100,000 hosts: 4.4% of a first evaluation is spent in the triggers (16 ms a chunk), 0.7% of a re-evaluation with nothing new, 1.2 ms a host's os change, and a fold costs 0.3 ms a chunk.
 - Counts are only as right as every write is seen, and drift lasts at most until the next daily reconcile.
-  - The reconcile reads every result once. At 100,000 hosts it took 4.8 s with nothing to heal, and 3.6 s with 1,000 host keys and 292 counts healed, with load from other work. A million hosts should take about 40 to 50 s (extrapolated).
+  - The reconcile reads every result once, so its cost scales with results, not hosts. At 100,000 hosts with 7.2 million results:
+    - the recount used 5.8 to 6.7 s of backend CPU, and finding out-of-date keys took 1.75 s, so it is about 6 to 8 s on an idle box;
+    - it took 12.2 s at load average 7 to 8, and 3.6 to 4.8 s in one earlier, lighter-loaded run (re-review of #424).
+
+    A million hosts' worth (about 72 million results) should take about 60 to 80 s (extrapolated from the CPU time). That is fine for a daily job on the `evaluation` queue; UB-ACCEPT measures it.
   - A restore or load with triggers off (`session_replication_role = replica`, `pg_restore --disable-triggers`), or a host deleted with triggers off, is healed by the next reconcile, or at once by `rules:reconcile_counts`. A load that rewrote much of the fleet is better rebuilt with `rules:rebuild_counts`.
   - A count below zero makes the pages fall back on their own until it is healed. A backup restored with `ops/backup/restore.sh` holds the tables as they were, matching the rest of the dump.
 - During the backfill after the upgrade, and during a rebuild, the pages count from `cis_results` as before, at the old cost.

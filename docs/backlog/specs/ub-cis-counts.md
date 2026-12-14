@@ -89,7 +89,7 @@ Keeping the counts, on 2,000 hosts in 154 chunks (`evaluate`, 4 rounds, triggers
 | A host's os change (its 71 results move key) | 1.2 ms (3.8 ms a host against 2.3 ms without) | |
 | Fold | a first evaluation appended 222 deltas a chunk; folding them took 0.3 ms a chunk | |
 | Backfill / `rules:rebuild_counts` | 100,001 hosts in 501 batches of 200: 11.7 to 21.7 s (about 23 to 43 ms a batch holding its hosts); about 23,000 to 43,000 hosts fit in the migration's 5 s | |
-| Daily reconcile (`reconcile!`, review of #424) | 4.8 s with nothing to heal (median of 3, 4.7 to 5.8); 3.6 s healing 1,000 host keys and 292 counts; 0 differences afterwards. Load average 4 to 7 from other work. Of it: finding out-of-date host keys 0.85 s, the recount about 3.7 to 4.4 s (13.7 to 22.8 s with the planner's own sort) | |
+| Daily reconcile (`reconcile!`, review of #424; re-review: the recount used 5.8 to 6.7 s of backend CPU and the out-of-date key query 1.75 s, so 6 to 8 s idle and 12.2 s at load average 7 to 8; about 60 to 80 s at a million hosts, from the CPU time) | 4.8 s with nothing to heal (median of 3, 4.7 to 5.8); 3.6 s healing 1,000 host keys and 292 counts; 0 differences afterwards. Load average 4 to 7 from other work. Of it: finding out-of-date host keys 0.85 s, the recount about 3.7 to 4.4 s (13.7 to 22.8 s with the planner's own sort) | |
 
 A million hosts waits for UB-SEED and UB-ACCEPT. The kept tables do not grow with hosts, so the readers should stay where they are; the backfill grows linearly (about 2 to 4 minutes, extrapolated).
 

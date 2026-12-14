@@ -92,7 +92,7 @@ RSpec.describe "rules rake tasks (P2-S04)" do
     allow(CisRuleCounts).to receive(:rebuild!).and_raise(CisRuleCounts::Busy, "the count tables stayed busy")
     expect { expect { run("rules:rebuild_counts") }.to output(/Not rebuilt: the count tables stayed busy\./).to_stderr }.to raise_error(SystemExit)
     allow(CisRuleCounts).to receive(:rebuild!).and_call_original
-    allow(CisRuleCounts).to receive(:reconcile!).and_return(CisRuleCounts::Reconcile.new(synced: 0, corrected: {}, skipped: true))
+    allow(CisRuleCounts).to receive(:reconcile!).and_return(CisRuleCounts::Reconcile.new(synced: 0, busy: 0, corrected: {}, skipped: true))
     expect { expect { run("rules:reconcile_counts") }.to output(/being backfilled/).to_stderr }.to raise_error(SystemExit)
     allow(CisRuleCounts).to receive(:differences).and_return(nil)
     expect { expect { run("rules:check_counts") }.to output(/being backfilled/).to_stderr }.to raise_error(SystemExit)

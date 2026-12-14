@@ -22,7 +22,8 @@ module CisRuleCounts
   DRIFT_REPORT_SECONDS = 900 # a count below zero is reported at most this often per process, not once a page view
 
   Backfill = Data.define(:hosts, :batches, :last_host_id, :done)
-  Reconcile = Data.define(:synced, :corrected, :skipped)
+  # synced: host keys brought up to date; busy: out-of-date hosts whose rows stayed locked, left for the next run.
+  Reconcile = Data.define(:synced, :busy, :corrected, :skipped)
 
   module_function
 
@@ -177,7 +178,7 @@ module CisRuleCounts
       end
     rescue ActiveRecord::LockWaitTimeout
       tries += 1
-      raise Busy, "the count tables stayed busy for #{tries} tries of #{LOCK_TIMEOUT} (a long evaluation or a session idle in transaction); nothing changed, try again" if tries >= REBUILD_TRIES
+      raise Busy, "the count tables stayed busy for #{tries} tries of #{LOCK_TIMEOUT} (the daily reconcile, CisRuleCountsReconcileJob at 5:23, a long evaluation, or a session idle in transaction); nothing changed, try again" if tries >= REBUILD_TRIES
 
       sleep(REBUILD_PAUSE)
       retry
@@ -191,25 +192,63 @@ module CisRuleCounts
   # them would otherwise read as drift. Reads every result, so it is for an operator or the reconcile, never a page.
   def differences = snapshot(read_only: true) { compare(CisRule.ids) }
 
-  def compare(rule_ids)
+  # except: hosts left out of both sides (the reconcile's busy hosts, whose key rows are still out of date): what they add
+  # to the kept counts under their key rows, and to the recount under their real keys. Correcting them now would count
+  # them twice once their key is synced and their rows move.
+  def compare(rule_ids, except: [])
     kept = rows(rule_ids)
     return if kept.nil?
 
     tally = ->(rows) { rows.to_h { |*key, hosts| [ key, hosts ] } }
     kept = tally.(kept)
     recounted = tally.(CisPlatformCounts.scan(rule_ids))
+    if except.any?
+      tally.(hosts_kept(rule_ids, except)).each { |key, hosts| kept[key] = kept[key].to_i - hosts }
+      tally.(hosts_recounted(rule_ids, except)).each { |key, hosts| recounted[key] = recounted[key].to_i - hosts }
+      [ kept, recounted ].each { |counts| counts.delete_if { |_, hosts| hosts.zero? } }
+    end
     (kept.keys | recounted.keys).filter_map { |key| [ key, [ kept[key], recounted[key] ] ] unless kept[key] == recounted[key] }.to_h
+  end
+
+  # What these hosts add to the kept counts: under their key rows, where those count them.
+  def hosts_kept(rule_ids, host_ids)
+    connection.select_rows(sql(<<~SQL.squish, host_ids, rule_ids, host_ids))
+      SELECT NULL::bigint, NULL::bigint, NULL::varchar, k.os_id, k.os_version, k.reported, count(*)
+        FROM cis_rule_count_hosts k WHERE k.host_id IN (?) AND k.counted GROUP BY k.os_id, k.os_version, k.reported
+      UNION ALL
+      SELECT r.cis_rule_id, r.cis_rule_version_id, r.result, k.os_id, k.os_version, k.reported, count(*)
+        FROM cis_results r JOIN cis_rule_count_hosts k ON k.host_id = r.host_id AND k.counted
+       WHERE r.cis_rule_id IN (?) AND r.host_id IN (?)
+       GROUP BY r.cis_rule_id, r.cis_rule_version_id, r.result, k.os_id, k.os_version, k.reported
+    SQL
+  end
+
+  # What these hosts add to a count from cis_results: under their real keys (as CisPlatformCounts.scan reads them).
+  def hosts_recounted(rule_ids, host_ids)
+    platform = Host.in_fleet.where(id: host_ids).joins(CisPlatformCounts::JOINS)
+                   .select("hosts.id AS host_id", "#{CisPlatformCounts::OS_ID} AS os_id", "#{CisPlatformCounts::OS_VERSION} AS os_version", "#{CisPlatformCounts::REPORTED} AS reported")
+    connection.select_rows(sql(<<~SQL.squish, rule_ids))
+      WITH p AS (#{platform.to_sql})
+      SELECT NULL::bigint, NULL::bigint, NULL::varchar, os_id, os_version, reported, count(*) FROM p GROUP BY os_id, os_version, reported
+      UNION ALL
+      SELECT r.cis_rule_id, r.cis_rule_version_id, r.result, p.os_id, p.os_version, p.reported, count(*)
+        FROM cis_results r JOIN p ON p.host_id = r.host_id
+       WHERE r.cis_rule_id IN (?)
+       GROUP BY r.cis_rule_id, r.cis_rule_version_id, r.result, p.os_id, p.os_version, p.reported
+    SQL
   end
 
   # Runs the block in one REPEATABLE READ transaction, as CisDryRun does; inside a transaction already (a spec), in it.
   # The recount groups 7.2 million rows into about 150 at 100,000 hosts, but the planner estimates tens of millions of
-  # groups and sorts them all on disk (13 to 23 s); a hash aggregate in RECOUNT_WORK_MEM takes about 4 s (#424's
-  # benchmark). Both settings last only for this transaction.
-  def snapshot(read_only:)
+  # groups and sorts them all on disk (13 to 23 s); a hash aggregate in RECOUNT_WORK_MEM takes several times less (#424's
+  # benchmarks). lock_timeout, when given, bounds every lock the block waits for (the reconcile's SHARE lock; review of
+  # #424). These settings take no snapshot and last only for this transaction.
+  def snapshot(read_only:, lock_timeout: nil)
     return yield if connection.transaction_open?
 
     ApplicationRecord.transaction(isolation: :repeatable_read) do
       connection.execute("SET TRANSACTION READ ONLY") if read_only
+      connection.execute("SET LOCAL lock_timeout = #{connection.quote(lock_timeout)}") if lock_timeout
       connection.execute("SET LOCAL enable_sort = off")
       connection.execute("SET LOCAL work_mem = #{connection.quote(RECOUNT_WORK_MEM)}")
       yield
@@ -230,27 +269,37 @@ module CisRuleCounts
   #
   # Skipped while a backfill or rebuild is pending (the readers count from cis_results then).
   def reconcile!
-    return Reconcile.new(synced: 0, corrected: {}, skipped: true) if pending?
+    return backfill_pending if pending?
 
-    synced = sync_out_of_date!
-    corrected = snapshot(read_only: false) do
-      connection.execute("SET LOCAL lock_timeout = #{connection.quote(LOCK_TIMEOUT)}") unless connection.transaction_open?
+    synced, busy = sync_out_of_date!
+    corrected = snapshot(read_only: false, lock_timeout: LOCK_TIMEOUT) do
       connection.execute("LOCK TABLE cis_rule_count_backfills IN SHARE MODE")
-      differences = compare(CisRule.ids)
+      differences = compare(CisRule.ids, except: busy)
       append_corrections(differences) if differences
       differences
     end
-    return Reconcile.new(synced:, corrected: {}, skipped: true) if corrected.nil?
+    return backfill_pending(synced:) if corrected.nil?
 
     if corrected.any? || synced.positive?
       Rails.logger.error("[cis] reconciled the rules list's fleet counts: #{synced} host keys synced, #{corrected.size} counts corrected #{corrected.first(20).inspect}")
       Rails.error.report(Drift.new("reconciled #{corrected.size} counts, #{synced} host keys"), handled: true, source: "cis_rule_counts")
     end
-    Reconcile.new(synced:, corrected:, skipped: false)
+    Rails.logger.warn("[cis] #{busy.size} out-of-date host keys stayed locked past #{LOCK_TIMEOUT}; left, with their counts, for the next reconcile") if busy.any?
+    Reconcile.new(synced:, busy: busy.size, corrected:, skipped: false)
+  end
+
+  # A backfill is pending: the pages count from cis_results until it ends. Its job may have died (a worker killed during a
+  # deploy), so it is enqueued again (one runs at a time, so a duplicate waits) and the skip is a warning (review of #424).
+  def backfill_pending(synced: 0)
+    Rails.logger.warn("[cis] fleet counts not reconciled: a backfill is pending; CisRuleCountsBackfillJob enqueued to finish it")
+    CisRuleCountsBackfillJob.perform_later
+    Reconcile.new(synced:, busy: 0, corrected: {}, skipped: true)
   end
 
 
-  # Hosts whose key row is missing or out of date, synced BACKFILL_HOSTS at a time under their row locks.
+  # Hosts whose key row is missing or out of date, synced BACKFILL_HOSTS at a time under their row locks. A slice whose
+  # hosts stay locked past LOCK_TIMEOUT (a long evaluation chunk) is skipped, not the whole run (review of #424):
+  # returns [synced, busy host ids].
   def sync_out_of_date!
     ids = connection.select_values(<<~SQL.squish).map(&:to_i)
       SELECT h.id FROM hosts h LEFT JOIN host_inventories i ON i.host_id = h.id LEFT JOIN cis_rule_count_hosts k ON k.host_id = h.id
@@ -260,13 +309,16 @@ module CisRuleCounts
               EXISTS (SELECT 1 FROM host_configs c WHERE c.host_id = h.id))
        ORDER BY h.id
     SQL
+    busy = []
     ids.each_slice(BACKFILL_HOSTS) do |slice|
       ScopedLockTimeout.within(connection, LOCK_TIMEOUT) do |c|
         c.execute(sql("SELECT 1 FROM hosts WHERE id IN (?) ORDER BY id FOR UPDATE", slice))
         c.execute(sql("SELECT cis_rule_counts_sync(ARRAY[?]::bigint[])", slice))
       end
+    rescue ActiveRecord::LockWaitTimeout
+      busy.concat(slice)
     end
-    ids.size
+    [ ids.size - busy.size, busy ]
   end
 
   # One statement: the corrections as a bound JSON array.
@@ -281,5 +333,5 @@ module CisRuleCounts
     SQL
   end
 
-  private_class_method :sql, :rows, :fold_batch, :backfill_batch, :compare, :snapshot, :sync_out_of_date!, :append_corrections, :report_drift
+  private_class_method :sql, :rows, :fold_batch, :backfill_batch, :compare, :hosts_kept, :hosts_recounted, :backfill_pending, :snapshot, :sync_out_of_date!, :append_corrections, :report_drift
 end

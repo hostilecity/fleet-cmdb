@@ -186,6 +186,20 @@ RSpec.describe CisRuleCounts do
     expect(exact?).to be(true)
   end
 
+  it "the reconcile waits at most the lock timeout for the backfill's cursor table, and the job says why (review of #424)" do
+    setup_fleet
+    release, join = open_transaction { c.execute("LOCK TABLE cis_rule_count_backfills IN ROW EXCLUSIVE MODE") } # as a backfill batch's UPDATE
+    allow(Rails.logger).to receive(:warn).and_call_original
+    started = clock
+    expect(CisRuleCountsReconcileJob.perform_now).to be_nil
+    expect(clock - started).to be < 5
+    expect(Rails.logger).to have_received(:warn).with(/cis_rule_count_backfills stayed locked past 2s/)
+    release.call
+    join.call
+    expect(described_class.reconcile!).to have_attributes(skipped: false, corrected: {})
+    expect(c.select_value("SELECT current_setting('lock_timeout')")).to eq("0") # the setting stayed in its transaction
+  end
+
   it "two folds at once add each delta once" do
     setup_fleet
     @hosts.each { |host| fail_result(host) }

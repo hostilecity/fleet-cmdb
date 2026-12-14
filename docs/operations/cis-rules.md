@@ -121,7 +121,7 @@ The rules list and a rule version's page read each rule's counts across the flee
 - in one snapshot, it adds what the counts lack or takes away what they have too much of, compared with a count from every result;
 - it reports any correction to the log and Sentry (`source: cis_rule_counts`).
 
-So drift, from a write the triggers did not see, lasts at most a day. It reads every result once: about 4 to 5 s at 100,000 hosts.
+So drift, from a write the triggers did not see, lasts at most a day. It reads every result once: about 6 to 8 s at 100,000 hosts on an idle server (12 s under load), and about a minute at a million. Out-of-date hosts that stay locked past 2 s are left for the next night. If a backfill is still pending, it enqueues the backfill job again instead, and logs a warning.
 
 ```sh
 bin/rails rules:check_counts      # compares the counts with a count from every CIS result, in one snapshot; exits 1 and lists any that differ
@@ -137,7 +137,7 @@ bin/rails rules:backfill_counts   # finishes counting the hosts the upgrade's ba
 
 **While a rebuild or the upgrade's backfill runs**, the pages count from the results as before (seconds at 100,000 hosts). Two backfills, or a rebuild and a running backfill, share one cursor, so neither ends the other early.
 
-**A rebuild locks the count tables while it empties them.** It waits at most 2 s for them and tries 5 times, so evaluations and agent reports never queue behind it for longer. If they stay busy it changes nothing and says so. Once it has the lock, evaluations and agent reports wait about a second at 100,000 hosts. The counting itself is in batches of 200 hosts.
+**A rebuild locks the count tables while it empties them.** The nightly reconcile holds the backfill's cursor table for its whole recount, so a rebuild started then gives up after its tries, and says so; run it again afterwards. It waits at most 2 s for them and tries 5 times, so evaluations and agent reports never queue behind it for longer. If they stay busy it changes nothing and says so. Once it has the lock, evaluations and agent reports wait about a second at 100,000 hosts. The counting itself is in batches of 200 hosts.
 
 **Bulk SQL writes of results must not run during a backfill or rebuild** (they can only be counted once their host has a key row; app writers are safe). The reconcile heals one that did. A backup restored with `ops/backup/restore.sh` holds the counts as they were, matching the rest of the dump, so it needs no rebuild; `check_counts` confirms it. `TRUNCATE` of the tables they are built from or kept in is refused.
 
