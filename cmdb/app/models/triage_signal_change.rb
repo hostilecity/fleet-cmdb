@@ -8,8 +8,10 @@
 #   reset included). Coalesced into the daily run.
 # - advisory: an advisory whose CVSS vector parts or severity changed at import, or whose CVE set changed in a way that
 #   touches rule N1 or N2 (it gained or lost a CVE that is in KEV or in the EPSS high band).
-# - tracker: a CVE whose Debian tracker entry for a stored release changed in a way the triage rules read (status,
-#   urgency, fixed version, no-DSA, or scope; DebianTriage::Import, VT-BUCKETS #259). Coalesced into the daily run.
+# - tracker: a CVE whose distribution tracker entry for a stored release changed in a way the triage rules read: Debian's
+#   status, urgency, fixed version, no-DSA, or scope (DebianTriage::Import, VT-BUCKETS #259), or Ubuntu's status, priority
+#   or fixed version (UbuntuTriage::Import, UB-TRIAGE-SOURCE). The row names its tracker (tracker, set for this kind
+#   only). Coalesced into the daily run.
 #
 # Recorded in the transaction that made the change, so a rolled-back import hands nothing over. Nothing here changes
 # a finding.
@@ -37,30 +39,33 @@ class TriageSignalChange < ApplicationRecord
   # What an upsert does with a change already pending: a new id (the claim protocol) and the new time.
   ON_CONFLICT_SET = "DO UPDATE SET id = #{NEXT_ID}, created_at = EXCLUDED.created_at".freeze
   # The conflict targets, matching the partial unique indexes.
-  CVE_TARGET = "(kind, cve_id) WHERE cve_id IS NOT NULL".freeze
+  # The CVE rows' index is (kind, tracker, cve_id) NULLS NOT DISTINCT (UB-TRIAGE-SOURCE): tracker is set for kind tracker
+  # only, so a Debian and a Ubuntu tracker change of one CVE are two rows, and kev and epss rows coalesce per CVE as before.
+  CVE_TARGET = "(kind, tracker, cve_id) WHERE cve_id IS NOT NULL".freeze
   INSERT = {
     "kev_all" => "INSERT INTO triage_signal_changes (id, kind, created_at) VALUES (#{NEXT_ID}, 'kev_all', now()) " \
                  "ON CONFLICT (kind) WHERE kind = 'kev_all' #{ON_CONFLICT_SET}",
     "advisory" => "INSERT INTO triage_signal_changes (id, kind, advisory_id, created_at) SELECT #{NEXT_ID}, 'advisory', v, now() " \
                   "FROM unnest(?::bigint[]) AS v ON CONFLICT (kind, advisory_id) WHERE advisory_id IS NOT NULL #{ON_CONFLICT_SET}",
-    "cve" => "INSERT INTO triage_signal_changes (id, kind, cve_id, created_at) SELECT #{NEXT_ID}, ?, v, now() " \
+    "cve" => "INSERT INTO triage_signal_changes (id, kind, tracker, cve_id, created_at) SELECT #{NEXT_ID}, ?, ?, v, now() " \
              "FROM unnest(?::varchar[]) AS v ON CONFLICT #{CVE_TARGET} #{ON_CONFLICT_SET}"
   }.freeze
 
   validates :kind, inclusion: { in: KINDS }
 
-  # Records the changes. kind: :kev, :epss, or :tracker with cve_ids, :advisory with advisory_ids, or :kev_all with neither. A
-  # caller with the CVEs in a table writes the same upsert in SQL (Signals::EpssImport) with NEXT_ID, CVE_TARGET, and
-  # ON_CONFLICT_SET.
-  def self.record!(kind, cve_ids: [], advisory_ids: [])
+  # Records the changes. kind: :kev, :epss, or :tracker with cve_ids (and, for :tracker, the tracker: "debian" or
+  # "ubuntu"), :advisory with advisory_ids, or :kev_all with neither. A caller with the CVEs in a table writes the same
+  # upsert in SQL (Signals::EpssImport, the triage imports) with NEXT_ID, CVE_TARGET, and ON_CONFLICT_SET.
+  def self.record!(kind, cve_ids: [], advisory_ids: [], tracker: nil)
     kind = kind.to_s
     raise ArgumentError, "unknown kind #{kind}" unless KINDS.include?(kind)
+    raise ArgumentError, "a tracker change names its tracker, and only it does" unless (kind == "tracker") == DebianTriage::Releases::TRACKERS.include?(tracker.to_s)
     return connection.execute(INSERT["kev_all"]) if kind == "kev_all"
 
     values = kind == "advisory" ? advisory_ids.map { |id| Integer(id) }.uniq : cve_ids.map(&:to_s).uniq
     values.each_slice(5_000) do |slice|
       array = PG::TextEncoder::Array.new.encode(slice)
-      sql = kind == "advisory" ? sanitize_sql_array([ INSERT["advisory"], array ]) : sanitize_sql_array([ INSERT["cve"], kind, array ])
+      sql = kind == "advisory" ? sanitize_sql_array([ INSERT["advisory"], array ]) : sanitize_sql_array([ INSERT["cve"], kind, tracker&.to_s, array ])
       connection.execute(sql)
     end
   end

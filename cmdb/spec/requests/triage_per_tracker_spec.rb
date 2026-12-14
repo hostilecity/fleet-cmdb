@@ -32,7 +32,7 @@ RSpec.describe "Triage per tracker", :signed_in, type: :request do
   def fleet_cells(host) = (get("/") && page.css("tr#row_host_#{host.id} td").map { |td| words(td) }[5..6])
 
   def ubuntu_triage!(at: 1.hour.ago)
-    TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex-all.tar.xz", state: "succeeded", releases: %w[resolute], started_at: at, finished_at: at)
+    TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex-all.tar.xz", state: "succeeded", releases: UbuntuTriage.pockets("resolute"), started_at: at, finished_at: at)
   end
 
   before do
@@ -47,7 +47,10 @@ RSpec.describe "Triage per tracker", :signed_in, type: :request do
     debian && ubuntu
   end
 
+  # Option B of owner decision 2 (a server with no Ubuntu triage source): no longer this server's state since
+  # UB-TRIAGE-SOURCE, so drawn with Ubuntu taken out of SOURCED.
   it "says Ubuntu's triage is not available on a Ubuntu host's tab and package page, and qualifies its tier, with no Debian chip" do
+    stub_const("DebianTriage::Trackers::SOURCED", %w[debian])
     tab(ubuntu)
     # As the approved mockup draws it (states.html#no-triage, review of #428): no notice, the qualified tier and the legend.
     expect(page.css("#triage_stale, #triage_not_available, .notice").map { |n| n.text.squish }.grep(/triage/i)).to be_empty
@@ -138,6 +141,7 @@ RSpec.describe "Triage per tracker", :signed_in, type: :request do
   end
 
   it "draws Ubuntu's triage panel on Data sources as not available once a host uses it, and none on a Debian-only server" do
+    stub_const("DebianTriage::Trackers::SOURCED", %w[debian]) # option B, as above
     get "/data-sources"
     expect(words(page.at_css("#ubuntu_triage_heading"))).to eq("Ubuntu's triage")
     expect(words(page.at_css("#ubuntu_triage_not_available"))).to eq("Ubuntu's triage: not available. This server has no triage source for Ubuntu. Ubuntu hosts are triaged from the " \
@@ -169,5 +173,9 @@ RSpec.describe "Triage per tracker", :signed_in, type: :request do
     labels = page.css("table tbody tr td:nth-child(3)").map { |td| td.text.squish }
     expect(labels).to include("Ubuntu triage imported", "Debian triage imported", "Debian triage import failed", "Debian triage import held back (would drop too many entries)")
     expect(labels).not_to include("Ubuntu triage import failed")
+    # The filter's labels name no distribution (UB-TRIAGE-SOURCE, review of #428).
+    options = page.css("select[name=action] option").map(&:text)
+    expect(options).to include("Distribution triage imported", "Distribution triage import failed", "Distribution triage import held back (would drop too many entries)")
+    expect(options.grep(/Debian triage/)).to be_empty
   end
 end

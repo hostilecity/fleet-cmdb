@@ -40,6 +40,7 @@ class HostVulnerabilitiesController < ApplicationController
             AND e.cve_id = ANY (#{AdvisoryCves::ADVISORIES_SQL}))
   SQL
   QUERY_MAX = 100
+  UBUNTU_CHIP = "deferred_or_ignored".freeze
 
   reads_from_replica only: %i[show package] # a caught-up replica when one is configured (#198)
   before_action :load_host_tab
@@ -63,6 +64,8 @@ class HostVulnerabilitiesController < ApplicationController
     @rule = HostTriageSections.rule_param(params[:rule]) if @state != "resolved"
     # The chip narrows the open and reopened list, the rows that show Debian's triage (T3, T5).
     @debian = params[:debian] == "no_dsa" && @state == "open" ? "no_dsa" : nil
+    # Ubuntu's chip, on Ubuntu hosts only (UB-TRIAGE-SOURCE; approved mockup ubuntu/app-vulns.html): deferred or ignored.
+    @ubuntu_chip = params[:triage] == UBUNTU_CHIP && @state == "open" ? UBUNTU_CHIP : nil
     # VT-FIXABLE's ?fix=available is gone (#301): the bucket strip is the tab's only "Fix available", and an old link's
     # parameter is ignored like any other unknown one.
     load_triage_context
@@ -73,8 +76,10 @@ class HostVulnerabilitiesController < ApplicationController
       # text filters (T3), in one SQL count (review of #253, S6), over the host's details (its source, #302).
       if @state == "open"
         @no_dsa_count = FindingTriage.no_dsa(VulnerabilityFinding.with_host_details(@host.id).active.joins(:advisory), release: @triage_release, status: @triage_status).count
+        @ubuntu_chip_count = ubuntu_chip(VulnerabilityFinding.with_host_details(@host.id).active.joins(:advisory)).count
       end
       scope = FindingTriage.no_dsa(scope, release: @triage_release, status: @triage_status) if @debian
+      scope = ubuntu_chip(scope) if @ubuntu_chip
       scope = with_signal(scope) if @signal
       cursors = HostTriageSections::CURSORS.to_h { |section| [ section, [ params[:"#{section}_after"], params[:"#{section}_before"] ] ] }
       # With no open finding triaged yet, only the not-triaged section is drawn: no bucket reads 0 for them (#277 item 15).
@@ -158,11 +163,21 @@ class HostVulnerabilitiesController < ApplicationController
     tracker, @triage_release = DebianTriage::Releases.tracker_release(@triage_os)
     @triage_tracker = tracker || DebianTriage::Trackers.for_os_id(@triage_os.is_a?(Hash) ? @triage_os["id"] : nil)
     @triage_status = @triage_release && DebianTriage::Freshness.statuses.find { |status| status.tracker == tracker && status.release == @triage_release }
-    # Debian's chip is shown on Debian hosts only (UB-TRACKERS), so its filter applies on them only.
-    return if @triage_tracker == DebianTriage::TRACKER
+    # Debian's chip is shown on Debian hosts only (UB-TRACKERS), and Ubuntu's on Ubuntu hosts only (UB-TRIAGE-SOURCE), so
+    # each filter applies on its own hosts only.
+    unless @triage_tracker == DebianTriage::TRACKER
+      @debian = nil
+      @filters&.delete(:debian)
+    end
+    return if @triage_tracker == UbuntuTriage::TRACKER
 
-    @debian = nil
-    @filters&.delete(:debian)
+    @ubuntu_chip = nil
+    @filters&.delete(:triage)
+  end
+
+  # Ubuntu's chip over a scope of findings with details and advisories, for the host's own pockets (its profile).
+  def ubuntu_chip(scope)
+    FindingTriage.deferred_or_ignored(scope, release: @triage_release, status: @triage_status, profile: @evaluation&.ecosystem || @context&.ecosystem)
   end
 
   def load_evaluation
@@ -183,10 +198,10 @@ class HostVulnerabilitiesController < ApplicationController
 
   # The host's findings for the tab and the package page (#302): the plain table, so that counts, groups, and sorts
   # look up no detail and the loaders add the details to the rows they show; with the host's details
-  # (VulnerabilityFinding.with_host_details) only when a filter reads one: the text search (the source) or Debian's
-  # no-DSA chip (the source, ecosystem, and installed version).
+  # (VulnerabilityFinding.with_host_details) only when a filter reads one: the text search (the source), Debian's
+  # no-DSA chip (the source, ecosystem, and installed version), or Ubuntu's chip (the source and installed version).
   def host_findings
-    base = @query.present? || @debian ? VulnerabilityFinding.with_host_details(@host.id) : VulnerabilityFinding
+    base = @query.present? || @debian || @ubuntu_chip ? VulnerabilityFinding.with_host_details(@host.id) : VulnerabilityFinding
     base.where(host_id: @host.id)
   end
 
@@ -240,19 +255,21 @@ class HostVulnerabilitiesController < ApplicationController
     @query = params[:q].to_s.strip.first(QUERY_MAX)
     @signal = SIGNALS.include?(params[:signal]) ? params[:signal] : nil
     @debian = params[:debian] == "no_dsa" && @state == "open" ? "no_dsa" : nil
+    @ubuntu_chip = params[:triage] == UBUNTU_CHIP && @state == "open" ? UBUNTU_CHIP : nil
     @arch = params[:arch].to_s if @architectures.include?(params[:arch].to_s) # one of the package's own, never echoed otherwise
     @rule = HostTriageSections.rule_param(params[:rule])
     section = params[:section].to_s
     @section = section if @state == "open" && HostTriageSections::PACKAGE_SECTIONS.include?(section) && (section != "rule" || @rule)
     @rule = nil unless @section == "rule"
     @filters = { state: (@state unless @state == "all"), severity: @severity, signal: @signal, q: @query.presence, debian: @debian,
-                 section: @section, rule: @rule, arch: @arch }.compact
+                 triage: @ubuntu_chip, section: @section, rule: @rule, arch: @arch }.compact
   end
 
   # The package page's findings: the tab's filters in the tab's order, then the architecture.
   def package_scope(findings)
     scope = filtered(findings)
     scope = FindingTriage.no_dsa(scope, release: @triage_release, status: @triage_status) if @debian
+    scope = ubuntu_chip(scope) if @ubuntu_chip
     scope = with_signal(scope) if @signal
     scope = HostTriageSections.section_scope(scope, @section, @rule) if @section
     @arch ? scope.where(architecture: @arch) : scope

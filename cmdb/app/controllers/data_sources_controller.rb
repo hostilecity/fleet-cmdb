@@ -48,7 +48,7 @@ class DataSourcesController < ApplicationController
     if result.accepted?
       redirect_to data_sources_path(anchor: helpers.feed_anchor(feed.key)),
                   notice: "#{feed.name} advisory refresh started. The download and import can take several minutes; the result appears under Recent imports." \
-                          "#{" Debian's triage is refreshed right after it." if result.triage}" \
+                          "#{" #{DebianTriage::Trackers.label(feed.key)}'s triage is refreshed right after it." if result.triage}" \
                           "#{' The exploitation signals (CISA KEV, FIRST EPSS) are refreshed after it too.' if result.signals}"
     else
       redirect_to data_sources_path(anchor: helpers.feed_anchor(feed.key)),

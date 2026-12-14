@@ -279,7 +279,7 @@ RSpec.describe "Operator API compliance", type: :request do
       TriageSignalChange.create!(kind: "epss", cve_id: "CVE-2099-0001", created_at: Time.current)
       expect(caveats("vulnerabilities")).to eq([ "retriage_pending" ])
       TriageSignalChange.delete_all
-      TriageSignalChange.create!(kind: "tracker", cve_id: "CVE-2099-0002", created_at: Time.current)
+      TriageSignalChange.create!(kind: "tracker", tracker: "debian", cve_id: "CVE-2099-0002", created_at: Time.current)
       expect(caveats("vulnerabilities")).to eq([ "retriage_pending" ])
       TriageSignalChange.delete_all
       run = EvaluationRun.create!(kind: "triage", scope: {}, state: "running")

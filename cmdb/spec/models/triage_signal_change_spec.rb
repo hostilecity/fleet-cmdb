@@ -22,6 +22,17 @@ RSpec.describe TriageSignalChange, :claim_protocol do
     expect(described_class.new(kind: "x")).not_to be_valid
   end
 
+  # UB-TRIAGE-SOURCE: a tracker change names its tracker, so Debian's and Ubuntu's change of one CVE are two rows, each
+  # coalescing with its own; KEV and EPSS name none.
+  it "keeps a tracker change per tracker, and refuses one without its tracker or a tracker on another kind" do
+    2.times { described_class.record!(:tracker, cve_ids: %w[CVE-2026-0001], tracker: "debian") }
+    described_class.record!(:tracker, cve_ids: %w[CVE-2026-0001], tracker: "ubuntu")
+    expect(described_class.where(kind: "tracker").order(:tracker).pluck(:tracker, :cve_id)).to eq([ %w[debian CVE-2026-0001], %w[ubuntu CVE-2026-0001] ])
+    expect { described_class.record!(:tracker, cve_ids: %w[CVE-2026-0002]) }.to raise_error(ArgumentError, /names its tracker/)
+    expect { described_class.record!(:kev, cve_ids: %w[CVE-2026-0002], tracker: "debian") }.to raise_error(ArgumentError, /names its tracker/)
+    expect { described_class.record!(:tracker, cve_ids: %w[CVE-2026-0002], tracker: "redhat") }.to raise_error(ArgumentError, /names its tracker/)
+  end
+
   it "refuses to release inside an open transaction, where the delete would go with the run's transaction" do
     described_class.record!(:kev, cve_ids: %w[CVE-2026-0001]) # this example runs inside the test's transaction
     expect { described_class.release!(described_class.pluck(:id)) }.to raise_error(ArgumentError, /must run outside a transaction/)

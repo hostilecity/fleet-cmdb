@@ -3,7 +3,7 @@ module DebianTriage
   # rules 3 and 8, DEC-22). Every reader of a host's triage freshness and words names the host's own tracker, found from
   # its profile (Releases.for_profile) or its os (Releases.tracker_release), never Debian's for every host.
   #
-  # A tracker this server has no source for (SOURCED; Ubuntu's until UB-TRIAGE-SOURCE builds its importer) is "not
+  # A tracker this server has no source for (none since UB-TRIAGE-SOURCE built Ubuntu's importer; SOURCED) is "not
   # available": its hosts are triaged from the advisory data alone, and their tier says "not checked against" it. A
   # tracker's words are fixed text, never data.
   module Trackers
@@ -23,8 +23,9 @@ module DebianTriage
       }.freeze
     }.freeze
 
-    # The trackers this server imports. UB-TRIAGE-SOURCE adds ubuntu.
-    SOURCED = %w[debian].freeze
+    # The trackers this server imports: Debian's tracker (DebianTriage::Import) and, since UB-TRIAGE-SOURCE, Ubuntu's VEX
+    # data (UbuntuTriage::Import).
+    SOURCED = %w[debian ubuntu].freeze
 
     module_function
 
@@ -37,7 +38,19 @@ module DebianTriage
     def sourced?(tracker) = SOURCED.include?(tracker.to_s)
 
     # The configured source URL, or nil (turned off, or no source on this server).
-    def url(tracker) = tracker.to_s == DebianTriage::TRACKER ? DebianTriage.config.tracker_url : nil
+    def url(tracker)
+      case tracker.to_s
+      when DebianTriage::TRACKER then DebianTriage.config.tracker_url
+      when UbuntuTriage::TRACKER then UbuntuTriage.config.url
+      end
+    end
+
+    # The configured source's host and path (never a query string), or nil when turned off.
+    def source(tracker)
+      return nil unless url(tracker)
+
+      tracker.to_s == UbuntuTriage::TRACKER ? UbuntuTriage.feed.source : DebianTriage.feed.source
+    end
 
     # The tracker an os belongs to when the release table has no row for it: its os id when that names a tracker
     # ("ubuntu" for an Ubuntu 24.04 host), else Debian's, as before trackers were per distribution.

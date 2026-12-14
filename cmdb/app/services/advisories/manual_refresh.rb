@@ -2,8 +2,9 @@ module Advisories
   # The cool-down on an operator's "Refresh now" for an advisory feed (P2-S15, FR-2.4): a manual refresh is
   # refused while the last refresh attempt of that feed of any kind, manual, scheduled, or the rake task, started less
   # than Advisories.config.refresh_cooldown ago (FLEET_ADVISORY_REFRESH_COOLDOWN, 300 seconds by default). Per feed
-  # (UB-OSV): Debian's and Ubuntu's each have their own button, cool-down and audit entry. Only Debian's chains Debian's
-  # tracker refresh (owner decision T2 on #134); Ubuntu's chains nothing but KEV and EPSS until UB-TRIAGE-SOURCE.
+  # (UB-OSV): Debian's and Ubuntu's each have their own button, cool-down and audit entry. Each chains its own
+  # distribution's triage (owner decision T2 on #134; UB-TRIAGE-SOURCE for Ubuntu's): Debian's the Debian Security Tracker,
+  # Ubuntu's Ubuntu's VEX data, never the other's.
   #
   # - request! is the action behind the dashboard button (P2-D06). Accepted, it records a manual attempt,
   #   audits advisory.refresh_requested with the operator as actor, and enqueues AdvisoryFeedRefreshJob, the
@@ -63,16 +64,20 @@ module Advisories
         signal_sources = [ Signals::KEV, Signals::EPSS ].filter_map { |signal| Signals.feed_for(signal).source if Signals.url_for(signal) }
         signals = signal_sources.any?
         Audit.record(actor:, action: Audit::Actions::ADVISORY_REFRESH_REQUESTED,
-                     changes: { "feed" => info.key, "source" => info.source, "triage_source" => (DebianTriage.feed.source if triage),
+                     changes: { "feed" => info.key, "source" => info.source, "triage_source" => (DebianTriage::Trackers.source(info.key) if triage),
                                 "signal_sources" => (signal_sources.join(", ") if signals), "next_allowed_at" => next_at.utc.iso8601 })
         ActiveRecord.after_all_transactions_commit { AdvisoryFeedRefreshJob.perform_later(attempt_id: attempt.id, feed: info.key, triage:, signals:) }
         Result.new(accepted: true, attempt:, next_allowed_at: next_at, triage:, signals:)
       end
     end
 
-    # Whether a feed's manual refresh refreshes a distribution's triage right after it: Debian's chains Debian's tracker
-    # unless it is turned off; Ubuntu's none until UB-TRIAGE-SOURCE.
-    def chains_triage?(feed) = feed.to_s == "debian" && !DebianTriage.config.tracker_url.nil?
+    # Whether a feed's manual refresh refreshes its own distribution's triage right after it, unless that is turned off:
+    # Debian's chains Debian's tracker (FLEET_DEBIAN_TRACKER_URL), Ubuntu's Ubuntu's VEX data (FLEET_UBUNTU_TRIAGE_URL;
+    # UB-TRIAGE-SOURCE). The feed keys and the tracker names are the same words.
+    def chains_triage?(feed) = DebianTriage::Trackers.sourced?(feed) && !DebianTriage::Trackers.url(feed).nil?
+
+    # The job that refreshes a feed's own distribution's triage.
+    def triage_job(feed) = feed.to_s == UbuntuTriage::TRACKER ? UbuntuTriageRefreshJob : DebianTriageRefreshJob
 
     def configured!(feed)
       info = Feeds.for(feed)

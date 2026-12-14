@@ -11,7 +11,7 @@ RSpec.describe TriageSignalChange do
   def import_session = separate_session
 
   def re_record(session, cve_id)
-    session.execute(described_class.sanitize_sql_array([ described_class::INSERT["cve"], "kev", PG::TextEncoder::Array.new.encode([ cve_id ]) ]))
+    session.execute(described_class.sanitize_sql_array([ described_class::INSERT["cve"], "kev", nil, PG::TextEncoder::Array.new.encode([ cve_id ]) ]))
   end
 
   def pending = described_class.order(:cve_id).pluck(:cve_id, :id)

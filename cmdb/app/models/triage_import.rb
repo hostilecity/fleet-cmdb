@@ -2,7 +2,7 @@
 # imported by hand. Kept, as advisory imports are, so freshness and the last import's outcome can be shown;
 # the audit log records each one too.
 #
-# releases: the releases whose data this import stored. A held-back import stored the releases that passed the
+# releases: the releases whose data this import stored (for Ubuntu's, the pockets: "resolute", "esm-apps/resolute"). A held-back import stored the releases that passed the
 # truncation guard and kept the previous data of the others (counts["releases"] says which and why).
 class TriageImport < ApplicationRecord
   # held_back: at least one release kept its previous data because the file would have dropped too many of its

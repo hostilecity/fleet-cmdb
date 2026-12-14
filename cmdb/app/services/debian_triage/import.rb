@@ -285,13 +285,13 @@ module DebianTriage
                   (e.status, e.urgency, e.fixed_version, e.no_dsa, e.no_dsa_reason, e.scope))
     SQL
     CHURN = "#{TRIAGE_DIFF} SELECT count(*) FILTER (WHERE added), count(*) FILTER (WHERE NOT added AND NOT dropped) FROM d".freeze
-    HAND_OVER = "#{TRIAGE_DIFF} INSERT INTO triage_signal_changes (id, kind, cve_id, created_at) " \
-                "SELECT #{TriageSignalChange::NEXT_ID}, 'tracker', cve_id, now() FROM (SELECT DISTINCT cve_id FROM d) changed " \
+    HAND_OVER = "#{TRIAGE_DIFF} INSERT INTO triage_signal_changes (id, kind, tracker, cve_id, created_at) " \
+                "SELECT #{TriageSignalChange::NEXT_ID}, 'tracker', :tracker, cve_id, now() FROM (SELECT DISTINCT cve_id FROM d) changed " \
                 "ON CONFLICT #{TriageSignalChange::CVE_TARGET} #{TriageSignalChange::ON_CONFLICT_SET}".freeze
 
     # Before a release's entries are replaced: counts the entries the document adds, and those whose triage changed
     # (the churn VT-M6's daily estimate is made from; "dropped" is counted already), and hands every CVE added, changed,
-    # or dropped to the triage run (TriageSignalChange kind tracker), in this transaction. { "added" =>, "changed" => }
+    # or dropped to the triage run (TriageSignalChange kind tracker, tracker "debian"), in this transaction. { "added" =>, "changed" => }
     def hand_over_changes(release)
       binds = { tracker: TRACKER, release: }
       added, changed = connection.select_rows(TriageEntry.sanitize_sql_array([ CHURN, binds ])).first

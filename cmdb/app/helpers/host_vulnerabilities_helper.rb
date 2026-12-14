@@ -427,9 +427,9 @@ module HostVulnerabilitiesHelper
   # one of HostTriageSections::PACKAGE_SECTIONS, required so that an open row's link never lists the whole package;
   # rule: the rule shown, for "rule". state: "resolved" for a row of the resolved list (#303), which passes section: nil
   # and keeps the filters the tab applies to it: severity, text, and, under "All", the signal (the Debian chip is the
-  # open list's only).
+  # open list's only, as Ubuntu's chip is).
   def package_more_path(host, group, link_params:, section:, rule: nil, state: "open")
-    filters = state == "resolved" ? %i[severity signal q] : %i[severity signal q debian]
+    filters = state == "resolved" ? %i[severity signal q] : %i[severity signal q debian triage]
     params = { package: group.package, arch: group.architecture, state:, section: (section unless state == "resolved"), rule: (rule if section == "rule"),
                **link_params.slice(*filters), after: HostPackageFindings.cursor_of(group.shown.last), from: "tab" }
     package_vulnerabilities_host_path(host, params.compact)
@@ -445,6 +445,7 @@ module HostVulnerabilitiesHelper
     words << "severity #{filters[:severity]}" if filters[:severity]
     words << "signal: #{PACKAGE_SIGNAL_WORDS.fetch(filters[:signal])}" if filters[:signal]
     words << "Debian: no security update planned" if filters[:debian]
+    words << "Ubuntu: fix deferred or not planned" if filters[:triage]
     words << "matching \u201c#{filters[:q]}\u201d" if filters[:q]
     words.join(", ")
   end

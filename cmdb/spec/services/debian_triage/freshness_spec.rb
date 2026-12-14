@@ -45,7 +45,7 @@ RSpec.describe DebianTriage::Freshness do
   # through the fleet profile table, never by splitting its key (review of #420).
   it "keeps each tracker's freshness apart, and gives each profile its own tracker's status" do
     at = 1.hour.ago
-    TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "succeeded", releases: %w[resolute], started_at: at, finished_at: at)
+    TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "succeeded", releases: %w[resolute esm-apps/resolute esm-infra/resolute], started_at: at, finished_at: at)
     statuses = described_class.statuses
     expect(statuses.find { |s| s.tracker == "ubuntu" }).to have_attributes(release: "resolute", stale: false)
     expect(statuses.select { |s| s.tracker == "debian" }.map(&:stale)).to all(be(true)) # a Ubuntu import says nothing about Debian
@@ -59,5 +59,22 @@ RSpec.describe DebianTriage::Freshness do
     TriageImport.create!(tracker: "debian", origin: "feed", source: "x/json", state: "held_back", started_at: at, finished_at: at)
     expect(described_class.held_import("ubuntu")).to be_nil # another tracker's held import is not Ubuntu's
     expect(described_class.held_import).to be_present
+  end
+
+  # UB-TRIAGE-SOURCE: a Ubuntu release is as fresh as the least fresh of its pockets, so a pocket held back or dropped makes
+  # it stale rather than letting the others hide it. Debian's releases are their own single pocket, as before.
+  it "takes a Ubuntu release's freshness from the least fresh of its pockets" do
+    recent = 1.hour.ago
+    old = 3.days.ago
+    TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "succeeded", releases: %w[resolute esm-infra/resolute], started_at: recent, finished_at: recent)
+    ubuntu = -> { described_class.statuses.find { |s| s.tracker == "ubuntu" } }
+    expect(ubuntu.call).to have_attributes(updated_at: nil, stale: true) # esm-apps/resolute never stored
+    TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "held_back", releases: %w[esm-apps/resolute], started_at: old, finished_at: old)
+    expect(ubuntu.call.updated_at).to be_within(1.second).of(old)
+    expect(ubuntu.call.stale).to be(true)
+    TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "succeeded", releases: UbuntuTriage.pockets("resolute"), started_at: recent, finished_at: recent)
+    expect(ubuntu.call).to have_attributes(stale: false)
+    expect(described_class.pockets("debian", "trixie")).to eq(%w[trixie])
+    expect(described_class.pockets("ubuntu", "resolute")).to eq(%w[resolute esm-infra/resolute esm-apps/resolute])
   end
 end

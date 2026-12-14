@@ -49,35 +49,38 @@ namespace :advisories do
   # Debian's triage beside each finding (P2-S16, ADR 0022). An import that would drop more than
   # FLEET_ADVISORY_WITHDRAW_SHARE of a release's stored entries keeps that release's data and prints the counts,
   # until ALLOW_DROPS names them: ALLOW_DROPS=trixie:120 (release, colon, count; several separated by commas).
-  # TRACKER= names the tracker (UB-TRACKERS); only debian has an importer until UB-TRIAGE-SOURCE (AdvisoriesTask.tracker!).
-  desc "Import a distribution's triage from a file: FILE=... [TRACKER=debian] [ALLOW_DROPS=release:count,...]"
+  # TRACKER= names the tracker (UB-TRACKERS): debian (the default), or ubuntu (UB-TRIAGE-SOURCE: Canonical's vex-all.tar.xz,
+  # read by the bounded tar.xz reader with the VEX caps and its 30-minute limit; ALLOW_DROPS names pockets,
+  # esm-apps/resolute:40).
+  desc "Import a distribution's triage from a file: FILE=... [TRACKER=debian|ubuntu] [ALLOW_DROPS=release:count,...]"
   task triage_import: :environment do
-    AdvisoriesTask.tracker!(ENV["TRACKER"])
-    path = ENV["FILE"].presence or abort "Usage: bin/rails advisories:triage_import FILE=path/to/json [TRACKER=debian] [ALLOW_DROPS=trixie:120]"
+    tracker = AdvisoriesTask.tracker!(ENV["TRACKER"])
+    path = ENV["FILE"].presence or abort "Usage: bin/rails advisories:triage_import FILE=path/to/json [TRACKER=debian|ubuntu] [ALLOW_DROPS=trixie:120]"
     source = File.basename(path)
+    importer = tracker == UbuntuTriage::TRACKER ? UbuntuTriage::Import : DebianTriage::Import
     begin
-      import = DebianTriage::Import.new(origin: "file", source:, allowed_drops: AdvisoriesTask.allowance(ENV["ALLOW_DROPS"], "ALLOW_DROPS", "trixie:120"))
-                                   .call(DebianTriage::Reader.new(path))
+      reader = tracker == UbuntuTriage::TRACKER ? UbuntuTriage.reader(path) : DebianTriage::Reader.new(path)
+      import = importer.new(origin: "file", source:, allowed_drops: AdvisoriesTask.allowance(ENV["ALLOW_DROPS"], "ALLOW_DROPS", "trixie:120")).call(reader)
     rescue Advisories::Unreadable => e
-      DebianTriage::Import.record_failure(origin: "file", source:, reason: e.message)
+      importer.record_failure(origin: "file", source:, reason: e.message)
       abort "Nothing imported: #{e.message}"
     end
-    AdvisoriesTask.print_triage(import, "bin/rails advisories:triage_import FILE=#{path}")
+    AdvisoriesTask.print_triage(import, "bin/rails advisories:triage_import#{" TRACKER=#{tracker}" unless tracker == DebianTriage::TRACKER} FILE=#{path}")
   end
 
-  desc "Refresh a distribution's triage now (Debian's: FLEET_DEBIAN_TRACKER_URL) [TRACKER=debian] [ALLOW_DROPS=release:count,...]"
+  desc "Refresh a distribution's triage now (FLEET_DEBIAN_TRACKER_URL, FLEET_UBUNTU_TRIAGE_URL) [TRACKER=debian|ubuntu] [ALLOW_DROPS=release:count,...]"
   # Runs once, without the job's retries; a failure is recorded and audited as the job's last attempt would be.
   task triage_refresh: :environment do
-    AdvisoriesTask.tracker!(ENV["TRACKER"])
-    job = DebianTriageRefreshJob.new
+    tracker = AdvisoriesTask.tracker!(ENV["TRACKER"])
+    job = Advisories::ManualRefresh.triage_job(tracker).new
     begin
       import = job.perform(allowed_drops: AdvisoriesTask.allowance(ENV["ALLOW_DROPS"], "ALLOW_DROPS", "trixie:120"))
     rescue StandardError => e
       abort "Refresh failed: #{job.give_up(e).reason}"
     end
-    next puts("No Debian Security Tracker is configured (FLEET_DEBIAN_TRACKER_URL is empty).") unless import
+    next puts("No #{tracker == UbuntuTriage::TRACKER ? 'Ubuntu triage source' : 'Debian Security Tracker'} is configured (#{DebianTriage::Trackers.words(tracker)[:setting]} is empty).") unless import
 
-    AdvisoriesTask.print_triage(import, "bin/rails advisories:triage_refresh")
+    AdvisoriesTask.print_triage(import, "bin/rails advisories:triage_refresh#{" TRACKER=#{tracker}" unless tracker == DebianTriage::TRACKER}")
   end
 
   desc "Show how fresh each ecosystem's advisory data and each tracker's triage of each release is"
@@ -100,7 +103,7 @@ namespace :advisories do
 
       updated = status.never? ? "never imported" : "last updated #{status.updated_at.utc.iso8601}"
       puts "#{name} triage, #{status.release}: #{updated}#{' (older than ' + (max_age / 1.hour).round.to_s + ' hours)' if status.stale}, " \
-           "#{TriageEntry.where(tracker: status.tracker, release: status.release).count} entries"
+           "#{TriageEntry.where(tracker: status.tracker, release: DebianTriage::Freshness.pockets(status.tracker, status.release)).count} entries"
     end
   end
 end
@@ -109,7 +112,7 @@ module AdvisoriesTask
   module_function
 
   # TRACKER= of the triage tasks (UB-TRACKERS): empty is Debian's. A tracker the release table may name but this server
-  # has no source for (Ubuntu's until UB-TRIAGE-SOURCE), or an unknown one, stops the task saying so.
+  # has no source for (none since UB-TRIAGE-SOURCE), or an unknown one, stops the task saying so.
   def tracker!(value)
     tracker = value.presence || DebianTriage::TRACKER
     abort "TRACKER must be one of #{DebianTriage::Releases::TRACKERS.join(', ')} (got #{tracker.inspect})" unless DebianTriage::Releases::TRACKERS.include?(tracker)
@@ -145,14 +148,21 @@ module AdvisoriesTask
     counts = import.counts
     return puts("#{import.source}: not modified since the last refresh.") if counts["not_modified"]
 
-    puts(counts["no_hosts"] ? "#{import.source}: #{import.reason}." :
-         "#{import.source}: #{counts['packages']} source packages, #{counts['entries']} entries (#{counts['other_ids']} not CVE ids), " \
-         "#{counts['malformed']} malformed, #{counts['other_releases']} for releases no active host reports.")
+    summary = if counts["no_hosts"] then "#{import.source}: #{import.reason}."
+    elsif import.tracker == UbuntuTriage::TRACKER
+      "#{import.source}: #{counts['documents']} CVE documents (#{counts['skipped_other_releases']} for no kept release, #{counts['skipped_usn']} USN documents skipped), " \
+        "#{counts['rows']} rows, #{counts['binary_only']} statements about single binary packages skipped, #{counts['malformed']} malformed."
+    else
+      "#{import.source}: #{counts['packages']} source packages, #{counts['entries']} entries (#{counts['other_ids']} not CVE ids), " \
+        "#{counts['malformed']} malformed, #{counts['other_releases']} for releases no active host reports."
+    end
+    puts summary
     counts["releases"].each do |release, c|
       puts "  #{release}: #{c['in_file']} entries in the file, #{c['stored']} stored before, #{c['dropped']} dropped, #{c['outcome'].tr('_', ' ')}"
     end
-    counts["removed_releases"].each { |release, n| puts "  #{release}: not imported (#{DebianTriage::Releases.names.include?(release) ? 'no active host reports it' : 'no longer in the release table'}), #{n} entries deleted" }
-    import.problems.each { |p| puts "  malformed: #{p['package']}#{" #{p['id']}" if p['id']} #{p['problem']}" }
+    known = DebianTriage::Releases.trackers.fetch(import.tracker, {}).values
+    counts["removed_releases"].each { |release, n| puts "  #{release}: not imported (#{known.include?(UbuntuTriage.release_of(release)) ? 'no active host reports it' : 'no longer in the release table'}), #{n} entries deleted" }
+    import.problems.each { |p| puts "  malformed: #{p['package'] || p['location']}#{" #{p['id']}" if p['id']} #{p['problem']}" }
     return unless import.state == "held_back"
 
     held = counts["releases"].select { |_, c| c["outcome"] == "held_back" }

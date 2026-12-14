@@ -113,12 +113,14 @@ RSpec.describe "Advisory feeds (UB-OSV)" do
   end
 
   describe Advisories::ManualRefresh do
-    it "keeps a cool-down per feed, chains Debian's tracker only from Debian's, and audits the feed" do
+    # UB-TRIAGE-SOURCE: Ubuntu's refresh chains Ubuntu's triage (its own), never Debian's tracker.
+    it "keeps a cool-down per feed, chains each feed's own triage only, and audits the feed" do
       DebianTriage.config.tracker_url = "https://tracker.example.lan/tracker/data/json"
       freeze_time do
         ubuntu = described_class.request!(actor: operator, feed: "ubuntu")
-        expect(ubuntu).to have_attributes(accepted?: true, triage: false)
-        expect(AdvisoryFeedRefreshJob).to have_been_enqueued.with(attempt_id: ubuntu.attempt.id, feed: "ubuntu", triage: false, signals: false)
+        expect(ubuntu).to have_attributes(accepted?: true, triage: true)
+        expect(AdvisoryFeedRefreshJob).to have_been_enqueued.with(attempt_id: ubuntu.attempt.id, feed: "ubuntu", triage: true, signals: false)
+        expect(AuditEntry.where(action: "advisory.refresh_requested").sole.changeset["triage_source"]).to eq(DebianTriage::Trackers.source("ubuntu"))
         expect(AuditEntry.where(action: "advisory.refresh_requested").sole.changeset).to include("feed" => "ubuntu", "source" => "security-metadata.example.lan/osv/osv-all.tar.xz")
         expect(described_class.request!(actor: operator, feed: "ubuntu")).to be_refused
         debian = described_class.request!(actor: operator, feed: "debian") # Ubuntu's cool-down never holds Debian's

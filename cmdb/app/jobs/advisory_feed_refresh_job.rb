@@ -26,8 +26,8 @@
 # them (allowed_withdrawals).
 #
 # A manual refresh with triage: true (Advisories::ManualRefresh, P2-D08, owner decision T2 on #134) then refreshes
-# Debian's triage: once this refresh is done, whatever its outcome (imported, not modified, held back, or failed
-# after its last attempt), it enqueues DebianTriageRefreshJob once, attributed to the same operator. That job's
+# its own distribution's triage (Debian's tracker after Debian's feed, Ubuntu's VEX data after Ubuntu's; UB-TRIAGE-SOURCE): once this refresh is done, whatever its outcome (imported, not modified, held back, or failed
+# after its last attempt), it enqueues DebianTriageRefreshJob or UbuntuTriageRefreshJob once, attributed to the same operator. That job's
 # failures are its own: they never change this refresh's outcome, and enqueueing it never fails this job. With
 # signals: true (VT-D03, #257) it enqueues KevRefreshJob and EpssRefreshJob in the same way, for the sources that are on.
 class AdvisoryFeedRefreshJob < ApplicationJob
@@ -112,7 +112,7 @@ class AdvisoryFeedRefreshJob < ApplicationJob
     return if @followers_enqueued
 
     @followers_enqueued = true
-    DebianTriageRefreshJob.perform_later(operator_id: @operator&.id) if @triage
+    Advisories::ManualRefresh.triage_job(@feed&.key).perform_later(operator_id: @operator&.id) if @triage
     refresh_signals if @signals
   rescue StandardError => e
     logger.error("[advisories] could not start the refreshes that follow the feed refresh: #{e.class.name}: #{e.message}")

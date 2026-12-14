@@ -376,6 +376,27 @@ RSpec.describe AdvisoryFeedRefreshJob, type: :job do
     end
   end
 
+  # UB-TRIAGE-SOURCE: a Ubuntu feed refresh asked to chain triage enqueues Ubuntu's triage refresh, never Debian's, and a
+  # Debian one Debian's, never Ubuntu's.
+  it "chains the triage refresh of its own feed's distribution only" do
+    operator = create(:operator)
+    attempt = AdvisoryRefreshAttempt.create!(kind: "manual", operator:, started_at: Time.current, feed: "ubuntu")
+    job = described_class.new
+    job.instance_variable_set(:@triage, true)
+    job.instance_variable_set(:@feed, Advisories::Feeds.for("ubuntu"))
+    job.instance_variable_set(:@operator, attempt.operator)
+    job.send(:refresh_triage)
+    expect(UbuntuTriageRefreshJob).to have_been_enqueued.once.with(operator_id: operator.id)
+    expect(DebianTriageRefreshJob).not_to have_been_enqueued
+    clear_enqueued_jobs
+    debian = described_class.new
+    debian.instance_variable_set(:@triage, true)
+    debian.instance_variable_set(:@feed, Advisories::Feeds.for("debian"))
+    debian.send(:refresh_triage)
+    expect(DebianTriageRefreshJob).to have_been_enqueued.once
+    expect(UbuntuTriageRefreshJob).not_to have_been_enqueued
+  end
+
   # VT-D03 (#257): the same "Refresh now" refreshes KEV and EPSS after the advisory data, each on its own job, under the
   # one cool-down and audit entry; a signal's failure never changes the advisory refresh's outcome.
   describe "the exploitation signals after a manual refresh (VT-D03)" do

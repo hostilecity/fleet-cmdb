@@ -10,8 +10,9 @@ require "fugit" # Solid Queue's own parser for config/recurring.yml schedules
 # One panel per tracker (UB-TRACKERS, UB-S41; approved mockups ubuntu/data-sources.html and data-sources-states.html):
 # Debian's as before, always; another tracker's once an active host uses one of its releases or it has stored data
 # (shown?), so a Debian-only server's page is as before, in the same statements (the panels share the freshness and
-# the active hosts' counts). A tracker this server has no source for (Ubuntu's until
-# UB-TRIAGE-SOURCE) is drawn as "not available".
+# the active hosts' counts). A tracker this server has no source for is drawn as "not available" (none since
+# UB-TRIAGE-SOURCE). Ubuntu's panel (UB-TRIAGE-SOURCE; approved mockups ubuntu/data-sources.html and
+# data-sources-states.html) counts each release's rows over its pockets, by Ubuntu's status, with those in ESM pockets.
 class TriageDataSources
   RECENT_IMPORTS = 10
   SCHEDULE_KEY = "debian_triage_refresh".freeze
@@ -64,7 +65,26 @@ class TriageDataSources
   def configured? = !DebianTriage::Trackers.url(tracker).nil?
 
   # The tracker's host and path, never a query string; nil when the refresh is off.
-  def source = configured? ? DebianTriage.feed.source : nil
+  def source = DebianTriage::Trackers.source(tracker)
+
+  # Ubuntu's rows of the releases active hosts use, over their pockets, in one query: { release => { "entries" =>,
+  # "statuses" => { status => n } (most first), "pro" => { "esm-apps" => n } } }.
+  def ubuntu_counts
+    @ubuntu_counts ||= begin
+      used = releases.map(&:release)
+      pockets = used.flat_map { |release| UbuntuTriage.pockets(release) }
+      rows = pockets.empty? ? {} : TriageEntry.where(tracker:, release: pockets).group(:release, :status).count
+      used.to_h do |release|
+        mine = rows.select { |(pocket, _), _| UbuntuTriage.release_of(pocket) == release }
+        statuses = mine.each_with_object(Hash.new(0)) { |((_, status), n), all| all[status] += n }.sort_by { |status, n| [ -n, status ] }.to_h
+        pro = mine.each_with_object(Hash.new(0)) { |((pocket, _), n), all| (service = UbuntuTriage.pro_pocket(pocket)) && all[service] += n }
+        [ release, { "entries" => statuses.values.sum, "statuses" => statuses, "pro" => pro.sort.to_h } ]
+      end
+    end
+  end
+
+  # The newest import that stored data, for its counts and its file's date (Ubuntu's panel).
+  def last_stored = defined?(@last_stored) ? @last_stored : (@last_stored = TriageImport.where(tracker:).stored.where.not("counts ? 'not_modified'").order(finished_at: :desc, id: :desc).first)
 
   def statuses = @statuses ||= DebianTriage::Freshness.statuses(now: @now).select { |status| status.tracker == tracker }
 
@@ -76,14 +96,14 @@ class TriageDataSources
     @releases ||= begin
       hosts = host_counts
       used = statuses.select { |status| used?(status.release) }
-      counts = entry_counts(used.map(&:release))
+      counts = debian? ? entry_counts(used.map(&:release)) : {}
       held = held_import&.counts&.fetch("releases", {}) || {}
       used.map do |status|
         id, version_id = release_os(status.release)
         entries, open, no_dsa, postponed, ignored = counts.fetch(status.release, [ 0, 0, 0, 0, 0 ])
         Release.new(status:, name: [ id.to_s.capitalize, version_id ].compact.join(" "), ecosystem: Ecosystems::TABLE[[ id.to_s, version_id.to_s ]],
                     hosts: hosts[status.release], entries:, open:, no_dsa:, postponed:, ignored:,
-                    held: held.dig(status.release, "outcome") == "held_back", unsynced:)
+                    held: DebianTriage::Freshness.pockets(tracker, status.release).any? { |pocket| held.dig(pocket, "outcome") == "held_back" }, unsynced:)
       end
     end
   end

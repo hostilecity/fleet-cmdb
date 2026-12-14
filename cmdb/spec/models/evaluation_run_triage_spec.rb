@@ -40,7 +40,7 @@ RSpec.describe EvaluationRun::Triage do
   it "claims every change pending as it starts, a page at a time by keyset, and leaves a change recorded between pages for the next run" do
     cves = Array.new(2_500) { |i| format("CVE-2026-%05d", i + 1) }
     late = TriageSignalChange.connection.select_value("SELECT #{TriageSignalChange::NEXT_ID}") # an import's id, taken before it commits
-    TriageSignalChange.record!(:tracker, cve_ids: cves)
+    TriageSignalChange.record!(:tracker, cve_ids: cves, tracker: "debian")
     upto = TriageSignalChange.maximum(:id)
     record = run("daily")
     pages = []
