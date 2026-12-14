@@ -85,9 +85,10 @@ systemctl daemon-reexec
 install -D -m 0755 "$binary" /usr/local/lib/fleet-agent-smoke/fleet-agent
 # The oomchild run's dpkg-query (8): the real one, run after the wrapper makes itself the OOM killer's first choice
 # (#434). Raising a process's own oom_score_adj needs no privilege, so the unit's sandbox allows it.
-install -m 0755 /usr/bin/dpkg-query /usr/local/lib/fleet-agent-smoke/dpkg-query.real
+# Its file name stays dpkg-query, which is the name the kernel logs for the victim.
+install -D -m 0755 /usr/bin/dpkg-query /usr/local/lib/fleet-agent-smoke/real/dpkg-query
 printf '%s\n' '#!/bin/sh' 'echo 1000 > /proc/self/oom_score_adj || exit 70' \
-    'exec /usr/local/lib/fleet-agent-smoke/dpkg-query.real "$@"' > /usr/local/lib/fleet-agent-smoke/dpkg-query-oomchild
+    'exec /usr/local/lib/fleet-agent-smoke/real/dpkg-query "$@"' > /usr/local/lib/fleet-agent-smoke/dpkg-query-oomchild
 chmod 0755 /usr/local/lib/fleet-agent-smoke/dpkg-query-oomchild
 
 # A throwaway CA and a localhost server certificate it signs (the agent, rightly, refuses a self-signed
