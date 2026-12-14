@@ -30,6 +30,10 @@
 #    not the agent. OOMPolicy=stop must stop the whole unit (result oom-kill); with `continue`, the agent
 #    would carry on under the same pressure. Every run here starts under DefaultOOMPolicy=continue (a
 #    system.conf.d drop-in, undone at the end), so it is the unit's own line that stops it, not the default.
+#    The kernel kills the process it scores highest, by memory, and about 1 run in 70 that was the agent (#434).
+#    So this run's dpkg-query is a wrapper that raises its own oom_score_adj to 1000 and runs the real one: the
+#    child is the certain first victim, as the test intends. The check reads the first OOM kill in the cgroup,
+#    and prints them all.
 set -eu
 
 binary=${1:?usage: sudo scripts/sandbox-smoke.sh BINARY [UNIT]}
@@ -79,6 +83,12 @@ systemctl daemon-reexec
 
 # The binary outside the home directories, as installed (ProtectHome= makes /home read-only, not hidden).
 install -D -m 0755 "$binary" /usr/local/lib/fleet-agent-smoke/fleet-agent
+# The oomchild run's dpkg-query (8): the real one, run after the wrapper makes itself the OOM killer's first choice
+# (#434). Raising a process's own oom_score_adj needs no privilege, so the unit's sandbox allows it.
+install -m 0755 /usr/bin/dpkg-query /usr/local/lib/fleet-agent-smoke/dpkg-query.real
+printf '%s\n' '#!/bin/sh' 'echo 1000 > /proc/self/oom_score_adj || exit 70' \
+    'exec /usr/local/lib/fleet-agent-smoke/dpkg-query.real "$@"' > /usr/local/lib/fleet-agent-smoke/dpkg-query-oomchild
+chmod 0755 /usr/local/lib/fleet-agent-smoke/dpkg-query-oomchild
 
 # A throwaway CA and a localhost server certificate it signs (the agent, rightly, refuses a self-signed
 # CA certificate presented as the server's own).
@@ -128,7 +138,8 @@ EOF
     case "$name" in
         large) set -- "$@" --property="BindReadOnlyPaths=$tmp/dpkg-large:/var/lib/dpkg" ;;
         # After the unit's own MemoryMax=, so this one applies.
-        oomchild) set -- "$@" --property="BindReadOnlyPaths=$tmp/dpkg-large:/var/lib/dpkg" --property=MemoryMax=48M ;;
+        oomchild) set -- "$@" --property="BindReadOnlyPaths=$tmp/dpkg-large:/var/lib/dpkg" --property=MemoryMax=48M \
+            --property="BindReadOnlyPaths=/usr/local/lib/fleet-agent-smoke/dpkg-query-oomchild:/usr/bin/dpkg-query" ;;
     esac
     sleep 1
     if ! out=$(systemd-run "$@" /usr/local/lib/fleet-agent-smoke/fleet-agent run --config "$etc/config.toml" 2>&1); then
@@ -313,8 +324,12 @@ until state=$(systemctl show fleet-agent-smoke-oomchild -p ActiveState --value) 
     sleep 1
 done
 result=$(systemctl show fleet-agent-smoke-oomchild -p Result --value)
-victim=$(journalctl -k --since "@$started" --no-pager -o cat \
-    | grep -F "oom_memcg=/system.slice/fleet-agent-smoke-oomchild.service" | sed -n 's/.*,task=\([^,]*\),.*/\1/p' | tail -n 1)
-[ "$victim" = dpkg-query ] || limits_failed "the oomchild run's OOM victim was '${victim:-none}', not dpkg-query" oomchild
+# Every OOM kill in the cgroup, first to last. The first is the one the limit caused; a later one (the agent, had it
+# allocated again before systemd stopped the unit) does not change which process the limit took.
+victims=$(journalctl -k --since "@$started" --no-pager -o cat \
+    | grep -F "oom_memcg=/system.slice/fleet-agent-smoke-oomchild.service" | sed -n 's/.*,task=\([^,]*\),.*/\1/p' | xargs)
+echo "sandbox-smoke: OOM kills in the oomchild service, first to last: ${victims:-none}"
+victim=${victims%% *}
+[ "$victim" = dpkg-query ] || limits_failed "the oomchild run's first OOM victim was '${victim:-none}', not dpkg-query (all: ${victims:-none})" oomchild
 [ "$result" = oom-kill ] || limits_failed "the oomchild service ended with result $result, not oom-kill" oomchild
 echo "sandbox-smoke: OOMPolicy=$oom_policy, under DefaultOOMPolicy=$(systemctl show -p DefaultOOMPolicy --value): the kernel killed the agent's dpkg-query, and systemd stopped the whole unit (result $result)"
