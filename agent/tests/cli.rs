@@ -407,7 +407,9 @@ fn verify_release_refuses_a_release_signed_by_a_key_it_does_not_embed() {
     // A throwaway key, generated here: the binary under test embeds only the keys in
     // release-keys/, so this release must not verify.
     let scratch = Scratch::new("verify-release");
-    let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    let pair =
+        // Ed25519 explicitly: minisign 0.11 defaults to SLH-DSA, and our release keys are Ed25519.
+        minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap();
     let binary = b"not really a binary";
     let sha: String = ring::digest::digest(&ring::digest::SHA256, binary)
         .as_ref()

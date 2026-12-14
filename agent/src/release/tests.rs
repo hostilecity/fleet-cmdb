@@ -13,7 +13,9 @@ pub(crate) struct TestKey {
 impl TestKey {
     pub(crate) fn generate() -> Self {
         Self {
-            pair: minisign::KeyPair::generate_unencrypted_keypair().expect("generate a key"),
+            // Ed25519 explicitly: minisign 0.11 defaults to SLH-DSA, and our release keys are Ed25519.
+            pair: minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+                .expect("generate a key"),
         }
     }
 
