@@ -247,6 +247,12 @@ RSpec.describe "advisories rake tasks" do
       expect(output).to include("osv-all.tar.xz: 14 CVE documents (0 for no kept release, 2 USN documents skipped), 81 rows, 1 statements about single binary packages skipped, 0 malformed.",
                                 "  resolute: 78 entries in the file, 0 stored before, 0 dropped, replaced", "  esm-apps/resolute: 3 entries in the file")
       expect(TriageImport.where(tracker: "ubuntu").sole).to have_attributes(origin: "file", state: "succeeded")
+      # Growth past the guard is held back with the exact ALLOW_GROWTH (review of #460).
+      stub_const("UbuntuTriage::Import::GROWTH_FLOOR", 0)
+      grown = vex_archive(vex_fixture_entries.merge("vex/cve/2026/CVE-2026-1.json" => vex_document(vex_statement("CVE-2026-0001", "affected", (1..10).map { |i| vex_purl("acme#{i}", "1.0") })))).to_s
+      expect { expect { run("advisories:triage_import", "FILE" => grown, "TRACKER" => "ubuntu") }.to output(/ALLOW_GROWTH=resolute:10 bin\/rails advisories:triage_import TRACKER=ubuntu/).to_stderr }
+        .to raise_error(SystemExit)
+      expect(run("advisories:triage_import", "FILE" => grown, "TRACKER" => "ubuntu", "ALLOW_GROWTH" => "resolute:10")).to include("  resolute: 88 entries in the file, 78 stored before")
       saved = UbuntuTriage.config.url
       UbuntuTriage.config.url = nil
       expect(run("advisories:triage_refresh", "TRACKER" => "ubuntu")).to eq("No Ubuntu triage source is configured (FLEET_UBUNTU_TRIAGE_URL is empty).\n")

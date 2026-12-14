@@ -58,8 +58,9 @@ RSpec.describe "Ubuntu's triage in the dashboard", :signed_in, type: :request do
       "libjava-xmlbuilder-java" => [ [ "Ubuntu: needs triage · priority medium", nil ] ],
       "libphp-adodb" => [ [ "Ubuntu: deferred", nil ] ],
       "matanza" => [ [ "Ubuntu: ignored, will not fix in resolute", "Ubuntu's reason: cmake 3.20.5 and forward uses expat 2.2.10+." ] ], # quoted by its q element
-      # This host has no Ubuntu Pro: the esm-apps row is shown as that pocket's, never as the host's own.
-      "node-postcss" => [ [ "Ubuntu: not affected in resolute for Ubuntu Pro (esm-apps)", nil ] ],
+      # This host has no Ubuntu Pro: esm-apps' not-affected describes another build, so the honest line is "no entry"
+      # (review of #460).
+      "node-postcss" => [ [ "Ubuntu triage not available", "Ubuntu's triage has no entry for CVE-2023-44270 in resolute." ] ],
       "ocsinventory-server" => [ [ "Ubuntu: does not exist in resolute", nil ] ],
       "tar" => [ [ "Ubuntu: released in 1.35+dfsg-4ubuntu0.4", nil ] ]
     )
@@ -67,11 +68,31 @@ RSpec.describe "Ubuntu's triage in the dashboard", :signed_in, type: :request do
     expect([ page.at_css("#state_filters").text.squish, VulnerabilityFinding.where(host:).pluck(:state, :bucket).sort_by(&:to_s) ]).to eq(before)
     expect(page.text).not_to match(/Debian(: | triage|'s triage|'s tracker)/)
 
+    # No status but a released fix of a pocket the host does not read is shown (review of #460): ignored and dne neither.
+    %w[ignored dne].each do |status|
+      TriageEntry.where(tracker: "ubuntu", package: "node-postcss").update_all(status:)
+      get "/hosts/#{host.id}/vulnerabilities"
+      expect(tab_lines["node-postcss"]).to eq([ [ "Ubuntu triage not available", "Ubuntu's triage has no entry for CVE-2023-44270 in resolute." ] ]), status
+    end
+
     # The chip: deferred and ignored, read from the host's own pockets, counted and filtering as Debian's does. An ESM
     # pocket's row never counts on a host without Pro.
     TriageEntry.where(tracker: "ubuntu", package: "node-postcss").update_all(status: "ignored")
     get "/hosts/#{host.id}/vulnerabilities"
     expect(words(page.at_css("#triage_filter"))).to eq("Ubuntu: fix deferred or not planned 2")
+
+    # On a Pro host the esm-apps row is its own, and is named by its pocket (review of #460).
+    VulnerabilityFinding.where(host:).update_all(last_ecosystem: "Ubuntu:26.04:LTS+pro")
+    HostVulnerabilityEvaluation.where(host:).update_all(ecosystem: "Ubuntu:26.04:LTS+pro")
+    get "/hosts/#{host.id}/vulnerabilities"
+    expect(tab_lines["node-postcss"]).to eq([ [ "Ubuntu: ignored, will not fix in esm-apps/resolute (Ubuntu Pro)", nil ] ])
+    expect(words(page.at_css("#triage_filter"))).to eq("Ubuntu: fix deferred or not planned 3")
+    TriageEntry.where(tracker: "ubuntu", package: "node-postcss").update_all(status: "needs_triage", priority: "medium")
+    get "/hosts/#{host.id}/vulnerabilities"
+    expect(tab_lines["node-postcss"]).to eq([ [ "Ubuntu: needs triage in esm-apps/resolute (Ubuntu Pro) · priority medium", nil ] ])
+    VulnerabilityFinding.where(host:).update_all(last_ecosystem: "Ubuntu:26.04:LTS")
+    HostVulnerabilityEvaluation.where(host:).update_all(ecosystem: "Ubuntu:26.04:LTS")
+    TriageEntry.where(tracker: "ubuntu", package: "node-postcss").update_all(status: "ignored", priority: nil)
     get "/hosts/#{host.id}/vulnerabilities", params: { triage: "deferred_or_ignored" }
     expect(tab_lines.keys).to eq(%w[libphp-adodb matanza])
     expect(page.at_css("#triage_filter a")["aria-current"]).to eq("true")
@@ -92,6 +113,15 @@ RSpec.describe "Ubuntu's triage in the dashboard", :signed_in, type: :request do
     line = page.at_css("#package_findings .triage")
     expect(line.dup.tap { |n| n.css(".why").each(&:remove) }.text.squish).to eq("Ubuntu: released for Ubuntu Pro (esm-apps) in 8.5.8+~cs9.3.30-1ubuntu0.1~esm1")
     expect(line.at_css(".why").text.squish).to eq("Fix needs Ubuntu Pro. Ubuntu's page for CVE-2023-44270") # the advisory is the CVE's own record
+    # A Pro host lacking esm-apps needs that service, not Pro (review of #460); one reading the pocket needs nothing.
+    { "Ubuntu:26.04:LTS+pro-infra" => "Fix needs esm-apps. Ubuntu's page for CVE-2023-44270", "Ubuntu:26.04:LTS+pro-apps" => "Ubuntu's page for CVE-2023-44270" }.each do |profile, why|
+      VulnerabilityFinding.where(host:).update_all(last_ecosystem: profile)
+      HostVulnerabilityEvaluation.where(host:).update_all(ecosystem: profile)
+      get "/hosts/#{host.id}/vulnerabilities/package", params: { package: "node-postcss" }
+      expect(page.at_css("#package_findings .triage .why").text.squish).to eq(why), profile
+    end
+    VulnerabilityFinding.where(host:).update_all(last_ecosystem: "Ubuntu:26.04:LTS")
+    HostVulnerabilityEvaluation.where(host:).update_all(ecosystem: "Ubuntu:26.04:LTS")
     expect(line.at_css(".why a")["href"]).to eq("https://ubuntu.com/security/CVE-2023-44270")
     expect(UbuntuTriage.cve_url_for("CVE-2023-44270\"><script>")).to be_nil
     get "/hosts/#{host.id}/vulnerabilities/package", params: { package: "matanza", state: "open", triage: "deferred_or_ignored" }
@@ -131,6 +161,14 @@ RSpec.describe "Ubuntu's triage in the dashboard", :signed_in, type: :request do
       expect(page.at_css("#ubuntu_triage_import_list td:nth-child(4)").text.squish).to start_with("esm-apps/resolute: 3 kept; resolute: 78 kept; 14 documents read")
       expect(page.at_css("#ubuntu_triage_freshness, #ubuntu_triage_not_available")).to be_nil
     end
+    # Counts come from the import (review of #460), and a read past half the limit warns.
+    import = TriageImport.where(tracker: "ubuntu").sole
+    import.update!(counts: import.counts.merge("read_seconds" => 1_000))
+    expect(TriageImport.where(tracker: "ubuntu").sole.counts["stored_statuses"]).to include("resolute" => a_hash_including("needed" => 21), "esm-apps/resolute" => a_hash_including("not_affected" => 2))
+    TriageEntry.where(tracker: "ubuntu").delete_all # the panel reads the import's counts, not the rows
+    get "/data-sources"
+    expect(page.at_css("#ubuntu_triage_releases tbody tr td:nth-child(4)").text).to start_with("81 entries")
+    expect(words(page.at_css("#ubuntu_triage_slow"))).to start_with("The last import took 17 minutes to read, more than half its 30-minute limit.")
     UbuntuTriage.config.url = nil
     get "/data-sources"
     expect(words(page.at_css("#ubuntu_triage_off"))).to start_with("Ubuntu's triage: turned off on this server. FLEET_UBUNTU_TRIAGE_URL is empty.")
@@ -146,6 +184,11 @@ RSpec.describe "Ubuntu's triage in the dashboard", :signed_in, type: :request do
     expect(page.at_css("#triage_filter")).to be_nil # no chip from data that is out of date
     expect(page.text).not_to include("no triage source")
     expect(page.at_css(".triage.na .why").text.squish).to eq("Ubuntu's triage data is older than 48 hours (last imported 2026-11-02 09:00 UTC).")
+    # The chip's filter, from a bookmark made while the data was current, is ignored while the chip is hidden (review of
+    # #460): every open finding is listed, and the form does not carry the filter on.
+    get "/hosts/#{host.id}/vulnerabilities", params: { triage: "deferred_or_ignored" }
+    expect(page.css("#untriaged_list > tbody").size).to eq(7)
+    expect(page.at_css("#finding_filters input[name=triage]")).to be_nil
     get "/data-sources"
     expect(words(page.at_css("#ubuntu_triage_freshness"))).to start_with("Out of date since 2026-11-02 09:00 UTC, so not shown beside findings. resolute last imported")
     expect(page.text).not_to include("Ubuntu's triage: not available")

@@ -60,7 +60,8 @@ namespace :advisories do
     importer = tracker == UbuntuTriage::TRACKER ? UbuntuTriage::Import : DebianTriage::Import
     begin
       reader = tracker == UbuntuTriage::TRACKER ? UbuntuTriage.reader(path) : DebianTriage::Reader.new(path)
-      import = importer.new(origin: "file", source:, allowed_drops: AdvisoriesTask.allowance(ENV["ALLOW_DROPS"], "ALLOW_DROPS", "trixie:120")).call(reader)
+      import = importer.new(origin: "file", source:, allowed_drops: AdvisoriesTask.allowance(ENV["ALLOW_DROPS"], "ALLOW_DROPS", "trixie:120"),
+                            **AdvisoriesTask.growth(tracker)).call(reader)
     rescue Advisories::Unreadable => e
       importer.record_failure(origin: "file", source:, reason: e.message)
       abort "Nothing imported: #{e.message}"
@@ -74,7 +75,7 @@ namespace :advisories do
     tracker = AdvisoriesTask.tracker!(ENV["TRACKER"])
     job = Advisories::ManualRefresh.triage_job(tracker).new
     begin
-      import = job.perform(allowed_drops: AdvisoriesTask.allowance(ENV["ALLOW_DROPS"], "ALLOW_DROPS", "trixie:120"))
+      import = job.perform(allowed_drops: AdvisoriesTask.allowance(ENV["ALLOW_DROPS"], "ALLOW_DROPS", "trixie:120"), **AdvisoriesTask.growth(tracker))
     rescue StandardError => e
       abort "Refresh failed: #{job.give_up(e).reason}"
     end
@@ -137,10 +138,17 @@ module AdvisoriesTask
 
     value.split(",").to_h do |pair|
       key, _, count = pair.strip.rpartition(":")
-      abort "#{name} must be #{name == 'ALLOW_DROPS' ? 'release' : 'ecosystem'}:count pairs separated by commas, such as #{example} (got #{pair.strip.inspect})" unless key.present? && count.match?(/\A\d+\z/)
+      abort "#{name} must be #{name == 'ALLOW_WITHDRAWALS' ? 'ecosystem' : 'release'}:count pairs separated by commas, such as #{example} (got #{pair.strip.inspect})" unless key.present? && count.match?(/\A\d+\z/)
 
       [ key, Integer(count, 10) ]
     end
+  end
+
+  # ALLOW_GROWTH=resolute:40000, Ubuntu's growth guard's confirmation (UbuntuTriage::Import); Debian's import has none.
+  def growth(tracker)
+    return {} unless tracker == UbuntuTriage::TRACKER
+
+    { allowed_growth: allowance(ENV["ALLOW_GROWTH"], "ALLOW_GROWTH", "resolute:40000") }
   end
 
   # A triage import's counts; for one held back, the releases that kept their data and the exact allowance.
@@ -166,7 +174,10 @@ module AdvisoriesTask
     return unless import.state == "held_back"
 
     held = counts["releases"].select { |_, c| c["outcome"] == "held_back" }
-    abort "Held back: #{import.reason}.\nIf that is right, run it again with ALLOW_DROPS=#{held.map { |r, c| "#{r}:#{c['dropped']}" }.join(',')} #{command}"
+    drops = held.select { |_, c| c["dropped"].to_i.positive? }.map { |r, c| "#{r}:#{c['dropped']}" }
+    growth = held.select { |_, c| c["in_file"].to_i > c["stored"].to_i }.map { |r, c| "#{r}:#{c['in_file'].to_i - c['stored'].to_i}" }
+    allow = [ ("ALLOW_DROPS=#{drops.join(',')}" if drops.any?), ("ALLOW_GROWTH=#{growth.join(',')}" if growth.any? && import.tracker == UbuntuTriage::TRACKER) ].compact
+    abort "Held back: #{import.reason}.\nIf that is right, run it again with #{allow.join(' ')} #{command}"
   end
 
   # The refusal with the counts, and the command that allows exactly them.

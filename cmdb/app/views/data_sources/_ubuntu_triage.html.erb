@@ -25,6 +25,10 @@
         <% if failed.positive? %><%= failed == 1 ? "The last refresh failed" : "The last #{failed} refreshes failed" %> (see the <%= link_to "failed jobs", failed_jobs_path %>).<% end %>
         The triage rules still use the last imported data, flagged stale (ADR 0032 point 4), and Ubuntu hosts' tier says "Ubuntu's triage data is out of date".</p></div>
   <% end %>
+  <% if (seconds = tracker.slow_read) %>
+    <div class="notice" role="status" id="ubuntu_triage_slow"><strong>The last import took <%= pluralize((seconds / 60.0).ceil, "minute") %> to read, more than half its <%= UbuntuTriage::TIME_LIMIT / 60 %>-minute limit.</strong>
+      <p>The archive grows as the release ages. Past the limit the refresh fails and nothing is imported; see <span class="mono">docs/operations/health-and-jobs.md</span>, "Ubuntu triage".</p></div>
+  <% end %>
   <% if held %>
     <% outcomes = held.counts["releases"].to_h.select { |_, o| o.is_a?(Hash) && o["outcome"] == "held_back" }.sort %>
     <div class="notice" role="status" id="ubuntu_triage_held"><strong>The last refresh was held back.</strong>

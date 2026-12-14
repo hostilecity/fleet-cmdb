@@ -34,6 +34,10 @@ module UbuntuTriage
   # Caps of the VEX archive (UB-SPIKE, 2026-12-08, about 3x headroom): 81.8 MiB compressed, 31.0 GiB decompressed, 87,702
   # entries, the largest 16.6 MiB; the value cap and the 30-minute limit are UB-OSV's.
   VEX_LIMITS = Advisories::TarXzReader::Limits.new(record_bytes: 64.megabytes, entries: 300_000, total_bytes: 96.gigabytes, values: 1_000_000)
+  # The read's limit, in wall-clock seconds (a CLOCK_MONOTONIC deadline; the xz child gets as many CPU seconds), kept at 30
+  # minutes (owner, on the review of #460). The real archive read in 422 s on an idle 2-CPU VM, about 4x headroom on
+  # wall time; Data sources warns once a read takes more than half of it (counts "read_seconds"). The store step has its
+  # own limit (Import::STORE_SECONDS).
   TIME_LIMIT = 30.minutes.to_i
   # Canonical's attribution, shared with the Ubuntu OSV feed (UB-SPIKE, CC BY-SA 4.0).
   ATTRIBUTION = Advisories::Feeds::UBUNTU_ATTRIBUTION

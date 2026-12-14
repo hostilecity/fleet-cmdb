@@ -55,7 +55,7 @@ RSpec.describe UbuntuTriage::Import do
     import = import_ubuntu_triage(vex_archive(many.first(5).to_h)) # 15 of 20 resolute rows and the one esm-apps row gone
     expect(import.state).to eq("held_back")
     expect(import.releases).to eq(%w[esm-infra/resolute])
-    expect(import.reason).to eq("the archive would drop 1 of 1 stored esm-apps/resolute entries and 15 of 20 stored resolute entries, so those pockets keep their previous data")
+    expect(import.reason).to eq("the archive would drop 1 of 1 stored esm-apps/resolute entries and drop 15 of 20 stored resolute entries, so those pockets keep their previous data")
     expect(TriageEntry.where(tracker: "ubuntu").count).to eq(21)
     expect(AuditEntry.where(action: Audit::Actions::ADVISORY_TRIAGE_IMPORT_HELD_BACK).sole.changeset["tracker"]).to eq("ubuntu")
     expect(DebianTriage::Freshness.statuses.find { |s| s.tracker == "ubuntu" }.updated_at).to be_within(1.second).of(TriageImport.where(state: "succeeded").sole.finished_at)
@@ -137,5 +137,69 @@ RSpec.describe UbuntuTriage::Import do
     TriageEntry.create!(tracker: "ubuntu", release: "esm-apps/noble", package: "acme", cve_id: "CVE-2026-6000", status: "needed")
     import_ubuntu_triage(fixtures)
     expect(AuditEntry.last.changeset["removed"]).to start_with("dropped esm-apps/noble (1 entries: the release table no longer lists its release)")
+  end
+
+  # Review of #460: the read runs outside any transaction; only the store step holds one, with its own time limit.
+  it "reads outside the transaction, records the read's time, and stores within its own limit" do
+    reader = UbuntuTriage.reader(fixtures)
+    base = TriageEntry.connection.open_transactions
+    depths = []
+    allow(reader).to receive(:each).and_wrap_original { |each, &block| each.call { |entry| depths << TriageEntry.connection.open_transactions; block.call(entry) } }
+    import = described_class.new(origin: "file", source: "vex-all.tar.xz", releases: [ "resolute" ]).call(reader)
+    expect(depths.uniq).to eq([ base ])
+    expect(import.counts).to include("read_seconds" => an_instance_of(Integer), "store_seconds" => a_kind_of(Numeric))
+    # A statement past the time left (statement_timeout) refuses the import the same way; stubbed, so the example's own
+    # transaction is not aborted.
+    allow(TriageEntry.connection).to receive(:select_rows).and_call_original
+    allow(TriageEntry.connection).to receive(:select_rows).with(described_class::TALLY).and_raise(ActiveRecord::QueryCanceled)
+    expect { import_ubuntu_triage(fixtures) }.to raise_error(Advisories::Unreadable, "vex-all.tar.xz took longer than 5 minutes to store, so nothing was imported")
+    stub_const("#{described_class}::STORE_SECONDS", 0)
+    expect { import_ubuntu_triage(fixtures) }.to raise_error(Advisories::Unreadable, "vex-all.tar.xz took longer than 0 minutes to store, so nothing was imported")
+    expect(TriageImport.where(tracker: "ubuntu").count).to eq(1)
+  end
+
+  # Review of #460: only the differences are written, so an unchanged archive writes nothing.
+  it "writes only what changed" do
+    first = import_ubuntu_triage(fixtures)
+    expect(first.counts.dig("releases", "resolute", "written")).to eq(78)
+    ids = TriageEntry.where(tracker: "ubuntu").order(:id).pluck(:id)
+    again = import_ubuntu_triage(fixtures)
+    expect(again.counts["releases"].values.map { |o| o["written"] }).to all(eq(0))
+    expect(TriageEntry.where(tracker: "ubuntu").order(:id).pluck(:id)).to eq(ids) # the same rows, untouched
+    TriageEntry.find_by(tracker: "ubuntu", package: "dokuwiki").update!(reason: "older text")
+    expect(import_ubuntu_triage(fixtures).counts.dig("releases", "resolute")).to include("written" => 2, "changed" => 0) # a reason is rewritten, not handed over
+    expect(TriageEntry.find_by(tracker: "ubuntu", package: "dokuwiki").reason).to start_with("Minimal diff")
+  end
+
+  # Review of #460: rows are capped, and a pocket's abnormal growth is held back as its truncation is.
+  it "refuses an archive past the row cap, and holds back a pocket that grows too much" do
+    many = (1..20).to_h { |i| [ "vex/cve/2026/CVE-2026-#{1000 + i}.json", doc("CVE-2026-#{1000 + i}", "affected") ] }
+    stub_const("#{described_class}::MAX_ROWS", 10)
+    expect { import_ubuntu_triage(vex_archive(many)) }.to raise_error(Advisories::Unreadable, /has more than 10 rows for the kept releases/)
+    stub_const("#{described_class}::BATCH_ROWS", 1) # refused mid-read too, not taken for a malformed document
+    expect { import_ubuntu_triage(vex_archive(many)) }.to raise_error(Advisories::Unreadable, /has more than 10 rows for the kept releases/)
+    expect(TriageEntry.where(tracker: "ubuntu")).to be_empty
+    stub_const("#{described_class}::MAX_ROWS", 1_000_000)
+    stub_const("#{described_class}::GROWTH_FLOOR", 2)
+    import_ubuntu_triage(vex_archive(many.first(5).to_h))
+    held = import_ubuntu_triage(vex_archive(many))
+    expect(held).to have_attributes(state: "held_back", reason: "the archive would grow resolute from 5 to 20 entries, so that pocket keeps its previous data")
+    expect(TriageEntry.where(tracker: "ubuntu").count).to eq(5)
+    expect(import_ubuntu_triage(vex_archive(many), allowed_growth: { "resolute" => 14 })).to have_attributes(state: "held_back") # a ceiling
+    expect(import_ubuntu_triage(vex_archive(many), allowed_growth: { "resolute" => 15 })).to have_attributes(state: "succeeded")
+    expect(TriageEntry.where(tracker: "ubuntu").count).to eq(20)
+  end
+
+  # Review of #460: a document the mapping cannot handle, for any reason, is malformed and the import carries on.
+  it "counts a document that fails in any way as malformed, and stores the rest" do
+    allow(UbuntuTriage::Document).to receive(:parse).and_wrap_original do |parse, bytes, **options|
+      raise NoMethodError, "boom" if bytes.include?("CVE-2011-3727")
+
+      parse.call(bytes, **options)
+    end
+    import = import_ubuntu_triage(fixtures)
+    expect(import.state).to eq("succeeded")
+    expect(import.problems).to include({ "location" => "vex/cve/2011/CVE-2011-3727.json", "problem" => "could not be read (NoMethodError)" })
+    expect(TriageEntry.where(tracker: "ubuntu").count).to eq(80)
   end
 end

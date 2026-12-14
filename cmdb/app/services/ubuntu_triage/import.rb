@@ -5,23 +5,38 @@ module UbuntuTriage
   #
   # - Only the releases active hosts report are kept (DebianTriage::Releases.in_use("ubuntu"), as for Debian, #135), each in
   #   its pockets (UbuntuTriage.pockets: "resolute", "esm-infra/resolute", "esm-apps/resolute"), so ESM rows are never
-  #   dropped because no host reports a pocket. Every pocket is replaced on its own, in this one transaction, so readers
-  #   see a pocket's old rows or its new rows, never a mix.
+  #   dropped because no host reports a pocket.
+  # - Two steps (review of #460). The archive is read and mapped outside any transaction, into a temporary file of COPY
+  #   rows (about 30 MB for the real archive), so no transaction, xid or pooled connection is held for the minutes the
+  #   read takes. Then one short transaction takes the lock, copies the file into a staging table, and applies each
+  #   pocket's changes: readers see a pocket's old rows or its new rows, never a mix. That step has its own time limit
+  #   (STORE_SECONDS, each statement and the whole), apart from the read's wall-clock limit (UbuntuTriage::TIME_LIMIT),
+  #   and the read's wall time is recorded (counts "read_seconds") so Data sources can warn before the limit bites.
+  # - Only the differences are written: a row the archive no longer has, or whose stored values changed, is deleted, and
+  #   a new or changed one inserted, so an unchanged archive writes nearly nothing (review of #460).
+  # - Rows are capped (MAX_ROWS, about 3x the real archive's 322,036): an archive that would stage more is refused and
+  #   stores nothing, so disk, not only memory, is bounded (threat model U3).
   # - Documents: vex/cve/ documents are read (UbuntuTriage::Document); vex/usn/ documents repeat the CVE documents' fixed
   #   statements and are skipped and counted, as are other documents (the reader counts other files). A document whose bytes name no kept release is skipped
   #   before it is parsed (skipped_other_releases): it cannot hold one of its rows.
-  # - The rows are staged with COPY, in batches flushed by row count and by size, so memory holds at most one document and
-  #   one batch. A (pocket, source, CVE) given twice (none on 2026-12-08) is stored once, counted as repeated, and when
+  # - The rows are written in batches flushed by row count and by size, so memory holds at most one document and one
+  #   batch. A (pocket, source, CVE) given twice (none on 2026-12-08) is stored once, counted as repeated, and when
   #   the copies disagree the less Ignorable one is kept (ADR 0036 section 5's rule for two rows), counted as conflicting.
   # - Truncation guard (as Debian's): a pocket whose stored rows the archive would drop more than
   #   Advisories.config.withdraw_share of keeps its previous rows, and the import is held back with the counts, each pocket
-  #   against its own previous count. allowed_drops ({ "esm-apps/resolute" => 40 }) is a ceiling, not a bypass.
+  #   against its own previous count. allowed_drops ({ "esm-apps/resolute" => 40 }) is a ceiling, not a bypass. The
+  #   growth guard matches it (review of #460): a pocket with stored rows that would grow by more than that share, and by
+  #   more than GROWTH_FLOOR rows, is held back too; allowed_growth names a ceiling for a pocket (other pockets keep the
+  #   rule). An empty pocket (a first import, or esm-infra filling) may grow up to MAX_ROWS.
   # - A pocket no kept release has is deleted without the guard, and the audit entry says so.
   # - The rows each pocket's replacement adds, or changes in what the triage rules read (status, priority, fixed version),
   #   or drops are handed to the daily coalesced re-triage as TriageSignalChange kind tracker, tracker "ubuntu", in the
   #   import's transaction. Nothing here touches a finding.
-  # - A document that cannot be read is a problem (malformed, the first PROBLEM_LIMIT listed); an archive that cannot be
-  #   read (a cap, the time limit, corruption: Advisories::Unreadable) stores nothing.
+  # - A document that cannot be read, for any reason, is a problem (malformed, the first PROBLEM_LIMIT listed) and the
+  #   import carries on, as the OSV import does; an archive that cannot be read (a cap, the time limit, corruption:
+  #   Advisories::Unreadable) stores nothing.
+  # - Data sources' counts per pocket and status are stored with the import (counts "stored_statuses"), so its panel
+  #   reads no rows.
   class Import
     LOCK_KEY = "ubuntu_triage.import".freeze
     BATCH_ROWS = 2_000
@@ -32,8 +47,15 @@ module UbuntuTriage
     COPY_ENCODER = PG::TextEncoder::CopyRow.new
     CVE_DOCUMENTS = "vex/cve/".freeze
     USN_DOCUMENTS = "vex/usn/".freeze
-    COUNTS = %w[documents statements rows binary_only no_distro other_pockets skipped_usn skipped_other_documents skipped_other_releases
-                malformed repeated conflicting].freeze
+    COUNTS = %w[documents statements rows binary_only no_distro other_pockets encoded_products skipped_usn skipped_other_documents
+                skipped_other_releases malformed repeated conflicting].freeze
+    # Staged rows per import: about 3x the real archive's 322,036 (2026-12-08), sized like the other VEX caps.
+    MAX_ROWS = 1_000_000
+    # The store step's time limit, apart from the read's.
+    STORE_SECONDS = 300
+    # A pocket may grow by Advisories.config.withdraw_share of its stored rows, and always by this many.
+    GROWTH_FLOOR = 1_000
+    PICK = "ubuntu_triage_picked".freeze
     NO_HOSTS = "no active host reports a Ubuntu release in the release table (config/triage_releases.yml), so nothing was imported".freeze
     # Most Ignorable last: when two copies of a row disagree, the first in this order is kept (ADR 0036 section 5).
     CAUTION = %w[ignored needed pending needs_triage deferred released not_affected dne].freeze
@@ -46,17 +68,16 @@ module UbuntuTriage
       FROM (SELECT release, package, cve_id, count(*) AS n, count(DISTINCT (status, priority, fixed_version)) AS versions
             FROM #{STAGING} GROUP BY release, package, cve_id) g GROUP BY release
     SQL
+    # The staged rows, one per (pocket, package, CVE): the least Ignorable copy, then the first read.
+    PICKED = "CREATE TEMPORARY TABLE #{PICK} ON COMMIT DROP AS SELECT DISTINCT ON (release, package, cve_id) #{COLUMNS.join(', ')} " \
+             "FROM #{STAGING} ORDER BY release, package, cve_id, #{caution_sql('status')}, seq".freeze
     # A stored row the archive no longer has.
-    NOT_STAGED = "NOT EXISTS (SELECT 1 FROM #{STAGING} s WHERE s.release = triage_entries.release AND s.package = triage_entries.package " \
-                 "AND s.cve_id = triage_entries.cve_id)".freeze
-    # The staged rows of the pocket :pocket, one per (package, CVE): the least Ignorable copy, then the first read.
-    PICKED = "SELECT DISTINCT ON (package, cve_id) #{COLUMNS.join(', ')} FROM #{STAGING} WHERE release = :pocket " \
-             "ORDER BY package, cve_id, #{caution_sql('status')}, seq".freeze
-    INSERT = "INSERT INTO triage_entries (tracker, #{COLUMNS.join(', ')}) SELECT :tracker, #{COLUMNS.join(', ')} FROM (#{PICKED}) p".freeze
-    # The rows of the pocket the archive adds, changes in what the triage rules read (status, priority, fixed version), or
-    # drops, with :tracker and :pocket bound.
+    NOT_PICKED = "NOT EXISTS (SELECT 1 FROM #{PICK} p WHERE p.release = triage_entries.release AND p.package = triage_entries.package " \
+                 "AND p.cve_id = triage_entries.cve_id)".freeze
+    # The rows of the pocket :pocket the archive adds, changes in what the triage rules read (status, priority, fixed
+    # version), or drops, with :tracker and :pocket bound.
     DIFF = <<~SQL.squish.freeze
-      WITH s AS (#{PICKED}),
+      WITH s AS (SELECT package, cve_id, status, priority, fixed_version FROM #{PICK} WHERE release = :pocket),
       e AS (SELECT package, cve_id, status, priority, fixed_version FROM triage_entries WHERE tracker = :tracker AND release = :pocket),
       d AS (SELECT COALESCE(s.cve_id, e.cve_id) AS cve_id, e.package IS NULL AS added, s.package IS NULL AS dropped
             FROM s FULL JOIN e ON e.package = s.package AND e.cve_id = s.cve_id
@@ -67,6 +88,18 @@ module UbuntuTriage
     HAND_OVER = "#{DIFF} INSERT INTO triage_signal_changes (id, kind, tracker, cve_id, created_at) " \
                 "SELECT #{TriageSignalChange::NEXT_ID}, 'tracker', :tracker, cve_id, now() FROM (SELECT DISTINCT cve_id FROM d) changed " \
                 "ON CONFLICT #{TriageSignalChange::CVE_TARGET} #{TriageSignalChange::ON_CONFLICT_SET}".freeze
+    # Only the differences (review of #460): every stored row of the pocket that the archive does not have with the same
+    # values goes, and every picked row not stored (new, or just deleted as changed) comes in.
+    DELETE_CHANGED = <<~SQL.squish.freeze
+      DELETE FROM triage_entries e WHERE e.tracker = :tracker AND e.release = :pocket AND NOT EXISTS
+        (SELECT 1 FROM #{PICK} p WHERE p.release = e.release AND p.package = e.package AND p.cve_id = e.cve_id
+           AND (p.status, p.priority, p.urgency_raw, p.fixed_version, p.reason) IS NOT DISTINCT FROM (e.status, e.priority, e.urgency_raw, e.fixed_version, e.reason))
+    SQL
+    INSERT_NEW = <<~SQL.squish.freeze
+      INSERT INTO triage_entries (tracker, #{COLUMNS.join(', ')}) SELECT :tracker, #{COLUMNS.map { |c| "p.#{c}" }.join(', ')} FROM #{PICK} p
+      WHERE p.release = :pocket AND NOT EXISTS
+        (SELECT 1 FROM triage_entries e WHERE e.tracker = :tracker AND e.release = p.release AND e.package = p.package AND e.cve_id = p.cve_id)
+    SQL
 
     # Records an import that stored nothing (the archive could not be downloaded or read), audited, in its own transaction.
     def self.record_failure(reason:, origin:, source:, operator: nil, started_at: Time.current)
@@ -87,40 +120,28 @@ module UbuntuTriage
 
     # origin: "feed" or "file". source: the feed's host and path, or the file name. releases: the releases to keep; by
     # default the Ubuntu releases active hosts report, read under the import's lock. time_limit: seconds for reading.
-    def initialize(origin:, source:, operator: nil, etag: nil, last_modified: nil, allowed_drops: {}, releases: nil, time_limit: TIME_LIMIT)
+    def initialize(origin:, source:, operator: nil, etag: nil, last_modified: nil, allowed_drops: {}, allowed_growth: {}, releases: nil, time_limit: TIME_LIMIT)
       @origin = origin
       @source = Advisories::Record.clean_text(source, 256) || "unknown"
       @operator = operator
       @validators = { etag:, last_modified: }
       @allowed_drops = allowed_drops.to_h.transform_keys(&:to_s)
+      @allowed_growth = allowed_growth.to_h.transform_keys(&:to_s)
       @only = releases
       @time_limit = time_limit
     end
 
-    # reader: Advisories::TarXzReader (UbuntuTriage.reader), not read when no active host reports a Ubuntu release.
+    # reader: Advisories::TarXzReader (UbuntuTriage.reader), not read when no active host reports a Ubuntu release. The read
+    # runs outside any transaction; only the store step holds one.
     def call(reader)
       started_at = Time.current
       @counts = COUNTS.index_with(0)
       @problems = []
-      TriageImport.transaction do
-        self.class.lock!
-        @releases = (@only || DebianTriage::Releases.in_use(TRACKER)).map(&:to_s).uniq.sort
-        @pockets = @releases.flat_map { |release| UbuntuTriage.pockets(release) }.sort
-        outcomes = @releases.empty? ? {} : read_and_replace(reader)
-        held = outcomes.select { |_, o| o["outcome"] == "held_back" }.keys
-        removed = remove_unused
-        @counts["releases"] = outcomes
-        @counts["removed_releases"] = removed
-        @counts["no_hosts"] = true if @releases.empty?
-        known = DebianTriage::Releases.trackers.fetch(TRACKER, {}).values.uniq.flat_map { |release| UbuntuTriage.pockets(release) }
-        import = TriageImport.create!(tracker: TRACKER, origin: @origin, source: @source, operator: @operator, state: held.any? ? "held_back" : "succeeded",
-                                      releases: @pockets - held, removed_releases: (known | removed.keys).sort - @pockets,
-                                      counts: @counts, problems: @problems, reason: reason(outcomes, held), **@validators, started_at:, finished_at: Time.current)
-        action = held.any? ? Audit::Actions::ADVISORY_TRIAGE_IMPORT_HELD_BACK : Audit::Actions::ADVISORY_TRIAGE_IMPORTED
-        Audit.record(actor: @operator || Audit::SYSTEM, action:, target: import,
-                     changes: { "tracker" => TRACKER, "origin" => @origin, "source" => @source, "counts" => @counts, "reason" => import.reason,
-                                "removed" => removed_note(removed) }.compact)
-        import
+      @releases = (@only || DebianTriage::Releases.in_use(TRACKER)).map(&:to_s).uniq.sort
+      @pockets = @releases.flat_map { |release| UbuntuTriage.pockets(release) }.sort
+      Tempfile.create([ "ubuntu-triage-", ".copy" ], binmode: true) do |file|
+        read_all(reader, file) unless @releases.empty?
+        store(file, started_at)
       end
     end
 
@@ -128,26 +149,88 @@ module UbuntuTriage
 
     def connection = TriageEntry.connection
 
-    def read_and_replace(reader)
-      create_staging
+    # Reads the archive into file as COPY rows, outside any transaction.
+    def read_all(reader, file)
+      @file = file
       @rows = []
       @bytes = 0
       @needles = @releases.map(&:b)
+      read_started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       reader.time_limit = @time_limit if @time_limit && reader.respond_to?(:time_limit=)
       reader.each { |entry| read(entry) }
       flush
+      file.flush
+      @counts["read_seconds"] = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - read_started).round
       reader_stats(reader)
-      replace_pockets.tap { connection.execute("DROP TABLE #{STAGING}") }
     end
+
+    # The short transaction: lock, stage the file, apply each pocket's changes, record and audit the import.
+    def store(file, started_at)
+      TriageImport.transaction do
+        self.class.lock!
+        @store_deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + STORE_SECONDS
+        store_started = @store_deadline - STORE_SECONDS
+        outcomes = @releases.empty? ? {} : stage_and_apply(file)
+        held = outcomes.select { |_, o| o["outcome"] == "held_back" }.keys
+        removed = timed { remove_unused }
+        @counts["releases"] = outcomes
+        @counts["removed_releases"] = removed
+        @counts["no_hosts"] = true if @releases.empty?
+        @counts["stored_statuses"] = timed { stored_statuses }
+        @counts["store_seconds"] = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - store_started).round(1)
+        known = DebianTriage::Releases.trackers.fetch(TRACKER, {}).values.uniq.flat_map { |release| UbuntuTriage.pockets(release) }
+        import = TriageImport.create!(tracker: TRACKER, origin: @origin, source: @source, operator: @operator, state: held.any? ? "held_back" : "succeeded",
+                                      releases: @pockets - held, removed_releases: (known | removed.keys).sort - @pockets,
+                                      counts: @counts, problems: @problems, reason: reason(outcomes, held), **@validators, started_at:, finished_at: Time.current)
+        action = held.any? ? Audit::Actions::ADVISORY_TRIAGE_IMPORT_HELD_BACK : Audit::Actions::ADVISORY_TRIAGE_IMPORTED
+        Audit.record(actor: @operator || Audit::SYSTEM, action:, target: import,
+                     changes: { "tracker" => TRACKER, "origin" => @origin, "source" => @source, "counts" => @counts.except("stored_statuses"),
+                                "reason" => import.reason, "removed" => removed_note(removed) }.compact)
+        import
+      end
+    end
+
+    def stage_and_apply(file)
+      timed { create_staging }
+      timed { copy_in(file) }
+      timed { connection.execute(PICKED) }
+      timed { connection.execute("CREATE INDEX ON #{PICK} (release, package, cve_id)") }
+      replace_pockets
+    end
+
+    # Runs a step of the store, each statement limited to the time left (SET LOCAL, so it ends with the transaction), and
+    # refuses once the store's time is up: nothing is stored then.
+    def timed
+      left = @store_deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      raise Advisories::Unreadable, store_too_slow unless left.positive?
+
+      connection.execute("SELECT set_config('statement_timeout', #{connection.quote("#{(left * 1000).ceil}ms")}, true)")
+      yield
+    rescue ActiveRecord::QueryCanceled
+      raise Advisories::Unreadable, store_too_slow
+    end
+
+    def store_too_slow = "#{@source} took longer than #{STORE_SECONDS / 60} minutes to store, so nothing was imported"
 
     # Dropped first: an import that raised inside an enclosing transaction (a spec's) leaves it behind.
     def create_staging
+      connection.execute("DROP TABLE IF EXISTS #{PICK}")
       connection.execute("DROP TABLE IF EXISTS #{STAGING}")
       connection.execute(<<~SQL.squish)
         CREATE TEMPORARY TABLE #{STAGING} (release varchar(32) NOT NULL, package varchar(128) NOT NULL, cve_id varchar(32) NOT NULL,
           status varchar(16) NOT NULL, priority varchar(16), urgency_raw varchar(64), fixed_version varchar(256), reason varchar(512),
           seq bigserial) ON COMMIT DROP
       SQL
+    end
+
+    def copy_in(file)
+      file.rewind
+      raw = connection.raw_connection
+      raw.copy_data("COPY #{STAGING} (#{COLUMNS.join(', ')}) FROM STDIN") do
+        while (chunk = file.read(1.megabyte))
+          raw.put_copy_data(chunk)
+        end
+      end
     end
 
     def read(entry)
@@ -157,10 +240,19 @@ module UbuntuTriage
 
       @counts["documents"] += 1
       return problem(location, nil, entry.problem) if entry.problem
-      # The cheap pre-check (UB-SPIKE): bytes that never name a kept release cannot hold one of its rows.
-      return @counts["skipped_other_releases"] += 1 unless @needles.any? { |needle| entry.bytes.include?(needle) }
+      # The cheap pre-check (UB-SPIKE): bytes that never name a kept release cannot hold one of its rows. A document with a
+      # percent sign is parsed anyway, since a purl may encode the release (review of #460).
+      return @counts["skipped_other_releases"] += 1 unless entry.bytes.include?("%") || @needles.any? { |needle| entry.bytes.include?(needle) }
 
-      result = Document.parse(entry.bytes, releases: @releases)
+      add(location, Document.parse(entry.bytes, releases: @releases))
+    rescue Advisories::Unreadable
+      raise
+    rescue StandardError => e
+      # A shape the mapping did not anticipate never stops the import (review of #460), as in the OSV import.
+      problem(location, nil, "could not be read (#{e.class.name})")
+    end
+
+    def add(location, result)
       result.counts.each { |key, n| @counts[key] += n }
       result.problems.each { |cve_id, message| problem(location, cve_id, message) }
       result.rows.each do |row|
@@ -182,12 +274,14 @@ module UbuntuTriage
       reader.stats.each { |key, n| @counts[key] = n if n.positive? }
     end
 
+    # Writes the batch to the file, refusing the archive past MAX_ROWS (review of #460: rows, not only bytes, are bounded).
     def flush
       return if @rows.empty?
 
       @counts["rows"] += @rows.size
-      raw = connection.raw_connection
-      raw.copy_data("COPY #{STAGING} (#{COLUMNS.join(', ')}) FROM STDIN", COPY_ENCODER) { @rows.each { |row| raw.put_copy_data(row) } }
+      raise Advisories::Unreadable, "#{@source} has more than #{MAX_ROWS.to_fs(:delimited)} rows for the kept releases, so nothing was imported" if @counts["rows"] > MAX_ROWS
+
+      @rows.each { |row| @file.write(COPY_ENCODER.encode(row)) }
       @rows.clear
       @bytes = 0
     end
@@ -195,21 +289,20 @@ module UbuntuTriage
     # Per pocket: how many rows are stored, how many the archive has, how many it would drop, and whether it replaced them
     # or was held back.
     def replace_pockets
-      stored = TriageEntry.where(tracker: TRACKER, release: @pockets).group(:release).count
-      connection.execute("CREATE INDEX ON #{STAGING} (release, package, cve_id)")
-      rows = connection.select_rows(TALLY)
+      stored = timed { TriageEntry.where(tracker: TRACKER, release: @pockets).group(:release).count }
+      rows = timed { connection.select_rows(TALLY) }
       @counts["repeated"] = rows.sum { |_, distinct, all, _| all.to_i - distinct.to_i }
       @counts["conflicting"] = rows.sum { |*, conflicting| conflicting.to_i }
       incoming = rows.to_h { |release, distinct, _| [ release, distinct.to_i ] }
-      dropped = TriageEntry.where(tracker: TRACKER, release: @pockets).where(NOT_STAGED).group(:release).count
+      dropped = timed { TriageEntry.where(tracker: TRACKER, release: @pockets).where(NOT_PICKED).group(:release).count }
       @pockets.to_h do |pocket|
         counts = { "stored" => stored.fetch(pocket, 0), "in_file" => incoming.fetch(pocket, 0), "dropped" => dropped.fetch(pocket, 0) }
-        next [ pocket, counts.merge("outcome" => "held_back") ] if too_many_dropped?(pocket, counts)
+        next [ pocket, counts.merge("outcome" => "held_back") ] if too_many_dropped?(pocket, counts) || too_much_growth?(pocket, counts)
 
-        counts.merge!(hand_over_changes(pocket))
-        TriageEntry.where(tracker: TRACKER, release: pocket).delete_all
-        connection.execute(bound(INSERT, pocket))
-        [ pocket, counts.merge("outcome" => "replaced") ]
+        counts.merge!(timed { hand_over_changes(pocket) })
+        deleted = timed { connection.exec_delete(bound(DELETE_CHANGED, pocket)) }
+        inserted = timed { connection.exec_update(bound(INSERT_NEW, pocket)) }
+        [ pocket, counts.merge("written" => deleted + inserted, "outcome" => "replaced") ]
       end
     end
 
@@ -223,6 +316,22 @@ module UbuntuTriage
       added, changed = connection.select_rows(bound(CHURN, pocket)).first
       connection.execute(bound(HAND_OVER, pocket))
       { "added" => added.to_i, "changed" => changed.to_i }
+    end
+
+    # Data sources' counts, read once here so its panel reads no rows: { pocket => { status => rows } }.
+    def stored_statuses
+      TriageEntry.where(tracker: TRACKER).group(:release, :status).count.each_with_object({}) do |((pocket, status), n), all|
+        (all[pocket] ||= {})[status] = n
+      end
+    end
+
+    # Abnormal growth, as the drop guard (review of #460): a pocket with rows stored may grow by the share and the floor.
+    def too_much_growth?(pocket, counts)
+      growth = counts["in_file"] - counts["stored"]
+      return growth > @allowed_growth[pocket].to_i if @allowed_growth.key?(pocket)
+      return false if counts["stored"].zero?
+
+      growth > [ counts["stored"] * Advisories.config.withdraw_share, GROWTH_FLOOR ].max
     end
 
     def too_many_dropped?(pocket, counts)
@@ -257,8 +366,13 @@ module UbuntuTriage
     end
 
     def held_reason(outcomes, held)
-      parts = held.map { |pocket| "#{outcomes[pocket]['dropped']} of #{outcomes[pocket]['stored']} stored #{pocket} entries" }
-      "the archive would drop #{parts.to_sentence}, so #{held.size == 1 ? 'that pocket keeps its' : 'those pockets keep their'} previous data"
+      parts = held.map do |pocket|
+        o = outcomes[pocket]
+        if too_many_dropped?(pocket, o) then "drop #{o['dropped']} of #{o['stored']} stored #{pocket} entries"
+        else "grow #{pocket} from #{o['stored']} to #{o['in_file']} entries"
+        end
+      end
+      "the archive would #{parts.to_sentence}, so #{held.size == 1 ? 'that pocket keeps its' : 'those pockets keep their'} previous data"
     end
   end
 end

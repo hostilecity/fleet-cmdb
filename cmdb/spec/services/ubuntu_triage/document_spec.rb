@@ -79,4 +79,26 @@ RSpec.describe UbuntuTriage::Document do
     expect(found.first.reason.length).to eq(512)
     expect(found.first.reason).to start_with("line one line two xxx")
   end
+
+  # Review of #460: an empty, blank or justification-only note never raises; it reads as no note.
+  it "reads empty, blank and justification-only notes as no note" do
+    product = [ vex_purl("acme", "1.0-1") ]
+    notes = [ "", "   ", "CVE Notes / justification: only free text", "CVE Notes / justification:" ]
+    mapped = notes.flat_map do |text|
+      [ { action: text }, { notes: text }, { action: text, notes: text } ].map do |fields|
+        rows(vex_document(vex_statement("CVE-2026-0009", "under_investigation", product, **fields))).sole.values_at(:status, :reason)
+      end
+    end
+    expect(mapped.map(&:first).uniq).to eq([ "needs_triage" ])
+    expect(mapped.map(&:last).compact.uniq).to eq([ "only free text" ])
+  end
+
+  # Review of #460: a percent-encoded purl is decoded, and one found only that way is counted.
+  it "decodes a percent-encoded release, and counts the products found only that way" do
+    document = vex_document(vex_statement("CVE-2026-0010", "affected", [ "pkg:deb/ubuntu/acme@1.0-1?arch=source&distro=%72esolute",
+                                                                         "pkg:deb/ubuntu/other@1.0-1?arch=source&distro=noble%2F" ]))
+    result = parse(document)
+    expect(result.rows.map { |row| [ row.release, row.package ] }).to eq([ %w[resolute acme] ])
+    expect(result.counts["encoded_products"]).to eq(1)
+  end
 end

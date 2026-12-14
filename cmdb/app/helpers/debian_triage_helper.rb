@@ -70,8 +70,12 @@ module DebianTriageHelper
     status = if entry.status == "released" && entry.fixed_version.present?
       safe_join([ "released#{" for Ubuntu Pro (#{pro})" if pro} in ", tag.span(entry.fixed_version, class: "mono") ])
     elsif entry.status == "released" then "released#{" for Ubuntu Pro (#{pro})" if pro}"
+    elsif pro
+      # An ESM row's scope is its pocket, not the release (review of #460): "not affected in esm-apps/resolute (Ubuntu Pro)".
+      words = TRIAGE_UBUNTU_STATUS.fetch(entry.status, entry.status.tr("_", " "))
+      "#{words.include?('%s') ? format(words, entry.release) : "#{words} in #{entry.release}"} (Ubuntu Pro)"
     else
-      "#{format(TRIAGE_UBUNTU_STATUS.fetch(entry.status, entry.status.tr('_', ' ')), release)}#{" for Ubuntu Pro (#{pro})" if pro}"
+      format(TRIAGE_UBUNTU_STATUS.fetch(entry.status, entry.status.tr("_", " ")), release)
     end
     entry.priority ? safe_join([ status, " · priority #{entry.priority}" ]) : status
   end
@@ -221,7 +225,7 @@ module DebianTriageHelper
 
   def triage_line(finding, entry, triage, page:)
     ubuntu = triage.tracker == UbuntuTriage::TRACKER
-    why = if ubuntu then triage_ubuntu_why(finding, entry, page:)
+    why = if ubuntu then triage_ubuntu_why(finding, entry, triage, page:)
     elsif page == :package then triage_package_why(finding, entry, triage)
     else triage_tab_why(finding, entry, triage)
     end
@@ -257,14 +261,25 @@ module DebianTriageHelper
 
   # Under a Ubuntu line: which CVE it is for, "Fix needs Ubuntu Pro." on a fix in an ESM pocket, an ignored row's reason
   # (VEX's free text, quoted and cut at TRIAGE_NOTE_MAX), and on the package page Ubuntu's CVE page.
-  def triage_ubuntu_why(finding, entry, page:)
+  def triage_ubuntu_why(finding, entry, triage, page:)
     why = []
     why << (page == :package ? "#{entry.cve_id}." : "For #{entry.cve_id}.") if triage_cve_named?(finding, entry)
-    why << "Fix needs Ubuntu Pro." if entry.status == "released" && entry.pro_pocket
+    note = triage_pro_note(entry, triage)
+    why << note if note
     why << safe_join([ "Ubuntu's reason: ", tag.q(triage_note(entry.reason), class: "note") ]) if entry.status == "ignored" && entry.reason.present?
     url = UbuntuTriage.cve_url_for(entry.cve_id) if page == :package
     why << link_to("Ubuntu's page for #{entry.cve_id}", url, rel: "noopener noreferrer", target: "_blank") if url
     why
+  end
+
+  # What a fix in an ESM pocket the host does not read needs: Ubuntu Pro on a host without it, the service on a Pro host
+  # that lacks it (review of #460; words.html: "No security fix for this host without esm-apps"). None when the host
+  # reads the pocket.
+  def triage_pro_note(entry, triage)
+    service = entry.pro_pocket
+    return nil unless entry.status == "released" && service && !triage.pockets.include?(entry.release)
+
+    triage.pockets.any? { |pocket| UbuntuTriage.pro_pocket(pocket) } ? "Fix needs #{service}." : "Fix needs Ubuntu Pro."
   end
 
   # Which CVE a line is for, when the advisory is not that CVE's own record (a DSA, DLA or USN; AdvisoryCves).

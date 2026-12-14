@@ -67,20 +67,27 @@ class TriageDataSources
   # The tracker's host and path, never a query string; nil when the refresh is off.
   def source = DebianTriage::Trackers.source(tracker)
 
-  # Ubuntu's rows of the releases active hosts use, over their pockets, in one query: { release => { "entries" =>,
+  # Ubuntu's rows of the releases active hosts use, over their pockets, from the counts the last import that stored data
+  # recorded (counts "stored_statuses", review of #460), so the panel reads no rows: { release => { "entries" =>,
   # "statuses" => { status => n } (most first), "pro" => { "esm-apps" => n } } }.
   def ubuntu_counts
     @ubuntu_counts ||= begin
-      used = releases.map(&:release)
-      pockets = used.flat_map { |release| UbuntuTriage.pockets(release) }
-      rows = pockets.empty? ? {} : TriageEntry.where(tracker:, release: pockets).group(:release, :status).count
-      used.to_h do |release|
-        mine = rows.select { |(pocket, _), _| UbuntuTriage.release_of(pocket) == release }
-        statuses = mine.each_with_object(Hash.new(0)) { |((_, status), n), all| all[status] += n }.sort_by { |status, n| [ -n, status ] }.to_h
-        pro = mine.each_with_object(Hash.new(0)) { |((pocket, _), n), all| (service = UbuntuTriage.pro_pocket(pocket)) && all[service] += n }
-        [ release, { "entries" => statuses.values.sum, "statuses" => statuses, "pro" => pro.sort.to_h } ]
+      stored = last_stored&.counts&.fetch("stored_statuses", nil)
+      stored = {} unless stored.is_a?(Hash)
+      releases.map(&:release).to_h do |release|
+        mine = stored.select { |pocket, by| UbuntuTriage.release_of(pocket) == release && by.is_a?(Hash) }
+        statuses = mine.values.each_with_object(Hash.new(0)) { |by, all| by.each { |status, n| all[status] += n.to_i } }.sort_by { |status, n| [ -n, status ] }.to_h
+        pro = mine.each_with_object({}) { |(pocket, by), all| (service = UbuntuTriage.pro_pocket(pocket)) && all[service] = by.values.sum(&:to_i) }
+        [ release, { "entries" => statuses.values.sum, "statuses" => statuses, "pro" => pro.select { |_, n| n.positive? }.sort.to_h } ]
       end
     end
+  end
+
+  # The last import's read time, in seconds, when it took more than half the read's limit (UbuntuTriage::TIME_LIMIT),
+  # so the archive's growth shows before imports fail (review of #460); else nil.
+  def slow_read
+    seconds = last_stored&.counts&.fetch("read_seconds", nil)
+    seconds if seconds.is_a?(Integer) && seconds > UbuntuTriage::TIME_LIMIT / 2
   end
 
   # The newest import that stored data, for its counts and its file's date (Ubuntu's panel).

@@ -169,7 +169,9 @@ class HostVulnerabilitiesController < ApplicationController
       @debian = nil
       @filters&.delete(:debian)
     end
-    return if @triage_tracker == UbuntuTriage::TRACKER
+    # Ubuntu's chip is drawn only while the host's triage is current, so its filter applies only then too (review of #460):
+    # a bookmark from fresher days never filters to an empty list the page cannot explain.
+    return if @triage_tracker == UbuntuTriage::TRACKER && @triage_status && !@triage_status.stale
 
     @ubuntu_chip = nil
     @filters&.delete(:triage)

@@ -5,7 +5,8 @@ module UbuntuTriage
   # - Release: a product's purl distro qualifier, verbatim, is the row's pocket ("resolute", "esm-apps/resolute"). Only the
   #   pockets of the kept releases (UbuntuTriage.pockets) are stored; a product with no distro, or another pocket of a kept
   #   release ("fips/resolute"), is counted, never guessed from its version. A product whose text does not name a kept
-  #   release is not parsed (the archive's purls are not percent-encoded: UB-SPIKE found no "%" in 205 million).
+  #   release is not parsed, unless it has a "%": a percent-encoded purl is decoded, and one found only that way is counted
+  #   (encoded_products; UB-SPIKE found no "%" in 205 million).
   # - Source: rows come from each statement's arch=source purls. A statement that names a kept release only in binary
   #   purls ("This binary package ... not affected") cannot be keyed by source: skipped and counted.
   # - Status (VEX cannot say more): not_affected with component_not_present is dne, otherwise not_affected; fixed is
@@ -23,7 +24,7 @@ module UbuntuTriage
   # still read. A document that is not JSON, or whose statements are not a list, is one problem for the whole document.
   class Document
     Row = Data.define(:release, :package, :cve_id, :status, :priority, :priority_raw, :fixed_version, :reason)
-    # rows: Row list. counts: { "statements" =>, "binary_only" =>, "no_distro" =>, "other_pockets" => }. problems: [[cve
+    # rows: Row list. counts: { "statements" =>, "binary_only" =>, "no_distro" =>, "other_pockets" =>, "encoded_products" => }. problems: [[cve
     # id or nil, message]].
     Result = Data.define(:rows, :counts, :problems)
 
@@ -37,7 +38,7 @@ module UbuntuTriage
     STATUSES = %w[not_affected fixed affected under_investigation].freeze
     DISTRO = "distro=".freeze
     DEB = "pkg:deb/".freeze
-    COUNTS = %w[statements binary_only no_distro other_pockets].freeze
+    COUNTS = %w[statements binary_only no_distro other_pockets encoded_products].freeze
 
     # bytes: the document. releases: the releases kept ("resolute"); their pockets are UbuntuTriage.pockets.
     def self.parse(bytes, releases:) = new(releases).parse(bytes)
@@ -101,7 +102,9 @@ module UbuntuTriage
         # distro qualifier is counted, and one that names no kept release is not parsed at all.
         next unless id.start_with?(DEB)
         next @counts["no_distro"] += 1 unless id.include?(DISTRO)
-        next unless @needles.any? { |needle| id.include?(needle) }
+        named = @needles.any? { |needle| id.include?(needle) }
+        # A percent-encoded purl is parsed too (review of #460): it may encode the release.
+        next unless named || id.include?("%")
 
         match = PURL.match(id)
         next unless match
@@ -109,6 +112,8 @@ module UbuntuTriage
         qualifiers = qualifiers(match[3])
         pocket = qualifiers["distro"].to_s
         next unless @releases.include?(UbuntuTriage.release_of(pocket))
+
+        @counts["encoded_products"] += 1 unless named # found only once decoded: counted, so a format change shows
 
         kept += 1
         next unless qualifiers["arch"] == "source"
@@ -136,12 +141,15 @@ module UbuntuTriage
     end
 
     def add_rows(statement, status, cve_id, sources)
+      # Each note split once into what Ubuntu says and its free text; an empty note is two empty parts (review of #460:
+      # "".split gives [], which made the first part nil).
       notes = [ statement["action_statement"], statement["status_notes"] ].select { |text| text.is_a?(String) }
-      said = notes.map { |text| text.split(JUSTIFICATION, 2).first }.join(" ")
-      raw = notes.filter_map { |text| text.split(JUSTIFICATION, 2).first[PRIORITY, 1] }.first
+                                                                       .map { |text| before, after = text.split(JUSTIFICATION, 2); [ before.to_s, after ] }
+      said = notes.map(&:first).join(" ")
+      raw = notes.filter_map { |before, _| before[PRIORITY, 1] }.first
       priority = raw&.downcase
       priority = nil unless TriageEntry::UBUNTU_PRIORITIES.include?(priority)
-      reason = notes.filter_map { |text| text.split(JUSTIFICATION, 2)[1] }.first
+      reason = notes.filter_map(&:last).first
       reason = Advisories::Record.clean_text(reason, REASON_LIMIT)
       mapped = map(status, statement["justification"], said)
       sources.uniq.each do |pocket, package, version|
