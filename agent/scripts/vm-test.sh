@@ -1458,7 +1458,7 @@ main_pid() { vm "systemctl show -p MainPID --value $1"; }
 cat > "$tmp/phasing-probe.sh" << 'EOF'
 probe() {
     local out
-    out=$("$@" /usr/bin/apt-get -q -s upgrade 2>&1)
+    out=$("$@" /usr/bin/apt-get -q -s ${EXTRA:-} upgrade 2>&1)
     if ! grep -q 'upgraded, ' <<< "$out"; then echo "no answer: $(head -n 2 <<< "$out" | tr '\n' ' ')"
     elif sed -n '/due to phasing:$/,/^[^ ]/p' <<< "$out" | grep -q '^  .*fvt-phased'; then echo deferred
     else echo "NOT deferred"; fi
@@ -1471,6 +1471,7 @@ all=(--property=Type=exec --property=KillMode=control-group --property=WorkingDi
 echo "  transient unit, every task property: $(probe systemd-run --quiet --wait --pipe --collect "${all[@]}" --)"
 echo "  transient unit, no property: $(probe systemd-run --quiet --wait --pipe --collect --)"
 for one in "${all[@]}"; do echo "  transient unit, $one: $(probe systemd-run --quiet --wait --pipe --collect "$one" --)"; done
+echo "  transient unit, every task property, with the agent's -o APT::Get::Never-Include-Phased-Updates=true: $(EXTRA='-o APT::Get::Never-Include-Phased-Updates=true' probe systemd-run --quiet --wait --pipe --collect "${all[@]}" --)"
 EOF
 
 packages_upgraded() {

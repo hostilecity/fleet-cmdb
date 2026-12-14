@@ -15,6 +15,7 @@
 //! | `-o APT::Get::Upgrade-Allow-New=false` | Installs no new package (`apt-get upgrade`'s default, stated) |
 //! | no `--allow-change-held-packages`, `--allow-downgrades`, `--with-new-pkgs` | Holds are respected; nothing is downgraded |
 //! | `upgrade`, never `dist-upgrade` or `full-upgrade` | DEC-16 |
+//! | `-o APT::Get::Never-Include-Phased-Updates=true` (upgrade and simulation) | Phased updates are never installed early (below) |
 //!
 //! The upgrade's unit also gets `NEEDRESTART_SUSPEND=1` (UB-TASKS, ADR 0036 decision 5): needrestart's
 //! apt hook then does not run at all ("the apt-get(8) hook will not run needrestart"). On Ubuntu the hook
@@ -26,6 +27,12 @@
 //! its own header, never as an `Inst` line ([`PHASING`]). The task never sets
 //! `APT::Get::Always-Include-Phased-Updates` (ADR 0036 decided here 8); it reads that list from the
 //! upgrade's output and from the simulation's, and reports the packages as held back, and as phased.
+//! In a root shell apt phases per machine. In the task's transient unit it does not: the Ubuntu VM leg
+//! (UB-TASKS) found that any property giving the unit its own mount namespace (`PrivateTmp=`,
+//! `InaccessiblePaths=`, `ProtectKernelLogs=`) makes apt include every phased update, as it does in a chroot,
+//! so the task would have installed them early. So the upgrade and the simulation set
+//! `APT::Get::Never-Include-Phased-Updates=true`: a phased update is held back on every VM until it is no
+//! longer phased (Ubuntu then publishes it at 100%). Security updates are never phased, so none waits.
 //!
 //! Held back packages are found afterwards with a simulation that changes nothing (`--simulate`), with
 //! holds ignored and new packages allowed, so it lists every package `upgrade` left behind and why
@@ -78,6 +85,8 @@ const UPGRADE_ARGS: &[&str] = &[
     "-o",
     "DPkg::Lock::Timeout=300",
     "-o",
+    "APT::Get::Never-Include-Phased-Updates=true",
+    "-o",
     "Dpkg::Options::=--force-confdef",
     "-o",
     "Dpkg::Options::=--force-confold",
@@ -90,6 +99,8 @@ const UPGRADE_ARGS: &[&str] = &[
 const PENDING_ARGS: &[&str] = &[
     "-q",
     "--simulate",
+    "-o",
+    "APT::Get::Never-Include-Phased-Updates=true",
     "-o",
     "APT::Ignore-Hold=true",
     "-o",
@@ -342,8 +353,22 @@ mod tests {
             "Dpkg::Options::=--force-confold",
             "DPkg::Lock::Timeout=300",
             "APT::Get::Upgrade-Allow-New=false",
+            "APT::Get::Never-Include-Phased-Updates=true",
         ] {
             assert!(upgrade.args.contains(&needed), "{needed}");
+        }
+        // Phased updates: never included, in the upgrade or in the simulation that lists what it held back.
+        assert!(
+            apt.pending()
+                .args
+                .contains(&"APT::Get::Never-Include-Phased-Updates=true")
+        );
+        for program in [apt.refresh(), apt.upgrade(), apt.pending()] {
+            assert!(
+                !program.args.iter().any(|a| a.contains("Always-Include")),
+                "{:?}",
+                program.args
+            );
         }
         assert_eq!(apt.refresh().args.last(), Some(&"update"));
         assert!(apt.refresh().args.contains(&"--error-on=any"));

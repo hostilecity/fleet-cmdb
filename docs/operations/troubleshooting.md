@@ -223,7 +223,7 @@ Fix the cause (a busy or stuck systemd, or something other than a regular file i
 
    Install those by hand (`apt-get install <package>`) once you have checked what they change.
 
-   On Ubuntu, the task's result may also list packages as **phased**: Ubuntu is still rolling those updates out, a share of machines at a time, and apt keeps them back until this VM's turn. The task never forces them (ADR 0036). Security updates are never phased, so a phased package is not a missing security fix. `apt-get -s upgrade` lists them under "Not upgrading yet due to phasing".
+   On Ubuntu, the task's result may also list packages as **phased**: Ubuntu is still rolling those updates out, a share of machines at a time, and apt keeps them back until this VM's turn. The task never installs them early (ADR 0036): it keeps every phased update back until Ubuntu releases it to all machines, even on a VM whose turn has come. Security updates are never phased, so a phased package is not a missing security fix. `apt-get -s upgrade` lists them under "Not upgrading yet due to phasing".
 
 ## The package database needs repair
 

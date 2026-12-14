@@ -372,7 +372,7 @@ fn a_clean_upgrade_succeeds_reports_what_changed_and_asks_for_a_package_report()
         .expect(&ran.output);
     let upgrade_at = ran
         .output
-        .find("$ /usr/bin/apt-get -q -y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o APT::Get::Upgrade-Allow-New=false --no-remove upgrade\nUnpacking curl")
+        .find("$ /usr/bin/apt-get -q -y -o DPkg::Lock::Timeout=300 -o APT::Get::Never-Include-Phased-Updates=true -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o APT::Get::Upgrade-Allow-New=false --no-remove upgrade\nUnpacking curl")
         .expect(&ran.output);
     assert!(update_at < upgrade_at);
     assert!(ran.output.contains("$ /usr/sbin/needrestart -b -r l\n"));
@@ -1146,10 +1146,19 @@ fn phased_updates_are_reported_held_back_and_phased_and_never_forced() {
         "{}",
         ran.output
     );
-    // Never forced: no program carries the option that would include them.
+    // Never forced: the upgrade and the simulation never include them, and nothing asks for them.
+    for program in [apt::Apt.upgrade(), apt::Apt.pending()] {
+        assert!(
+            program
+                .args
+                .contains(&"APT::Get::Never-Include-Phased-Updates=true"),
+            "{:?}",
+            program.args
+        );
+    }
     for program in [apt::Apt.refresh(), apt::Apt.upgrade(), apt::Apt.pending()] {
         assert!(
-            !program.args.iter().any(|a| a.contains("Phased")),
+            !program.args.iter().any(|a| a.contains("Always-Include")),
             "{:?}",
             program.args
         );

@@ -5,17 +5,19 @@
 <ol>
   <li>Checks that <span class="mono">apply_package_updates</span> is enabled in the VM's configuration, and that the VM runs Debian 13 or Ubuntu 26.04 LTS on x86_64 (the fleet profile). If not, it refuses and runs nothing.</li>
   <li>Refreshes the package lists from the VM's configured Debian or Ubuntu sources.</li>
-  <li>Upgrades installed packages to their newest versions. Packages on hold are not touched. An upgrade that would remove a package or install a new one is held back and listed. On Ubuntu, an update the distribution is still phasing in is held back and listed as phased; the task never forces it. Changed configuration files keep the local version. If another program holds the package manager, it waits a bounded time, then fails without changing anything.</li>
+  <li>Upgrades installed packages to their newest versions. Packages on hold are not touched. An upgrade that would remove a package or install a new one is held back and listed. On Ubuntu, an update the distribution is still phasing in is held back and listed as phased until Ubuntu releases it to every machine; the task never installs it early. Changed configuration files keep the local version. If another program holds the package manager, it waits a bounded time, then fails without changing anything.</li>
   <li>Reports which packages were upgraded and held back, whether a reboot is needed, and which services use old libraries, then sends a fresh package report.</li>
 </ol>
 <p class="never"><strong>It does not</strong> reboot, restart services (needrestart's own apt hook is suspended during the upgrade), remove packages, or change the Debian or Ubuntu release. It stops after <%= task_duration(entry.timeout) %> at most; if it is stopped then, the package database may need repair (<span class="mono">dpkg --configure -a</span>), and the task says so. Once started it cannot be cancelled: stopping the package manager part-way can damage the package database.</p>
 <details class="fixed"><summary>The exact programs the agent runs (fixed in the agent, not sent by the server)</summary>
 <pre class="code">/usr/bin/apt-get -q --error-on=any -o DPkg::Lock::Timeout=300 update
 /usr/bin/apt-get -q -y -o DPkg::Lock::Timeout=300 \
+  -o APT::Get::Never-Include-Phased-Updates=true \
   -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
   -o APT::Get::Upgrade-Allow-New=false --no-remove upgrade
     (with NEEDRESTART_SUSPEND=1: needrestart's apt hook does not run)
-/usr/bin/apt-get -q --simulate -o APT::Ignore-Hold=true \
+/usr/bin/apt-get -q --simulate -o APT::Get::Never-Include-Phased-Updates=true \
+  -o APT::Ignore-Hold=true \
   -o APT::Get::Upgrade-Allow-New=true upgrade
     (changes nothing: lists what was held back)
 /usr/sbin/needrestart -b -r l
