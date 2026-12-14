@@ -1,0 +1,63 @@
+# Temporary check of #429's fix (deleted after): bin/ci on 20 runners at once.
+name: probe-429-verify
+on:
+  push:
+    branches: [probe-429-verify]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: bin/ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    defaults:
+      run:
+        working-directory: cmdb
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RAILS_ENV: test
+      # database.yml sets no host or user, so libpq reads these for every connection.
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          working-directory: cmdb # reads cmdb/.ruby-version
+          bundler-cache: true
+
+      # The install page's commands are run in the suite with the real minisign (#181).
+      - name: Install minisign
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends minisign && minisign -v
+
+      # A failed step and each RSpec failure (with its seed) also become error annotations, which the checks
+      # API can read when the log cannot (#69). The log and RSpec's JSON results are kept as artifacts.
+      # RSpec runs in one process per CPU, each on its own test databases (bin/rspec-parallel, #288); its results
+      # and annotations are merged across the processes, and each file's runtime here is kept too, to rebalance
+      # them (cmdb/README.md, "Parallel runs").
+      - name: Run bin/ci
+        shell: bash # explicit, so pipefail is on and bin/ci's exit status survives the tee
+        run: |
+          mkdir -p tmp/ci
+          SHOW_TIMINGS=1 bin/ci 2>&1 | tee tmp/ci/bin-ci.log
+
