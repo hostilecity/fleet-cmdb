@@ -9,7 +9,8 @@
 # set, /health, the restore drill (with an uploaded release, so its download check runs; it fails clearly until the
 # role cmdb has CREATEDB, then passes; also against a second PostgreSQL), and the backup lock; then recovers a lost
 # server in the order of backup-and-restore.md, with ops/deploy/deploy.sh (cd.yml's "Build and run") as the deploy,
-# proving that no empty-state set displaces the good one. Also lints the deploy workflows and ops scripts.
+# proving that no empty-state set displaces the good one, and that a deploy whose port is held by another program says
+# so and starts no app (#448). Also lints the deploy workflows and ops scripts.
 #
 # Branch protection may require the "Deploy CI" job. It always runs and passes when nothing it checks changed.
 name: Deploy CI
@@ -216,6 +217,10 @@ jobs:
           if [ "$failed" -ne 0 ]; then docker logs --tail 100 fleet-cmdb-jobs; exit 1; fi
 
       - name: Back up, drill, and recover a lost server, as deployed and as the guide says (#138)
+        env:
+          # deploy.sh publishes the app on this host port instead of 443: a GitHub runner may have its own outbound
+          # proxy listening on 127.0.0.2:443, which made the deploy's docker run fail (#448).
+          DEPLOY_HTTPS_PORT: '9443'
         run: |
           failed=0
           expect() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; failed=1; fi; }
@@ -427,6 +432,20 @@ jobs:
           CREATE DATABASE cmdb_production_cable OWNER cmdb;
           ALTER ROLE cmdb CREATEDB;
           SQL
+          echo "-- a program on the app's port (#448): the deploy says so, and starts no app"
+          echo "listening on port 443 of this runner (not used here): $(ss -Hltn 'sport = :443' | awk '{print $4}' | xargs)"
+          python3 -c 'import socket, time; s = socket.socket(); s.bind(("127.0.0.2", 9443)); s.listen(); time.sleep(300)' & squatter=$!
+          for _ in $(seq 1 20); do ss -Hltn 'sport = :9443' | grep -q . && break; sleep 0.5; done
+          out="$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db false 2>&1)" && rc=0 || rc=$?
+          expect "with no app on the port, the deploy refuses" 1 "$rc"
+          contains "before it replaces anything, naming what listens" "port 9443 is in use by another program (listening on 127.0.0.2:9443): the app was not replaced" "$out"
+          # The old app publishes the port on another address, so the deploy removes it, then waits for the port.
+          docker run -d --name fleet-cmdb -p 127.0.0.1:9443:3443 postgres:17 sleep 300 > /dev/null
+          out="$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db false 2>&1)" && rc=0 || rc=$?
+          expect "with the port still held once the old app is removed, the deploy fails" 1 "$rc"
+          contains "after waiting, naming what listens" "port 9443 is still in use 30 s after the old container was removed (listening on 127.0.0.2:9443): the new app was not started" "$out"
+          expect "and starts no app" "" "$(docker ps -aq --filter name='^fleet-cmdb$')"
+          kill "$squatter" && wait "$squatter" 2> /dev/null || true
           echo "-- 2 and 3. the backup location is still mounted; a deploy, as cd.yml runs it: install.sh, deploy.sh (here waiting for a backup that holds the lock), first-backup"
           cp "$RUNNER_TEMP/app.env" "$deploy_dir/fleet-cmdb.env"
           bash "$deploy_dir/build-$GITHUB_SHA/ops/backup/install.sh" > /dev/null
