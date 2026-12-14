@@ -80,7 +80,7 @@ module Ecosystems
   # What the dashboard calls each ecosystem beside its OSV name (P2-D06). A profile key that is not an ecosystem reads as
   # its verdicts ecosystem's name (display_name; UB-PRO adds "(Pro)" where a page must tell them apart).
   NAMES = { "Debian:13" => "Debian 13 (trixie)", "Debian:14" => "Debian 14 (forky)", "Debian:15" => "Debian 15 (duke)",
-            "Ubuntu:26.04:LTS" => "Ubuntu 26.04 LTS (resolute)" }.freeze
+            "Ubuntu:26.04:LTS" => "Ubuntu 26.04 LTS (resolute)", "Ubuntu:Pro:26.04:LTS" => "Ubuntu Pro (ESM) fixes for Ubuntu 26.04 LTS" }.freeze
 
   # The prefixes a distribution puts before a CVE id to name its own record of that CVE (DEBIAN-CVE-2026-1234,
   # UBUNTU-CVE-2026-1234), in advisory ids and in aliases (ADR 0036 section 4, UB-CVE-IDS). AdvisoryCves removes them

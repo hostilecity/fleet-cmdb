@@ -248,7 +248,7 @@ RSpec.describe "Operator API compliance", type: :request do
         list.size
       end
       quiet = statements.()
-      expect(quiet).to eq(17) # as before #364: the marker is a column of the host statement's evaluation row
+      expect(quiet).to eq(17) # as before #364: the marker is a column of the host statement's evaluation row (and UB-OSV's refused counts are not read here)
       expect(json["distribution"]).to eq("id" => "debian", "version_id" => "13", "in_fleet_profile" => true)
       expect(caveats("vulnerabilities")).to eq([])
       allow(VulnerabilityMatchJob).to receive(:perform_later)

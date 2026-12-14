@@ -204,10 +204,20 @@ module AuditEntriesHelper
   # An entry's label: audit_label, with a triage import's own tracker named.
   def audit_entry_label(entry)
     words = TRIAGE_ACTIONS[entry.action]
-    return audit_label(entry.action) unless words
+    return feed_entry_label(entry) unless words
 
     tracker = entry.changeset.is_a?(Hash) ? entry.changeset["tracker"] : nil
     "#{DebianTriage::Trackers.label(tracker || DebianTriage::TRACKER)} #{words}"
+  end
+
+  # An advisory entry's label, naming the advisory feed when the entry records one (UB-OSV): "Ubuntu advisory data imported",
+  # "Debian advisory refresh started". Entries from before the feeds (no "feed") keep the plain label.
+  def feed_entry_label(entry)
+    feed = Array(entry.changeset["feed"]).last if entry.action.to_s.start_with?("advisory.") && entry.changeset.is_a?(Hash)
+    return audit_label(entry.action) unless Advisories::Feeds.key?(feed)
+
+    name = Advisories::Feeds.for(feed).name
+    entry.action == Audit::Actions::ADVISORY_IMPORTED ? "#{name} advisory data imported" : "#{name} #{audit_label(entry.action).sub(/\AAdvisory/, 'advisory')}"
   end
 
   def audit_action_options(selected)

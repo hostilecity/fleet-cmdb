@@ -18,6 +18,7 @@ module Advisories
     # Privileges required weigh more when the scope changes.
     PR_CHANGED = { "N" => 0.85, "L" => 0.68, "H" => 0.5 }.freeze
     PREFIX = %r{\ACVSS:3\.[01]/}
+    MAX_LENGTH = 256
 
     module_function
 
@@ -44,7 +45,9 @@ module Advisories
 
     # The vector's metrics, when it is a complete, valid v3 base vector; otherwise nil.
     def metrics(vector)
-      return nil unless vector.is_a?(String) && vector.match?(PREFIX)
+      # A v3 base vector is at most about 50 characters; a longer string is never split (review of #423: a 48 MiB
+      # "CVSS:3.1/a/a/…" would be millions of strings).
+      return nil unless vector.is_a?(String) && vector.length <= MAX_LENGTH && vector.match?(PREFIX)
 
       parts = vector.sub(PREFIX, "").split("/").map { |part| part.split(":", 2) }
       return nil unless parts.all? { |pair| pair.size == 2 } # "/A" rather than "/A:H" (review of #103)

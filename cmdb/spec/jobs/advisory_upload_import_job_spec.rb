@@ -25,6 +25,23 @@ RSpec.describe AdvisoryUploadImportJob, type: :job do
     raise e.error
   end
 
+  # Third review of #423: an all-changed ecosystem counts the hosts on the profiles reading it, never every host in the
+  # fleet, and the named packages of another ecosystem keep their count.
+  it "says every package of an ecosystem is matched again when the import changed past the limit, on its hosts only" do
+    debian, = perform_enqueued_jobs do
+      import_advisories(osv_record(id: "DSA-0-1", package: "vim"), osv_record(id: "USN-0-1", ecosystem: "Ubuntu:26.04:LTS", package: "tar"))
+      [ debian_host(packages: [ [ "openssl", "3.5.0-1", "openssl" ] ]), debian_host(packages: [ [ "curl", "8.14.1-1", "curl" ] ]),
+        debian_host(os: { "id" => "ubuntu", "version_id" => "26.04", "pretty_name" => "Ubuntu 26.04" }, packages: [ [ "tar", "1.35+dfsg-4ubuntu0.1", "tar" ] ]) ]
+    end
+    stub_const("Advisories::Import::Changed::LIMIT", 1)
+    import = queued_upload(zip_bytes("a.json" => osv_record(id: "DSA-1-1", package: "openssl"), "b.json" => osv_record(id: "DSA-2-1", package: "curl")))
+    allow(VulnerabilityMatchJob).to receive(:after_import)
+    run(import)
+    expect(import.reload.matching).to eq("packages" => 0, "hosts" => 2, "all" => [ "Debian:13" ]) # not the Ubuntu host
+    expect(Host.in_fleet.count).to eq(3)
+    expect(debian).to be_present
+  end
+
   it "imports the stored file into its queued import, audited with the operator, stores the re-matching summary, and deletes the file" do
     debian_host(packages: [ [ "openssl", "3.5.0-1", "openssl" ] ])
     import = queued_upload(zip_bytes("DSA-9001-1.json" => osv_record(id: "DSA-9001-1"), "bad.json" => "{"))

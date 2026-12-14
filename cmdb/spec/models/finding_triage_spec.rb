@@ -62,7 +62,7 @@ RSpec.describe FindingTriage do
         import_advisories(osv_record(id: "DEBIAN-CVE-2026-19499", package: "glibc", fixed: nil, upstream: [ "CVE-2026-19499" ], severity: high,
                                      modified: "2026-11-01T00:00:00Z"), full: true, origin: "feed")
         expect(match(host)).to have_attributes(evaluated: 1)
-        expect(Advisories::Freshness.statuses.sole.stale).to be(false)
+        expect(Advisories::Freshness.statuses.first.stale).to be(false)
         expect(described_class.load([ finding ])[finding]).to have_attributes(reason: "stale", detail: "Debian triage for trixie is older than 48 hours.")
 
         DebianTriage.config.tracker_url = nil

@@ -1,7 +1,8 @@
 <%# Advisory data freshness (P2-S13; approved mockups states-empty.html#freshness and data-sources-stale.html): a warning when any
     ecosystem's data is older than FLEET_ADVISORY_MAX_AGE_HOURS or was never refreshed, since stale data would otherwise look like no
     vulnerabilities. With no feed configured, stale data is the expected state, and the notice says so instead. locals: statuses;
-    here (on the data sources page, which needs no link to itself) and failed_refreshes (feed refreshes that failed since the last success);
+    here (on the data sources page, which needs no link to itself) and failed_refreshes ({ feed => refreshes of it that failed since
+    its last success}; UB-OSV: each status is its feed's, so a Debian failure is never reported for Ubuntu's data);
     triage: Debian's triage freshness to add to the line (P2-D08), on its own line when the advisory data has a notice.
     The exploitation signals (VT-D03, #257) follow the same way: KEV's and EPSS's freshness, off, or not imported, always shown;
     signal_statuses: those statuses when the page has read them already (the Vulnerabilities tab, for its reasons). %>
@@ -9,19 +10,24 @@
 <% triage = local_assigns[:triage] %>
 <% stale = statuses.select(&:stale) %>
 <% here = local_assigns[:here] %>
-<% failed = local_assigns[:failed_refreshes].to_i %>
+<% failed_by = local_assigns[:failed_refreshes].to_h %>
 <% hours = pluralize((Advisories.config.max_age / 1.hour).round, "hour") %>
-<% if stale.any? && Advisories.config.feed_url.nil? %>
-  <div class="notice info" role="status" id="advisory_freshness">
-    <strong>Automatic advisory refresh is off.</strong>
-    <p>No feed is configured on the server, so advisory data changes only when you upload a file.
-      <% stale.each do |status| %><span class="mono"><%= status.ecosystem %></span> <%= status.never? ? "has never been updated from a full import" : "was last updated #{seen_ago(status.updated_at)}, which is older than #{hours}" %>.<% end %>
+<%# UB-OSV: a stale ecosystem whose own feed is turned off gets the "off" notice; one whose feed is on, the warning. %>
+<% off, on = stale.partition { |status| !Advisories::Feeds.for(Ecosystems.feed(status.ecosystem)).configured? } %>
+<% if off.any? %>
+  <div class="notice info" role="status" id="<%= on.any? ? "advisory_freshness_off" : "advisory_freshness" %>">
+    <% some = Advisories::Feeds.all.any?(&:configured?) %>
+    <strong>Automatic advisory refresh is off<%= " for #{off.map { |status| Advisories::Feeds.for(Ecosystems.feed(status.ecosystem)).name }.uniq.to_sentence}" if some %>.</strong>
+    <p><%= some ? "No feed is configured on the server for it, so its advisory data changes only when a file is imported." : "No feed is configured on the server, so advisory data changes only when you upload a file." %>
+      <% off.each do |status| %><span class="mono"><%= status.ecosystem %></span> <%= status.never? ? "has never been updated from a full import" : "was last updated #{seen_ago(status.updated_at)}, which is older than #{hours}" %>. <% end %>
       <% unless here %><%= link_to "Upload a file", data_sources_path(anchor: "up") %>.<% end %></p>
   </div>
-<% elsif stale.any? %>
+<% end %>
+<% if on.any? %>
   <div class="notice" role="alert" id="advisory_freshness">
-    <strong><%= stale.all?(&:never?) ? "Vulnerability data has never been refreshed." : "Vulnerability data is out of date." %></strong>
-    <% stale.each do |status| %>
+    <strong><%= on.all?(&:never?) ? "Vulnerability data has never been refreshed." : "Vulnerability data is out of date." %></strong>
+    <% on.each do |status| %>
+      <% failed = failed_by[Ecosystems.feed(status.ecosystem)].to_i %>
       <p><span class="mono"><%= status.ecosystem %></span> advisory data <%= status.never? ? "has never been updated from the feed or a full import" : "was last updated #{seen_ago(status.updated_at)} (#{utc(status.updated_at)})" %>, so findings may be missing.
         <% if here %>
           <% if failed.positive? %><%= failed == 1 ? "The last refresh failed" : "The last #{failed} refreshes failed" %>; see the imports below, or the <%= link_to "failed jobs page", failed_jobs_path %>.<% end %>
@@ -30,16 +36,18 @@
         <% end %></p>
     <% end %>
   </div>
-<% else %>
+<% end %>
+<% if stale.empty? %>
   <p class="muted" id="advisory_freshness">Advisory data last updated: <%= safe_join(statuses.map { |status| safe_join([ tag.span(status.ecosystem, class: "mono"), " #{seen_ago(status.updated_at)}" ]) }, ", ") %>.<% if triage.present? %> <span id="triage_freshness"><%= triage %></span><% end %> <span id="signal_freshness"><%= signals %></span></p>
 <% end %>
 <% if triage.present? && stale.any? %><p class="muted" id="triage_freshness"><%= triage %></p><% end %>
 <% if stale.any? %><p class="muted" id="signal_freshness"><%= signals %></p><% end %>
-<%# A feed refresh the withdrawal guard held back (review of #129): not a failed job, but the data stays as it was and may be going stale. %>
-<% if Advisories.config.feed_url && (held = Advisories::Freshness.held_refresh) %>
+<%# A feed refresh the withdrawal guard held back (review of #129): not a failed job, but the data stays as it was and may be going stale.
+    Per feed (UB-OSV): a later refresh of the other feed never hides it. %>
+<% Advisories::Freshness.held_refreshes.each do |feed, held| %>
   <% withdraw = held.counts["would_withdraw"] %>
-  <div class="notice" role="alert" id="advisory_held">
-    <strong>The last advisory refresh was held back.</strong>
+  <div class="notice" role="alert" id="<%= feed.key == "debian" ? "advisory_held" : "advisory_held_#{feed.key}" %>">
+    <strong>The last <%= feed.name %> advisory refresh was held back.</strong>
     <p>It would have marked <%= safe_join(withdraw.map { |ecosystem, w| safe_join([ number_with_delimiter(w["withdraw"].to_i), " of ", number_with_delimiter(w["current"].to_i), " ", tag.span(ecosystem, class: "mono") ]) }, ", ") %> advisories withdrawn (<%= utc(held.finished_at) %>), so nothing was imported and the data may be going stale. <%= link_to "Review the counts", advisory_import_path(held) %>.</p>
   </div>
 <% end %>

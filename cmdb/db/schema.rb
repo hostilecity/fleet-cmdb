@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_07_399001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_382001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -55,9 +55,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_399001) do
     t.datetime "finished_at"
     t.jsonb "matching"
     t.jsonb "changed_packages"
+    t.string "feed", limit: 16
+    t.index ["feed", "state", "finished_at"], name: "index_advisory_imports_on_feed_state_finished_at"
     t.index ["finished_at"], name: "index_advisory_imports_on_finished_at"
     t.index ["operator_id"], name: "index_advisory_imports_on_operator_id"
     t.check_constraint "(finished_at IS NULL) = (state::text = ANY (ARRAY['queued'::character varying, 'importing'::character varying]::text[]))", name: "advisory_imports_finished_iff_done"
+    t.check_constraint "(origin::text <> 'feed'::text) OR (feed IS NOT NULL)", name: "advisory_imports_feed_refresh_has_feed"
+    t.check_constraint "feed IS NULL OR (feed::text = ANY (ARRAY['debian'::character varying, 'ubuntu'::character varying]::text[]))", name: "advisory_imports_feed_valid"
     t.check_constraint "origin::text = ANY (ARRAY['feed'::character varying, 'file'::character varying]::text[])", name: "advisory_imports_origin_valid"
     t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'importing'::character varying, 'succeeded'::character varying, 'failed'::character varying, 'held_back'::character varying]::text[])", name: "advisory_imports_state_valid"
   end
@@ -76,9 +80,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_399001) do
     t.string "kind", limit: 16, null: false
     t.bigint "operator_id"
     t.datetime "started_at", null: false
+    t.string "feed", limit: 16, default: "debian", null: false
+    t.index ["feed", "started_at"], name: "index_advisory_refresh_attempts_on_feed_and_started_at"
     t.index ["operator_id"], name: "index_advisory_refresh_attempts_on_operator_id"
     t.index ["started_at"], name: "index_advisory_refresh_attempts_on_started_at"
     t.check_constraint "(kind::text = 'manual'::text) = (operator_id IS NOT NULL)", name: "advisory_refresh_attempts_operator_iff_manual"
+    t.check_constraint "feed::text = ANY (ARRAY['debian'::character varying, 'ubuntu'::character varying]::text[])", name: "advisory_refresh_attempts_feed_valid"
     t.check_constraint "kind::text = ANY (ARRAY['manual'::character varying, 'scheduled'::character varying, 'task'::character varying]::text[])", name: "advisory_refresh_attempts_kind_valid"
   end
 

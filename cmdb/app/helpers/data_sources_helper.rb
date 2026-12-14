@@ -21,6 +21,65 @@ module DataSourcesHelper
 
   def import_how(import) = import.origin == "file" ? "File upload" : "Feed refresh"
 
+  # UB-OSV: Debian's panel keeps its ids ("feed", "refresh"), Ubuntu's are suffixed ("feed_ubuntu", "refresh_ubuntu").
+  def feed_anchor(key, base = "feed") = key.to_s == "debian" ? base : "#{base}_#{key}"
+
+  # "Debian", "Ubuntu", or a dash for an upload with no record of either feed (or one still queued).
+  def import_feed_name(import) = import.feed ? Advisories::Feeds.for(import.feed).name : "—"
+
+  # What a feed's refresh chains after it, in the words of the approved mockup.
+  def feed_chain_text(feed)
+    then_what = [ ("Debian's tracker" if Advisories::ManualRefresh.chains_triage?(feed.key)), ("KEV" if Signals.url_for(Signals::KEV)),
+                  ("EPSS" if Signals.url_for(Signals::EPSS)) ].compact
+    "Refreshes #{feed.info.name}'s advisories#{", then #{then_what.to_sentence(last_word_connector: ' and ')}" if then_what.any?}."
+  end
+
+  # The last full import of a feed in one line: "2026-12-08 09:12 UTC: 24,251 advisories (22,057 Ubuntu 26.04 LTS,
+  # 2,487 Ubuntu Pro (ESM) fixes for Ubuntu 26.04 LTS); 54,634 records for other releases skipped; 3 Livepatch notices
+  # (LSN) skipped; 0 malformed; 0 oversized".
+  def feed_last_full_text(import)
+    return "None yet" unless import
+
+    counts = import.counts
+    by = counts["by_ecosystem"].to_h.map { |ecosystem, n| "#{number_with_delimiter(n)} #{Ecosystems.display_name(ecosystem) || ecosystem}" }
+    parts = [ "#{utc(import.finished_at)}: #{number_with_delimiter(import_imported(import))} #{'advisory'.pluralize(import_imported(import))}#{" (#{by.join(', ')})" if by.size > 1}",
+              "#{number_with_delimiter(counts['skipped'].to_i)} records for other releases skipped" ]
+    parts << "#{number_with_delimiter(counts['skipped_lsn'].to_i)} Livepatch #{'notice'.pluralize(counts['skipped_lsn'].to_i)} (LSN) skipped" if counts.key?("skipped_lsn")
+    oversized = counts["oversized"].to_i
+    parts << "#{number_with_delimiter(counts['malformed'].to_i - oversized)} malformed" << "#{number_with_delimiter(oversized)} oversized"
+    if (largest = counts["largest_values"].to_i).positive?
+      near = largest > Advisories::Import::VALUES_WATCH ? ", near the reader's cap of 1,000,000" : ""
+      parts << "largest record about #{number_with_delimiter(largest)} JSON values#{near}"
+    end
+    parts << import_all_changed_text(import) if import_all_changed_text(import)
+    parts.join("; ")
+  end
+
+  # An import that changed more than Advisories::Import::Changed::LIMIT sources of an ecosystem (third review of #423):
+  # "all packages of Ubuntu 26.04 LTS (resolute) treated as changed (more than 10,000 changed names exceeded the
+  # limit)", or nil. Uploads and feed refreshes alike.
+  def import_all_changed_text(import)
+    all = Array(import.counts["all_changed"])
+    return nil if all.empty?
+
+    names = all.map { |ecosystem| Ecosystems.display_name(ecosystem) || ecosystem }.to_sentence
+    "all packages of #{names} treated as changed (more than #{number_with_delimiter(Advisories::Import::Changed::LIMIT)} changed names exceeded the limit)"
+  end
+
+  # The refused-records error (ADR 0036 honesty rule 9) for one ecosystem, or nil: [heading, detail].
+  def refused_records_notice(ecosystem, refused, import)
+    return nil unless refused.to_i.positive? && import
+
+    own = import.problems.select { |p| Array(p["ecosystems"]).include?(ecosystem) } # only records naming this ecosystem (review of #423)
+    names = own.filter_map { |p| p["id"] || File.basename(p["location"].to_s, ".json").presence }.first(2)
+    more = refused - names.size
+    listed = names.any? ? " (#{[ *names, ("#{more} more" if more.positive?) ].compact.to_sentence})" : ""
+    [ "#{pluralize(number_with_delimiter(refused), "#{Ecosystems.display_name(ecosystem) || ecosystem} record")} could not be read; findings may be missing.",
+      "The last full #{import_feed_name(import)} import (#{utc(import.finished_at)}) refused #{pluralize(number_with_delimiter(refused), 'record')} naming " \
+      "#{ecosystem}#{listed}, as malformed or over the feed's limits. Hosts' findings for them are missing until a full import reads them. " \
+      "The feed's limits are in docs/operations/configuration.md." ]
+  end
+
   def import_by(import) = import.operator&.display_name || "System"
 
   IMPORT_LAMPS = { "queued" => [ "Queued", "pending" ], "importing" => [ "Importing", "awaiting" ], "succeeded" => [ "Succeeded", "online" ], "held_back" => [ "Held back", "stale" ],
@@ -49,12 +108,13 @@ module DataSourcesHelper
 
     read = "#{number_with_delimiter(counts['records'].to_i)} #{'record'.pluralize(counts['records'].to_i)} read: "
     malformed = counts["malformed"].to_i
+    all = ("; #{import_all_changed_text(import)}" if import_all_changed_text(import))
     if malformed.positive?
       safe_join([ read, "#{number_with_delimiter(import_imported(import))} imported, ",
-                  link_to("#{number_with_delimiter(malformed)} malformed and skipped", advisory_import_path(import, anchor: "skipped")) ])
+                  link_to("#{number_with_delimiter(malformed)} malformed and skipped", advisory_import_path(import, anchor: "skipped")), all ].compact)
     else
       read + "#{number_with_delimiter(counts['created'].to_i)} new, #{number_with_delimiter(counts['updated'].to_i)} changed, " \
-             "#{number_with_delimiter(import_withdrawn(import))} withdrawn"
+             "#{number_with_delimiter(import_withdrawn(import))} withdrawn#{all}"
     end
   end
 
@@ -65,7 +125,21 @@ module DataSourcesHelper
   # Records of an advisory the file lists more than once: only the newest version of each is counted above.
   def import_repeated(import)
     counts = import.counts
-    [ counts["records"].to_i - import_imported(import) - counts.values_at("older", "skipped", "malformed").sum(&:to_i), 0 ].max
+    [ counts["records"].to_i - import_imported(import) - counts.values_at("older", "skipped", "malformed", "skipped_lsn", "other_feed").sum(&:to_i), 0 ].max
+  end
+
+  # What re-matching an upload's import does (AdvisoryUploadImportJob#matching): the ecosystems every package of which
+  # changed, by name, and the named packages of the others, with the hosts on them (third review of #423).
+  def import_matching_text(matching)
+    hosts = pluralize(matching["hosts"].to_i, "host")
+    packages = matching["packages"].to_i
+    all = Array(matching["all"]).map { |ecosystem| Ecosystems.display_name(ecosystem) || ecosystem }
+    if all.any?
+      named = packages.positive? ? ", and for the #{pluralize(packages, 'changed package')} of the other releases" : ""
+      "Findings are matched again for every package of #{all.to_sentence}#{named}, on the #{hosts} in the fleet reading them when the import finished."
+    elsif packages.zero? then "No package's advisories changed."
+    else "Findings are matched again for the #{pluralize(packages, 'changed package')}, installed on #{hosts} in the fleet when the import finished."
+    end
   end
 
   def import_withdrawn(import) = import.counts["withdrawn"].to_i + import.counts["absent"].to_i

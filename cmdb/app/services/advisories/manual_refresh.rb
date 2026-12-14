@@ -1,7 +1,9 @@
 module Advisories
-  # The cool-down on an operator's "Refresh now" for the advisory feed (P2-S15, FR-2.4): a manual refresh is
-  # refused while the last refresh attempt of any kind, manual, scheduled, or the rake task, started less than
-  # Advisories.config.refresh_cooldown ago (FLEET_ADVISORY_REFRESH_COOLDOWN, 300 seconds by default).
+  # The cool-down on an operator's "Refresh now" for an advisory feed (P2-S15, FR-2.4): a manual refresh is
+  # refused while the last refresh attempt of that feed of any kind, manual, scheduled, or the rake task, started less
+  # than Advisories.config.refresh_cooldown ago (FLEET_ADVISORY_REFRESH_COOLDOWN, 300 seconds by default). Per feed
+  # (UB-OSV): Debian's and Ubuntu's each have their own button, cool-down and audit entry. Only Debian's chains Debian's
+  # tracker refresh (owner decision T2 on #134); Ubuntu's chains nothing but KEV and EPSS until UB-TRIAGE-SOURCE.
   #
   # - request! is the action behind the dashboard button (P2-D06). Accepted, it records a manual attempt,
   #   audits advisory.refresh_requested with the operator as actor, and enqueues AdvisoryFeedRefreshJob, the
@@ -28,7 +30,7 @@ module Advisories
   module ManualRefresh
     LOCK_KEY = "advisories.refresh_attempt".freeze
 
-    # No feed is configured (FLEET_ADVISORY_FEED_URL is empty), so there is nothing to refresh. Nothing is
+    # The feed is not configured (its URL setting is empty), so there is nothing to refresh. Nothing is
     # recorded or audited: the dashboard does not offer the button then.
     class NotConfigured < StandardError; end
 
@@ -44,28 +46,39 @@ module Advisories
 
     def cooldown = Advisories.config.refresh_cooldown
 
-    # actor: the Operator who clicked. Raises NotConfigured when no feed is configured.
-    def request!(actor:, now: Time.current)
-      raise NotConfigured, "no advisory feed is configured (FLEET_ADVISORY_FEED_URL)" if Advisories.config.feed_url.nil?
+    # actor: the Operator who clicked. feed: "debian" or "ubuntu". Raises NotConfigured when that feed is not configured.
+    def request!(actor:, feed: "debian", now: Time.current)
+      info = configured!(feed)
 
       AdvisoryRefreshAttempt.transaction do
         lock!
-        if (next_at = next_allowed_at(now:))
-          Audit.record(actor:, action: Audit::Actions::ADVISORY_REFRESH_REFUSED, changes: { "next_allowed_at" => next_at.utc.iso8601 })
+        if (next_at = next_allowed_at(feed: info.key, now:))
+          Audit.record(actor:, action: Audit::Actions::ADVISORY_REFRESH_REFUSED, changes: { "feed" => info.key, "next_allowed_at" => next_at.utc.iso8601 })
           next Result.new(accepted: false, attempt: nil, next_allowed_at: next_at, triage: false, signals: false)
         end
 
-        attempt = AdvisoryRefreshAttempt.create!(kind: "manual", operator: actor, started_at: now)
+        attempt = AdvisoryRefreshAttempt.create!(kind: "manual", operator: actor, started_at: now, feed: info.key)
         next_at = now + cooldown
-        triage = !DebianTriage.config.tracker_url.nil?
+        triage = chains_triage?(info.key)
         signal_sources = [ Signals::KEV, Signals::EPSS ].filter_map { |signal| Signals.feed_for(signal).source if Signals.url_for(signal) }
         signals = signal_sources.any?
         Audit.record(actor:, action: Audit::Actions::ADVISORY_REFRESH_REQUESTED,
-                     changes: { "source" => Feed.new.source, "triage_source" => (DebianTriage.feed.source if triage),
+                     changes: { "feed" => info.key, "source" => info.source, "triage_source" => (DebianTriage.feed.source if triage),
                                 "signal_sources" => (signal_sources.join(", ") if signals), "next_allowed_at" => next_at.utc.iso8601 })
-        ActiveRecord.after_all_transactions_commit { AdvisoryFeedRefreshJob.perform_later(attempt_id: attempt.id, triage:, signals:) }
+        ActiveRecord.after_all_transactions_commit { AdvisoryFeedRefreshJob.perform_later(attempt_id: attempt.id, feed: info.key, triage:, signals:) }
         Result.new(accepted: true, attempt:, next_allowed_at: next_at, triage:, signals:)
       end
+    end
+
+    # Whether a feed's manual refresh refreshes a distribution's triage right after it: Debian's chains Debian's tracker
+    # unless it is turned off; Ubuntu's none until UB-TRIAGE-SOURCE.
+    def chains_triage?(feed) = feed.to_s == "debian" && !DebianTriage.config.tracker_url.nil?
+
+    def configured!(feed)
+      info = Feeds.for(feed)
+      raise NotConfigured, "the #{info.name} advisory feed is not configured (#{info.setting})" unless info.configured?
+
+      info
     end
 
     # An operator's confirmation of a feed refresh the withdrawal guard refused (review of #129): downloads the
@@ -76,7 +89,7 @@ module Advisories
     # The archive is downloaded again rather than kept (a full archive is larger than the upload store holds); the
     # new download is held to the confirmed counts, so an archive that would withdraw more is refused again.
     def confirm_withdrawals!(actor:, refused:, now: Time.current)
-      raise NotConfigured, "no advisory feed is configured (FLEET_ADVISORY_FEED_URL)" if Advisories.config.feed_url.nil?
+      feed = configured!(refused.feed || "debian").key
 
       AdvisoryRefreshAttempt.transaction do
         lock!
@@ -86,31 +99,31 @@ module Advisories
 
         allowed = withdrawals.transform_values { |w| w["withdraw"].to_i }
         refused.update!(counts: refused.counts.merge("confirmed_at" => now.utc.iso8601, "confirmed_by" => actor.id))
-        attempt = AdvisoryRefreshAttempt.create!(kind: "manual", operator: actor, started_at: now)
+        attempt = AdvisoryRefreshAttempt.create!(kind: "manual", operator: actor, started_at: now, feed:)
         Audit.record(actor:, action: Audit::Actions::ADVISORY_WITHDRAWALS_CONFIRMED, target: refused,
-                     changes: { "source" => refused.source, "refused_import_id" => refused.id, "withdrawals" => allowed })
-        ActiveRecord.after_all_transactions_commit { AdvisoryFeedRefreshJob.perform_later(attempt_id: attempt.id, allowed_withdrawals: allowed) }
+                     changes: { "feed" => feed, "source" => refused.source, "refused_import_id" => refused.id, "withdrawals" => allowed })
+        ActiveRecord.after_all_transactions_commit { AdvisoryFeedRefreshJob.perform_later(attempt_id: attempt.id, feed:, allowed_withdrawals: allowed) }
         attempt
       end
     end
 
-    # When a manual refresh is next allowed, or nil when it is allowed now. Reads only.
-    def next_allowed_at(now: Time.current)
-      last = AdvisoryRefreshAttempt.maximum(:started_at)
+    # When a manual refresh of the feed is next allowed, or nil when it is allowed now. Reads only.
+    def next_allowed_at(feed: "debian", now: Time.current)
+      last = AdvisoryRefreshAttempt.where(feed: feed.to_s).maximum(:started_at)
       at = last && last + cooldown
       at if at && at > now
     end
 
-    def last_attempt = AdvisoryRefreshAttempt.includes(:operator).order(started_at: :desc, id: :desc).first
+    def last_attempt(feed: "debian") = AdvisoryRefreshAttempt.includes(:operator).where(feed: feed.to_s).order(started_at: :desc, id: :desc).first
 
     # Records that a scheduled run or the rake task started (kind "scheduled" or "task"). Never refused; taken
     # under the same lock so a manual request at the same moment sees it.
-    def record_start!(kind:, now: Time.current)
+    def record_start!(kind:, feed: "debian", now: Time.current)
       raise ArgumentError, "use request! for a manual refresh" if kind == "manual"
 
       AdvisoryRefreshAttempt.transaction do
         lock!
-        AdvisoryRefreshAttempt.create!(kind:, started_at: now)
+        AdvisoryRefreshAttempt.create!(kind:, started_at: now, feed: feed.to_s)
       end
     end
 

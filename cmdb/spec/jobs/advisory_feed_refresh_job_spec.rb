@@ -49,7 +49,7 @@ RSpec.describe AdvisoryFeedRefreshJob, type: :job do
                                       counts: include("created" => 2))
     expect(Advisory.count).to eq(2)
     expect(AuditEntry.sole).to have_attributes(action: "advisory.imported", actor_type: "system")
-    expect(Advisories::Freshness.statuses.sole).to have_attributes(stale: false)
+    expect(Advisories::Freshness.statuses.first).to have_attributes(stale: false)
   end
 
   it "asks conditionally next time, and records a not-modified answer as a refresh of the same ecosystems" do
@@ -62,7 +62,7 @@ RSpec.describe AdvisoryFeedRefreshJob, type: :job do
                                                                 counts: { "not_modified" => true }, changed_packages: {}, finished_at: be_within(1.minute).of(Time.current))
       expect(AdvisoryImport.newest_succeeded_id).not_to eq(AdvisoryImport.order(:id).last.id) # it stamps no chunk (ADR 0028)
       expect(AuditEntry.count).to eq(1) # nothing was imported
-      expect(Advisories::Freshness.statuses.sole.updated_at).to be_within(1.minute).of(Time.current)
+      expect(Advisories::Freshness.statuses.first.updated_at).to be_within(1.minute).of(Time.current)
     end
   end
 
@@ -166,7 +166,7 @@ RSpec.describe AdvisoryFeedRefreshJob, type: :job do
   it "does nothing when no feed is configured" do
     Advisories.config.feed_url = nil
     log = captured_log { expect(described_class.perform_now).to be_nil }
-    expect(log).to include("no feed configured")
+    expect(log).to include("the Debian advisory feed is not configured")
     expect(AdvisoryImport.count).to eq(0)
     expect(AdvisoryRefreshAttempt.count).to eq(0)
   end
@@ -281,7 +281,7 @@ RSpec.describe AdvisoryFeedRefreshJob, type: :job do
       audit = AuditEntry.where(action: "advisory.import_held_back").sole
       expect(audit).to have_attributes(actor_type: "system")
       expect(audit.changeset["would_withdraw"]).to eq("Debian:13" => { "withdraw" => 4, "current" => 5, "records" => 1 })
-      expect(Advisories::Freshness.held_refresh).to eq(refused)
+      expect(Advisories::Freshness.held_refresh("debian")).to eq(refused)
       expect(WebMock).to have_requested(:get, url).once
     ensure
       described_class.queue_adapter = adapter
@@ -292,7 +292,7 @@ RSpec.describe AdvisoryFeedRefreshJob, type: :job do
       result = described_class.perform_now(allowed_withdrawals: { "Debian:13" => 4 })
       expect(result.import).to have_attributes(state: "succeeded")
       expect(result.import.counts["absent"]).to eq(4)
-      expect(Advisories::Freshness.held_refresh).to be_nil
+      expect(Advisories::Freshness.held_refresh("debian")).to be_nil
     end
   end
 

@@ -185,15 +185,17 @@ jobs:
 
           docker rm -f fleet-cmdb >/dev/null
           queue "DELETE FROM solid_queue_processes; DELETE FROM solid_queue_jobs" >/dev/null
-          docker run -d --name fleet-cmdb -p 127.0.0.1:8443:3443 --network fleet-db \
+          docker run -d --init --name fleet-cmdb -p 127.0.0.1:8443:3443 --network fleet-db \
             -v fleet-cmdb_storage:/rails/storage --env-file "$RUNNER_TEMP/fleet-cmdb-nojobs.env" fleet-cmdb:ci >/dev/null
           for _ in $(seq 1 60); do docker exec fleet-cmdb curl -fsS -o /dev/null http://localhost:3000/up 2>/dev/null && break; sleep 3; done
           # As cd.yml does: the jobs container's settings are the app's without the TLS certificate and key.
           (umask 077 && grep -v '^FLEET_TLS_' "$RUNNER_TEMP/fleet-cmdb-nojobs.env" > "$RUNNER_TEMP/fleet-cmdb-jobs.env")
-          docker run -d --name fleet-cmdb-jobs --network fleet-db --cap-drop ALL --security-opt no-new-privileges \
+          # --init, as deploy.sh starts it (UB-OSV): Docker's init is PID 1 and reaps an orphaned xz.
+          docker run -d --init --name fleet-cmdb-jobs --network fleet-db --cap-drop ALL --security-opt no-new-privileges \
             -v fleet-cmdb_storage:/rails/storage --env-file "$RUNNER_TEMP/fleet-cmdb-jobs.env" fleet-cmdb:ci ./bin/jobs >/dev/null
           rm -f "$RUNNER_TEMP/fleet-cmdb-nojobs.env" "$RUNNER_TEMP/fleet-cmdb-jobs.env"
           expect "the jobs container has no TLS key or certificate" 0 "$(docker exec fleet-cmdb-jobs env | grep -c '^FLEET_TLS_')"
+          expect "PID 1 is Docker's init in the jobs container" docker-init "$(docker exec fleet-cmdb-jobs cat /proc/1/comm)"
           expect "the app container still has both" 2 "$(docker exec fleet-cmdb env | grep -c '^FLEET_TLS_')"
 
           jobs_host="$(docker inspect -f '{{.Config.Hostname}}' fleet-cmdb-jobs)"
@@ -241,6 +243,15 @@ jobs:
           marker="$HOME/.local/state/fleet-cmdb/restore-incomplete"
           deploy_dir="$RUNNER_TEMP/deploy"
           XDG_RUNTIME_DIR="/run/user/$(id -u)" && export XDG_RUNTIME_DIR
+
+          echo "== the image runs xz for the Ubuntu advisory reader (UB-OSV): decompress a small xz stream through the app's decoder"
+          expect "xz decodes in the image" "fleet-cmdb" "$(docker exec fleet-cmdb bin/rails runner '
+            Tempfile.create("sample") do |f|
+              f.binmode; f.write("/Td6WFoAAATm1rRGAgAhARwAAAAQz1jMAQAJZmxlZXQtY21kYgAAAJmaibxOPCzdAAEiChUa4WcftvN9AQAAAAAEWVo=".unpack1("m")); f.flush
+              d = Advisories::Xz::Decoder.new(f.path, cpu_seconds: 10)
+              out = d.read(64); d.read(64); d.close
+              print out
+            end')"
 
           echo "== data for the drill: an operator (an audit entry), a host, and an uploaded release with its binary"
           docker exec fleet-cmdb bin/rails operators:allow EMAIL=operator@example.com
@@ -422,11 +433,19 @@ jobs:
           # shellcheck disable=SC2016 # expanded by sh
           flock "$lock" sh -c 'echo "backup (Deploy CI) running" > "$1"; sleep 10' sh "$lock" & holder=$!
           sleep 2
-          out="$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db false 2>&1)" && rc=0 || rc=$?
+          # With the jobs container, as cd.yml runs it with FLEET_JOBS_CONTAINER=true, so both of deploy.sh's docker runs
+          # are exercised (third review of #423).
+          out="$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db true 2>&1)" && rc=0 || rc=$?
           wait "$holder" 2> /dev/null || true
           echo "$out" | grep '==>'
           expect "the deploy succeeds" 0 "$rc"
           contains "after waiting for the running backup" "waiting for: backup (Deploy CI)" "$out"
+          contains "and starts the jobs container" "start the jobs container" "$out"
+          # --init (UB-OSV): Docker's init is PID 1 in both, forwarding signals and reaping an orphaned xz.
+          expect "PID 1 is Docker's init in the app container" docker-init "$(docker exec fleet-cmdb cat /proc/1/comm)"
+          expect "PID 1 is Docker's init in the jobs container" docker-init "$(docker exec fleet-cmdb-jobs cat /proc/1/comm)"
+          # The rest of the recovery runs on one container (its env file has SOLID_QUEUE_IN_PUMA=1), as before.
+          docker stop -t 30 fleet-cmdb-jobs > /dev/null && docker rm fleet-cmdb-jobs > /dev/null
           expect "its env file is deleted" no "$([ -e "$deploy_dir/fleet-cmdb.env" ] && echo yes || echo no)"
           contains "the deploy takes no first backup: the good set is there" "already holds sets" "$("$tool" first-backup 2>&1)"
           expect "the new app is empty" 0 "$(docker exec fleet-cmdb bin/rails runner 'print Host.count')"

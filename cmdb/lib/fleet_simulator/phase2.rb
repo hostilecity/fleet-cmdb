@@ -132,14 +132,27 @@ module FleetSimulator
       end
       rules += "; #{ubuntu_rules}" if ubuntu
       records = advisory_records(ubuntu:)
-      Dir.mktmpdir("fleet-simulator-osv-") do |dir|
-        records.each { |record| File.write(File.join(dir, "#{record['id']}.json"), JSON.generate(record)) }
-        Advisories::Import.new(origin: "file", source: ADVISORY_SOURCE).call(Advisories::Reader.new(dir))
-      end
+      import_records(records, source: ADVISORY_SOURCE)
       return "#{rules}; imported #{VULNERABLE_SOURCES} simulated advisories" unless ubuntu
 
       "#{rules}; imported #{records.size} simulated advisories (#{VULNERABLE_SOURCES} Debian 13, #{VULNERABLE_SOURCES} Ubuntu 26.04, " \
         "#{PRO_SOURCES} with a fix only in Ubuntu Pro)"
+    end
+
+    # Imports OSV records as files, one import per advisory feed (UB-OSV: a file with records of both feeds is refused),
+    # Debian's first. Each record names one feed's ecosystems.
+    def self.import_records(records, source:)
+      groups = records.group_by { |record| Advisories::Feeds.feed_of(record["affected"].first.dig("package", "ecosystem")) }
+      unknown = groups.keys - Advisories::Feeds::KEYS
+      raise ArgumentError, "records #{groups.values_at(*unknown).flatten.map { |r| r['id'] }.first(3).join(', ')} name no advisory feed's ecosystem" unless unknown.empty?
+      Advisories::Feeds::KEYS.each do |feed|
+        next unless groups[feed]
+
+        Dir.mktmpdir("fleet-simulator-osv-") do |dir|
+          groups[feed].each { |record| File.write(File.join(dir, "#{record['id']}.json"), JSON.generate(record)) }
+          Advisories::Import.new(origin: "file", source:, feed:).call(Advisories::Reader.new(dir))
+        end
+      end
     end
 
     # Ubuntu's starter rules once UB-CIS adds their file, unless rules for Ubuntu exist already.

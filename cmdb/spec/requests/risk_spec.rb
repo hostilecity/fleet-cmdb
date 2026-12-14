@@ -83,16 +83,19 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(page.css("#fleet_severities a").map { |a| [ a.text, a["href"] ] }).to eq([ [ "3 high", "/?vulns=high" ], [ "1 medium", "/?vulns=medium" ], [ "5 low", "/?vulns=low" ] ])
     expect(words(page.at_css("#fleet_buckets_note"))).to include("add up to the open count, less 1 not triaged yet; the severities add up to the open count.") # review of #336, N6
     expect(page.css("main a[href^='/compliance']")).to be_empty # only the top bar links there
-    expect(words(page.at_css("#fleet_tiers"))).to eq("Hosts per tier: Known exploited 1 · Exposed, no fix 0 · Fixes waiting 0 · Low 0 · Minimal 0 (1 of 3 active hosts scored; 2 not evaluated or not triaged yet, with no tier)")
+    expect(words(page.at_css("#fleet_tiers"))).to eq("Hosts per tier: Known exploited 1 · Exposed, no fix 0 · Fixes waiting 0 · Low 0 · Minimal 0 (1 of 3 active hosts scored; 2 not evaluated or not triaged yet, with no tier) " \
+                                                     "Tiers and points: not checked against Ubuntu's triage (resolute). A tier is never shown lower for that.")
     expect(page.at_css("#fleet_tiers a")["href"]).to eq("/?vulns=known_exploited")
-    expect(page.at_css("#tier_qualifiers")).to be_nil # every source is current
+    # Every source is current but Ubuntu's triage, which this server has no source for yet (UB-TRACKERS): with Ubuntu's
+    # advisory feed listed (UB-OSV), the fleet's tiers say so.
+    expect(words(page.at_css("#tier_qualifiers"))).to eq("Tiers and points: not checked against Ubuntu's triage (resolute). A tier is never shown lower for that.")
 
     HostComplianceSummary.where(host_id: b.id).update_all(vuln_kernel_not_running: nil) # as the upgrade leaves it until the recount
     SignalImport.where(signal: "kev").delete_all # never imported: the tiers say so, never a lower tier
     TriageImport.update_all(finished_at: Time.utc(2026, 11, 1, 9)) # Debian's tracker data is stale: named with its release
     get "/risk"
     expect(words(page.css("#fleet_buckets > a")[3])).to eq("Ignorable 1 on 1 host · kernels not running: not counted yet on 1 host Reboot, then tidy up")
-    expect(words(page.at_css("#tier_qualifiers"))).to eq("Tiers and points: not checked against KEV; not re-checked against Debian's tracker since 2026-11-01 (trixie). A tier is never shown lower for that.")
+    expect(words(page.at_css("#tier_qualifiers"))).to eq("Tiers and points: not checked against KEV; not re-checked against Debian's tracker since 2026-11-01 (trixie); not checked against Ubuntu's triage (resolute). A tier is never shown lower for that.")
     expect(words(page.at_css("#runs_text"))).to include("1 host is withheld and not counted") # the stale tracker withholds the scored host's run
   end
 

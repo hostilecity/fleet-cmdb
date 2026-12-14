@@ -180,10 +180,7 @@ module FleetBenchmark
           end
         end.flatten
       end
-      Dir.mktmpdir("benchmark-osv-") do |dir|
-        records.each { |record| File.write(File.join(dir, "#{record['id']}.json"), JSON.generate(record)) }
-        Advisories::Import.new(origin: "file", source: "benchmark").call(Advisories::Reader.new(dir))
-      end
+      FleetSimulator::Phase2.import_records(records, source: "benchmark") # one import per feed (UB-OSV)
       "imported #{records.size} more benchmark advisories (#{n} per source#{' and ecosystem' if ubuntu?})"
     end
 
