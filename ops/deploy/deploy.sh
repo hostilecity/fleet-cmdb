@@ -7,6 +7,9 @@
 # <dir> holds build-<sha>/ (cmdb, docs/api, agent/trust, agent/release-keys) and the app's env file fleet-cmdb.env,
 # which is deleted once the containers have started.
 #
+# The app's HTTPS listener is published on host port 443. DEPLOY_HTTPS_PORT changes that port, for Deploy CI only: a
+# GitHub runner may have a program of its own on port 443 (#448). cd.yml does not set it.
+#
 # First it takes the backup lock (~/.local/state/fleet-cmdb/backup.lock, ops/backup/lock.sh), held through the build
 # until the new app is up: it refuses at once while a restore runs, or while an unfinished restore left its marker
 # (~/.local/state/fleet-cmdb/restore-incomplete), and waits up to 20 minutes for a running backup or restore drill,
@@ -17,6 +20,11 @@ set -euo pipefail
 
 [ "$#" -eq 4 ] || { echo "usage: deploy.sh <dir> <sha> <database network> <jobs container: true|false>" >&2; exit 2; }
 dir="$1" sha="$2" network="$3" jobs_container="$4"
+https_port="${DEPLOY_HTTPS_PORT:-443}"
+if ! [[ "$https_port" =~ ^[1-9][0-9]{0,4}$ ]] || (( https_port > 65535 )); then
+  echo "DEPLOY_HTTPS_PORT must be a port number from 1 to 65535, not '$https_port'" >&2
+  exit 2
+fi
 cd "$dir"
 echo "==> wait for any backup to finish (the backup lock)"
 lock_file="$HOME/.local/state/fleet-cmdb/backup.lock"
@@ -44,18 +52,60 @@ docker volume create fleet-cmdb_storage >/dev/null
 echo "==> build fleet-cmdb:$sha"
 docker build --pull -q --build-context api="build-$sha/docs/api" --build-context trust="build-$sha/agent/trust" --build-context release-keys="build-$sha/agent/release-keys" -t "fleet-cmdb:$sha" -t fleet-cmdb:latest "build-$sha/cmdb"
 echo "==> replace the container"
+# The TCP listeners on the app's host port, on any address: "" when there are none (or no ss to ask).
+port_listeners() {
+  command -v ss >/dev/null 2>&1 || return 0
+  ss -Hltn "sport = :$https_port" | awk '{print $4}' | xargs
+}
+# Whether the app container, running or not, is configured to publish its HTTPS listener on the port: its saved
+# configuration (HostConfig.PortBindings), which does not change while it restarts, unlike `docker port`.
+app_binds_port() {
+  docker container inspect -f '{{range (index .HostConfig.PortBindings "3443/tcp")}}{{.HostPort}} {{end}}' fleet-cmdb 2>/dev/null \
+    | tr ' ' '\n' | grep -qx "$https_port"
+}
+# A program other than the app on the port would make docker run fail once the old app is gone (#448). When no
+# fleet-cmdb container is configured to publish the port, anything listening there is another program: refuse now,
+# before anything is replaced. One that is configured to may own the listener (its docker-proxy), so it is left to
+# the wait below and to docker run (review of #456).
+if ! app_binds_port; then
+  listeners="$(port_listeners)"
+  if [ -n "$listeners" ]; then
+    echo "port $https_port is in use by another program (listening on $listeners): the app was not replaced. Free the port (as root: ss -ltnp 'sport = :$https_port' names it), then deploy again" >&2
+    exit 1
+  fi
+fi
 # The jobs container goes first, so no job of the old commit runs against the new commit's migrations. It is
 # removed when FLEET_JOBS_CONTAINER is off too, which goes back to one container. Stopped first (SIGTERM, up to
 # 30 s), so Solid Queue releases the jobs it claimed instead of leaving them to fail as pruned.
 docker stop -t 30 fleet-cmdb-jobs >/dev/null 2>&1 || true
 docker rm -f fleet-cmdb-jobs >/dev/null 2>&1 || true
 docker rm -f fleet-cmdb >/dev/null 2>&1 || true
+# Waits up to 30 s for the old container to be gone and nothing to listen on the port (#448), then starts the new app
+# whatever it found: the wait only adds time, and docker run decides, its own error printed below if it fails. A
+# listener is not proof that Docker cannot bind (another address, or a daemon without userland proxies), so the wait
+# must never end the service by itself (review of #456).
+for _ in $(seq 1 30); do
+  listeners="$(port_listeners)"
+  if ! docker container inspect fleet-cmdb >/dev/null 2>&1 && [ -z "$listeners" ]; then released=yes; break; fi
+  sleep 1
+done
+if [ -z "${released:-}" ]; then
+  if docker container inspect fleet-cmdb >/dev/null 2>&1; then
+    echo "warning: the old container fleet-cmdb is still there 30 s after docker rm -f; starting the new app anyway" >&2
+  else
+    echo "warning: port $https_port is still in use 30 s after the old container was removed (listening on $listeners); starting the new app anyway" >&2
+  fi
+fi
 # No capabilities and no privilege gain (setuid): the app binds ports above 1024 and needs neither. --init: Docker's
 # init is PID 1, forwards signals to the app and reaps orphans, such as an `xz -dc` child (UB-OSV) left by a worker
-# that was killed outright (an OOM kill, or Solid Queue's exit! after its shutdown timeout).
-docker run -d --init --name fleet-cmdb -p 443:3443 --network "$network" --restart unless-stopped \
+# that was killed outright (an OOM kill, or Solid Queue's exit! after its shutdown timeout). Docker's own error is
+# printed with the step that failed, so the deploy's log says why (#448).
+if ! err="$(docker run -d --init --name fleet-cmdb -p "$https_port:3443" --network "$network" --restart unless-stopped \
   --cap-drop ALL --security-opt no-new-privileges \
-  -v fleet-cmdb_storage:/rails/storage --env-file fleet-cmdb.env "fleet-cmdb:$sha" >/dev/null
+  -v fleet-cmdb_storage:/rails/storage --env-file fleet-cmdb.env "fleet-cmdb:$sha" 2>&1 >/dev/null)"; then
+  echo "starting the app container failed (docker run): $err" >&2
+  exit 1
+fi
 echo "==> wait for /up (the first start creates and migrates the databases)"
 for _ in $(seq 1 60); do
   if docker exec fleet-cmdb curl -fsS -o /dev/null http://localhost:3000/up 2>/dev/null; then up=yes; break; fi
@@ -70,9 +120,13 @@ if [ "$jobs_container" = true ]; then
   # clean-up step if this fails.
   echo "==> start the jobs container"
   (umask 077 && grep -v '^FLEET_TLS_' fleet-cmdb.env > fleet-cmdb-jobs.env)
-  docker run -d --init --name fleet-cmdb-jobs --network "$network" --restart unless-stopped \
+  if ! err="$(docker run -d --init --name fleet-cmdb-jobs --network "$network" --restart unless-stopped \
     --cap-drop ALL --security-opt no-new-privileges \
-    -v fleet-cmdb_storage:/rails/storage --env-file fleet-cmdb-jobs.env "fleet-cmdb:$sha" ./bin/jobs >/dev/null
+    -v fleet-cmdb_storage:/rails/storage --env-file fleet-cmdb-jobs.env "fleet-cmdb:$sha" ./bin/jobs 2>&1 >/dev/null)"; then
+    rm -f fleet-cmdb-jobs.env
+    echo "starting the jobs container failed (docker run): $err" >&2
+    exit 1
+  fi
   rm -f fleet-cmdb-jobs.env
   # Up when its three workers (realtime, default, evaluation) have registered in the queue database.
   jobs_host="$(docker inspect -f '{{.Config.Hostname}}' fleet-cmdb-jobs)"

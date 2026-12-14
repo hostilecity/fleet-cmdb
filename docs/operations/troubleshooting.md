@@ -17,6 +17,9 @@ Open the failed run in **Actions > Deploy**. The first error line names the prob
 - **`lingering is off for deploy`** (in **Set up backups on the server**): run `loginctl enable-linger deploy` on the VM as root once, then run the workflow again. The app was not replaced.
 - **`a restore is in progress`:** `docker.sh restore` is running on the VM; the app was not replaced. Deploy when it has finished.
 - **`still busy after 20 minutes`:** a backup or the restore drill has held the backup lock for over 20 minutes, and the deploy does not replace the app meanwhile (its migrations would queue behind `pg_dump`'s locks). Run the workflow again later, or after the drill.
+- **`port 443 is in use by another program`:** something other than the app listens on port 443 of the VM, on the address the message names, and no `fleet-cmdb` container is configured to publish 443 (#448). The app was not replaced. As root, `ss -ltnp 'sport = :443'` names the program. Stop it or move it to another port, then run the workflow again.
+- **`warning: port 443 is still in use 30 s after the old container was removed`** or **`warning: the old container fleet-cmdb is still there`:** the old app was removed, and something still held the port (or the container) 30 s later. The deploy starts the new app anyway; if Docker refuses, the next message says why.
+- **`starting the app container failed (docker run)`** or **`starting the jobs container failed (docker run)`:** Docker refused to create or start the container; Docker's own error follows (`address already in use`: see the two entries above). The app's entrypoint and migrations did not run.
 - **`a restore of … did not finish`:** a restore failed or was killed; the app was not replaced. Finish it as backup-and-restore.md's "Restore" says, then deploy.
 
 ## Imports are refused: no release key
