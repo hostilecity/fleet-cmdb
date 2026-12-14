@@ -13,7 +13,8 @@
 #
 # Nullable columns with no default rewrite no row. The checks are added NOT VALID, so adding them reads no row of
 # chunk_matches, the largest table matching writes; every row written from now on is checked, and every row already
-# there has both columns NULL, which passes. Each ALTER takes a short ACCESS EXCLUSIVE lock and gives up after 3 s.
+# there has both columns NULL, which passes; 20261214383003 validates them (review of #461, S1). Each ALTER takes a
+# short ACCESS EXCLUSIVE lock and gives up after 3 s.
 class AddProFixToChunkMatches < ActiveRecord::Migration[8.1]
   POCKETS = "('esm-infra', 'esm-apps', 'other')".freeze
 

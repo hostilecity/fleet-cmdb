@@ -55,10 +55,11 @@ RSpec.describe "Matching Ubuntu 26.04 LTS hosts (UB-MATCH)" do # rubocop:disable
     record
   end
 
-  # USN-9386-1 names node-postcss only under Ubuntu:Pro:26.04:LTS, fixed in esm-apps. With with_standard, it also names it
-  # for Ubuntu:26.04:LTS with no fix: the shape of the 697 26.04 records UB-SPIKE counted with a fixed Pro entry and no
-  # fixed standard one (and of UB-SEED's simulated Pro-only records).
-  def pro_only(with_standard: true, distro: "esm-apps/resolute", modified: nil, fixed: nil)
+  # USN-9386-1 names node-postcss only under Ubuntu:Pro:26.04:LTS, fixed in esm-apps: the shape of almost every Pro
+  # entry for 26.04 (2,507 of 2,512 live ones in UB-SPIKE's archive had no standard entry for their source in the record;
+  # review of #461). With with_standard, it also names it for Ubuntu:26.04:LTS with no fix, the rare shape of a Pro fix
+  # beside a standard verdict (5 entries in that archive, and UB-SEED's simulated Pro-only records).
+  def pro_only(with_standard: false, distro: "esm-apps/resolute", modified: nil, fixed: nil)
     record = fixture("USN-9386-1")
     record["modified"] = modified if modified
     pro = record["affected"].find { |a| a.dig("package", "ecosystem") == pro_ecosystem }
@@ -99,33 +100,71 @@ RSpec.describe "Matching Ubuntu 26.04 LTS hosts (UB-MATCH)" do # rubocop:disable
   end
 
   describe "a fix only in Ubuntu Pro" do
-    it "is stored as pro_fixed_version with its pocket, and is never the fix: not fixable and not F1" do
-      host = ubuntu_host([ postcss ])
-      without_jobs { import_advisories(pro_only) }
-      expect(AdvisoryPackage.order(:ecosystem).pluck(:ecosystem, :fixed_version, :pocket)).to eq([ [ standard, nil, nil ], [ pro_ecosystem, pro_fix, "esm-apps" ] ])
+    def imagemagick(version = "8:7.1.2.18+dfsg1-1") = [ "imagemagick-7.q16", version, "imagemagick" ]
+    def imagemagick_fix = "8:7.1.2.18+dfsg1-1ubuntu0.1~esm6"
+
+    # ADR 0036 Amendment 3 (owner, 2026-12-14): a Pro entry for a source the advisory does not name under
+    # Ubuntu:26.04:LTS opens a finding on a standard host. UBUNTU-CVE-2026-106571 names imagemagick only under Pro.
+    it "opens a finding from a Pro-only entry, with the Pro fix beside it and never as the fix: not fixable, not F1, not Fix available" do
+      host = ubuntu_host([ imagemagick ])
+      without_jobs { import_advisories(fixture("USN-8477-1"), fixture("UBUNTU-CVE-2026-106571")) } # USN-8477-1: the profile has data
+      expect(AdvisoryPackage.where(ecosystem: pro_ecosystem).pluck(:package, :fixed_version, :pocket)).to eq([ [ "imagemagick", imagemagick_fix, "esm-apps" ] ])
       match(host)
-      expect(verdicts).to eq([ [ "USN-9386-1", "node-postcss", "node-postcss", "8.5.8+~cs9.3.30-1", nil, pro_fix, "esm-apps" ] ])
+      expect(verdicts).to eq([ [ "UBUNTU-CVE-2026-106571", "imagemagick-7.q16", "imagemagick", "8:7.1.2.18+dfsg1-1", nil, imagemagick_fix, "esm-apps" ] ])
       finding = findings(host).sole
-      expect(finding).to have_attributes(state: "open", fixed_version: nil)
+      expect(finding).to have_attributes(state: "open", ecosystem: standard, source: "imagemagick", fixed_version: nil)
       expect(finding.fixable).to be(false)
       expect(finding.bucket_rule).not_to eq(VulnerabilityTriage::RULE_IDS.fetch("F1"))
       expect(finding.bucket).not_to eq(VulnerabilityTriage::BUCKETS.fetch("fix"))
       expect(HostComplianceSummary.find_by!(host_id: host.id)).to have_attributes(vuln_fix: 0)
     end
 
-    it "never resolves a finding: the Pro version installed keeps it open on the standard data, with the Pro note" do
+    it "never resolves it: the Pro version installed keeps the finding open, with the Pro note" do
+      host = ubuntu_host([ imagemagick ])
+      without_jobs { import_advisories(fixture("USN-8477-1"), fixture("UBUNTU-CVE-2026-106571")) }
+      match(host)
+      without_jobs { report_packages(host, [ imagemagick(imagemagick_fix) ]) }
+      match(host)
+      expect(findings(host).pluck(:installed_version, :fixed_version, :state)).to eq([ [ imagemagick_fix, nil, "open" ] ])
+      expect(verdicts.find { |row| row[3] == imagemagick_fix }.last(2)).to eq([ imagemagick_fix, "esm-apps" ]) # the entry's own fix
+      expect(VulnerabilityFinding.where(host:, state: "resolved")).to be_empty
+    end
+
+    # UBUNTU-CVE-2009-3560 names matanza, paraview and sitecopy under Ubuntu:26.04:LTS, and swish-e only under Pro, with
+    # no fix: an ordinary unfixed finding, with no Pro note.
+    it "opens an ordinary unfixed finding from a Pro-only entry with no fix, beside the record's standard ones" do
+      host = ubuntu_host([ [ "swish-e", "2.4.7-7.1", "swish-e" ], [ "sitecopy", "1:0.16.6-16build1", "sitecopy" ] ])
+      without_jobs { import_advisories(fixture("UBUNTU-CVE-2009-3560")) }
+      match(host)
+      expect(verdicts).to eq([ [ "UBUNTU-CVE-2009-3560", "sitecopy", "sitecopy", "1:0.16.6-16build1", nil, nil, nil ],
+                               [ "UBUNTU-CVE-2009-3560", "swish-e", "swish-e", "2.4.7-7.1", nil, nil, nil ] ])
+      expect(findings(host).pluck(:package, :fixed_version, :state)).to eq([ [ "sitecopy", nil, "open" ], [ "swish-e", nil, "open" ] ])
+      without_jobs { report_packages(host, [ [ "swish-e", "2.4.7-7.1ubuntu0.1~esm1", "swish-e" ] ]) } # the Pro build: still no fix anywhere
+      match(host)
+      expect(findings(host).where(package: "swish-e").pluck(:state)).to eq([ "open" ])
+    end
+
+    it "keeps the Pro fix beside a standard verdict for the same source, the rare shape" do
       host = ubuntu_host([ postcss ])
-      without_jobs { import_advisories(pro_only) }
+      without_jobs { import_advisories(pro_only(with_standard: true)) }
+      expect(AdvisoryPackage.order(:ecosystem).pluck(:ecosystem, :fixed_version, :pocket)).to eq([ [ standard, nil, nil ], [ pro_ecosystem, pro_fix, "esm-apps" ] ])
       match(host)
-      without_jobs { report_packages(host, [ [ "node-postcss", pro_fix, "node-postcss", "all" ] ]) }
+      expect(verdicts).to eq([ [ "USN-9386-1", "node-postcss", "node-postcss", "8.5.8+~cs9.3.30-1", nil, pro_fix, "esm-apps" ] ]) # one verdict, from the standard entry
+      expect(findings(host).sole.fixable).to be(false)
+    end
+
+    it "opens nothing when the standard entry says the installed version is fixed, whatever the Pro entry says" do
+      record = pro_only(with_standard: true)
+      record["affected"].last["ranges"] = [ { "type" => "ECOSYSTEM", "events" => [ { "introduced" => "0" }, { "fixed" => "8.5.8+~cs9.3.30-1" } ] } ]
+      host = ubuntu_host([ postcss ])
+      without_jobs { import_advisories(record) }
       match(host)
-      expect(findings(host).pluck(:installed_version, :fixed_version, :state)).to eq([ [ pro_fix, nil, "open" ] ])
-      expect(verdicts.find { |row| row[3] == pro_fix }.last(2)).to eq([ pro_fix, "esm-apps" ]) # the entry's own fix: past it, the note stays
+      expect(VulnerabilityFinding.where(host:)).to be_empty
     end
 
     it "keeps a pocket other than esm-infra and esm-apps as other, and an entry with no distro qualifier as none (A1)" do
       host = ubuntu_host([ postcss ])
-      without_jobs { import_advisories(pro_only(distro: "resolute")) }
+      without_jobs { import_advisories(fixture("USN-8477-1"), pro_only(distro: "resolute")) }
       match(host)
       expect(verdicts.sole.last(2)).to eq([ pro_fix, "other" ])
       without_jobs { import_advisories(pro_only(distro: nil, modified: "2026-12-10T00:00:00Z")) }
@@ -134,19 +173,19 @@ RSpec.describe "Matching Ubuntu 26.04 LTS hosts (UB-MATCH)" do # rubocop:disable
       expect(findings(host).sole.fixable).to be(false)
     end
 
-    # ADR 0036's table: the standard profile reads Ubuntu:Pro:26.04:LTS only for pro_fixed_version. USN-9386-1 as
-    # published names node-postcss for 26.04 only under Pro, so it opens no finding on its own (an owner item in #383's PR).
-    it "opens no finding from a record that names the source only under Pro" do
-      host = ubuntu_host([ postcss ])
-      without_jobs { import_advisories(fixture("USN-8477-1"), pro_only(with_standard: false)) } # USN-8477-1: the profile has data
+    it "leaves a Pro-only entry it cannot compare not evaluated, and a withdrawn one out" do
+      host = ubuntu_host([ [ "node-postcss", "not a version!", "node-postcss", "all" ] ])
+      withdrawn = pro_only.merge("id" => "USN-9386-2", "withdrawn" => "2026-12-09T00:00:00Z")
+      without_jobs { import_advisories(fixture("USN-8477-1"), pro_only, withdrawn) }
       match(host)
       expect(VulnerabilityFinding.where(host:)).to be_empty
-      expect(HostVulnerabilityEvaluation.find_by!(host:)).to have_attributes(state: "evaluated", ecosystem: standard)
+      expect(ChunkEvaluation.where(ecosystem: standard).sole.not_evaluated.map { |e| e.values_at("advisory", "reason") })
+        .to eq([ [ "USN-9386-1", "Ubuntu:Pro:26.04:LTS: installed version not a version! is not valid: #{PackageVersions.for('dpkg').parse('not a version!').reason}" ] ])
     end
 
     it "re-matches the standard profile's chunks when only the Pro data changes, so the stamp never hides a stale Pro fix" do
       host = ubuntu_host([ postcss ])
-      without_jobs { import_advisories(pro_only) }
+      without_jobs { import_advisories(fixture("USN-8477-1"), pro_only) }
       match(host)
       version = ChunkEvaluation.where(ecosystem: standard).pick(:verdicts_version)
       newer = "8.5.8+~cs9.3.30-1ubuntu0.1~esm2"
@@ -154,7 +193,7 @@ RSpec.describe "Matching Ubuntu 26.04 LTS hosts (UB-MATCH)" do # rubocop:disable
       perform_evaluation_jobs
       run = EvaluationRun.where(kind: "advisories").order(:id).last
       expect(run).to have_attributes(state: "finished", host_count: 1) # the changed column moved the chunk's number: its host is in the run
-      expect(run.scope["packages"]).to eq(pro_ecosystem => [ "node-postcss" ], standard => [ "node-postcss" ])
+      expect(run.scope["packages"]).to eq(pro_ecosystem => [ "node-postcss" ])
       expect(verdicts.sole.last(2)).to eq([ newer, "esm-apps" ])
       expect(ChunkEvaluation.where(ecosystem: standard).pick(:verdicts_version)).to be > version
     end
@@ -162,10 +201,11 @@ RSpec.describe "Matching Ubuntu 26.04 LTS hosts (UB-MATCH)" do # rubocop:disable
     it "is not read for Debian: a Debian profile reads no Pro ecosystem, and its verdicts keep no Pro fix" do
       expect(Ecosystems.pro_fix_ecosystems("Debian:13")).to eq([])
       expect(Ecosystems.pro_fix_ecosystems(standard)).to eq([ pro_ecosystem ])
-      expect(Ecosystems.pro_fix_ecosystems("Ubuntu:26.04:LTS+pro")).to eq([ pro_ecosystem ]) # until UB-pro_ecosystem makes it decide
+      expect(Ecosystems.pro_fix_ecosystems("Ubuntu:26.04:LTS+pro")).to eq([ pro_ecosystem ]) # until UB-PRO makes it decide
       expect(Ecosystems.pocketed?(pro_ecosystem)).to be(true)
       expect(Ecosystems.pocketed?(standard)).to be(false)
       expect(Ecosystems.pocketed?("Debian:13")).to be(false)
+      expect(Ecosystems.pro_release(pro_ecosystem)).to eq("resolute")
     end
   end
 
@@ -173,7 +213,7 @@ RSpec.describe "Matching Ubuntu 26.04 LTS hosts (UB-MATCH)" do # rubocop:disable
     def entry(purl) = { "package" => { "purl" => purl } }
 
     it "reads esm-infra and esm-apps from the purl's distro qualifier, any other value as other, and none without one" do
-      pocket = ->(*purls) { Advisories::Record.pocket_of(purls.map { |purl| entry(purl) }) }
+      pocket = ->(*purls) { Advisories::Record.pocket_of(purls.map { |purl| entry(purl) }, "resolute") }
       expect(pocket.call("pkg:deb/ubuntu/a@1?arch=source&distro=esm-apps/resolute")).to eq("esm-apps")
       expect(pocket.call("pkg:deb/ubuntu/a@1?distro=esm-infra/resolute&arch=source")).to eq("esm-infra")
       expect(pocket.call("pkg:deb/ubuntu/a@1?arch=source&distro=esm-apps%2Fresolute")).to eq("esm-apps") # percent-encoded
@@ -181,6 +221,8 @@ RSpec.describe "Matching Ubuntu 26.04 LTS hosts (UB-MATCH)" do # rubocop:disable
       expect(pocket.call("pkg:deb/ubuntu/a@1?arch=source&distro=fips-updates/resolute")).to eq("other")
       expect(pocket.call("pkg:deb/ubuntu/a@1?arch=source&distro=esm-apps/resolute/x")).to eq("other")
       expect(pocket.call("pkg:deb/ubuntu/a@1?arch=source&distro=esm-apps/")).to eq("other")
+      expect(pocket.call("pkg:deb/ubuntu/a@1?arch=source&distro=esm-apps/noble")).to eq("other") # another release's pocket (review of #461, N2)
+      expect(Advisories::Record.pocket_of([ entry("pkg:deb/ubuntu/a@1?distro=esm-apps/resolute") ], nil)).to eq("other") # no release known
       expect(pocket.call("pkg:deb/ubuntu/a@1?arch=source&distro=esm-apps%ZZ")).to eq("other") # not decodable
       expect(pocket.call("pkg:deb/ubuntu/a@1?arch=source")).to be_nil
       expect(pocket.call("pkg:deb/ubuntu/a@1#distro=esm-apps/resolute")).to be_nil # a subpath, not a qualifier
@@ -195,7 +237,7 @@ RSpec.describe "Matching Ubuntu 26.04 LTS hosts (UB-MATCH)" do # rubocop:disable
     it "is kept only for an ecosystem read for Pro fixes" do
       without_jobs { import_advisories(fixture("USN-8477-1"), pro_only) }
       expect(AdvisoryPackage.joins(:advisory).order("advisories.advisory_id", :ecosystem).pluck("advisories.advisory_id", :ecosystem, :pocket))
-        .to eq([ [ "USN-8477-1", standard, nil ], [ "USN-9386-1", standard, nil ], [ "USN-9386-1", pro_ecosystem, "esm-apps" ] ])
+        .to eq([ [ "USN-8477-1", standard, nil ], [ "USN-9386-1", pro_ecosystem, "esm-apps" ] ])
     end
 
     # Pro rows stored before advisory_packages.pocket existed read NULL; the next import of an unchanged record writes it

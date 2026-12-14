@@ -354,7 +354,8 @@ RSpec.describe "vulnerabilities rake tasks" do
     Rake::Task["vulnerabilities:validate_triage_checks"].reenable
     expect { Rake::Task["vulnerabilities:validate_triage_checks"].invoke }
       .to output("chunk_matches_base_valid: already validated\nvulnerability_findings_bucket_valid: already validated\n" \
-                  "vulnerability_findings_listener_valid: already validated\n").to_stdout
+                  "vulnerability_findings_listener_valid: already validated\nchunk_matches_pro_pocket_valid: already validated\n" \
+                  "advisory_packages_pocket_valid: already validated\n").to_stdout
   end
 
   describe "vulnerabilities:triage (VT-BUCKETS #259)" do

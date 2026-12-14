@@ -1,6 +1,6 @@
 # ADR 0036: Ubuntu 26.04 LTS on x86_64 joins the fleet profile, with full feature parity on an op-works baseline
 
-- Status: Accepted by the owner on 2026-12-07. The owner decided that day to support Ubuntu 26.04 LTS, took decisions 1 to 16 below ("Decided by the owner"), approved the 11 defaults under "Decided here" and the plan once-over's, and accepted this ADR. **Amended by the owner on 2026-12-08** ([Amendment 1](#amendment-1-ubuntu-pro-allowed-esm-only-owner-2026-12-08)): Ubuntu Pro is allowed, ESM only, which replaces decision 1 and baseline B4.
+- Status: Accepted by the owner on 2026-12-07. The owner decided that day to support Ubuntu 26.04 LTS, took decisions 1 to 16 below ("Decided by the owner"), approved the 11 defaults under "Decided here" and the plan once-over's, and accepted this ADR. **Amended by the owner on 2026-12-08** ([Amendment 1](#amendment-1-ubuntu-pro-allowed-esm-only-owner-2026-12-08)): Ubuntu Pro is allowed, ESM only, which replaces decision 1 and baseline B4. **Amended by the owner on 2026-12-14** ([Amendment 3](#amendment-3-pro-only-entries-open-findings-on-the-standard-profile-owner-2026-12-14)): a Pro entry for a source the advisory does not name under `Ubuntu:26.04:LTS` opens a finding on a standard host.
 - Decision issue: DEC-36
 - Requirements: `FR-S.7` (new), `FR-S.5`, `FR-S.6` (the host and compliance reads gain `distribution`, decision 9), `FR-1.3`, `FR-1.5`, `FR-2.1` to `FR-2.6`, `FR-3.1`, `FR-3.3`, `NFR-1`, `NFR-3`, `AC-4.1` to `AC-4.6` (new)
 - Amends: [ADR 0001](0001-fleet-profile.md) (DEC-01). The fleet profile becomes two distributions on x86_64. Nothing else in ADR 0001 changes: x86_64 only, systemd, dpkg and apt, one static musl binary.
@@ -109,7 +109,7 @@ Everything that depends on the distribution is keyed by an **ecosystem** string,
 | Profile key | Reads these OSV ecosystems | For |
 |---|---|---|
 | `Debian:13` | `Debian:13`; `Debian:14` and `Debian:15` for backports only (ADR 0011) | Every Debian host. Today's behaviour, now written in the table |
-| `Ubuntu:26.04:LTS` | `Ubuntu:26.04:LTS` for verdicts and fixes; `Ubuntu:Pro:26.04:LTS` only for `chunk_matches.pro_fixed_version` and `pro_pocket` | Every Ubuntu host without Pro evidence, and a Pro-attached host with no ESM service enabled or whose services cannot be read |
+| `Ubuntu:26.04:LTS` | `Ubuntu:26.04:LTS` for verdicts and fixes; `Ubuntu:Pro:26.04:LTS` for `chunk_matches.pro_fixed_version` and `pro_pocket`, and, where the advisory does not name the source under `Ubuntu:26.04:LTS`, for a verdict with no fix (Amendment 3) | Every Ubuntu host without Pro evidence, and a Pro-attached host with no ESM service enabled or whose services cannot be read |
 | `Ubuntu:26.04:LTS+pro` | Both. For each advisory and source, the Pro entry decides where there is one and its pocket is `esm-infra` or `esm-apps`; otherwise the standard entry decides | A host whose evidence shows Pro attached with both `esm-infra` and `esm-apps` enabled (UB-PRO). Since Amendment 1 (owner, 2026-12-08) this is the baseline's Pro setup, not a deviation |
 | `Ubuntu:26.04:LTS+pro-infra`, `Ubuntu:26.04:LTS+pro-apps` | Both, as `+pro`, but the Pro entry decides only where its pocket is the one enabled service | A Pro-attached host with only `esm-infra` or only `esm-apps` enabled. It carries `pro_services_incomplete` (Amendment 1), and the missing pocket's fixes stay N3, named |
 
@@ -179,7 +179,7 @@ The rule table of [VT-M1](../backlog/specs/vt-epic.md#vt-m1-the-triage-model) is
 **A fix only in Ubuntu Pro** (decisions 1 and 6). On the standard profile, a verdict whose only fix is under `Ubuntu:Pro:26.04:LTS` has no fix through the archive this host uses, and none will come there. That is what Debian's end of life means (VT-M1: "no fix will ever come, which is a reason to act"), so it is **N3, Needs attention**, named: "No security fix for this host without Ubuntu Pro (fixed in X for Ubuntu Pro)." Since Amendment 1 the same holds on a Pro profile for a fix whose pocket's service is not enabled ("No security fix for this host without esm-apps (fixed in X in esm-apps)"), and on every profile for a fix from a non-ESM pocket ("Fixed only outside the ESM services this fleet allows (X)", A1); UB-TRIAGE-RULES words each reason.
 
 - It keeps N3's place in the order: I3 and I4 (Ubuntu says the release is not affected, or the installed version is fixed), O1 (a recorded control), and N1 and N2 (KEV, EPSS) come first.
-- It is never Fix available, never counted as fixable, as a work item or as a quick win, and never hidden.
+- It is never Fix available, never counted as fixable, as a work item or as a quick win, and never hidden. Since [Amendment 3](#amendment-3-pro-only-entries-open-findings-on-the-standard-profile-owner-2026-12-14) that holds also where the advisory names the source only under Pro, which is how Canonical publishes nearly every such fix.
 - The host tab shows a "Pro-only fix" count beside the buckets.
 - On a Pro profile (UB-PRO), the Pro fix is the host's fix when its pocket's service is enabled and that pocket is `esm-infra` or `esm-apps` (Amendment 1, A1), so it is F1.
 
@@ -437,6 +437,33 @@ Decided here (conservative; approved by the owner on 2026-12-08):
 | Livepatch still not credited on Pro hosts | UB-KERNEL (#384) |
 | `--pro-share` seeds hosts with both ESM services | UB-SEED (#401), UB-PRO (#389) |
 | U4 and U7 reworded, with their residuals; no attach-token copy left on the VM | the threat model, section 6.12; UB-HANDOFF (#404) |
+
+## Amendment 3: Pro-only entries open findings on the standard profile (owner, 2026-12-14)
+
+**The owner's decision (2026-12-14, on PR #461, relayed by the lead):** "A Pro-only entry opens a finding on standard-profile hosts. If Pro has a fix, the finding is never fixable, never F1, and never a resolution. It shows the Pro fix beside it, and lands in N3 once #386's rules read it. Until #386, it must never be 'Fix available'. If Pro has no fix, it's an ordinary unfixed finding."
+
+**Why.** Section 3's table read `Ubuntu:Pro:26.04:LTS` on the standard profile only for the Pro fix beside a standard verdict, on the assumption that a standard entry sits beside each Pro fix. The review of #461 measured UB-SPIKE's archive (2026-12-08, live records, LSN records left out), and that assumption almost never holds:
+
+| Measure | Count |
+|---|---|
+| Live `Ubuntu:Pro:26.04:LTS` entries | 2,512 |
+| …whose record also names the source under `Ubuntu:26.04:LTS` | 5 |
+| **(source, CVE) pairs with a Pro entry and no `Ubuntu:26.04:LTS` entry in any record** | **2,353**, across **169 sources** |
+| …with a Pro fix (`esm-apps/resolute`) | 583 |
+| …with no fix anywhere | 1,770 |
+
+So every ESM-Apps (universe) package's flaws were hidden on a standard host: `ffmpeg` 240 pairs, `imagemagick` 203, `netty` 100, and so on. That broke section 5 ("never hidden"; "Universe, honestly") and honesty rule 2.
+
+**The rule.** On a profile that reads a Pro ecosystem, a Pro entry for a source that the same advisory does not name under the profile's verdicts ecosystem is a verdict of its own:
+
+1. Its ranges are read **without their fixed events**, so the version is affected whatever Pro has fixed: a Pro fix is never the host's fix, and installing it (an `~esm` version) never resolves the finding.
+2. `fixed_version` is NULL, so the finding is never fixable, never F1, never a work item or quick win. With a Pro fix, `pro_fixed_version` and `pro_pocket` are kept beside it, as for a Pro fix beside a standard verdict; UB-TRIAGE-RULES (#386) makes it N3 with the Pro note. Until then it gets the base rules' bucket, never Fix available (no Ubuntu tracker data exists for F2 before UB-TRIAGE-SOURCE).
+3. With no Pro fix, it is an ordinary unfixed finding, with no Pro note.
+4. Where the advisory names the source under `Ubuntu:26.04:LTS`, the standard entry decides as before, and the Pro entry only adds its fix beside it.
+
+**Cost.** One read of the Pro entries per slice of chunks, as before. A host gains a finding for each such pair its packages are in: about 200 for a host with `imagemagick`, none for one without ESM-Apps packages. On UB-SEED's mixed seed, where every Ubuntu package host holds 10 Pro-only sources, a Ubuntu package host has 4,480 open findings with this rule and 4,450 without it (UB-MATCH's PR).
+
+**Issues it affects:** UB-MATCH (#383, built there), UB-TRIAGE-RULES (#386: N3 and `pro_fix_count` cover these verdicts), UB-PRO (#389: on a Pro profile such an entry is the host's fix when its pocket's service is enabled), UB-SEED (its simulated Pro-only records take the real shape).
 
 ## Alternatives considered
 

@@ -51,13 +51,16 @@
 # linux-signed and linux-meta in 26.04's archive (cmdb/spec/fixtures/ubuntu/kernel/archive-binaries.tsv, 2026-12-08):
 # - linux-signed builds two binaries per kernel ABI, the signed images linux-image-<abi>-generic and
 #   linux-image-uc-<abi>-generic, each at its kernel's own version (7.0.0-22.22 and 7.0.0-48.48 from linux 7.0.0-22.22
-#   and 7.0.0-48.48; all 26 of the listing's linux-signed rows), so version rule binary holds, as for Debian. Ubuntu's
-#   advisories name the kernel as linux (UBUNTU-CVE-2015-7837 in cmdb/spec/fixtures/ubuntu/osv).
+#   and 7.0.0-48.48; all 52 of the listing's linux-signed rows, 26 per image, with duplicates across pockets), so version
+#   rule binary holds, as for Debian. Ubuntu's advisories name the kernel as linux (UBUNTU-CVE-2015-7837 in
+#   cmdb/spec/fixtures/ubuntu/osv), never linux-signed.
 # - linux-meta is not a signed template: its metapackages carry no kernel code (ADR 0036 section 6) and keep their own
 #   source. linux itself builds the unsigned image, the modules, headers and tools under its own name.
-# - The listing has no other signed source. Ubuntu's shim-signed, grub-efi-amd64-signed and fwupd-signed are outside
-#   it, so their builds are not checked here and they have no row: their packages are matched under their reported
-#   source only, as Debian's grub and fwupd ones are.
+# - No other row is needed (review of #461; UB-SPIKE's archive of 2026-12-08). Unlike Debian's, Ubuntu's advisories name
+#   its other signed sources directly, so their packages match under their reported source: shim-signed
+#   (UBUNTU-CVE-2026-19411, binary shim-signed) and grub2-signed (32 records, binaries grub-efi-amd64-signed and
+#   grub-efi-arm64-signed: grub-efi-amd64-signed is a binary of source grub2-signed). No 26.04 record names fwupd or
+#   fwupd-signed.
 Debian:
   - { signed: linux-signed-amd64, source: linux, version: binary }
   - { signed: linux-signed-arm64, source: linux, version: binary }

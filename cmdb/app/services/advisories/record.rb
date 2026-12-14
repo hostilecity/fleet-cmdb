@@ -108,11 +108,12 @@ module Advisories
     TRAILING_SPACE = /[[:space:]]\z/
 
     # The pocket of a Ubuntu Pro entry (UB-MATCH, ADR 0036 Amendment 1), from its purl's distro qualifier
-    # ("esm-apps/resolute"): "esm-infra" or "esm-apps" (Ecosystems::POCKETS) for "<pocket>/<release>", "other" for any
-    # other value (the Livepatch entries' "resolute"), nil when no entry has a distro qualifier. When the entries naming
+    # ("esm-apps/resolute"): "esm-infra" or "esm-apps" (Ecosystems::POCKETS) for "<pocket>/<release>" of the ecosystem's
+    # own release (Ecosystems.pro_release; review of #461, N2), "other" for any other value (the Livepatch entries'
+    # "resolute", another release's "esm-apps/noble"), nil when no entry has a distro qualifier. When the entries naming
     # one source disagree, or only some have one, "other": never a host's fix on any profile (A1), the cautious reading.
-    def self.pocket_of(entries)
-      pockets = entries.map { |entry| distro_pocket(entry.dig("package", "purl")) }.uniq
+    def self.pocket_of(entries, release)
+      pockets = entries.map { |entry| distro_pocket(entry.dig("package", "purl"), release) }.uniq
       return pockets.first if pockets.size == 1
 
       "other"
@@ -120,15 +121,15 @@ module Advisories
 
     # The pocket a purl's distro qualifier names, as pocket_of, or nil without one. Qualifiers are percent-decoded
     # (the purl specification allows "esm-apps%2Fresolute").
-    def self.distro_pocket(purl)
+    def self.distro_pocket(purl, release)
       return nil unless purl.is_a?(String) && purl.length <= URL_LIMIT
 
       query = purl.split("#", 2).first.split("?", 2)[1] or return nil
       value = query.split("&").filter_map { |pair| pair.split("=", 2) }.find { |key, _| key == "distro" }&.last
       return nil if value.nil?
 
-      pocket, release, extra = URI.decode_uri_component(value).split("/", 3)
-      Ecosystems::POCKETS.include?(pocket) && release.to_s.match?(/\A[a-z]+\z/) && extra.nil? ? pocket : "other"
+      pocket, named, extra = URI.decode_uri_component(value).split("/", 3)
+      Ecosystems::POCKETS.include?(pocket) && !release.nil? && named == release && extra.nil? ? pocket : "other"
     rescue ArgumentError
       "other"
     end
@@ -235,7 +236,7 @@ module Advisories
       grouped.map do |(ecosystem, package), entries|
         ranges = entries.flat_map { |entry| ranges_of(entry) }
         fixed = ranges.flatten.filter_map { |event| event["fixed"] }.first
-        Package.new(ecosystem:, package:, ranges:, fixed_version: fixed, pocket: Ecosystems.pocketed?(ecosystem) ? self.class.pocket_of(entries) : nil)
+        Package.new(ecosystem:, package:, ranges:, fixed_version: fixed, pocket: Ecosystems.pocketed?(ecosystem) ? self.class.pocket_of(entries, Ecosystems.pro_release(ecosystem)) : nil)
       end
     end
 

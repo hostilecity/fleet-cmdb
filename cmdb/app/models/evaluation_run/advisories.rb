@@ -46,7 +46,10 @@ class EvaluationRun
     # supported profile gets the sources its family's signed-source rows map to (SignedSources.sources), plus every
     # source no family's rows map, so a re-match after a Debian-only row change (SOURCES=shim) stays Debian's, and one
     # for a source no row maps (a row just removed, or an ordinary source) reaches every profile, since the family it
-    # mattered to is not known.
+    # mattered to is not known. A row removed or changed for a source another family still maps (Ubuntu's linux-signed
+    # row while Debian maps linux) is not seen here: SOURCES=linux then reaches only the family still mapping it, and the
+    # other's chunks keep their old mapped verdicts, so pass profile for the family whose row changed (review of #461,
+    # S4; docs/operations/health-and-jobs.md).
     #
     # Supersession (covers?): imports are per feed, so an import names one family's ecosystems. A re-match scope naming
     # profiles of both families (SOURCES=linux: Debian's linux-signed-amd64 and Ubuntu's linux-signed both map to linux)

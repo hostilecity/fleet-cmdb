@@ -69,7 +69,7 @@ RSpec.describe "fleet simulator, Phase 2 (P2-S12)" do
       expect(records.size).to eq(310)
       pro = records.find { |r| r["id"] == "SIMU-PRO-0001" }
       expect(pro["affected"].map { |a| [ a.dig("package", "ecosystem"), a.dig("ranges", 0, "events").last ] })
-        .to eq([ [ "Ubuntu:26.04:LTS", { "introduced" => "0" } ], [ "Ubuntu:Pro:26.04:LTS", { "fixed" => "1.4-1ubuntu0.1~esm1" } ] ])
+        .to eq([ [ "Ubuntu:Pro:26.04:LTS", { "fixed" => "1.4-1ubuntu0.1~esm1" } ] ]) # named only under Pro, as Canonical does (review of #461)
       stub_const("FleetSimulator::Phase2::UBUNTU_RULES_FILE", Rails.root.join("tmp/no-such-rules.yml"))
       expect(phase2.prepare!(ubuntu: true)).to match(/no Ubuntu 26.04 rule file yet \(UB-CIS\).*imported 310 simulated advisories \(150 Debian 13, 150 Ubuntu 26.04, 10 with a fix only in Ubuntu Pro\)\z/)
       expect(AdvisoryPackage.where(ecosystem: "Ubuntu:Pro:26.04:LTS").count).to eq(10)

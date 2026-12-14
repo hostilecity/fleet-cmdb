@@ -310,7 +310,7 @@ module Advisories
       existing = Advisory.where(advisory_id: records.map(&:advisory_id)).index_by(&:advisory_id)
       @stored_ecosystems = AdvisoryPackage.where(advisory_id: existing.values.map(&:id)).distinct.pluck(:advisory_id, :ecosystem)
                                           .group_by(&:first).transform_values { |rows| rows.map(&:last).sort }
-      @stored_pockets = stored_pockets(existing.values.map(&:id))
+      @stored_pockets = stored_pockets(existing.values.map(&:id), records)
       changes = records.select do |record|
         stored = existing[record.advisory_id]
         unless own?(record.package_keys.map(&:first)) && (stored.nil? || own?(@stored_ecosystems.fetch(stored.id, [])))
@@ -370,9 +370,10 @@ module Advisories
     end
 
     # { advisory id => { [ecosystem, package] => pocket } } of the stored rows of ecosystems read for Pro fixes
-    # (Ecosystems.pocketed?), for pockets_changed. One read per batch, by the rows' unique index.
-    def stored_pockets(ids)
-      pocketed = Ecosystems.imported.select { |ecosystem| Ecosystems.pocketed?(ecosystem) }
+    # (Ecosystems.pocketed?), for pockets_changed. One read per batch, by the rows' unique index, and none for a batch
+    # whose records name no such ecosystem (every Debian batch; review of #461, N3).
+    def stored_pockets(ids, records)
+      pocketed = records.flat_map { |record| record.packages.map(&:ecosystem) }.uniq.select { |ecosystem| Ecosystems.pocketed?(ecosystem) }
       return {} if ids.empty? || pocketed.empty?
 
       AdvisoryPackage.where(advisory_id: ids, ecosystem: pocketed).pluck(:advisory_id, :ecosystem, :package, :pocket)

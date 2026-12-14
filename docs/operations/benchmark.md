@@ -258,3 +258,31 @@ Page statements and database time (`bin/benchmark explain`, two rounds each; the
 | Vulnerabilities tab, Ubuntu host (4,480 open) | 26 statements, 36 to 38 ms | 26 statements, 38 to 64 ms | |
 
 **A million hosts, extrapolated, not measured.** Matching grows with distinct chunks, not hosts (ADR 0028): a seeded fleet has 64 a profile, a real one many more, and each costs about 10 ms to match whatever the fleet's size. An import's run costs its hosts' transitions: about 0.17 to 0.33 s for a host with 4,000 to 4,500 open findings, the same for a Debian and a Ubuntu host. So one changed kernel advisory on a million hosts, half Ubuntu, reaches the 500,000 Ubuntu hosts on that kernel and no Debian host: about 24 hours of one process at 172 ms a host, divided by the evaluation workers, as a Debian kernel advisory already costs the Debian half (ADR 0034). A change to an advisory's text, or to a range no installed kernel is in, reaches no host. `chunk_matches` gains two nullable columns, NULL on every Debian verdict and on Ubuntu verdicts without a Pro fix (30 of 4,480 here). The findings table, about 330 bytes a row, is the size that matters: 4,000 findings on each of a million hosts is about 1.3 TB, unchanged by this issue.
+
+**Pro-only entries open findings (ADR 0036 Amendment 3, review of #461).** UB-SEED's simulated Pro-only records now have Canonical's real shape: a `Ubuntu:Pro:26.04:LTS` entry fixed in `esm-apps` and no standard entry. Seed `--hosts 10000 --package-hosts 2000 --advisories-per-source 5 --ubuntu-share 50 --pro-share 10` (325 s, 3.24 GB; findings exist only on the 2,001 package hosts, as at 100,000). Every chunk was matched again with force, and every package host's transitions run, with `main` (`1e11e4c2`) and then with this change. Same container and noise as above.
+
+| | `main` | This change |
+|---|---|---|
+| Open findings, 1,000 Ubuntu package hosts | 4,450,000 (4,450 a host) | **4,480,000 (4,480 a host)**: 30,000 reopened, the 10 Pro-only sources' 30 findings a host |
+| …of them with no fix | 3,800,000 | 3,830,000 (the 30,000 have no `fixed_version`; their Pro fix is beside them) |
+| …in Fix available | 650,000 | 650,000 (unchanged: never Fix available) |
+| The Pro-only findings' bucket | (none: hidden) | Low risk (L5) until UB-TRIAGE-RULES (#386) makes them N3 |
+| Open findings, 1,001 Debian package hosts | 4,454,450 | 4,454,450, with identical checksums (below) |
+| The pass (2,001 hosts) | 1,001 s | 362 s (the noise dominates) |
+
+On real data the effect depends on the host's universe packages: 2,353 (source, CVE) pairs in 169 sources (December 2026), so about 200 more for a host with `imagemagick`, 240 with `ffmpeg`, none for a host without ESM-Apps packages.
+
+The Debian checksums, in both comparisons, are this SQL (the `chunk_matches` hash names every column `main` and this change share, not the whole row, which gains two columns; `chunk_evaluations` leaves out `evaluated_at` and the stamp, which a forced match moves):
+
+```sql
+SELECT count(*), md5(string_agg(row(package_chunk_id, advisory_id, package, architecture, source, installed_version, fixed_version, base_bucket,
+       base_rule, kev, triage_fixed_version, from_fixed_version, keep_only)::text, '|' ORDER BY package_chunk_id, advisory_id, package, architecture))
+  FROM chunk_matches WHERE ecosystem = 'Debian:13';
+SELECT count(*), md5(string_agg(row(package_chunk_id, not_evaluated, verdicts_version)::text, '|' ORDER BY package_chunk_id))
+  FROM chunk_evaluations WHERE ecosystem = 'Debian:13';
+SELECT count(*), md5(string_agg(row(f.host_id, f.advisory_id, f.package, f.architecture, f.state, f.resolution, f.last_source, f.last_installed_version,
+       f.last_fixed_version, f.bucket, f.bucket_rule, f.kev)::text, '|' ORDER BY f.host_id, f.advisory_id, f.package, f.architecture))
+  FROM vulnerability_findings f JOIN host_vulnerability_evaluations e ON e.host_id = f.host_id AND e.ecosystem = 'Debian:13';
+```
+
+The seeded Debian template holds no kernel and no shim, so these checksums do not reach the signed-source paths this change re-keys per family; `spec/services/ubuntu_matching_spec.rb` ("a mixed fleet's Debian findings") covers those with a signed Debian kernel.

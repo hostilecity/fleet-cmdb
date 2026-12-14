@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_14_383002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_14_383003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -77,7 +77,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_383002) do
     t.index ["ecosystem", "package"], name: "index_advisory_packages_on_ecosystem_and_package"
   end
 
-  add_check_constraint "advisory_packages", "pocket IS NULL OR (pocket::text = ANY (ARRAY['esm-infra'::character varying, 'esm-apps'::character varying, 'other'::character varying]::text[]))", name: "advisory_packages_pocket_valid", validate: false
+  add_check_constraint "advisory_packages", "pocket IS NULL OR (pocket::text = ANY (ARRAY['esm-infra'::character varying, 'esm-apps'::character varying, 'other'::character varying]::text[]))", name: "advisory_packages_pocket_valid"
 
   create_table "advisory_refresh_attempts", force: :cascade do |t|
     t.string "kind", limit: 16, null: false
@@ -241,7 +241,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_383002) do
     t.index ["advisory_id"], name: "index_chunk_matches_on_advisory_id"
   end
   add_check_constraint "chunk_matches", "(base_rule IS NULL) = (base_bucket IS NULL) AND (base_rule IS NULL) = (kev IS NULL) AND (base_rule IS NULL OR base_bucket =\nCASE\n    WHEN base_rule = ANY (ARRAY[3, 4, 5, 6]) THEN 1\n    WHEN base_rule = ANY (ARRAY[10, 11, 13, 14, 15]) THEN 2\n    WHEN base_rule = ANY (ARRAY[9, 16, 17, 18, 19]) THEN 3\n    WHEN base_rule = ANY (ARRAY[1, 2, 7, 8, 12]) THEN 4\n    ELSE NULL::integer\nEND)", name: "chunk_matches_base_valid"
-  add_check_constraint "chunk_matches", "pro_pocket IS NULL OR pro_fixed_version IS NOT NULL AND (pro_pocket::text = ANY (ARRAY['esm-infra'::character varying, 'esm-apps'::character varying, 'other'::character varying]::text[]))", name: "chunk_matches_pro_pocket_valid", validate: false
+  add_check_constraint "chunk_matches", "pro_pocket IS NULL OR pro_fixed_version IS NOT NULL AND (pro_pocket::text = ANY (ARRAY['esm-infra'::character varying, 'esm-apps'::character varying, 'other'::character varying]::text[]))", name: "chunk_matches_pro_pocket_valid"
 
   create_table "cis_result_changes", primary_key: ["id", "occurred_at"], options: "PARTITION BY RANGE (occurred_at)", force: :cascade do |t|
     t.bigserial "id", null: false
