@@ -129,6 +129,16 @@ module DebianTriageHelper
 
   def triage_ubuntu_status_name(status) = TRIAGE_UBUNTU_STATUS_NAMES.fetch(status, status)
 
+  # Why a pocket was held back, by its cause (second review of #460): "removed 100% of resolute's entries", "grown
+  # esm-infra/resolute from 0 to 999,600 entries".
+  def triage_ubuntu_held_words(pocket, outcome)
+    if outcome["cause"] == "growth"
+      "grown #{pocket} from #{number_with_delimiter(outcome['stored'].to_i)} to #{number_with_delimiter(outcome['in_file'].to_i)} entries"
+    else
+      "removed #{triage_share(outcome['dropped'], outcome['stored'])} of #{pocket}'s entries"
+    end
+  end
+
   # A Ubuntu import's file date (its Last-Modified), or nil.
   def ubuntu_triage_file_date(import) = triage_http_time(import&.last_modified)
 

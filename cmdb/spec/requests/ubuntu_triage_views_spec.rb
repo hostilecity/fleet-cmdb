@@ -169,6 +169,13 @@ RSpec.describe "Ubuntu's triage in the dashboard", :signed_in, type: :request do
     get "/data-sources"
     expect(page.at_css("#ubuntu_triage_releases tbody tr td:nth-child(4)").text).to start_with("81 entries")
     expect(words(page.at_css("#ubuntu_triage_slow"))).to start_with("The last import took 17 minutes to read, more than half its 30-minute limit.")
+    # A held-back import says why for each pocket held, a drop or a growth (second review of #460).
+    TriageImport.create!(tracker: "ubuntu", origin: "feed", source: "x", state: "held_back", releases: [], started_at: Time.current, finished_at: Time.current,
+                         counts: { "releases" => { "resolute" => { "stored" => 20, "in_file" => 5, "dropped" => 15, "cause" => "dropped", "outcome" => "held_back" },
+                                                   "esm-infra/resolute" => { "stored" => 0, "in_file" => 999_600, "dropped" => 0, "cause" => "growth", "outcome" => "held_back" } } })
+    get "/data-sources"
+    expect(words(page.at_css("#ubuntu_triage_held"))).to start_with("The last refresh was held back. It would have grown esm-infra/resolute from 0 to 999,600 entries " \
+                                                                   "and removed 75% of resolute's entries; the previous data is kept.")
     UbuntuTriage.config.url = nil
     get "/data-sources"
     expect(words(page.at_css("#ubuntu_triage_off"))).to start_with("Ubuntu's triage: turned off on this server. FLEET_UBUNTU_TRIAGE_URL is empty.")

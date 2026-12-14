@@ -49,6 +49,7 @@ RSpec.describe UbuntuTriage::Import do
   end
 
   it "holds back a pocket the archive would truncate, against its own count, and takes an exact allowance" do
+    stub_const("#{described_class}::CHANGE_FLOOR", 0)
     many = (1..20).to_h { |i| [ "vex/cve/2026/CVE-2026-#{1000 + i}.json", doc("CVE-2026-#{1000 + i}", "affected") ] }
     pro = { "vex/cve/2026/CVE-2026-2000.json" => doc("CVE-2026-2000", "fixed", distro: "esm-apps/resolute", version: "1.0-1~esm1") }
     import_ubuntu_triage(vex_archive(many.merge(pro)))
@@ -180,7 +181,7 @@ RSpec.describe UbuntuTriage::Import do
     expect { import_ubuntu_triage(vex_archive(many)) }.to raise_error(Advisories::Unreadable, /has more than 10 rows for the kept releases/)
     expect(TriageEntry.where(tracker: "ubuntu")).to be_empty
     stub_const("#{described_class}::MAX_ROWS", 1_000_000)
-    stub_const("#{described_class}::GROWTH_FLOOR", 2)
+    stub_const("#{described_class}::CHANGE_FLOOR", 2)
     import_ubuntu_triage(vex_archive(many.first(5).to_h))
     held = import_ubuntu_triage(vex_archive(many))
     expect(held).to have_attributes(state: "held_back", reason: "the archive would grow resolute from 5 to 20 entries, so that pocket keeps its previous data")
@@ -201,5 +202,80 @@ RSpec.describe UbuntuTriage::Import do
     expect(import.state).to eq("succeeded")
     expect(import.problems).to include({ "location" => "vex/cve/2011/CVE-2011-3727.json", "problem" => "could not be read (NoMethodError)" })
     expect(TriageEntry.where(tracker: "ubuntu").count).to eq(80)
+  end
+
+  # Second review of #460: bytes are capped like rows, and so is every field of a row; a refused or held-back import
+  # builds no staging table.
+  it "refuses an archive past the byte cap before staging anything, and bounds a row's reason in bytes" do
+    many = (1..20).to_h { |i| [ "vex/cve/2026/CVE-2026-#{1000 + i}.json", doc("CVE-2026-#{1000 + i}", "affected", action: "x. CVE Notes / justification: #{'𝄞' * 600}") ] }
+    import = import_ubuntu_triage(vex_archive(many.first(1).to_h))
+    expect(TriageEntry.where(tracker: "ubuntu").sole.reason.bytesize).to be <= described_class::REASON_BYTES
+    expect(import.counts["row_bytes"]).to be_between(1_024, 1_200)
+    stub_const("#{described_class}::MAX_BYTES", 10.kilobytes)
+    expect_any_instance_of(described_class).not_to receive(:create_staging) # rubocop:disable RSpec/AnyInstance
+    expect { import_ubuntu_triage(vex_archive(many)) }.to raise_error(Advisories::Unreadable, /has more than 0 MiB of rows for the kept releases/)
+    expect(TriageImport.where(tracker: "ubuntu").count).to eq(1)
+  end
+
+  it "guards an empty pocket's growth after a first import, and lets rows a growth let in leave at the next import" do
+    stub_const("#{described_class}::CHANGE_FLOOR", 3)
+    base = (1..30).to_h { |i| [ "vex/cve/2026/CVE-2026-#{1000 + i}.json", doc("CVE-2026-#{1000 + i}", "affected") ] }
+    infra = ->(n) { (1..n).to_h { |i| [ "vex/cve/2027/CVE-2027-#{1000 + i}.json", doc("CVE-2027-#{1000 + i}", "affected", distro: "esm-infra/resolute") ] } }
+    expect(import_ubuntu_triage(vex_archive(base.merge(infra.call(40))))).to have_attributes(state: "succeeded") # a first import fills any pocket
+    TriageEntry.where(tracker: "ubuntu", release: "esm-infra/resolute").delete_all
+    expect_any_instance_of(described_class).not_to receive(:create_staging) # rubocop:disable RSpec/AnyInstance
+    held = import_ubuntu_triage(vex_archive(base.merge(infra.call(40)).except(*base.keys.first(20))))
+    expect(held).to have_attributes(state: "held_back", releases: %w[esm-apps/resolute])
+    expect(held.counts["releases"].transform_values { |o| o["cause"] }).to eq("esm-apps/resolute" => nil, "esm-infra/resolute" => "growth", "resolute" => "dropped")
+    expect(held.counts.dig("releases", "esm-apps/resolute")).to include("outcome" => "replaced", "written" => 0) # nothing stored or read: nothing to stage
+    expect(held.reason).to eq("the archive would grow esm-infra/resolute from 0 to 40 entries and drop 20 of 30 stored resolute entries, so those pockets keep their previous data")
+  end
+
+  it "lets rows a growth let in leave at the next genuine import, without an operator" do
+    stub_const("#{described_class}::CHANGE_FLOOR", 3)
+    base = (1..30).to_h { |i| [ "vex/cve/2026/CVE-2026-#{1000 + i}.json", doc("CVE-2026-#{1000 + i}", "affected") ] }
+    planted = (1..3).to_h { |i| [ "vex/cve/2027/CVE-2027-#{1000 + i}.json", doc("CVE-2027-#{1000 + i}", "affected", distro: "esm-infra/resolute") ] }
+    import_ubuntu_triage(vex_archive(base))
+    expect(import_ubuntu_triage(vex_archive(base.merge(planted)))).to have_attributes(state: "succeeded")
+    expect(import_ubuntu_triage(vex_archive(base))).to have_attributes(state: "succeeded")
+    expect(TriageEntry.where(tracker: "ubuntu", release: "esm-infra/resolute")).to be_empty
+  end
+
+  # Second review of #460: only parsing is forgiven; a write error fails the import, with nothing stored.
+  it "fails on a write error rather than counting it as a malformed document" do
+    stub_const("#{described_class}::BATCH_ROWS", 1) # so the rows are written while a document is read
+    full = true # the disk is full once, as for the reviewer's 15th write; a forgiven error would import the rest
+    allow_any_instance_of(File).to receive(:write).and_wrap_original do |write, *args| # rubocop:disable RSpec/AnyInstance
+      raise Errno::ENOSPC if full && !(full = false)
+
+      write.call(*args)
+    end
+    expect { import_ubuntu_triage(fixtures) }.to raise_error(Errno::ENOSPC)
+    expect(TriageImport.where(tracker: "ubuntu")).to be_empty
+  end
+
+  # Second review of #460: reads may run at once; an archive read before one stored meanwhile stores nothing.
+  it "stores nothing when an import that started later has stored meanwhile, and records with no statement limit" do
+    later = TriageImport.create!(tracker: "ubuntu", origin: "feed", source: "x", state: "succeeded", releases: [], started_at: 1.minute.from_now, finished_at: 2.minutes.from_now)
+    expect(import_ubuntu_triage(fixtures)).to eq(later)
+    expect(TriageEntry.where(tracker: "ubuntu")).to be_empty
+    later.destroy!
+    import_ubuntu_triage(fixtures)
+    expect(TriageEntry.connection.select_value("SHOW statement_timeout")).to eq("0") # lifted for the record and audit
+  end
+
+  it "removes files an import left behind, once older than the read's limit" do
+    dir = Pathname(Dir.mktmpdir("sweep-"))
+    old = dir.join("#{described_class::FILE_PREFIX}old.copy").tap { |path| path.write("x") }
+    File.utime((Time.current - UbuntuTriage::TIME_LIMIT - 60).to_time, (Time.current - UbuntuTriage::TIME_LIMIT - 60).to_time, old.to_s)
+    fresh = dir.join("#{described_class::FILE_PREFIX}fresh.copy").tap { |path| path.write("x") }
+    other = dir.join("other.copy").tap { |path| path.write("x") }
+    described_class.sweep(dir: dir.to_s)
+    expect([ old, fresh, other ].map(&:exist?)).to eq([ false, true, true ])
+    allow(File).to receive(:mtime).and_call_original
+    allow(File).to receive(:mtime).with(fresh.to_s).and_raise(Errno::ENOENT) # another import removed it first
+    expect { described_class.sweep(dir: dir.to_s, now: 1.day.from_now) }.not_to raise_error
+  ensure
+    FileUtils.rm_rf(dir)
   end
 end
