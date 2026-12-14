@@ -59,6 +59,9 @@ module FleetDistributions
     distribution.nil? ? "summaries.distribution IS NULL" : "summaries.distribution = #{ApplicationRecord.connection.quote(distribution)}"
   end
 
+  # The fleet profile in words, "Debian 13 and Ubuntu 26.04 LTS on x86_64" (ADR 0036; approved mockup ubuntu/states.html).
+  def profile_words = "#{Ecosystems.supported.map { |profile| Ecosystems.distribution_name(profile) }.to_sentence(last_word_connector: ' and ')} on x86_64"
+
   # A release outside the profile as the host reports it ("Ubuntu 26.10", from the summary's os id and version_id), the
   # words of the approved mockups' "Ubuntu 26.10: not in the fleet profile": the ID's first ID_LENGTH characters
   # capitalised, then VERSION_ID's first VERSION_LENGTH. The SQL function host_distribution_name says the same for the

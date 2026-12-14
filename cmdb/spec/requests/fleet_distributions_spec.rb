@@ -244,6 +244,60 @@ RSpec.describe "Distributions in the fleet views", :signed_in, type: :request do
     end
   end
 
+  # Verification review of #437 (should-fix 2): the host's own pages say why it is not evaluated from the inventory's
+  # commit on, in the approved mockup's words (ubuntu/states.html#off-profile), not "Not triaged yet" until its next
+  # match; with no statement more than before.
+  describe "a host whose release leaves the fleet profile" do
+    let(:reason) { "Ubuntu 26.10 is not in the fleet profile (Debian 13 and Ubuntu 26.04 LTS on x86_64), so no advisory data is matched for it." }
+
+    it "says so on the Overview's and the Vulnerabilities tab's tiles and in the tab's notice, before its next match" do
+      paths = %W[/hosts/#{debian.id} /hosts/#{debian.id}/vulnerabilities]
+      get paths.first
+      expect(words(page.at_css("#glance_exposure"))).not_to include("Not evaluated")
+      record_inventory(debian, os: off_profile_os)
+      expect(HostVulnerabilityEvaluation.find_by!(host: debian).state).to eq("evaluated") # matching has not run
+      statements = paths.map { |path| capture_sql { get path }.size }
+      paths.each do |path|
+        get path
+        expect(cell_words(page.at_css("#glance_exposure"))).to include("Not evaluated", reason)
+        expect(cell_words(page.at_css("#glance_work"))).to include("Not known", reason)
+        expect(page.at_css("#host_summary").text).not_to include("Not triaged yet", "Not counted yet", "re-triage")
+      end
+      expect(words(page.at_css("#not_evaluated"))).to start_with("Not evaluated. #{reason} This is not \"no findings\". Inventory, package and config reports go on as before. " \
+                                                                 "The 2 findings below are kept from its last evaluation and are not re-checked")
+      expect(page.at_css("#score")).to be_nil
+      # After the match, the same words: the tab no longer depends on which of the two said it first.
+      HostVulnerabilityEvaluation.where(host_id: debian.id).update_all(state: "not_evaluated", reason: "unmapped_distribution", detail: "ubuntu 26.10 is not in the fleet profile (DEC-01).")
+      expect(paths.map { |path| capture_sql { get path }.size }).to eq(statements) # the same statements as once matching says so
+      expect(words(page.at_css("#not_evaluated"))).to start_with("Not evaluated. #{reason}")
+      expect(cell_words(page.at_css("#glance_exposure"))).to include(reason)
+    end
+  end
+
+  # Verification review of #437 (should-fix 3): while the backfill after the upgrade has rows left, Data sources never
+  # shows the hosts it has copied so far as the count.
+  describe "Data sources during the backfill" do
+    def hosts_cell(row) = cell_words(row.css("td").last)
+    def ecosystem_row(ecosystem) = page.css("#ecosystems tbody tr").find { |tr| tr.at_css("td").text.include?(ecosystem) }
+    def tracker_row(release) = page.css("#tracker_releases tbody tr").find { |tr| tr.at_css("td").text.include?(release) }
+
+    it "says the count is not known yet, with how many hosts are not counted, from the same statements" do
+      get "/data-sources"
+      expect(hosts_cell(ecosystem_row("Debian:13"))).to eq([ "1 host" ])
+      statements = capture_sql { get "/data-sources" }.size
+      HostComplianceSummary.where(host_id: [ debian.id, ubuntu.id ]).update_all(distribution: "unsynced", distribution_name: "Not known yet", os_id: nil, os_version_id: nil)
+      expect(capture_sql { get "/data-sources" }.size).to eq(statements)
+      expect(hosts_cell(ecosystem_row("Debian:13"))).to eq([ "Not known yet", "at least", "0 hosts", "(2 hosts not counted yet)" ])
+      expect(hosts_cell(ecosystem_row("Ubuntu:26.04:LTS"))).to eq([ "Not known yet", "at least", "0 hosts", "(2 hosts not counted yet)" ])
+      expect(ecosystem_row("Debian:13").at_css("td:last-child a")["href"]).to eq("/compliance?distribution=debian-13")
+      expect(hosts_cell(tracker_row("trixie"))).to eq([ "Not known yet", "at least", "0 hosts", "(2 hosts not counted yet)" ])
+      SummaryDistributionBackfill.run!
+      get "/data-sources"
+      expect(hosts_cell(ecosystem_row("Debian:13"))).to eq([ "1 host" ])
+      expect(hosts_cell(tracker_row("trixie"))).to eq([ "1 host" ])
+    end
+  end
+
   describe "the Risk page" do
     def table_rows = page.css("#by_distribution tbody tr").map { |tr| cell_words(tr) }
 
@@ -263,7 +317,7 @@ RSpec.describe "Distributions in the fleet views", :signed_in, type: :request do
         [ "Debian 13", "1", "1", "1", "0", "1", "0", "Advisories about 3 hours ago (OSV, Debian)", "Triage: Debian's tracker for trixie, about 3 hours ago" ],
         [ "Ubuntu 26.04 LTS", "1", "1", "0", "1", "0", "0", "Advisories: not imported yet", "Triage: Ubuntu's triage is not available on this server" ],
         [ "Not in the fleet profile", "1", "0", "0", "0", "3", "0", "Not evaluated", "Releases outside the fleet profile. Findings kept from each host's last evaluation, not re-checked" ],
-        [ "Not reported", "1", "0", "0", "0", "0", "0", "Not evaluated", "The inventory does not name the distribution" ]
+        [ "Not reported", "1", "0", "0", "0", "0", "0", "Not evaluated", "No inventory names the distribution, or it is the previous machine's while a re-enrollment is pending or not yet reported" ]
       ])
       expect(page.css("#by_distribution tbody th a").map { |a| a["href"] }).to eq(%w[/?distribution=debian-13 /?distribution=ubuntu-26.04 /?distribution=not_in_profile /?distribution=not_reported])
       expect(cell_words(page.at_css("#by_distribution tfoot tr"))).to eq([ "All", "4", "2", "1", "1", "4", "0" ])
@@ -315,7 +369,7 @@ RSpec.describe "Distributions in the fleet views", :signed_in, type: :request do
       vulns_evaluated!(fresh)
       get "/risk"
       row = page.css("#by_distribution tbody tr").map { |tr| cell_words(tr) }.find { |cells| cells.first == "Not reported" }
-      expect(row).to eq([ "Not reported", "1", "1", "0", "0", "0", "0", "The inventory does not name the distribution" ]) # evaluated: no "Not evaluated"
+      expect(row).to eq([ "Not reported", "1", "1", "0", "0", "0", "0", "No inventory names the distribution, or it is the previous machine's while a re-enrollment is pending or not yet reported" ]) # evaluated: no "Not evaluated"
     end
 
     # A row the upgrade's backfill has not copied yet (SummaryDistributionBackfill): named so, linked to no filter.

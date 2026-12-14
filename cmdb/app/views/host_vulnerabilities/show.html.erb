@@ -7,10 +7,11 @@
   <div class="notice info" role="status" id="triage_stale"><strong><%= triage_name %>'s triage is out of date, so it is not shown.</strong>
     <p>Tracker data for <span class="mono"><%= @triage_release %></span> was last imported <%= seen_ago(@triage_status.updated_at) %> (<%= utc(@triage_status.updated_at) %>). Findings, severity, and counts come from the advisory data and are not affected. <%= link_to "See the data sources", data_sources_path(anchor: triage_anchor(@triage_tracker)) %>.</p></div>
 <% end %>
-<% evaluated = @evaluation && !@evaluation.not_evaluated? %>
+<%# Not evaluated also while the inventory names a release outside the fleet profile, before the next match says so (HostSummary). %>
+<% evaluated = @summary.vulnerabilities_evaluated? %>
 <% filtered = @severity || @query.present? || @debian || @signal %>
 <% unless evaluated %>
-  <%= render "host_vulnerabilities/not_evaluated", host: @host, evaluation: @evaluation, context: @context, open_count: @state_counts["open"] %>
+  <%= render "host_vulnerabilities/not_evaluated", host: @host, evaluation: @evaluation, context: @context, open_count: @state_counts["open"], summary: @summary %>
 <% end %>
 <% if evaluated && @evaluation.not_evaluated_count.positive? %>
   <div class="notice" role="status" id="unchecked_packages"><strong><%= pluralize(@evaluation.not_evaluated_count, "package and advisory pair") %> could not be checked.</strong>

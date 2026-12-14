@@ -54,12 +54,13 @@ AS $$
   -- decision ever recorded (review of #331, S6). The host's decisions are read once, by host and advisory, newest
   -- first. A suspension or a new decision always reaches the summary: an accepted risk through the decisions trigger,
   -- a control through the re-triage of its findings.
-  -- v06 (UB-DASH #392, review of #437): a host whose summary's distribution is 'other' (its current inventory names a
-  -- release outside the fleet profile) is not evaluated and not scored, whatever its last matching run said: the
-  -- inventory's commit syncs then recounts the host (host_compliance_summaries_changed v07; the flush syncs before it
-  -- counts), not the next match, so no page shows it with a tier, points, work or "evaluated" in between (honesty rule
-  -- 1). Its open findings are kept and counted, as any host's not evaluated now. Read from the summary row rather than
-  -- through host_distribution, so this SQL function depends on no other function a schema load must create first.
+  -- v06 (UB-DASH #392, reviews of #437): a host whose inventory names a release outside the fleet profile
+  -- (host_distribution 'other') is not evaluated and not scored, whatever its last matching run said: the inventory's
+  -- commit recounts the host (host_compliance_summaries_changed v07), not the next match, so no page shows it with a
+  -- tier, points, work or "evaluated" in between (honesty rule 1). Its open findings are kept and counted, as any host's
+  -- not evaluated now. Read from the inventory the host still has, one probe of its primary key, not from the summary's
+  -- distribution: that copy is NULL while a re-enrollment is pending or redeemed (HostDistribution's rule) and 'unsynced'
+  -- until the backfill reaches the row, and the host's last match is still the one from before its upgrade then.
   -- The KEV, EPSS, and tracker sources' freshness is not here: it is a read-time qualifier, so a feed going stale
   -- rewrites no summary and never lowers a score.
   SELECT h.id,
@@ -159,7 +160,8 @@ AS $$
     ) vulns ON true
     LEFT JOIN host_vulnerability_evaluations hve ON hve.host_id = h.id
     LEFT JOIN host_applicability ha ON ha.host_id = h.id
-    LEFT JOIN host_compliance_summaries cs ON cs.host_id = h.id
-    CROSS JOIN LATERAL (SELECT COALESCE(hve.state = 'evaluated', false) AND cs.distribution IS DISTINCT FROM 'other' AS yes) ev
+    LEFT JOIN host_inventories inv ON inv.host_id = h.id
+    CROSS JOIN LATERAL (SELECT COALESCE(hve.state = 'evaluated', false)
+                               AND host_distribution(inv.stable #>> '{os,id}', inv.stable #>> '{os,version_id}') IS DISTINCT FROM 'other' AS yes) ev
     CROSS JOIN LATERAL (SELECT ev.yes AND vulns.untriaged = 0 AS yes) scored;
 $$;

@@ -128,11 +128,13 @@ module Ecosystems
   def readers(ecosystem) = PROFILES.filter_map { |profile, row| [ profile, row["reads"][ecosystem] ] if row["reads"].key?(ecosystem) }
 
   # How many active hosts (the set the Compliance page lists, owner decision on #129) report each supported
-  # ecosystem's distribution: { "Debian:13" => 4 }. One count over the summaries' distribution copy (UB-DASH), never a
-  # read of the inventories.
+  # ecosystem's distribution, and how many the backfill after #392's upgrade has not copied yet, which may be on any
+  # (SummaryDistributionBackfill::UNSYNCED, review of #437): { "Debian:13" => 4, "Ubuntu:26.04:LTS" => 1, "unsynced" => 0 }.
+  # One count over the summaries' distribution copy (UB-DASH), never a read of the inventories.
   def host_counts
-    counts = HostComplianceSummary.where(enrollment_state: "active", distribution: supported).group(:distribution).count
-    supported.index_with { |ecosystem| counts.fetch(ecosystem, 0) }
+    unsynced = SummaryDistributionBackfill::UNSYNCED
+    counts = HostComplianceSummary.where(enrollment_state: "active", distribution: supported + [ unsynced ]).group(:distribution).count
+    [ *supported, unsynced ].index_with { |distribution| counts.fetch(distribution, 0) }
   end
 
   def supported?(ecosystem) = TABLE.value?(ecosystem)

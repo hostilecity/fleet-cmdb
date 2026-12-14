@@ -1,6 +1,6 @@
 # Each host's distribution as the fleet views show it (UB-DASH #392, ADR 0036 decision 3; approved mockups
 # docs/mockups/ubuntu/fleet.html, compliance.html, risk.html, states.html#off-profile, words.html): the fleet profile's
-# codename-free name ("Debian 13", "Ubuntu 26.04 LTS", a Pro host too), "<release>: not in the fleet profile" for a
+# codename-free name ("Ubuntu 26.04 LTS", a Pro host too), "<release>: not in the fleet profile" for a
 # release outside it, and "Not reported" before an inventory names one. Read from the summary's copies
 # (FleetCompliance::DISTRIBUTION_COLUMNS), selected with the page's hosts.
 module DistributionsHelper
@@ -29,7 +29,7 @@ module DistributionsHelper
     safe_join([ name, " ", tag.span(where, class: "muted") ])
   end
 
-  # The Compliance page's totals line: "12 of 13 hosts evaluated: 5 Debian 13, 7 Ubuntu 26.04 LTS." and, when hosts are
+  # The Compliance page's totals line: "12 of 13 hosts evaluated: 7 Ubuntu 26.04 LTS, …" and, when hosts are
   # not evaluated, "Not evaluated hosts are not counted (1 not in the fleet profile)." (approved mockup compliance.html).
   def cis_counted_words(totals)
     evaluated = totals.distributions.select { |_, _, count| count.positive? }
@@ -41,7 +41,7 @@ module DistributionsHelper
     "#{words} Not evaluated hosts are not counted#{" (#{number_with_delimiter(off)} not in the fleet profile)" if off.positive?}."
   end
 
-  # The Compliance page's applied filter: "Showing hosts running Debian 13.", "Showing hosts not in the fleet profile."
+  # The Compliance page's applied filter: "Showing hosts running Ubuntu 26.04 LTS.", "Showing hosts not in the fleet profile."
   def distribution_applied_words(slug)
     case slug
     when FleetDistributions::NOT_IN_PROFILE then "Showing hosts not in the fleet profile."
@@ -50,13 +50,13 @@ module DistributionsHelper
     end
   end
 
-  # A group's name in a count ("5 Debian 13", "1 not in the fleet profile", "1 not reported").
+  # A group's name in a count ("7 Ubuntu 26.04 LTS", "1 not in the fleet profile", "1 not reported").
   def distribution_group_name(distribution)
     name = FleetDistributions.name_for(distribution)
     Ecosystems.supported.include?(distribution) ? name : name.downcase_first
   end
 
-  # The Risk page's heading counts: "13 active hosts (5 Debian 13, 7 Ubuntu 26.04 LTS, 1 not in the fleet profile)".
+  # The Risk page's heading counts: "13 active hosts (12 Ubuntu 26.04 LTS, 1 not in the fleet profile)".
   def hosts_by_distribution(totals, groups)
     parts = groups.map { |distribution, group| "#{number_with_delimiter(group.hosts)} #{distribution_group_name(distribution)}" }
     safe_join([ pluralize(number_with_delimiter(totals.hosts), "active host"), (" (#{parts.join(', ')})" if parts.any?) ].compact)
@@ -66,11 +66,23 @@ module DistributionsHelper
   # hosts is (group.evaluated), and why the row has no data date (review of #437).
   GROUP_REASONS = {
     Ecosystems::DISTRIBUTION_OTHER => "Releases outside the fleet profile. Findings kept from each host's last evaluation, not re-checked",
-    nil => "The inventory does not name the distribution",
+    nil => "No inventory names the distribution, or it is the previous machine's while a re-enrollment is pending or not yet reported",
     FleetDistributions::UNSYNCED => "Being copied into the summaries after the upgrade; not counted by distribution yet"
   }.freeze
   def distribution_group_reason(distribution, group)
     safe_join([ (tag.span("Not evaluated", class: "not-eval") if group.evaluated.zero?), tag.span(GROUP_REASONS.fetch(distribution), class: "reason-line") ].compact)
+  end
+
+  # Data sources' "Hosts using it" cell: the active hosts on a fleet release, linked to the same set on Compliance (owner
+  # decision on #129; no link without a release, ecosystem nil). While the backfill after #392's upgrade has rows left
+  # (unsynced), the count is only a floor, so it says "Not known yet" with how many are not counted (review of #437).
+  def data_source_hosts(hosts, unsynced, ecosystem)
+    words = pluralize(number_with_delimiter(hosts), "host")
+    count = ecosystem ? link_to(words, compliance_path(distribution: FleetDistributions.slug_for(ecosystem))) : words
+    return count if unsynced.zero?
+
+    safe_join([ tag.span(FleetDistributions::UNSYNCED_NAME, class: "not-eval"),
+                tag.span(safe_join([ "at least ", count, " (#{pluralize(number_with_delimiter(unsynced), 'host')} not counted yet)" ]), class: "state-note") ])
   end
 
   # The advisory feed each distribution's data comes from, as the Risk page's table names it (approved mockup risk.html):

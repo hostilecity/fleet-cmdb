@@ -54,7 +54,7 @@ module ExposureHelper
   # sources: { signals: [KEV and EPSS statuses], trackers: [DebianTriage::Freshness::Status of every tracker and release],
   # advisories: [Advisories::Freshness statuses] }.
   # distribution: the Risk page's Most exposed ranks add the host's distribution to the points line ("394 points · … ·
-  # Debian 13", approved mockup ubuntu/risk.html).
+  # Ubuntu 26.04 LTS", approved mockup ubuntu/risk.html).
   def fleet_exposure_cell(host, row, sources:, badges:, package_interval:, distribution: false)
     return tag.span("Not tracked", class: "muted") unless row
     return off_profile_exposure(host, row) if !row.vulns_evaluated? && off_profile?(host)

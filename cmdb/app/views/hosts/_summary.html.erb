@@ -12,7 +12,7 @@
       not triaged yet, says so; never a tier, 0 points, or "Nothing to install". %>
   <% scores = summary.scores %>
   <% if !summary.vulnerabilities_evaluated? %>
-    <% why = summary.vulnerability_evaluation&.detail || "Packages have not been matched against advisories yet" %>
+    <% why = summary.not_evaluated_reason || "Packages have not been matched against advisories yet" %>
     <%= glance_tile("Vulnerability exposure", tag.span("Not evaluated", class: "not-eval"), why, href: vulnerabilities_host_path(host), id: "glance_exposure") %>
     <%= glance_tile("Work remaining", tag.span("Not known", class: "not-eval"), why, href: vulnerabilities_host_path(host), id: "glance_work") %>
   <% elsif scores.nil? || !scores.scored? %>

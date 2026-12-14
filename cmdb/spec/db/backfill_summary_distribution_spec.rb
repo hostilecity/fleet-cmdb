@@ -60,6 +60,39 @@ RSpec.describe BackfillSummaryDistribution do
     expect(HostComplianceSummary.find(host.id)).to have_attributes(distribution: "other", vuln_evaluated: false)
   end
 
+  # Verification review of #437 (nit): a row not copied yet keeps no tier from before its host left the fleet profile.
+  # Those rows go first, even with no time left for the copy in id order, and a host whose re-enrollment is pending
+  # (no distribution in its summary) is recounted from its inventory too.
+  it "copies and recounts first the hosts outside the fleet profile that still read as evaluated, a pending one too" do
+    stub_const("SummaryDistributionBackfill::BATCH_SIZE", 2)
+    stub_const("#{described_class}::INLINE_SECONDS", 0)
+    pending = enrolled_host.first.tap { |host| record_inventory(host, os: { "id" => "ubuntu", "version_id" => "26.10", "pretty_name" => "Ubuntu 26.10" }) }
+    Host.transaction { pending.lock!.supersede_enrollment_paths!(actor: Audit::SYSTEM) }
+    [ hosts.third, pending ].each do |host|
+      package_set!(host)
+      vulns_evaluated!(host)
+      findings!(host, "high", rule: "F1")
+    end
+    HostComplianceSummary.where(host_id: [ hosts.third.id, pending.id ]).update_all(distribution: "unsynced", vuln_evaluated: true, exposure_tier: 2, exposure_points: 10)
+    expect { migrate }.to have_enqueued_job(SummaryDistributionBackfillJob).with(after: hosts.second.id) # one batch of each
+    expect(HostComplianceSummary.find(hosts.third.id).attributes.values_at("distribution", "vuln_evaluated", "exposure_tier")).to eq([ "other", false, nil ])
+    expect(HostComplianceSummary.find(pending.id).attributes.values_at("distribution", "vuln_evaluated", "exposure_tier")).to eq([ nil, false, nil ])
+    expect(HostComplianceSummary.find(hosts.fourth.id).distribution).to eq("unsynced") # left for the job
+  end
+
+  # Verification review of #437 (should-fix 3): a lost run is started again by the daily task.
+  it "is started again by the daily task, which ends after one probe once no row is left" do
+    recurring = YAML.load_file(Rails.root.join("config/recurring.yml"))
+    expect(%w[development production].map { |env| recurring.dig(env, "summary_distribution_backfill", "class") }).to all(eq("SummaryDistributionBackfillJob"))
+    expect { SummaryDistributionBackfillJob.perform_now }.not_to have_enqueued_job(SummaryDistributionBackfillJob)
+    expect(copies).to eq(copied)
+    statements = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| statements << payload[:sql] }
+    expect(SummaryDistributionBackfillJob.perform_now).to be_nil
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+    expect(statements.size).to eq(1)
+  end
+
   it "says so when the job cannot be enqueued" do
     stub_const("#{described_class}::INLINE_SECONDS", 0)
     stub_const("SummaryDistributionBackfill::BATCH_SIZE", 1)

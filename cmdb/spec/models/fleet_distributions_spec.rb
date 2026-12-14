@@ -88,6 +88,50 @@ RSpec.describe FleetDistributions do
     expect(HostComplianceSummary.drift).to be_empty
   end
 
+  # Verification review of #437 (should-fix 1): a re-enrollment sets the summary's distribution to NULL until the rebuilt
+  # machine reports, but the host's last match is still the one from before it left the profile, so any recount in
+  # between (here a new finding; an advisory import's or a decision's in production) must not score it again from that
+  # match. The reviewer's repro, through the real paths: [distribution, vuln_evaluated, exposure_tier, exposure_points].
+  it "keeps a host that left the fleet profile unscored through a pending and a redeemed re-enrollment, whatever recounts it" do
+    host = enrolled_host.first
+    record_inventory(host)
+    package_set!(host)
+    vulns_evaluated!(host)
+    findings!(host, "high", rule: "F1")
+    state = -> { HostComplianceSummary.find(host.id).attributes.values_at("distribution", "vuln_evaluated", "exposure_tier", "exposure_points") }
+    expect(state.()).to eq([ "Debian:13", true, 2, 10 ])
+    record_inventory(host, os: { "id" => "ubuntu", "version_id" => "26.10", "pretty_name" => "Ubuntu 26.10" })
+    expect(state.()).to eq([ "other", false, nil, nil ])
+    Host.transaction { host.lock!.supersede_enrollment_paths!(actor: Audit::SYSTEM) }
+    expect(state.()).to eq([ nil, false, nil, nil ])
+    findings!(host, "critical", rule: "F1") # a recount while pending
+    expect(state.()).to eq([ nil, false, nil, nil ])
+    token = Enrollment::IssueToken.call(host: host.reload, actor: Audit::SYSTEM)
+    travel 1.second
+    Enrollment::Redeem.call(token:, machine_id: nil, agent_version: "0.1.0", schema_version: 1)
+    findings!(host, "medium", rule: "F1") # a recount after redemption, before the rebuilt machine reports
+    expect(state.()).to eq([ nil, false, nil, nil ])
+    expect(HostComplianceSummary.find(host.id).vuln_open).to eq(3) # its findings are kept
+    expect(HostVulnerabilityEvaluation.find_by!(host:).state).to eq("evaluated") # matching has not run: the counts alone say so
+    travel 1.second
+    record_inventory(host.reload, os: { "id" => "ubuntu", "version_id" => "26.10", "pretty_name" => "Ubuntu 26.10" })
+    expect(state.()).to eq([ "other", false, nil, nil ])
+    expect(HostComplianceSummary.drift).to be_empty
+  end
+
+  # The same nit of that review: a row the backfill has not copied yet keeps no tier from before its host left the profile.
+  it "recounts a row not copied yet from the inventory, not from its 'unsynced' copy" do
+    host = enrolled_host.first
+    record_inventory(host)
+    package_set!(host)
+    vulns_evaluated!(host)
+    findings!(host, "high", rule: "F1")
+    HostInventory.where(host_id: host.id).update_all("stable = jsonb_set(stable, '{os}', '{\"id\": \"ubuntu\", \"version_id\": \"26.10\"}')")
+    HostComplianceSummary.where(host_id: host.id).update_all(distribution: SummaryDistributionBackfill::UNSYNCED, vuln_evaluated: true, exposure_tier: 2, exposure_points: 10)
+    findings!(host, "low", rule: "F1")
+    expect(HostComplianceSummary.find(host.id).attributes.values_at("distribution", "vuln_evaluated", "exposure_tier")).to eq([ "unsynced", false, nil ])
+  end
+
   it "offers the profile's distributions by name, then the hosts outside it and those not reported" do
     expect(described_class.options).to eq("Debian 13" => "debian-13", "Ubuntu 26.04 LTS" => "ubuntu-26.04", "Not in the fleet profile" => "not_in_profile", "Not reported" => "not_reported")
     expect(described_class.values.keys.map { |value| described_class.parse(value) }).to eq(described_class.values.keys)
@@ -109,7 +153,7 @@ RSpec.describe FleetDistributions do
     record_inventory(enrolled_host.first, os: { "id" => "ubuntu", "version_id" => "26.10", "pretty_name" => "Ubuntu 26.10" })
     enrolled_host.first.tap { |host| record_inventory(host) }.then { |host| Host.where(id: host.id).update_all(enrollment_state: "retired") }
     enrolled_host # no inventory: in neither count
-    expect(Ecosystems.host_counts).to eq("Debian:13" => 2, "Ubuntu:26.04:LTS" => 1)
+    expect(Ecosystems.host_counts).to eq("Debian:13" => 2, "Ubuntu:26.04:LTS" => 1, "unsynced" => 0)
     expect(TriageDataSources.active_os_counts).to eq([ "debian", "13" ] => 2, [ "ubuntu", "26.04" ] => 1, [ "ubuntu", "26.10" ] => 1)
   end
 end

@@ -28,6 +28,11 @@ class AddDistributionToSummaries < ActiveRecord::Migration[8.1]
     change_column_default :host_compliance_summaries, :distribution_name, from: "Not known yet", to: nil
     execute function_sql(:host_distribution, 1)
     execute function_sql(:host_distribution_name, 1)
+    # Version 6 of the counts calls host_distribution, and a schema load creates the functions in the order the dump
+    # lists them, which is their creation order (fx): dropped and created again, it comes after host_distribution, so
+    # db:schema:load never creates it first. host_compliance_summaries_refresh, its only caller, is PL/pgSQL, so nothing
+    # depends on it in the catalog.
+    execute "DROP FUNCTION host_compliance_counts(bigint[])"
     FUNCTIONS.each { |name, (version, _)| execute function_sql(name, version) }
     replace_trigger(2)
   end
