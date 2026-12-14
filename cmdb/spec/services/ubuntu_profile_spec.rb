@@ -226,7 +226,7 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
         expect(after[:freshness]).to eq(before[:freshness] + [ [ "Ubuntu:26.04:LTS", false, true ] ])
         expect(after[:sources]).to eq(before[:sources] + [ [ "Ubuntu:26.04:LTS", "Ubuntu 26.04 LTS (resolute)", 0, 0, 0 ] ])
         expect(before.except(:pages)).to eq(BEFORE)
-        expect(Nokogiri::HTML(after[:pages].first).text.squish).to include("Ubuntu:26.04:LTS advisory data has never been updated")
+        expect(Nokogiri::HTML(after[:pages].first).text.squish).to include("Ubuntu 26.04 LTS advisory data has never been updated")
       end
     end
   end
@@ -240,8 +240,8 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
       without_jobs { import_advisories(osv_record(id: "DSA-7-1"), full: true) } # Debian's data is current
       expect(Ecosystems.check!).to be(true)
       saved = Advisories.config.ubuntu_feed_url
-      { "https://feeds.example.lan/osv/osv-all.tar.xz" => [ "#advisory_freshness", "Ubuntu:26.04:LTS advisory data has never been updated from the feed or a full import" ],
-        nil => [ "#advisory_freshness", "Ubuntu:26.04:LTS has never been updated from a full import" ] }.each do |url, (css, notice)|
+      { "https://feeds.example.lan/osv/osv-all.tar.xz" => [ "#advisory_freshness", "Ubuntu 26.04 LTS advisory data has never been updated from the feed or a full import" ],
+        nil => [ "#advisory_freshness", "Ubuntu 26.04 LTS has never been updated from a full import" ] }.each do |url, (css, notice)|
         Advisories.config.ubuntu_feed_url = url
         get "/"
         expect(page.at_css(css).text.squish).to include(notice)

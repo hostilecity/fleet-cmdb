@@ -16,7 +16,7 @@ RSpec.describe "Advisory data freshness", :signed_in, type: :request do
     refreshed(at: 1.hour.ago, state: "failed", ecosystems: [])
     get "/"
     expect(indicator["class"]).to eq("notice")
-    expect(indicator.text.squish).to include("Vulnerability data has never been refreshed.", "Debian:13 advisory data has never been updated from the feed or a full import")
+    expect(indicator.text.squish).to include("Vulnerability data has never been refreshed.", "Debian 13 advisory data has never been updated from the feed or a full import")
     # states-empty.html#freshness: the warning links to the fix, the data sources page (P2-D06).
     expect(indicator.at_css("a").text).to eq("Refresh it or upload a file")
     expect(indicator.at_css("a")["href"]).to eq("/data-sources")
@@ -26,7 +26,7 @@ RSpec.describe "Advisory data freshness", :signed_in, type: :request do
     at = Time.current - Advisories.config.max_age - 1.hour
     refreshed(at:)
     get "/"
-    expect(indicator.text.squish).to include("Vulnerability data is out of date.", "Debian:13 advisory data was last updated 2 days ago (#{at.utc.strftime('%Y-%m-%d %H:%M UTC')})")
+    expect(indicator.text.squish).to include("Vulnerability data is out of date.", "Debian 13 advisory data was last updated 2 days ago (#{at.utc.strftime('%Y-%m-%d %H:%M UTC')})")
     expect(indicator.at_css("a").text).to eq("See the data sources")
   end
 
@@ -38,7 +38,7 @@ RSpec.describe "Advisory data freshness", :signed_in, type: :request do
     get "/"
     expect(indicator["class"]).to eq("notice info")
     expect(indicator.text.squish).to eq("Automatic advisory refresh is off. No feed is configured on the server, so advisory data changes only when you upload a file. " \
-                                        "Debian:13 was last updated 5 days ago, which is older than 48 hours. Ubuntu:26.04:LTS was last updated 5 days ago, which is older than 48 hours. Upload a file.")
+                                        "Debian 13 was last updated 5 days ago, which is older than 48 hours. Ubuntu 26.04 LTS was last updated 5 days ago, which is older than 48 hours. Upload a file.")
     expect(indicator.at_css("a")["href"]).to eq("/data-sources#up")
   ensure
     Advisories.config.feed_url, Advisories.config.ubuntu_feed_url = saved.values_at(:feed_url, :ubuntu_feed_url)
@@ -51,8 +51,8 @@ RSpec.describe "Advisory data freshness", :signed_in, type: :request do
     refreshed(at: 5.days.ago)
     get "/"
     expect(page.at_css("#advisory_freshness_off").text.squish).to include("Automatic advisory refresh is off for Ubuntu.", "No feed is configured on the server for it",
-                                                                           "Ubuntu:26.04:LTS has never been updated from a full import")
-    expect(indicator.text.squish).to include("Vulnerability data is out of date.", "Debian:13 advisory data was last updated 5 days ago")
+                                                                           "Ubuntu 26.04 LTS has never been updated from a full import")
+    expect(indicator.text.squish).to include("Vulnerability data is out of date.", "Debian 13 advisory data was last updated 5 days ago")
     expect(indicator.text).not_to include("Ubuntu")
   ensure
     Advisories.config.ubuntu_feed_url = saved
@@ -63,7 +63,7 @@ RSpec.describe "Advisory data freshness", :signed_in, type: :request do
     ubuntu_refreshed(at: 3.hours.ago)
     get "/"
     expect(indicator["class"]).to eq("muted")
-    expect(indicator.text.squish).to eq("Advisory data last updated: Debian:13 about 3 hours ago, Ubuntu:26.04:LTS about 3 hours ago. " \
+    expect(indicator.text.squish).to eq("Advisory data last updated: Debian 13 about 3 hours ago, Ubuntu 26.04 LTS about 3 hours ago. " \
                                         "Known exploited (CISA KEV): not imported yet. Exploit prediction (FIRST EPSS): not imported yet.") # #257
   end
 

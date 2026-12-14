@@ -1,9 +1,9 @@
 # The fleet list and its counts (FR-1.5, P1-D02). Built from query parameters so every view is linkable:
-# q (name or hostname), tag, status, recovery (#232), vulns (VT-SCORES #262; buckets and severities since #335), restarts (#251),
-# terminated (#343), sort, dir, and a keyset cursor, after or
+# q (name or hostname), tag, status, distribution (UB-DASH #392), recovery (#232), vulns (VT-SCORES #262; buckets and severities
+# since #335), restarts (#251), terminated (#343), sort, dir, and a keyset cursor, after or
 # before (#193). Retired hosts are never
 # listed or counted. A page is 100 rows read in index order after the cursor host (KeysetPage), from each host's
-# HostComplianceSummary, which carries the sort keys, the operating system name, and FleetCompliance's counts, so the
+# HostComplianceSummary, which carries the sort keys, the distribution, and FleetCompliance's counts, so the
 # list costs the same whatever the fleet size; the counts are one more query over the summaries.
 class FleetList
   PER_PAGE = 100
@@ -34,7 +34,11 @@ class FleetList
     "status" => [ "summaries.status_rank", false ],
     "last_seen" => [ "liveness.last_seen_at", true ],
     "hostname" => [ "summaries.hostname", false ],
-    "os" => [ "lower(summaries.os_name)", true ],
+    # UB-DASH (#392): by the distribution's display name, then host name, as the approved mockup fleet.html says (review
+    # of #437): "Debian 13", "Not reported", "Ubuntu 26.04 LTS", "Ubuntu 26.10: not in the fleet profile", in byte order
+    # (the column is collated "C"), read in the indexes host_compliance_summaries_distribution_name and _desc. Never
+    # NULL (host_distribution_name). It replaced the operating system sort.
+    "distribution" => [ "summaries.distribution_name", false ],
     # Numeric by release (0.10.0 after 0.9.0), pre-release and build suffixes ignored (review of #53).
     "agent" => [ "summaries.agent_key", true ],
     # By the tag list as displayed (in entry order); hosts without tags sort last in either direction.
@@ -84,7 +88,7 @@ class FleetList
   # badge setting, which reads "Not known" (review of #305, S6).
   FRESH_REPORT = "EXISTS (SELECT 1 FROM host_package_sets p WHERE p.host_id = summaries.host_id AND p.received_at >= ?)".freeze
 
-  COLUMNS = [ "hosts.*", "summaries.os_name", *FleetCompliance::COLUMNS ].freeze
+  COLUMNS = [ "hosts.*", *FleetCompliance::DISTRIBUTION_COLUMNS, *FleetCompliance::COLUMNS ].freeze
 
   # The recovery-mode filter (#232): active hosts that have sent a heartbeat and do not report recovery mode as set up
   # (Host#recovery_mode_coverage :not_set_up, :unchecked, or :not_reported). Matches the partial index
@@ -106,12 +110,13 @@ class FleetList
   # page reads only the flagged hosts, whatever the sort. Ignored while the flag is off (the setting is 0).
   TERMINATED_FILTERS = %w[likely].freeze
 
-  attr_reader :q, :tag, :status, :recovery, :vulns, :restarts, :terminated, :sort, :direction
+  attr_reader :q, :tag, :status, :distribution, :recovery, :vulns, :restarts, :terminated, :sort, :direction
 
   def initialize(params = {})
     @q = params[:q].to_s.strip.first(100).presence
     @tag = params[:tag].present? ? Host.normalize_tag(params[:tag]) : nil
     @status = STATUSES.key?(params[:status]) ? params[:status] : nil
+    @distribution = FleetDistributions.parse(params[:distribution])
     @recovery = RECOVERY_FILTERS.key?(params[:recovery]) ? params[:recovery] : nil
     @vulns = VULN_FILTERS.key?(params[:vulns]) ? params[:vulns] : nil
     @sort = SORTS.key?(params[:sort]) || RANKED.key?(params[:sort]) ? params[:sort] : "name"
@@ -129,11 +134,17 @@ class FleetList
     scope = self.class.base_scope
     scope = scope.where("hosts.name ILIKE :p OR hosts.hostname ILIKE :p", p: "%#{Host.sanitize_sql_like(q)}%") if q
     scope = scope.tagged(tag) if tag
-    scope = scope.where(summaries: { status_rank: STATUS_RANKS.fetch(status) }) if status
     scope = scope.where(WITHOUT_RECOVERY_MODE) if recovery
+    scope = scope.where(RESTART_LOOP, since: Time.current - Rollouts.restart_loop.window, position: Rollouts.restart_loop.limit + 1) if restarts
+    summary_filters(scope)
+  end
+
+  # The filters that read the summaries alone: status, distribution, vulnerabilities, likely terminated.
+  def summary_filters(scope)
+    scope = scope.where(summaries: { status_rank: STATUS_RANKS.fetch(status) }) if status
+    scope = scope.where(FleetDistributions.condition(distribution)) if distribution
     scope = scope.where(VULN_FILTERS.fetch(vulns).last) if vulns
     scope = scope.where(FRESH_REPORT, Time.current - Setting.vulnerability_badges[:report_max_age]) if vulns == "nothing_to_install"
-    scope = scope.where(RESTART_LOOP, since: Time.current - Rollouts.restart_loop.window, position: Rollouts.restart_loop.limit + 1) if restarts
     scope = scope.where(LikelyTerminated::FILTER_SQL, cutoff: @terminated_cutoff) if terminated
     scope
   end
@@ -158,18 +169,43 @@ class FleetList
     @page ||= KeysetPage.new(scope:, keys:, lookup: Host.joins(FleetCompliance::SUMMARIES).joins(LIVENESS), per_page: PER_PAGE, **@cursor)
   end
 
-  # This page's hosts, with os_name, the compliance counts, and their liveness (one more query for the page).
+  # This page's hosts, with their distribution, the compliance counts, and their liveness (one more query for the page).
   def hosts = @hosts ||= page.rows.tap { |rows| ActiveRecord::Associations::Preloader.new(records: rows, associations: :liveness).call }
 
   # Hosts matching the filters: the page's "of N" when the list is filtered (the status strip counts the whole fleet).
-  def total = @total ||= scope.count(:all)
+  # tallies: the page's FleetList.tallies, already read. With the distribution the only filter, its grouped count has the
+  # answer (no statement); with no filter on hosts' own columns (search, tag, recovery mode, restarts), a count over the
+  # summaries alone, without the join to hosts (review of #437: two thirds of the count at 1,000,000 hosts); otherwise
+  # the page's scope.
+  def total(tallies = nil)
+    @total ||= if tallies&.distributions && distribution_only?
+                 tallies.distributions.fetch(FleetDistributions.values.fetch(distribution), 0)
+    elsif [ q, tag, recovery, restarts ].all?(&:nil?)
+                 summary_filters(HostComplianceSummary.from("host_compliance_summaries summaries").where(IN_FLEET)).count(:all)
+    else
+                 scope.count(:all)
+    end
+  end
 
   # Counts for the status strip: active hosts by liveness, pending and revoked apart. Ignores the filters. One
   # query over the summaries, which are much narrower than hosts.
-  def self.counts
-    totals = HostComplianceSummary.where.not(enrollment_state: "retired").group(:status_rank).count
-    STATUS_RANKS.transform_values { |rank| totals.fetch(rank, 0) }
+  def self.counts = tallies.statuses
+
+  # The status strip's counts ({ status => hosts }) and, with by_distribution, the hosts per distribution ({ summary
+  # distribution => hosts }), for a list filtered by distribution alone (UB-DASH): one grouped count over the summaries
+  # of the hosts in the fleet either way. Grouped by status only otherwise, which an index-only scan answers: grouping
+  # by distribution too reads the table (about 380 ms against 160 ms at 1,000,000 hosts, review of #437), and then
+  # saves the filtered count (about 560 ms) only when the distribution is the one filter.
+  Tallies = Data.define(:statuses, :distributions)
+  def self.tallies(by_distribution: false)
+    rows = HostComplianceSummary.where.not(enrollment_state: "retired").group(:status_rank, *(:distribution if by_distribution)).count
+    rows = rows.transform_keys { |key| Array(key) }
+    distributions = rows.each_with_object(Hash.new(0)) { |((_, distribution), count), all| all[distribution] += count } if by_distribution
+    Tallies.new(statuses: STATUS_RANKS.transform_values { |rank| rows.sum { |(r, _), count| r == rank ? count : 0 } }, distributions:)
   end
+
+  # Whether the distribution is the list's one filter, so the page reads the tallies by distribution.
+  def distribution_only? = distribution.present? && only_filter?(:distribution)
 
   # The tags in use, from the summaries' tag lists, which are much narrower than hosts (a tag never holds a comma:
   # Host::TAG_FORMAT).
@@ -189,7 +225,7 @@ class FleetList
   # A bucket or severity filter: it lists a host not evaluated now for its kept findings only (#335).
   def kept_findings_filter? = BUCKET_FILTERS.key?(vulns) || SEVERITY_FILTERS.key?(vulns)
 
-  def filtered? = q.present? || tag.present? || status.present? || recovery.present? || vulns.present? || restarts.present? || terminated.present?
+  def filtered? = q.present? || tag.present? || status.present? || distribution.present? || recovery.present? || vulns.present? || restarts.present? || terminated.present?
 
   # Only the recovery-mode filter is set: an empty list then means every active host is covered (#232).
   def only_recovery_filter? = recovery.present? && only_filter?(:recovery)
@@ -200,7 +236,7 @@ class FleetList
   # Only the "Likely terminated" filter is set: an empty list then means no host is flagged (#343).
   def only_terminated_filter? = terminated.present? && only_filter?(:terminated)
 
-  def only_filter?(name) = (%i[q tag status recovery vulns restarts terminated] - [ name ]).all? { |other| public_send(other).blank? }
+  def only_filter?(name) = (%i[q tag status distribution recovery vulns restarts terminated] - [ name ]).all? { |other| public_send(other).blank? }
 
   # Whether the page was asked for by a cursor (Previous or Next), so an empty page may only mean its hosts moved on.
   def cursor? = @cursor.any?
@@ -209,12 +245,12 @@ class FleetList
   # Work sort highest first only). A new sort starts at the first page.
   def sort_params(column)
     dir = RANKED.key?(column) || (sort == column && direction == "asc") ? "desc" : "asc"
-    { q:, tag:, status:, recovery:, vulns:, restarts:, terminated:, sort: column, dir: (dir unless RANKED.key?(column)) }.compact
+    { q:, tag:, status:, distribution:, recovery:, vulns:, restarts:, terminated:, sort: column, dir: (dir unless RANKED.key?(column)) }.compact
   end
 
   # The filters and sort, defaults left out, for the pager's links (which add a cursor) and the first page.
   def list_params
-    { q:, tag:, status:, recovery:, vulns:, restarts:, terminated:, sort: (sort unless sort == "name"), dir: (direction unless direction == "asc" || RANKED.key?(sort)) }.compact
+    { q:, tag:, status:, distribution:, recovery:, vulns:, restarts:, terminated:, sort: (sort unless sort == "name"), dir: (direction unless direction == "asc" || RANKED.key?(sort)) }.compact
   end
 
   def aria_sort(column)

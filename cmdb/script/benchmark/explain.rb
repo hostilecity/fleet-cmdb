@@ -66,6 +66,31 @@ module FleetBenchmark
             list.total
           end
         },
+        # UB-DASH (#392): the distribution filter, each value, on the summary's indexed copy (first page and filtered count),
+        # and the Distribution sort (first page and the page after it).
+        "fleet list ?distribution= each value (first page and the grouped strip each)" => lambda {
+          FleetDistributions.values.each_key do |distribution|
+            list = FleetList.new(distribution:)
+            list.hosts.to_a
+            list.total(FleetList.tallies(by_distribution: true)) # the strip's count, grouped, answers "of N" (review of #437)
+          end
+        },
+        "fleet list sorted by distribution (first and second page)" => lambda {
+          first = FleetList.new(sort: "distribution").hosts.to_a
+          FleetList.new(sort: "distribution", after: first.last.id.to_s).hosts.to_a
+        },
+        "compliance ?distribution= each value (rows and the grouped totals each)" => lambda {
+          FleetDistributions.values.each_key do |distribution|
+            c = FleetCompliance.new(distribution:)
+            c.rows
+            c.total(FleetCompliance.cis_totals)
+          end
+        },
+        # UB-DASH: the active hosts per distribution and per release, from the summaries, for Data sources' rows.
+        "data sources host counts (per distribution and per tracker release)" => lambda {
+          Ecosystems.host_counts
+          TriageDataSources.active_os_counts
+        },
         "compliance /compliance (one page view)" => lambda {
           c = FleetCompliance.new
           FleetCompliance.cis_totals

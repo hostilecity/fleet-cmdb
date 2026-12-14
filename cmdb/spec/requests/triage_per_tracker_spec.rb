@@ -133,7 +133,7 @@ RSpec.describe "Triage per tracker", :signed_in, type: :request do
                                         "Nothing to install 1 finding needs attention, no fix yet Ubuntu's triage data is out of date" ])
     expect([ caveats(debian), caveats(ubuntu) ]).to eq([ [], [ "tracker_data_stale" ] ])
     get "/risk"
-    expect(words(page.at_css("#tier_qualifiers"))).to eq("Tiers and points: Ubuntu's triage data is out of date (resolute). A tier is never shown lower for that.")
+    expect(words(page.at_css("#tier_qualifiers"))).to eq("Tiers and points: Ubuntu's triage data is out of date (resolute); Ubuntu 26.04 LTS hosts are scored with the last imported data. A tier is never shown lower for that.")
     expect(words(page.at_css("#longest_run"))).to start_with("Longest run: Debian box")
   end
 

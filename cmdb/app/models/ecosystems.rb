@@ -82,6 +82,15 @@ module Ecosystems
   NAMES = { "Debian:13" => "Debian 13 (trixie)", "Debian:14" => "Debian 14 (forky)", "Debian:15" => "Debian 15 (duke)",
             "Ubuntu:26.04:LTS" => "Ubuntu 26.04 LTS (resolute)", "Ubuntu:Pro:26.04:LTS" => "Ubuntu Pro (ESM) fixes for Ubuntu 26.04 LTS" }.freeze
 
+  # The fleet views' name for each distribution in the fleet profile (UB-DASH, review of #420; approved mockups
+  # ubuntu/fleet.html and risk.html): codename-free, so every Ubuntu:26.04:LTS key, the +pro ones too, counts under one
+  # name (distribution_name). The fleet list's Distribution column and filter, the Compliance page's, the per-distribution
+  # totals, the freshness line and the quick wins use it; NAMES keeps the codename for Data sources and the triage words.
+  DISTRIBUTION_NAMES = { "Debian:13" => "Debian 13", "Ubuntu:26.04:LTS" => "Ubuntu 26.04 LTS" }.freeze
+  # A summary's distribution for a host whose release is outside the fleet profile (the SQL function host_distribution,
+  # which says TABLE again: a spec checks that they agree). A host whose inventory names no os has none (NULL).
+  DISTRIBUTION_OTHER = "other".freeze
+
   # The prefixes a distribution puts before a CVE id to name its own record of that CVE (DEBIAN-CVE-2026-1234,
   # UBUNTU-CVE-2026-1234), in advisory ids and in aliases (ADR 0036 section 4, UB-CVE-IDS). AdvisoryCves removes them
   # to find an advisory's CVE ids, and the SQL function advisory_cve_ids does the same (a spec checks they agree, so
@@ -95,6 +104,9 @@ module Ecosystems
 
   # Not "name", which would hide Module#name (Rails and stub_const call it). A profile key reads as its distribution.
   def display_name(ecosystem) = NAMES.fetch(ecosystem) { NAMES[primary(ecosystem)] }
+
+  # "Debian 13", "Ubuntu 26.04 LTS" for any profile key of the release (DISTRIBUTION_NAMES), or nil for none.
+  def distribution_name(profile) = DISTRIBUTION_NAMES.fetch(profile) { DISTRIBUTION_NAMES[primary(profile)] }
 
   def profile?(key) = PROFILES.key?(key)
 
@@ -116,13 +128,11 @@ module Ecosystems
   def readers(ecosystem) = PROFILES.filter_map { |profile, row| [ profile, row["reads"][ecosystem] ] if row["reads"].key?(ecosystem) }
 
   # How many active hosts (the set the Compliance page lists, owner decision on #129) report each supported
-  # ecosystem's distribution, counted in the database:
-  # { "Debian:13" => 4 }.
+  # ecosystem's distribution: { "Debian:13" => 4 }. One count over the summaries' distribution copy (UB-DASH), never a
+  # read of the inventories.
   def host_counts
-    os_id = Arel.sql("lower(host_inventories.stable -> 'os' ->> 'id')")
-    version = Arel.sql("host_inventories.stable -> 'os' ->> 'version_id'")
-    counts = HostInventory.joins(:host).merge(Host.active).group(os_id, version).count
-    supported.index_with { |ecosystem| counts.sum { |(id, version_id), count| TABLE[[ id.to_s, version_id.to_s ]] == ecosystem ? count : 0 } }
+    counts = HostComplianceSummary.where(enrollment_state: "active", distribution: supported).group(:distribution).count
+    supported.index_with { |ecosystem| counts.fetch(ecosystem, 0) }
   end
 
   def supported?(ecosystem) = TABLE.value?(ecosystem)
@@ -180,7 +190,7 @@ module Ecosystems
 
   # Refuses a malformed fleet profile, so the server does not start with one (config/initializers/ecosystems.rb). Raises
   # ArgumentError naming the first problem. The tables are arguments so specs can check broken ones.
-  def check!(profiles: PROFILES, table: TABLE, backports: BACKPORTS, managers: MANAGERS, refreshed: Advisories::Freshness::FEEDS)
+  def check!(profiles: PROFILES, table: TABLE, backports: BACKPORTS, managers: MANAGERS, refreshed: Advisories::Freshness::FEEDS, names: DISTRIBUTION_NAMES)
     unknown = refreshed - FEEDS
     raise ArgumentError, "Advisories::Freshness::FEEDS: #{unknown.join(', ')} is not a feed in Ecosystems::FEEDS" if unknown.any?
 
@@ -191,6 +201,9 @@ module Ecosystems
       raise ArgumentError, "Ecosystems::TABLE: #{os.inspect} maps to #{profile}, which #{problem}" if problem
     end
     backports.each_key { |key| raise ArgumentError, "Ecosystems::BACKPORTS: #{key} is not a profile" unless profiles.key?(key) }
+    unnamed = table.values - names.keys
+    raise ArgumentError, "Ecosystems::DISTRIBUTION_NAMES: #{unnamed.join(', ')} has no name for the fleet views" if unnamed.any?
+
     true
   end
 

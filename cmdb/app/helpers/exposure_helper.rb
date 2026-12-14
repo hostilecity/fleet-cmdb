@@ -53,8 +53,11 @@ module ExposureHelper
   # The fleet list's Exposure cell: tier, points, how many findings need attention.
   # sources: { signals: [KEV and EPSS statuses], trackers: [DebianTriage::Freshness::Status of every tracker and release],
   # advisories: [Advisories::Freshness statuses] }.
-  def fleet_exposure_cell(host, row, sources:, badges:, package_interval:)
+  # distribution: the Risk page's Most exposed ranks add the host's distribution to the points line ("394 points · … ·
+  # Debian 13", approved mockup ubuntu/risk.html).
+  def fleet_exposure_cell(host, row, sources:, badges:, package_interval:, distribution: false)
     return tag.span("Not tracked", class: "muted") unless row
+    return off_profile_exposure(host, row) if !row.vulns_evaluated? && off_profile?(host)
     return tag.span(safe_join([ "Not evaluated", tag.span(": #{vuln_reason_line(row).downcase_first}", class: "visually-hidden") ]), class: "not-eval") unless row.vulns_evaluated?
 
     scores = row.scores
@@ -62,7 +65,7 @@ module ExposureHelper
     return not_known(scores) if scores.exposure_points.zero? && scores_stale?(scores, badges)
 
     # One short line each, so the column stays narrow enough for the table to fit at 1,280 px.
-    lines = [ "#{pluralize(number_with_delimiter(scores.exposure_points), 'point')} · #{attention_words(scores.vuln_attention)}",
+    lines = [ [ pluralize(number_with_delimiter(scores.exposure_points), "point"), attention_words(scores.vuln_attention), (host.distribution_name if distribution && Ecosystems.supported.include?(host.distribution)) ].compact.join(" · "),
               *row_qualifiers(row, sources), scores_as_of(scores, package_interval) ].compact
     safe_join([ link_to(tier_label(scores.exposure_tier), vulnerabilities_host_path(host, anchor: "score")), *lines.map { |line| tag.span(line, class: "rate-detail") } ])
   end
@@ -72,6 +75,7 @@ module ExposureHelper
   # KEV and EPSS move findings into Needs attention, never into Fix available).
   def fleet_work_cell(host, row, badges:, package_interval:, advisories_stale:, sources:)
     return tag.span("Not tracked", class: "muted") unless row
+    return safe_join([ tag.span("Not known", class: "muted"), *[ "not in the", "fleet profile" ].map { |line| tag.span(line, class: "rate-detail") } ]) if !row.vulns_evaluated? && off_profile?(host)
     return tag.span("Not known", class: "not-eval") unless row.vulns_evaluated?
 
     scores = row.scores
@@ -89,6 +93,16 @@ module ExposureHelper
 
     safe_join([ link_to(pluralize(number_with_delimiter(scores.work_items), "work item"), vulnerabilities_host_path(host, anchor: "work")),
                 *[ work_words(scores), *qualifier, as_of ].compact.map { |line| tag.span(line, class: "rate-detail") } ])
+  end
+
+  # A host outside the fleet profile (UB-DASH; approved mockups ubuntu/fleet.html and states.html#off-profile): "Not
+  # evaluated" with the release and why, never a tier or 0 points (honesty rule 1), and the findings kept from its last
+  # evaluation, which are not re-checked (owner decision 16, ADR 0036 section 1). The date of that evaluation is not
+  # stored, so the cell says "its last evaluation" where the mockup draws a date.
+  def off_profile_exposure(host, row)
+    kept = row.vulns_open.positive? ? [ "#{pluralize(number_with_delimiter(row.vulns_open), 'finding')} kept", "from its last evaluation,", "not re-checked" ] : []
+    safe_join([ tag.span(safe_join([ "Not evaluated", tag.span(": not in the fleet profile", class: "visually-hidden") ]), class: "not-eval"),
+                tag.span("#{host_release(host)}: not in the fleet profile", class: "reason-line"), *kept.map { |line| tag.span(line, class: "rate-detail") } ])
   end
 
   # The run badge, or why it is withheld (withheld: true to say so; the fleet list leaves it out), or nil when the host

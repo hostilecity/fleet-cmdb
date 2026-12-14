@@ -41,6 +41,10 @@ RSpec.describe Ecosystems do
     expect(%w[+pro +pro-infra +pro-apps].map { |suffix| described_class.display_name("Ubuntu:26.04:LTS#{suffix}") }).to all(eq("Ubuntu 26.04 LTS (resolute)"))
     expect(described_class.display_name("Debian:13")).to eq("Debian 13 (trixie)")
     expect(described_class.display_name("Ubuntu:24.04:LTS")).to be_nil
+    # The fleet views' codename-free name (UB-DASH, review of #420): every key of a release reads as one distribution.
+    expect(%w[Ubuntu:26.04:LTS Ubuntu:26.04:LTS+pro Ubuntu:26.04:LTS+pro-infra Ubuntu:26.04:LTS+pro-apps].map { |key| described_class.distribution_name(key) }).to all(eq("Ubuntu 26.04 LTS"))
+    expect(described_class.distribution_name("Debian:13")).to eq("Debian 13")
+    expect(described_class.distribution_name("Debian:14")).to be_nil
   end
 
   # ADR 0036 section 3 and Amendment 1: one table says which OSV ecosystems each matching profile reads.
@@ -93,6 +97,11 @@ RSpec.describe Ecosystems do
         expect(refused(profiles: reads_itself, managers: described_class::MANAGERS.merge("Ubuntu:26.04:LTS+pro" => "dpkg")))
           .to eq('Ecosystems::PROFILES: "Ubuntu:26.04:LTS+pro" is an OSV ecosystem that a profile reads, so it can be mistaken for one')
         expect(refused(profiles: { "Ubuntu" => ubuntu })).to eq('Ecosystems::PROFILES: "Ubuntu" must be its verdicts ecosystem Ubuntu:26.04:LTS, or Ubuntu:26.04:LTS+<suffix>')
+      end
+
+      it "refuses a distribution of the fleet profile with no name for the fleet views (UB-DASH)" do
+        expect(refused(names: described_class::DISTRIBUTION_NAMES.except("Ubuntu:26.04:LTS")))
+          .to eq("Ecosystems::DISTRIBUTION_NAMES: Ubuntu:26.04:LTS has no name for the fleet views")
       end
 
       it "refuses a malformed row, an unknown role, and a profile without exactly one verdicts ecosystem first" do

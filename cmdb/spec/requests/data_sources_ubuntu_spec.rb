@@ -168,13 +168,13 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
     2.times { |i| debian_failed.(i.hours.ago) }
     get "/data-sources"
     rows = page.css("#advisory_freshness p").map { |p| p.text.squish }
-    expect(rows.find { |row| row.start_with?("Debian:13") }).to include("The last 2 refreshes failed")
-    expect(rows.find { |row| row.start_with?("Ubuntu:26.04:LTS") }).not_to include("failed")
+    expect(rows.find { |row| row.start_with?("Debian 13") }).to include("The last 2 refreshes failed")
+    expect(rows.find { |row| row.start_with?("Ubuntu 26.04 LTS") }).not_to include("failed")
     AdvisoryImport.create!(origin: "feed", feed: "ubuntu", source: "s", full: true, state: "failed", reason: "HTTP 503", started_at: Time.current, finished_at: Time.current)
     get "/data-sources"
     rows = page.css("#advisory_freshness p").map { |p| p.text.squish }
-    expect(rows.find { |row| row.start_with?("Ubuntu:26.04:LTS") }).to include("The last refresh failed")
-    expect(rows.find { |row| row.start_with?("Debian:13") }).to include("The last 2 refreshes failed")
+    expect(rows.find { |row| row.start_with?("Ubuntu 26.04 LTS") }).to include("The last refresh failed")
+    expect(rows.find { |row| row.start_with?("Debian 13") }).to include("The last 2 refreshes failed")
   end
 
   it "warns when the Ubuntu advisory and triage files are more than 24 hours apart, and says nothing while either is unknown" do

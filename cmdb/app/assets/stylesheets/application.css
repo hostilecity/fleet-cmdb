@@ -892,3 +892,14 @@ tr.expiring td { background: var(--warn-bg); }
 /* The warning for "Never" shows when Never is chosen (no script). */
 .expiry-choice .never-warning { display: none; grid-column: 1 / -1; }
 .expiry-choice:has(#expiry_never:checked) .never-warning { display: block; }
+
+/* UB-DASH (#392): a host's distribution, under its name or in its own cell, a word and never a logo or a colour alone,
+   and the Risk page's per-distribution totals (approved mockups docs/mockups/ubuntu, ubuntu.css). */
+.dist { display: block; font-size: 0.875rem; color: var(--ink); }
+.dist.off { color: #7a5410; }
+.dist.unavailable { color: var(--ink-soft); }
+table.by-dist td.num, table.by-dist th.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.by-dist tfoot td, table.by-dist tfoot th { font-weight: 700; border-top: 2px solid var(--rule); }
+/* The fleet list's Exposure and Work lines wrap, so the table fits at 1,280 px whatever qualifiers they carry (review of #437). */
+td.wraps .rate-detail { white-space: normal; }
+td.wraps .honest { flex-wrap: wrap; }

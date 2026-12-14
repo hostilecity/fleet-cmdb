@@ -30,12 +30,9 @@ class TriageDataSources
     DebianTriage::Releases::TRACKERS.map { |tracker| new(now:, tracker:, statuses:, os_counts:) }.select(&:shown?)
   end
 
-  # Active hosts (the set Compliance lists) per [os id, version_id], counted in the database.
-  def self.active_os_counts
-    os_id = Arel.sql("lower(host_inventories.stable -> 'os' ->> 'id')")
-    version = Arel.sql("host_inventories.stable -> 'os' ->> 'version_id'")
-    HostInventory.joins(:host).merge(Host.active).group(os_id, version).count
-  end
+  # Active hosts (the set Compliance lists) per [os id, version_id], counted in the database from the summaries' copies
+  # (UB-DASH #392), never the inventories.
+  def self.active_os_counts = HostComplianceSummary.where(enrollment_state: "active").where.not(os_id: nil).group(:os_id, :os_version_id).count
 
   attr_reader :tracker
 

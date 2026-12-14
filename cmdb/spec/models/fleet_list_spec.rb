@@ -188,9 +188,15 @@ RSpec.describe FleetList do
       expect(names(sort: "last_seen").last).not_to be_in([ "web A", "Build runner", "Media server" ])
     end
 
-    it "sorts by hostname, operating system, and agent version" do
+    it "sorts by hostname, distribution (UB-DASH), and agent version" do
       expect(names(sort: "hostname").first).to eq("Build runner")
-      expect(names(sort: "os").first(2)).to eq([ "web A", "Media server" ])
+      record_inventory(web, os: { "id" => "ubuntu", "version_id" => "26.04", "pretty_name" => "Ubuntu 26.04 LTS" })
+      # By display name ("Debian 13" < "Not reported" < "Ubuntu 26.04 LTS"), then name, in either direction.
+      shown = described_class.new.hosts.map { |host| [ host.distribution_name, host.name ] }
+      expect(shown.map(&:first).uniq.sort).to eq([ "Debian 13", "Not reported", "Ubuntu 26.04 LTS" ])
+      expect(names(sort: "distribution")).to eq(shown.sort_by { |name, host| [ name, host.downcase ] }.map(&:last))
+      expect(names(sort: "distribution", dir: "desc")).to eq(shown.sort_by { |name, host| [ name, host.downcase ] }.chunk_while { |a, b| a.first == b.first }.to_a.reverse.flatten(1).map(&:last))
+      expect(names(sort: "os")).to eq(names) # the operating system sort is gone: by name
       Host.where(id: build.id).update_all(agent_version: "0.10.0")
       Host.where(id: waiting.id).update_all(agent_version: "0.9.1-rc.1")
       expect(names(sort: "agent").first(4)).to eq([ "Media server", "web A", "DNS resolver", "Build runner" ]) # by release, not text
@@ -208,10 +214,10 @@ RSpec.describe FleetList do
     expect(names(sort: "tags", dir: "desc").last).to eq("DNS resolver")
   end
 
-  it "joins the operating system name onto each row" do
+  it "joins the summary's distribution and release onto each row (UB-DASH)" do
     rows = described_class.new.hosts.index_by(&:name)
-    expect(rows["Media server"].os_name).to eq("Debian GNU/Linux 13 (trixie)")
-    expect(rows["Lab sandbox"].os_name).to be_nil
+    expect(rows["Media server"].attributes.values_at("distribution", "os_id", "os_version_id")).to eq([ "Debian:13", "debian", "13" ])
+    expect(rows["Lab sandbox"].attributes.values_at("distribution", "os_id", "os_version_id")).to eq([ nil, nil, nil ])
   end
 
   it "builds sort links that keep the filters and toggle direction" do

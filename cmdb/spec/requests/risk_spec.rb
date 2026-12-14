@@ -66,7 +66,7 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     enrolled_host(name: "Git mirror").first.tap { |host| package_set!(host) && vulns_evaluated!(host, state: "not_evaluated", reason: "no_package_report") && findings!(host, "high", rule: "N4") }
     day!(Date.current - 1, attention_accepted: 2, low_risk_controlled: 1)
     get "/risk"
-    expect(words(page.at_css(".page-head p"))).to eq("Open vulnerability findings on the 3 active hosts, by what can be done about them. 2 of 3 evaluated now; 1 not evaluated .")
+    expect(words(page.at_css(".page-head p"))).to eq("Open vulnerability findings on the 3 active hosts (3 not reported), by what can be done about them. 2 of 3 evaluated now; 1 not evaluated .")
     expect(page.at_css("#not_evaluated_link")["href"]).to eq("/?vulns=not_evaluated") # the fleet list's filter since #335
     expect(words(page.at_css("#fleet_buckets_h"))).to eq("9 open findings on 3 active hosts")
     strip = page.css("#fleet_buckets > a").map { |a| words(a) }
@@ -190,10 +190,10 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(page.at_css("#work_panel a.more")["href"]).to eq("/?sort=work")
     expect(page.css("#quick_wins > li").map { |li| words(li) }).to eq([
       "Reboot 4 hosts into the kernel already installed, or as the agent reports is required clears 164 findings on their running kernels",
-      "Upgrade openssl to 3.5.1-1+deb13u2 clears 162 findings (2 high) on 8 hosts · Debian:13",
+      "Upgrade openssl to 3.5.1-1+deb13u2 clears 162 findings (2 high) on 8 hosts · Debian 13",
       "Install the new kernel on 2 hosts , then reboot manual: apt full-upgrade ; the update task installs no new packages · clears 96 findings on their running kernels",
-      "Upgrade curl clears 3 findings on 1 host · Debian:13",
-      "Upgrade pkg3 to 1.0-3 clears 2 findings (1 critical) on 1 host · Debian:13"
+      "Upgrade curl clears 3 findings on 1 host · Debian 13",
+      "Upgrade pkg3 to 1.0-3 clears 2 findings (1 critical) on 1 host · Debian 13"
     ])
     expect(words(page.at_css("#more_quick_wins summary"))).to eq("All 8 quick wins")
     expect(page.css("#more_quick_wins li").size).to eq(3)

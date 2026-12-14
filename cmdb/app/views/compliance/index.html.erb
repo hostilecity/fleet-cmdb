@@ -17,7 +17,8 @@
   <% end %>
   <section aria-labelledby="cis_totals_h" id="cis_totals">
     <div class="strip-title"><h2 id="cis_totals_h">Open CIS-aligned check failures</h2>
-      <span class="muted"><%= totals.cis_evaluated %> of <%= pluralize(totals.hosts, "host") %> evaluated.<%= " Not evaluated hosts are not counted." if totals.cis_evaluated < totals.hosts %></span></div>
+      <%# UB-DASH (#392): how many hosts of each distribution the totals count, from the same statement (approved mockup ubuntu/compliance.html). %>
+      <span class="muted" id="cis_counted"><%= cis_counted_words(totals) %></span></div>
     <% if totals.cis_evaluated.zero? %>
       <p class="sheet flat"><span class="not-eval">Not evaluated</span> No active host has a pass, fail, or not readable result, so there is no failure to count. This is not zero failures.</p>
     <% else %>
@@ -26,22 +27,23 @@
           <%= link_to compliance_path(cis: severity), "aria-current": (@compliance.cis == severity ? "true" : nil) do %><span class="count"><%= totals.cis[severity] %></span><span class="sev <%= severity %>"><%= severity.capitalize %></span><% end %>
         <% end %>
       </div>
-      <p class="muted" id="fleet_pass_rate">Fleet pass rate: <strong><%= pass_percent(totals.pass_rate) %></strong>, <%= totals.cis_passed %> of <%= pluralize(totals.cis_counted, "check") %> pass on the <%= pluralize(totals.cis_evaluated, "host") %> evaluated.</p>
+      <p class="muted" id="fleet_pass_rate">Fleet pass rate: <strong><%= pass_percent(totals.pass_rate) %></strong>, <%= totals.cis_passed %> of <%= pluralize(totals.cis_counted, "check") %> pass on the <%= pluralize(totals.cis_evaluated, "host") %> evaluated. Each host is counted against the rules for its own distribution.</p>
     <% end %>
   </section>
   <%= form_with url: compliance_path, method: :get, class: "filters", role: "search", data: { turbo_action: "replace", controller: "keep-edits", action: "turbo:before-morph-element->keep-edits#protect turbo:submit-start->keep-edits#submitted" } do %>
     <label>Search name or hostname<%= search_field_tag :q, @compliance.q, placeholder: "vm-01 or Media server", maxlength: FleetCompliance::QUERY_MAX %></label>
     <label>Tag<%= select_tag :tag, options_for_select(@tags, @compliance.tag), include_blank: "All tags" %></label>
+    <%# UB-DASH (#392): visible since the plan once-over (2026-12-07); Data sources' "Hosts using it" links set it. %>
+    <label>Distribution<%= select_tag :distribution, options_for_select(FleetDistributions.options, @compliance.distribution), include_blank: "All distributions" %></label>
     <label>Status<%= select_tag :status, options_for_select(FleetCompliance::STATUSES.invert, @compliance.status), include_blank: "All hosts" %></label>
     <label>Sort<%= select_tag :sort, options_for_select(FleetCompliance::SORTS.invert, @compliance.sort) %></label>
-    <%= hidden_field_tag :ecosystem, @compliance.ecosystem if @compliance.ecosystem %>
     <%= hidden_field_tag :cis, @compliance.cis if @compliance.cis %>
     <button class="btn quiet" type="submit">Apply</button>
   <% end %>
-  <% if @compliance.ecosystem %>
-    <p class="applied" id="ecosystem_filter">
-      <span>Showing hosts running <span class="mono"><%= @compliance.ecosystem %></span>.</span>
-      <%= link_to "Show every distribution", compliance_path(@compliance.params_with(ecosystem: nil)) %>
+  <% if @compliance.distribution %>
+    <p class="applied" id="distribution_filter">
+      <span><%= distribution_applied_words(@compliance.distribution) %></span>
+      <%= link_to "Show every distribution", compliance_path(@compliance.params_with(distribution: nil)) %>
     </p>
   <% end %>
   <% if @compliance.cis %>
@@ -58,7 +60,7 @@
   <% elsif @rows.empty? %>
     <div class="sheet empty" id="no_matches">
       <p><strong>No hosts match <%= [ (@compliance.q && %("#{@compliance.q}")), (@compliance.tag && %(tag "#{@compliance.tag}")),
-                                       (@compliance.ecosystem && "distribution #{@compliance.ecosystem}"),
+                                       (@compliance.distribution && %(distribution "#{FleetDistributions.name(@compliance.distribution)}")),
                                        (@compliance.status && %(status "#{FleetCompliance::STATUSES[@compliance.status]}")),
                                        (@compliance.cis && %(open #{@compliance.cis} CIS-aligned check failures)) ].compact.to_sentence(two_words_connector: " with ", last_word_connector: ", and ") %>.</strong></p>
       <p><%= link_to "Clear the search and filters", compliance_path %></p>

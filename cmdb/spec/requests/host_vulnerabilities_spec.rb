@@ -70,7 +70,7 @@ RSpec.describe "Host vulnerabilities", :signed_in, type: :request do
       expect(words(page.at_css("#glance_exposure"))).to eq("Vulnerability exposure Not triaged yet The re-triage after an upgrade has not reached this host yet")
       expect(words(page.at_css("#glance_work"))).to eq("Work remaining Not counted yet Counted once its findings are triaged")
       expect(page.at_css("#glance_exposure")["href"]).to eq("/hosts/#{host.id}/vulnerabilities")
-      expect(page.at_css("#advisory_freshness").text.squish).to start_with("Advisory data last updated: Debian:13")
+      expect(page.at_css("#advisory_freshness").text.squish).to start_with("Advisory data last updated: Debian 13")
     end
 
     it "filters by severity on single advisories, and by state and text, keeping the filters in the URL" do

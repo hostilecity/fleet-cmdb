@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_392003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -534,13 +534,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
     t.integer "vuln_kernel_not_running", default: 0
     t.integer "vuln_decisions_suspended", default: 0
     t.datetime "offline_last_seen_at"
+    t.text "os_id"
+    t.text "os_version_id"
+    t.text "distribution", collation: "C"
+    t.text "distribution_name", collation: "C"
     t.index "((- cis_critical)), ((- cis_high)), ((- cis_medium)), ((- cis_low)), COALESCE(pass_rate, (2)::numeric), name_key, host_id", name: "host_compliance_summaries_cis_worst", where: "((enrollment_state)::text = 'active'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_tier\n    ELSE NULL::smallint\nEND) DESC NULLS LAST, (\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_points\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_exposure", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN work_items\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_work", where: "((enrollment_state)::text <> 'retired'::text)"
-    t.index "lower(os_name) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_os_desc", where: "((enrollment_state)::text <> 'retired'::text)"
-    t.index "lower(os_name), name_key, host_id", name: "host_compliance_summaries_os", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["agent_key", "name_key", "host_id"], name: "host_compliance_summaries_agent", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["agent_key", "name_key", "host_id"], name: "host_compliance_summaries_agent_desc", order: { agent_key: "DESC NULLS LAST" }, where: "((enrollment_state)::text <> 'retired'::text)"
+    t.index ["distribution", "name_key", "host_id"], name: "host_compliance_summaries_distribution", where: "((enrollment_state)::text <> 'retired'::text)"
+    t.index ["distribution_name", "name_key", "host_id"], name: "host_compliance_summaries_distribution_name", where: "((enrollment_state)::text <> 'retired'::text)"
+    t.index ["distribution_name", "name_key", "host_id"], name: "host_compliance_summaries_distribution_name_desc", order: { distribution_name: :desc }, where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["fleet_cis_key", "name_key", "host_id"], name: "host_compliance_summaries_cis", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["fleet_cis_key", "name_key", "host_id"], name: "host_compliance_summaries_cis_desc", order: { fleet_cis_key: "DESC NULLS LAST" }, where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["fleet_vulns_key", "name_key", "host_id"], name: "host_compliance_summaries_vulns", where: "((enrollment_state)::text <> 'retired'::text)"
@@ -1674,12 +1679,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
         -- decision ever recorded (review of #331, S6). The host's decisions are read once, by host and advisory, newest
         -- first. A suspension or a new decision always reaches the summary: an accepted risk through the decisions trigger,
         -- a control through the re-triage of its findings.
+        -- v06 (UB-DASH #392, review of #437): a host whose summary's distribution is 'other' (its current inventory names a
+        -- release outside the fleet profile) is not evaluated and not scored, whatever its last matching run said: the
+        -- inventory's commit syncs then recounts the host (host_compliance_summaries_changed v07; the flush syncs before it
+        -- counts), not the next match, so no page shows it with a tier, points, work or "evaluated" in between (honesty rule
+        -- 1). Its open findings are kept and counted, as any host's not evaluated now. Read from the summary row rather than
+        -- through host_distribution, so this SQL function depends on no other function a schema load must create first.
         -- The KEV, EPSS, and tracker sources' freshness is not here: it is a read-time qualifier, so a feed going stale
         -- rewrites no summary and never lowers a score.
         SELECT h.id,
                cis.passed, cis.failed, cis.not_readable, cis.critical, cis.high, cis.medium, cis.low,
                vulns.critical, vulns.high, vulns.medium, vulns.low, vulns.unknown,
-               COALESCE(hve.state = 'evaluated', false),
+               ev.yes,
                vulns.bucket_fix, vulns.bucket_attention, vulns.bucket_low_risk, vulns.bucket_ignorable, vulns.kev_open,
                CASE WHEN scored.yes THEN
                  (CASE WHEN vulns.known_exploited THEN 4 WHEN vulns.exposed THEN 3 WHEN vulns.fixes_waiting THEN 2 WHEN vulns.points > 0 THEN 1 ELSE 0 END)::smallint
@@ -1773,7 +1784,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
           ) vulns ON true
           LEFT JOIN host_vulnerability_evaluations hve ON hve.host_id = h.id
           LEFT JOIN host_applicability ha ON ha.host_id = h.id
-          CROSS JOIN LATERAL (SELECT COALESCE(hve.state = 'evaluated', false) AND vulns.untriaged = 0 AS yes) scored;
+          LEFT JOIN host_compliance_summaries cs ON cs.host_id = h.id
+          CROSS JOIN LATERAL (SELECT COALESCE(hve.state = 'evaluated', false) AND cs.distribution IS DISTINCT FROM 'other' AS yes) ev
+          CROSS JOIN LATERAL (SELECT ev.yes AND vulns.untriaged = 0 AS yes) scored;
       $function$
   SQL
 
@@ -1866,6 +1879,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
       BEGIN
         -- Copies the host's own fields the fleet list sorts and filters by, and its operating system name, into its
         -- summary row (#193), creating the row for a new host, so every sort has one index with the name tie-break.
+        --
+        -- v04 (UB-DASH, ADR 0036 decision 3): also the inventory's os-release ID (lower-cased) and VERSION_ID, and the host's
+        -- distribution from them (host_distribution: the fleet profile's standard profile, 'other', or NULL), which the
+        -- distribution filter reads through host_compliance_summaries_distribution, and the per-distribution totals group
+        -- by, and its display name (host_distribution_name), which the Distribution sort reads through
+        -- host_compliance_summaries_distribution_name. Only the host's current machine counts, as the operator API's
+        -- HostDistribution says (review of #427, B1; review of #437): while the host is pending (a re-enrollment started), or
+        -- once a re-enrollment is redeemed and its inventory is older than the newest credential (the previous machine's),
+        -- the three are NULL and the name 'Not reported', until the rebuilt machine reports.
         IF host_ids IS NULL OR cardinality(host_ids) = 0 THEN
           RETURN;
         END IF;
@@ -1875,7 +1897,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
         PERFORM 1 FROM host_compliance_summaries s WHERE s.host_id = ANY (host_ids) ORDER BY s.host_id FOR UPDATE;
 
         INSERT INTO host_compliance_summaries AS s (host_id, enrollment_state, status_rank, name_key, hostname, tags_key, agent_key, os_name,
-                                                    offline_last_seen_at)
+                                                    offline_last_seen_at, os_id, os_version_id, distribution, distribution_name)
         SELECT h.id, h.enrollment_state,
                host_compliance_status_rank(h.enrollment_state, l.liveness_status),
                lower(h.name), h.hostname,
@@ -1889,19 +1911,27 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
                -- v03 (#343): the last heartbeat of an offline host, for the "Likely terminated" flag. An offline host sends no
                -- heartbeat (the next one makes it online, which changes the status and syncs this row again), so the copy
                -- stays exact while it is offline. NULL for every other status.
-               CASE WHEN l.liveness_status = 'offline' THEN l.last_seen_at END
+               CASE WHEN l.liveness_status = 'offline' THEN l.last_seen_at END,
+               lower(os.id), os.version_id, host_distribution(os.id, os.version_id), host_distribution_name(os.id, os.version_id)
           FROM hosts h
           LEFT JOIN host_liveness l ON l.host_id = h.id -- the status (#192); no row is no heartbeat yet
           LEFT JOIN host_inventories i ON i.host_id = h.id
+          -- The current machine's os (HostDistribution's rule), probing agent_credentials' host_id index.
+          LEFT JOIN LATERAL (SELECT i.stable #>> '{os,id}' AS id, i.stable #>> '{os,version_id}' AS version_id
+                              WHERE i.host_id IS NOT NULL AND h.enrollment_state <> 'pending'
+                                AND NOT EXISTS (SELECT 1 FROM agent_credentials c WHERE c.host_id = i.host_id AND c.created_at > i.received_at)) os ON true
          WHERE h.id = ANY (host_ids)
         ON CONFLICT (host_id) DO UPDATE
            SET enrollment_state = EXCLUDED.enrollment_state, status_rank = EXCLUDED.status_rank, name_key = EXCLUDED.name_key,
                hostname = EXCLUDED.hostname, tags_key = EXCLUDED.tags_key, agent_key = EXCLUDED.agent_key, os_name = EXCLUDED.os_name,
-               offline_last_seen_at = EXCLUDED.offline_last_seen_at
-         WHERE (s.enrollment_state, s.status_rank, s.name_key, s.hostname, s.tags_key, s.agent_key, s.os_name, s.offline_last_seen_at)
+               offline_last_seen_at = EXCLUDED.offline_last_seen_at, os_id = EXCLUDED.os_id, os_version_id = EXCLUDED.os_version_id,
+               distribution = EXCLUDED.distribution, distribution_name = EXCLUDED.distribution_name
+         WHERE (s.enrollment_state, s.status_rank, s.name_key, s.hostname, s.tags_key, s.agent_key, s.os_name, s.offline_last_seen_at,
+                s.os_id, s.os_version_id, s.distribution, s.distribution_name)
                IS DISTINCT FROM
                (EXCLUDED.enrollment_state, EXCLUDED.status_rank, EXCLUDED.name_key, EXCLUDED.hostname, EXCLUDED.tags_key,
-                EXCLUDED.agent_key, EXCLUDED.os_name, EXCLUDED.offline_last_seen_at);
+                EXCLUDED.agent_key, EXCLUDED.os_name, EXCLUDED.offline_last_seen_at, EXCLUDED.os_id, EXCLUDED.os_version_id,
+                EXCLUDED.distribution, EXCLUDED.distribution_name);
       END;
       $function$
   SQL
@@ -2036,10 +2066,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
           RETURN NULL;
         END IF;
 
-        -- host_inventories (row, its operating system name changed).
+        -- host_inventories (row): a new, removed, or moved inventory, or its operating system's name, ID or VERSION_ID
+        -- changed: a sync and, since v07 (UB-DASH #392, review of #437), a recount (kind 1 | 4), since a release that leaves
+        -- the fleet profile makes the host not evaluated at once (host_compliance_counts v06). Any other report (the trigger's
+        -- WHEN clause lets a new received_at through) syncs only a host whose summary has no distribution while this
+        -- inventory names one: the first report of a rebuilt machine after a redeemed re-enrollment (HostDistribution's rule,
+        -- host_compliance_summaries_sync v04). One probe of the summary's primary key; every other report marks nothing.
         IF TG_TABLE_NAME = 'host_inventories' THEN
-          PERFORM host_compliance_summaries_mark(CASE TG_OP WHEN 'INSERT' THEN ARRAY[NEW.host_id] WHEN 'DELETE' THEN ARRAY[OLD.host_id]
-                                                            ELSE ARRAY[OLD.host_id, NEW.host_id] END, 1::smallint);
+          IF TG_OP <> 'UPDATE' OR OLD.host_id <> NEW.host_id
+             OR (OLD.stable #>> '{os,pretty_name}', OLD.stable #>> '{os,id}', OLD.stable #>> '{os,version_id}')
+                IS DISTINCT FROM (NEW.stable #>> '{os,pretty_name}', NEW.stable #>> '{os,id}', NEW.stable #>> '{os,version_id}') THEN
+            PERFORM host_compliance_summaries_mark(CASE TG_OP WHEN 'INSERT' THEN ARRAY[NEW.host_id] WHEN 'DELETE' THEN ARRAY[OLD.host_id]
+                                                              ELSE ARRAY[OLD.host_id, NEW.host_id] END, 5::smallint);
+          ELSIF NEW.stable #>> '{os,id}' IS NOT NULL
+                AND EXISTS (SELECT 1 FROM host_compliance_summaries s WHERE s.host_id = NEW.host_id AND s.distribution IS NULL) THEN
+            PERFORM host_compliance_summaries_mark(ARRAY[NEW.host_id], 1::smallint);
+          END IF;
           RETURN NULL;
         END IF;
 
@@ -2484,6 +2526,50 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
       $function$
   SQL
 
+  create_function :host_distribution, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.host_distribution(os_id text, version_id text)
+       RETURNS text
+       LANGUAGE sql
+       IMMUTABLE PARALLEL SAFE
+      AS $function$
+        -- A host's distribution for the fleet views (UB-DASH, ADR 0036 decision 3, ADR 0026): the standard profile of its
+        -- os-release ID and VERSION_ID in the fleet profile (Ecosystems::TABLE: 'Debian:13', 'Ubuntu:26.04:LTS'), 'other' for
+        -- a release outside it (Ecosystems::DISTRIBUTION_OTHER), or NULL when the inventory names no os id. ID is compared
+        -- lower-cased and VERSION_ID exactly, never as a number, as Ecosystems.for_os compares them. A Pro host is a host of
+        -- its release, so it reads as its release's profile.
+        --
+        -- Ecosystems::TABLE says the same in Ruby, and a spec checks that the two agree row by row: a change to the table
+        -- needs a new version of this function and a recount of the summaries (bin/rails compliance_summaries:rebuild).
+        SELECT CASE
+          WHEN os_id IS NULL THEN NULL
+          WHEN lower(os_id) = 'debian' AND version_id = '13' THEN 'Debian:13'
+          WHEN lower(os_id) = 'ubuntu' AND version_id = '26.04' THEN 'Ubuntu:26.04:LTS'
+          ELSE 'other'
+        END;
+      $function$
+  SQL
+
+  create_function :host_distribution_name, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.host_distribution_name(os_id text, version_id text)
+       RETURNS text
+       LANGUAGE sql
+       IMMUTABLE PARALLEL SAFE
+      AS $function$
+        -- A host's distribution as the fleet views name it (UB-DASH, approved mockups ubuntu/fleet.html and words.html), and
+        -- the key the fleet list's Distribution column sorts by ("sorts by display name, then host name"): the fleet
+        -- profile's name (Ecosystems::DISTRIBUTION_NAMES: 'Debian 13', 'Ubuntu 26.04 LTS'), '<Release>: not in the fleet
+        -- profile' outside it (FleetDistributions.release_name: the ID's first 32 characters capitalised, then VERSION_ID's
+        -- first 16), or 'Not reported' when no os id is reported. Ruby says the same, and a spec checks that they agree.
+        SELECT CASE host_distribution(os_id, version_id)
+          WHEN 'Debian:13' THEN 'Debian 13'
+          WHEN 'Ubuntu:26.04:LTS' THEN 'Ubuntu 26.04 LTS'
+          WHEN 'other' THEN COALESCE(NULLIF(upper(left(os_id, 1)) || lower(substr(os_id, 2, 31)), ''), 'Unknown')
+                            || COALESCE(' ' || left(version_id, 16), '') || ': not in the fleet profile'
+          ELSE 'Not reported'
+        END;
+      $function$
+  SQL
+
   create_trigger :audit_entries_no_update_or_delete, sql_definition: <<-SQL
       CREATE TRIGGER audit_entries_no_update_or_delete BEFORE DELETE OR UPDATE ON public.audit_entries FOR EACH ROW EXECUTE FUNCTION audit_entries_append_only()
   SQL
@@ -2573,7 +2659,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_415001) do
   SQL
 
   create_trigger :host_compliance_summaries_inventory_update, sql_definition: <<-SQL
-      CREATE TRIGGER host_compliance_summaries_inventory_update AFTER UPDATE ON public.host_inventories FOR EACH ROW WHEN ((((old.stable #>> '{os,pretty_name}'::text[]) IS DISTINCT FROM (new.stable #>> '{os,pretty_name}'::text[])) OR (old.host_id <> new.host_id))) EXECUTE FUNCTION host_compliance_summaries_changed()
+      CREATE TRIGGER host_compliance_summaries_inventory_update AFTER UPDATE ON public.host_inventories FOR EACH ROW WHEN ((((old.stable #>> '{os,pretty_name}'::text[]) IS DISTINCT FROM (new.stable #>> '{os,pretty_name}'::text[])) OR ((old.stable #>> '{os,id}'::text[]) IS DISTINCT FROM (new.stable #>> '{os,id}'::text[])) OR ((old.stable #>> '{os,version_id}'::text[]) IS DISTINCT FROM (new.stable #>> '{os,version_id}'::text[])) OR (old.host_id <> new.host_id) OR (old.received_at IS DISTINCT FROM new.received_at))) EXECUTE FUNCTION host_compliance_summaries_changed()
   SQL
 
   create_trigger :host_compliance_summaries_evaluation_insert_delete, sql_definition: <<-SQL

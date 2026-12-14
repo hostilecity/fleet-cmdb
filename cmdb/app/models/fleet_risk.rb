@@ -4,7 +4,7 @@
 # findings by severity, moved here from the Compliance page (owner decision 2026-12-03, #335).
 #
 # A fixed number of statements a view, whatever the fleet size (the epic's VT-M6, ADR 0026): one sum over the active
-# hosts' summaries (with their package report's time and their evaluation's ecosystem, for the honesty rules); the last
+# hosts' summaries, grouped by distribution (UB-DASH #392; with their package report's time and their evaluation's ecosystem, for the honesty rules); the last
 # DAYS daily totals; the top TOP hosts by exposure and by work, each read in its summary index's order, with their
 # details in two more; the quick wins (built once a day); the longest run, among the longest few in its index's order; and the decisions
 # due in two (their counts, then the first DUE_LISTED with their hosts and advisories in two more). Nothing reads the
@@ -157,10 +157,24 @@ class FleetRisk
 
   def binds = { fresh_after: now - badges[:report_max_age], grace_after: now - badges[:run_grace], stale: stale_ecosystems.presence || [ "" ] }
 
-  def totals
-    @totals ||= begin
-      sql = ApplicationRecord.sanitize_sql_array([ "SELECT #{TOTALS.map(&:last).join(', ')} FROM #{FROM} WHERE #{ACTIVE}", binds ])
-      Totals.new(**TOTALS.map(&:first).zip(ApplicationRecord.connection.select_rows(sql).first.map(&:to_i)).to_h)
+  def totals = grouped_totals.fetch(:all)
+
+  # { summary distribution => Totals } for every distribution with an active host ("Debian:13", "other", nil for not
+  # reported), in the fleet views' order (FleetCompliance.distribution_rank): the "By distribution" table (UB-DASH #392,
+  # approved mockup ubuntu/risk.html). From the same statement as totals.
+  def by_distribution = grouped_totals.except(:all)
+
+  # One statement over the active hosts' summaries, grouped by distribution; the fleet's totals are the groups' sums
+  # (every total is a count or a sum), so the per-distribution rows add up to the strip above them. A plain GROUP BY,
+  # not ROLLUP, so the scan can run in parallel as the ungrouped sum did.
+  def grouped_totals
+    @grouped_totals ||= begin
+      sql = ApplicationRecord.sanitize_sql_array([ "SELECT summaries.distribution, #{TOTALS.map(&:last).join(', ')} " \
+                                                   "FROM #{FROM} WHERE #{ACTIVE} GROUP BY summaries.distribution", binds ])
+      groups = ApplicationRecord.connection.select_rows(sql).to_h { |distribution, *values| [ distribution, values.map(&:to_i) ] }
+      all = groups.values.transpose.map(&:sum).presence || Array.new(TOTALS.size, 0)
+      { all:, **groups.sort_by { |key, _| FleetCompliance.distribution_rank(key) }.to_h }
+        .transform_values { |values| Totals.new(**TOTALS.map(&:first).zip(values).to_h) }
     end
   end
 

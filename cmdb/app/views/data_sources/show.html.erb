@@ -36,7 +36,7 @@
         <td><% if status.never? %><span class="muted">Never</span><% else %><%= utc(status.updated_at) %> <span class="state-note"><%= seen_ago(status.updated_at) %></span><% end %></td>
         <td><%= number_with_delimiter(row.current) %> current<span class="state-note"><%= number_with_delimiter(row.withdrawn) %> withdrawn</span></td>
         <%# Active hosts on this release, linked to the same set on Compliance (owner decision on #129). %>
-        <td><%= link_to pluralize(row.hosts, "host"), compliance_path(ecosystem: status.ecosystem) %></td>
+        <td><%= link_to pluralize(row.hosts, "host"), compliance_path(distribution: FleetDistributions.slug_for(status.ecosystem)) %></td>
       </tr>
     <% end %>
     <%# #304: the releases kept only to match backports, in the same table, with their own freshness. %>
