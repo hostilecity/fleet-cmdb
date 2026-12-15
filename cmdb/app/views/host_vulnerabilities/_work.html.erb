@@ -22,7 +22,7 @@
         <% if work.upgrades.any? %>
           <li><strong><%= pluralize(work.upgrades.size, "package upgrade") %></strong> <%= work.upgrades.size == 1 ? "clears" : "clear" %> <%= pluralize(number_with_delimiter(work.upgrade_findings), "finding") %>:
             <%= safe_join(work.upgrades.first(shown).map { |u| safe_join([ tag.span(u.source, class: "mono"), (safe_join([ " (", safe_join(u.packages.map { |p| tag.span(p, class: "mono") }, ", "), ")" ]) unless u.packages == [ u.source ]) ].compact) }, ", ") %><%= ", and #{work.upgrades.size - shown} more" if work.upgrades.size > shown %>.
-            <code>apt upgrade</code> or the update task installs them.</li>
+            <%= upgrades_install_words(work.upgrades.first(shown), local_assigns[:ecosystem]) %></li>
         <% end %>
         <% if work.kernel_install %>
           <li><strong>Install the new kernel package</strong> (<code>apt full-upgrade</code>), then reboot. It clears <%= pluralize(work.kernel_install.advisories, "kernel advisory", plural: "kernel advisories") %> on the running kernel<%= kernel_modules_words(work.kernel_install, local_assigns[:ecosystem]) %>. The update task installs no new packages, so this step is manual.</li>

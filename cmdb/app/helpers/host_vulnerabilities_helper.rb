@@ -83,9 +83,14 @@ module HostVulnerabilitiesHelper
   # it carries findings (#272), apt upgrade clears them, so "remove this old image" would be wrong advice (review of
   # #272, item 3). The signed images are matched as linux since #270, so they get the note too. nil for any other
   # package, with no fix, or for a host with no profile or a family with no table.
+  # A versioned package (the table's kernel.versioned: Ubuntu's linux-tools-<abi>, review of #463) is not kernel code,
+  # but is built anew for each kernel, so the same holds: the update task, which installs no new package (DEC-16),
+  # never clears it.
   def kernel_fix_note(package, fixable, ecosystem)
     table = fixable.positive? && ecosystem && VulnerabilityTriage::Applicability.for(ecosystem)
     kernel = table && table.image_for(package, table.kernel_source, nil)
+    abi = table && !kernel && table.versioned_abi(package, table.kernel_source)
+    return tag.span(versioned_words(abi), class: "state-note kernel-fix") if abi
     return nil unless kernel
 
     if kernel.companion
@@ -96,6 +101,28 @@ module HostVulnerabilitiesHelper
     tag.span(safe_join([ "A kernel fix comes in a new package, which ", tag.code("apt-get upgrade"), " and the update task don't install: install it with ",
                          tag.code("apt upgrade"), " (or ", tag.code("apt full-upgrade"), " where that holds it back; it can also remove packages), reboot into it, ",
                          "then remove this old image (", tag.code("apt autoremove"), "): it keeps its findings until then." ]), class: "state-note kernel-fix")
+  end
+
+  # What clears a versioned package's findings (kernel_fix_note), for the package of kernel abi ("7.0.0-22").
+  def versioned_words(abi)
+    safe_join([ "This package belongs to kernel #{abi}, and each kernel has its own, so no upgrade replaces it: ", tag.code("apt-get upgrade"),
+                " and the update task never clear its findings. The fix comes in the new kernel's package (", tag.code("apt full-upgrade"),
+                " installs it where its metapackage is installed), then remove this one (", tag.code("apt autoremove"), "): it keeps its findings until then." ])
+  end
+
+  # The sentence after Work remaining's package upgrades: what installs them, and which of them no upgrade clears (a
+  # versioned package of the host's family's table, review of #463), named, with what does. upgrades: the listed ones.
+  def upgrades_install_words(upgrades, ecosystem)
+    table = ecosystem && VulnerabilityTriage::Applicability.for(ecosystem)
+    versioned = table ? upgrades.flat_map { |u| u.packages.select { |package| table.versioned_abi(package, u.source) } } : []
+    upgrade = safe_join([ tag.code("apt upgrade"), " or the update task installs them." ])
+    return upgrade if versioned.empty?
+
+    names = safe_join(versioned.map { |package| tag.span(package, class: "mono") }, ", ")
+    except = safe_join([ "Not ", names, ": each belongs to one kernel, so no upgrade replaces it, and the update task installs no new package. ",
+                         "Install the new kernel's package (", tag.code("apt full-upgrade"), "), then remove the old one (", tag.code("apt autoremove"), ")." ])
+    all = upgrades.all? { |u| u.packages.all? { |package| versioned.include?(package) } }
+    all ? except : safe_join([ upgrade, " ", except ])
   end
 
   # ", and on its modules package" after a kernel step's "on the running kernel" when the step's findings are on a

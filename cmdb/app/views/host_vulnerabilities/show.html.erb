@@ -49,7 +49,7 @@
     and its link to the Baseline panel come with UB-DEVIATIONS (#388), which reads the kernel metapackage. %>
 <% if evaluated && @evaluation&.kernel_not_matched %>
   <div class="notice" role="status" id="kernel_not_matched"><strong>This host runs a kernel this server does not recognise; its kernel findings may be incomplete.</strong>
-    <p><% running = @host.inventory&.stable&.dig("kernel_version") %><% if running.present? %>Running <span class="mono"><%= running %></span>, which<% else %>The running kernel<% end %> no installed image of a known kernel source matches. Its kernel packages are triaged as ordinary packages, never Ignorable, and no reboot is suggested for them.</p></div>
+    <p><% running = @evaluation.kernel_release %><% if running.present? %>Running <span class="mono"><%= running %></span>, which<% else %>The running kernel<% end %> no installed image of a known kernel source matches. Its kernel packages are triaged as ordinary packages, never Ignorable, and no reboot is suggested for them.</p></div>
 <% end %>
 <% if evaluated || @state_counts["all"].positive? %>
   <% link_params = { state: (@state unless @state == "open"), severity: @severity, signal: @signal, q: @query.presence, debian: @debian, triage: @ubuntu_chip, bucket: @bucket, rule: @rule }.compact %>

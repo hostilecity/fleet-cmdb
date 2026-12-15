@@ -21,6 +21,8 @@
 #     "+" could be that one (shim 15+1533136590.3beb971-5 in shim-signed 1.32), the package is left not evaluated.
 # - binaries (optional): only these binaries are matched as source; the signed source's others keep their own
 #   source. shim-signed-common is shim-signed's helper scripts, not shim, and is not Built-Using shim.
+# - signed may equal source (only with binaries and after_signed_version): binaries of the source itself whose version
+#   is "<their own version>+<source version>", compared at the source's version (Ubuntu's bpftool, below).
 #
 # A mapping only adds: a binary is still matched under its reported source too, at its own version, so an advisory
 # that names the signed source itself keeps matching.
@@ -67,3 +69,9 @@ Debian:
   - { signed: shim-signed, source: shim, version: after_signed_version, binaries: [ shim-signed ] }
 Ubuntu:
   - { signed: linux-signed, source: linux, version: binary }
+  # UB-KERNEL (#384, review of #463): bpftool is built by linux with its own version and the kernel's after it
+  # (7.7.0+7.0.0-48.48 from linux 7.0.0-48.48; the only binary of UB-SPIKE's 884-row listing whose version is not its
+  # source's). At its own version it sorts above every linux 7.0.0 fix, so a fixed advisory would never open on it and
+  # a fix published later would resolve its open finding as fixed with nothing changed. Compared at 7.0.0-48.48, a fix
+  # is an F1 that apt upgrade clears: bpftool upgrades in place.
+  - { signed: linux, source: linux, version: after_signed_version, binaries: [ bpftool ] }
