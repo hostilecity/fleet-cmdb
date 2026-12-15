@@ -14,6 +14,17 @@
 #     (linux-image-amd64, linux-image-cloud-amd64) have no release in
 #     their name and do not match; nor do the -dbg packages (debug symbols).
 #   compare: how two images' versions are ordered: the package manager's version order (dpkg).
+#   companions (optional; UB-KERNEL #384, ADR 0036 section 6): patterns, with the same named groups release and
+#     flavour, for the packages that carry the code of one kernel release besides its image (Ubuntu's modules
+#     packages). A companion is triaged as the image of its release: I1 when that release is not running, and K1 or K2
+#     with the image's work item when it is. It is never counted as an installed image, so it neither makes the running
+#     kernel known nor fixes another kernel. Debian has none.
+#   versioned (optional; UB-KERNEL #384, review of #463): patterns, with the named group abi, for packages that are
+#     not kernel code but are built anew for each kernel, so no upgrade replaces them (Ubuntu's linux-tools-<abi>).
+#     Wording only: they are triaged as ordinary packages, and the views say what clears their findings.
+#   not_matched_caveat (optional, default false; UB-KERNEL #384, ADR 0036 honesty rule 4): a host of the family whose
+#     reported running kernel no installed image boots gets kernel_not_matched on its evaluation, shown on the
+#     Vulnerabilities tab. Not set for Debian, whose views have no such notice (approved mockup words.html).
 # no_runtime_code: per source package, patterns for the binary packages that hold none of its code that runs on the
 #   host (rule I2), so their findings are Ignorable.
 #
@@ -37,3 +48,45 @@ Debian:
       - '\Alinux-support-'
       - '\Alinux-image-[a-z0-9-]*\z'  # the flavour metapackages (#270 proposal, above): no version in the name
       - '\Alinux-image-.*-dbg\z'      # debug symbols
+
+# Ubuntu 26.04 LTS (UB-KERNEL #384, ADR 0036 section 6), from UB-SPIKE's listing of every amd64 binary of linux,
+# linux-signed and linux-meta in 26.04's archive (spec/fixtures/ubuntu/kernel/archive-binaries.tsv, 2026-12-08); every
+# binary there is classified in spec/services/vulnerability_triage/ubuntu_kernel_spec.rb, and the table went to the
+# owner on #384's pull request.
+# - Images: linux-image-<release> and the second signed image linux-image-uc-<release> (both built by linux-signed,
+#   matched as linux by config/signed_sources.yml), and linux-image-unsigned-<release> (built by linux). The release is
+#   what `uname -r` prints (7.0.0-22-generic) and must start with a digit, as Debian's does: a pattern whose release
+#   could start with a letter would read linux-image-uc-7.0.0-48-generic as release uc-7.0.0-48-generic, which never
+#   equals `uname -r`, and I1 would make its findings Ignorable. Debug symbols (-dbgsym, Ubuntu's ddebs) are not images.
+# - Companions: linux-modules-<release> (built by linux). UB-SPIKE found no linux-modules-extra-* for 26.04 amd64; a
+#   modules package of another name is not a companion, so its findings are triaged as ordinary, never Ignorable.
+# - Tools hold userspace programs, so their findings are triaged as ordinary packages (more cautious): linux-tools-*,
+#   linux-cloud-tools-*, linux-perf and bpftool. bpftool is compared at its source's version (config/signed_sources.yml).
+#   The per-kernel ones, linux-tools-<abi>[-<flavour>] and linux-cloud-tools-<abi>[-<flavour>], are a new package with
+#   each kernel, so they are listed as versioned: no upgrade clears them (DEC-16's update task installs no new
+#   package), and the views say so.
+# - linux-lib-rust-<release> holds the Rust crates out-of-tree Rust modules are compiled against: build input, as the
+#   headers and linux-bpf-dev are (I2; review of #463, decided 2026-12-14).
+# - The flavour metapackages (linux-generic, linux-virtual, linux-image-generic, the -hwe-26.04 ones, ...) are built by
+#   linux-meta, which no row of config/signed_sources.yml maps to linux, so no finding of linux can open on them, and
+#   no pattern is needed (Debian's are listed because linux-signed-amd64 builds them).
+Ubuntu:
+  kernel:
+    source: linux
+    image: '\Alinux-image-(?!.*-dbgsym\z)(?:unsigned-|uc-)?(?<release>[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-(?<flavour>[a-z][a-z0-9]*(?:-[a-z0-9]+)*))\z'
+    compare: dpkg
+    companions:
+      - '\Alinux-modules-(?!.*-dbgsym\z)(?<release>[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-(?<flavour>[a-z][a-z0-9]*(?:-[a-z0-9]+)*))\z'
+    versioned:
+      - '\Alinux-(?:cloud-)?tools-(?!.*-dbgsym\z)(?<abi>[0-9]+\.[0-9]+\.[0-9]+-[0-9]+)(?:-[a-z][a-z0-9]*(?:-[a-z0-9]+)*)?\z'
+    not_matched_caveat: true
+  no_runtime_code:
+    linux:
+      - '\Alinux-libc-dev\z'          # the kernel's userspace headers
+      - '\Alinux-headers-'            # headers for building modules (linux-headers-<abi> and -<abi>-generic)
+      - '\Alinux-bpf-dev\z'           # headers for building BPF programs
+      - '\Alinux-doc\z'
+      - '\Alinux-source-'             # the kernel's source code as a tarball
+      - '\Alinux-buildinfo-'          # the build's configuration and ABI lists
+      - '\Alinux-lib-rust-'           # Rust crates for building out-of-tree modules
+      - '\Alinux-.*-dbgsym\z'         # debug symbols

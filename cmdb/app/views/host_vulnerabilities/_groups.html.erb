@@ -2,7 +2,8 @@
     native disclosure that works without JavaScript (owner request). The open list's rows say how many findings have a
     fix; the resolved list's say how they resolved (review of #253, S3). locals: host, groups (HostFindingGroups),
     caption, id, open (groups expanded: a text search), link_params, pager_label, cursor_prefix; and triage (FindingTriage, or nil),
-    triage_status, triage_os: Debian's triage under the advisory of open and reopened rows (P2-D08, T1, T5). Each row
+    triage_status, triage_os: Debian's triage under the advisory of open and reopened rows (P2-D08, T1, T5); ecosystem: the host's
+    profile, for the kernel fix note (UB-KERNEL #384). Each row
     draws its group's shown findings (group.drawn_max: 200, or 20 on the resolved list, #319), and the rest are on the
     package page (the tab's not-triaged section, VT-HOST-TAB, and its resolved list, #303).
     keep-open stops a live refresh (a Turbo morph) from closing a disclosure the operator opened. %>
@@ -16,7 +17,7 @@
         <span class="state-note"><span class="muted">installed</span> <span class="mono"><%= group.installed_version %></span></span></th>
         <td><%= pluralize(group.total, "advisory", plural: "advisories") %></td>
         <td><%= severity_tag(group.worst) %> <span class="state-note"><%= finding_severity_breakdown(group) %></span></td>
-        <td><%= resolved ? group_resolutions(group) : safe_join([ fixable_count(group), kernel_fix_note(group.package, group.fixable) ].compact) %></td>
+        <td><%= resolved ? group_resolutions(group) : safe_join([ fixable_count(group), kernel_fix_note(group.package, group.fixable, local_assigns[:ecosystem]) ].compact) %></td>
         <td><%= group_states(group) %></td>
         <td><%= utc(group.first_seen_at) %></td></tr>
       <tr class="advisories"><td colspan="6">

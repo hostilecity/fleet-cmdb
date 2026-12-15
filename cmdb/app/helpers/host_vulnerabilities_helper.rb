@@ -72,27 +72,65 @@ module HostVulnerabilitiesHelper
     end
   end
 
-  # Debian's versioned kernel image package names (linux-image-<release>, -unsigned, -dbg), which are never upgraded in
-  # place: the fix is a new package, and the old image keeps its findings until it is removed. Not the
-  # linux-image-<arch> metapackages (linux-image-amd64, linux-image-cloud-amd64): once they carry findings (#272),
-  # apt upgrade clears them, so "remove this old image" would be wrong advice (review of #272, item 3). A pattern here until VT-BUCKETS brings
-  # the per-distribution applicability table (cmdb/config/triage_applicability.yml) with the kernel rules K1 and K2,
-  # which replace this note with a work item. The signed images and the metapackages, built from linux-signed-<arch>,
-  # are matched as linux since #270, so the signed images get this note too.
-  KERNEL_IMAGE = /\Alinux-image-\d/
+  # Under a versioned kernel package with an open finding that has a fix (VT-FIXABLE #256, the spec's intro): such a
+  # package is never upgraded in place. In Debian and Ubuntu each kernel update is a new binary package, which apt-get
+  # upgrade and the update task (apply_package_updates, DEC-16: Upgrade-Allow-New=false) never install; apt upgrade
+  # does, as a dependency of the flavour metapackage, and apt full-upgrade also may remove packages. It fixes nothing
+  # until the host boots it, and the old package keeps its findings until it is removed. Which packages these are is
+  # the host's family's applicability table (cmdb/config/triage_applicability.yml; UB-KERNEL #384, review of #394):
+  # its kernel images, and its companions (Ubuntu's linux-modules-<release>), worded for a modules package (approved
+  # mockup ubuntu/app-vulns.html#fix). Never a flavour metapackage (linux-image-amd64, linux-image-cloud-amd64): once
+  # it carries findings (#272), apt upgrade clears them, so "remove this old image" would be wrong advice (review of
+  # #272, item 3). The signed images are matched as linux since #270, so they get the note too. nil for any other
+  # package, with no fix, or for a host with no profile or a family with no table.
+  # A versioned package (the table's kernel.versioned: Ubuntu's linux-tools-<abi>, review of #463) is not kernel code,
+  # but is built anew for each kernel, so the same holds: the update task, which installs no new package (DEC-16),
+  # never clears it.
+  def kernel_fix_note(package, fixable, ecosystem)
+    table = fixable.positive? && ecosystem && VulnerabilityTriage::Applicability.for(ecosystem)
+    kernel = table && table.image_for(package, table.kernel_source, nil)
+    abi = table && !kernel && table.versioned_abi(package, table.kernel_source)
+    return tag.span(versioned_words(abi), class: "state-note kernel-fix") if abi
+    return nil unless kernel
 
-  # Under a kernel image package with an open finding that has a fix (VT-FIXABLE #256, the spec's intro): until
-  # VT-BUCKETS, a running kernel's fix shows as "Fix available" on its package row, but in Debian each kernel update is
-  # a new binary package. apt-get upgrade and the update task (apply_package_updates, DEC-16: Upgrade-Allow-New=false)
-  # never install it; apt upgrade does, as a dependency of the linux-image-<arch> metapackage, and apt full-upgrade
-  # also may remove packages. It fixes nothing until the host boots it, and this versioned image keeps its findings
-  # until it is removed. nil for any other package, or with no fix.
-  def kernel_fix_note(package, fixable)
-    return nil unless fixable.positive? && KERNEL_IMAGE.match?(package)
+    if kernel.companion
+      release = kernel.release.delete_suffix("-#{kernel.flavour}")
+      return tag.span("This modules package belongs to kernel #{release}; its findings clear when that kernel's packages are removed after the reboot.", class: "state-note kernel-fix")
+    end
 
     tag.span(safe_join([ "A kernel fix comes in a new package, which ", tag.code("apt-get upgrade"), " and the update task don't install: install it with ",
                          tag.code("apt upgrade"), " (or ", tag.code("apt full-upgrade"), " where that holds it back; it can also remove packages), reboot into it, ",
                          "then remove this old image (", tag.code("apt autoremove"), "): it keeps its findings until then." ]), class: "state-note kernel-fix")
+  end
+
+  # What clears a versioned package's findings (kernel_fix_note), for the package of kernel abi ("7.0.0-22").
+  def versioned_words(abi)
+    safe_join([ "This package belongs to kernel #{abi}, and each kernel has its own, so no upgrade replaces it: ", tag.code("apt-get upgrade"),
+                " and the update task never clear its findings. The fix comes in the new kernel's package (", tag.code("apt full-upgrade"),
+                " installs it where its metapackage is installed), then remove this one (", tag.code("apt autoremove"), "): it keeps its findings until then." ])
+  end
+
+  # The sentence after Work remaining's package upgrades: what installs them, and which of them no upgrade clears (a
+  # versioned package of the host's family's table, review of #463), named, with what does. upgrades: the listed ones.
+  def upgrades_install_words(upgrades, ecosystem)
+    table = ecosystem && VulnerabilityTriage::Applicability.for(ecosystem)
+    versioned = table ? upgrades.flat_map { |u| u.packages.select { |package| table.versioned_abi(package, u.source) } } : []
+    upgrade = safe_join([ tag.code("apt upgrade"), " or the update task installs them." ])
+    return upgrade if versioned.empty?
+
+    names = safe_join(versioned.map { |package| tag.span(package, class: "mono") }, ", ")
+    except = safe_join([ "Not ", names, ": each belongs to one kernel, so no upgrade replaces it, and the update task installs no new package. ",
+                         "Install the new kernel's package (", tag.code("apt full-upgrade"), "), then remove the old one (", tag.code("apt autoremove"), ")." ])
+    all = upgrades.all? { |u| u.packages.all? { |package| versioned.include?(package) } }
+    all ? except : safe_join([ upgrade, " ", except ])
+  end
+
+  # ", and on its modules package" after a kernel step's "on the running kernel" when the step's findings are on a
+  # companion of the image too (UB-KERNEL #384, approved mockup ubuntu/app-vulns.html: one work item for both), else "".
+  def kernel_modules_words(step, ecosystem)
+    table = ecosystem && VulnerabilityTriage::Applicability.for(ecosystem)
+    companion = table && step.packages.any? { |package| table.image_for(package, table.kernel_source, nil)&.companion }
+    companion ? ", and on its modules package" : ""
   end
 
   # How a resolved package row's findings resolved, in the order RESOLUTIONS lists them: "2 fixed, 1 removed".

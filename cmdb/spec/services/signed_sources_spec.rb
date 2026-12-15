@@ -59,7 +59,8 @@ RSpec.describe SignedSources do
       table = described_class.load(Rails.root.join("config/signed_sources.yml"))
       expect(table.keys).to eq(%w[Debian Ubuntu])
       expect(table["Debian"]["shim-signed"]).to have_attributes(source: "shim", version: "after_signed_version", binaries: [ "shim-signed" ])
-      expect(table["Ubuntu"].values).to eq([ SignedSources::Rule.new(signed: "linux-signed", source: "linux", version: "binary", binaries: nil) ]) # UB-MATCH
+      expect(table["Ubuntu"].values).to eq([ SignedSources::Rule.new(signed: "linux-signed", source: "linux", version: "binary", binaries: nil), # UB-MATCH
+                                             SignedSources::Rule.new(signed: "linux", source: "linux", version: "after_signed_version", binaries: [ "bpftool" ]) ]) # UB-KERNEL
       expect(table).to be_frozen
     end
 
@@ -72,7 +73,8 @@ RSpec.describe SignedSources do
         "[ { signed: Linux, source: linux, version: binary } ]", "[ { signed: linux, source: linux, version: binary } ]",
         "[ { signed: shim-signed, source: shim, version: binary, binaries: [] } ]", "[ { signed: shim-signed, source: shim, version: binary, binaries: [ 7 ] } ]",
         "[ { signed: shim-signed, source: shim, version: binary, binaries: shim-signed } ]",
-        "[ { signed: shim-signed, source: shim, version: binary, note: x } ]" ].each do |rows|
+        "[ { signed: shim-signed, source: shim, version: binary, note: x } ]",
+        "[ { signed: linux, source: linux, version: after_signed_version } ]", "[ { signed: linux, source: linux, version: binary, binaries: [ bpftool ] } ]" ].each do |rows|
         expect { load("Debian: #{rows}") }.to raise_error(/must have a signed and a source package name/), rows
       end
       expect { load("Debian: [ { signed: s, source: a, version: binary }, { signed: s, source: b, version: binary } ]") }.to raise_error(/s is listed twice/)

@@ -9,7 +9,7 @@
   <% groups.groups.each do |group| %>
     <tbody>
       <tr class="pkg-group"><th scope="row"><%= link_to group.key, package_vulnerabilities_host_path(host, package: group.package), class: "mono" %>
-        <span class="state-note"><% if action == :kernel %><span class="muted">the running kernel,</span> <% end %><% if group.findings.first.source && group.findings.first.source != group.package %><span class="muted">source</span> <span class="mono"><%= group.findings.first.source %></span>, <% end %><span class="muted">installed</span> <span class="mono"><%= group.installed_version %></span></span></th>
+        <span class="state-note"><% if action == :kernel %><span class="muted"><%= sections.inputs[group.findings.first.id]&.image&.companion ? "the running kernel's modules," : "the running kernel," %></span> <% end %><% if group.findings.first.source && group.findings.first.source != group.package %><span class="muted">source</span> <span class="mono"><%= group.findings.first.source %></span>, <% end %><span class="muted">installed</span> <span class="mono"><%= group.installed_version %></span></span></th>
         <td><%= pluralize(group.total, "advisory", plural: "advisories") %></td>
         <td><%= severity_tag(group.worst) %> <span class="state-note"><%= finding_severity_breakdown(group) %></span></td>
         <td><%= case action when :kernel then kernel_action(group, sections) when :upgrade then upgrade_action(group, sections) else fixable_count(group) end %></td></tr>
