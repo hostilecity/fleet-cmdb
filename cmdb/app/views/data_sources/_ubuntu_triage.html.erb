@@ -1,0 +1,91 @@
+<%# Ubuntu's triage panel (UB-TRIAGE-SOURCE, UB-S14; approved mockups ubuntu/data-sources.html#ubuntu_triage and
+    data-sources-states.html #s-tnot, #s-tstale, #s-toff): the releases active hosts use, with their freshness, their rows over
+    every pocket by Ubuntu's status and those in ESM pockets, and the hosts; the last import's counts (malformed, single-binary
+    statements skipped, pockets held back) and its file's date; the source, schedule and attribution; the recent imports. Triage
+    only: it never changes a finding's state, severity or count. No button of its own: the Ubuntu feed's "Refresh now" refreshes
+    it. How it works is in docs/operations/health-and-jobs.md, "Ubuntu triage". locals: tracker (TriageDataSources), feed
+    (AdvisoryDataSources::FeedInfo of the Ubuntu advisory feed). %>
+<% releases = tracker.releases %>
+<% held = tracker.held_import %>
+<% counts = tracker.ubuntu_counts %>
+<% stale = releases.select { |row| row.status.stale && !row.held } %>
+<section class="sheet spaced" aria-labelledby="ubuntu_triage_heading" id="ubuntu_triage">
+  <h2 id="ubuntu_triage_heading">Ubuntu Security (VEX) <span class="badge">Triage only</span></h2>
+  <p class="measure">Ubuntu's own status for each source package and CVE, shown beside Ubuntu hosts' findings. Never changes a finding's state, severity, or count.</p>
+  <% if !tracker.configured? %>
+    <div class="notice info" role="status" id="ubuntu_triage_off"><strong>Ubuntu's triage: turned off on this server.</strong>
+      <p><span class="mono">FLEET_UBUNTU_TRIAGE_URL</span> is empty. Its data changes only when a file is imported on the server (<span class="mono">bin/rails advisories:triage_import TRACKER=ubuntu FILE=…</span>).</p></div>
+  <% elsif (never = stale.select { |row| row.status.never? }).any? %>
+    <div class="notice info" role="status" id="ubuntu_triage_freshness"><strong>Not imported yet, so not shown beside findings.</strong>
+      <p><%= never.map { |row| "#{row.release} not imported yet" }.to_sentence %>. Ubuntu hosts are triaged without it: <%= triage_rules_clause(tracker.tracker) %>, and their tier says "not checked against Ubuntu's triage".</p></div>
+  <% elsif stale.any? %>
+    <% failed = tracker.failed_refreshes %>
+    <div class="notice info" role="status" id="ubuntu_triage_freshness"><strong>Out of date since <%= utc(stale.map { |row| row.status.updated_at }.min) %>, so not shown beside findings.</strong>
+      <p><%= safe_join(stale.map { |row| "#{row.release} last imported #{seen_ago(row.status.updated_at)}" }, "; ") %>.
+        <% if failed.positive? %><%= failed == 1 ? "The last refresh failed" : "The last #{failed} refreshes failed" %> (see the <%= link_to "failed jobs", failed_jobs_path %>).<% end %>
+        The triage rules still use the last imported data, flagged stale (ADR 0032 point 4), and Ubuntu hosts' tier says "Ubuntu's triage data is out of date".</p></div>
+  <% end %>
+  <% if (seconds = tracker.slow_read) %>
+    <div class="notice" role="status" id="ubuntu_triage_slow"><strong>The last import took <%= pluralize((seconds / 60.0).ceil, "minute") %> to read, more than half its <%= UbuntuTriage::TIME_LIMIT / 60 %>-minute limit.</strong>
+      <p>The archive grows as the release ages. Past the limit the refresh fails and nothing is imported; see <span class="mono">docs/operations/health-and-jobs.md</span>, "Ubuntu triage".</p></div>
+  <% end %>
+  <% if held %>
+    <% outcomes = held.counts["releases"].to_h.select { |_, o| o.is_a?(Hash) && o["outcome"] == "held_back" }.sort %>
+    <div class="notice" role="status" id="ubuntu_triage_held"><strong>The last refresh was held back.</strong>
+      <p>It would have <%= outcomes.map { |pocket, o| triage_ubuntu_held_words(pocket, o) }.to_sentence %>; the previous data is kept. If that is right, import it with the <span class="mono">ALLOW_DROPS</span> or <span class="mono">ALLOW_GROWTH</span> the import prints (<span class="mono">docs/operations/health-and-jobs.md</span>, "Ubuntu triage").</p></div>
+  <% end %>
+  <div class="table-wrap"><table id="ubuntu_triage_releases"><caption class="visually-hidden">Ubuntu triage data by release</caption>
+    <thead><tr><th scope="col">Release</th><th scope="col">Freshness</th><th scope="col">Last import</th><th scope="col">Entries kept</th><th scope="col">Hosts</th></tr></thead>
+    <tbody>
+    <% if releases.empty? %>
+      <tr><td colspan="5" class="muted">No active host uses a release in the release table yet.</td></tr>
+    <% end %>
+    <% releases.each do |row| %>
+      <% status = row.status %>
+      <% c = counts.fetch(row.release, { "entries" => 0, "statuses" => {}, "pro" => {} }) %>
+      <tr>
+        <td><span class="mono"><%= row.release %></span><span class="state-note"><%= Ecosystems.distribution_name(row.ecosystem) || row.name %></span></td>
+        <td>
+          <% if status.never? %><span class="stale-word">Never imported</span>
+          <% elsif status.stale %><span class="stale-word">Stale: older than <%= triage_hours %></span>
+          <% else %><span class="lamp online">Fresh</span><% end %>
+          <% if row.held %><span class="state-note">Last refresh held back</span><% end %>
+        </td>
+        <td><% if status.never? %><span class="muted">Never</span><% else %><%= utc(status.updated_at) %><% end %></td>
+        <td><%= number_with_delimiter(c["entries"]) %> <%= "entry".pluralize(c["entries"]) %><% if c["entries"].positive? %><details class="fix"><summary>Statuses</summary><p><%= c["statuses"].map { |s, n| "#{triage_ubuntu_status_name(s)} #{number_with_delimiter(n)}" }.join(" · ") %>.<% c["pro"].each do |service, n| %> <%= number_with_delimiter(n) %> <%= n == 1 ? "is" : "are" %> in <%= service %> (Ubuntu Pro).<% end %></p></details><% end %></td>
+        <td><%= data_source_hosts(row.hosts, row.unsynced, row.ecosystem) %></td>
+      </tr>
+    <% end %>
+    </tbody>
+  </table></div>
+  <% if (last = tracker.last_stored) %>
+    <% lc = last.counts %>
+    <p class="muted small" id="ubuntu_triage_counts">Last import: <%= number_with_delimiter(lc["malformed"].to_i) %> malformed; <%= number_with_delimiter(lc["binary_only"].to_i) %> statements about single binary packages skipped (they name no source package, so they are not used); <%= lc["releases"].to_h.count { |_, o| o.is_a?(Hash) && o["outcome"] == "held_back" } %> held back.<% if (date = ubuntu_triage_file_date(last)) %> File date <%= utc(date) %><%= ", the same as the advisory file" if date == ubuntu_advisory_file_date(feed) %>.<% end %></p>
+  <% end %>
+  <% if tracker.configured? %>
+    <p class="muted small" id="ubuntu_triage_schedule">From <span class="mono"><%= tracker.source %></span>, every 6 hours, 15 minutes after Ubuntu's advisories; Ubuntu's "Refresh now" refreshes it too. <%= UbuntuTriage::ATTRIBUTION %>.</p>
+  <% else %>
+    <p class="muted small"><%= UbuntuTriage::ATTRIBUTION %>.</p>
+  <% end %>
+  <h3 id="ubuntu_triage_imports">Recent Ubuntu triage imports</h3>
+  <% imports = tracker.imports %>
+  <% if imports.empty? %>
+    <p class="muted" id="no_ubuntu_triage_imports">Nothing imported yet.</p>
+  <% else %>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Recent Ubuntu triage imports"><table id="ubuntu_triage_import_list"><caption class="visually-hidden">Recent Ubuntu triage imports</caption>
+      <thead><tr><th scope="col">When (UTC)</th><th scope="col">How</th><th scope="col">Result</th><th scope="col">What happened</th><th scope="col">By</th></tr></thead>
+      <tbody>
+      <% imports.each do |import| %>
+        <tr id="<%= dom_id(import) %>">
+          <td><%= import.finished_at.utc.strftime("%Y-%m-%d %H:%M") %></td>
+          <td><%= triage_import_how(import) %></td>
+          <td><%= triage_import_lamp(import) %></td>
+          <td><%= triage_ubuntu_import_summary(import) %></td>
+          <td><%= triage_import_by(import) %></td>
+        </tr>
+      <% end %>
+      </tbody>
+    </table></div>
+  <% end %>
+  <p class="hint muted small" id="ubuntu_triage_docs">How Ubuntu's triage works, its limits, and importing without internet access: <span class="mono">docs/operations/health-and-jobs.md</span>, "Ubuntu triage".</p>
+</section>

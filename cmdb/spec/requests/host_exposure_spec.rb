@@ -115,8 +115,8 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     expect(cell.call).to eq("Nothing to install 1 finding needs attention, no fix yet not checked against Ubuntu's triage")
     get tab
     expect(words(page.at_css("#run_badge"))).to eq("Run withheld: Ubuntu's triage data is out of date or not imported")
-    # A Ubuntu triage row written by hand (UB-TRIAGE-SOURCE writes them) makes the host's own tracker current.
-    TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "succeeded", releases: %w[resolute], started_at: at, finished_at: at)
+    # A Ubuntu triage import of every pocket of the release (UB-TRIAGE-SOURCE) makes the host's own tracker current.
+    TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "succeeded", releases: UbuntuTriage.pockets("resolute"), started_at: at, finished_at: at)
     expect(cell.call).to eq("Nothing to install 1 finding needs attention, no fix yet No fixable critical for 41 days")
     expect(longest.call).to eq("Longest run: Media server No fixable critical for 41 days")
     get tab
@@ -249,7 +249,7 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     get tab
     expect(kev_badge.()).to eq(pending)
     run.update!(state: "failed", finished_at: Time.current) # until it is retried, whatever else waits (N3)
-    TriageSignalChange.record!(:tracker, cve_ids: [ "CVE-2026-98003" ])
+    TriageSignalChange.record!(:tracker, cve_ids: [ "CVE-2026-98003" ], tracker: "debian")
     get tab
     expect(kev_badge.()).to eq("Known exploited badge withheld: a re-triage failed and waits for a retry on the Data sources page")
     TriageSignalChange.delete_all
@@ -268,7 +268,7 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     TriageSignalChange.record!(:epss, cve_ids: [ "CVE-2026-98002" ]) # EPSS decides no KEV finding's bucket
     get tab
     expect(kev_badge.()).to eq("No known exploited exposure")
-    { tracker: { cve_ids: [ "CVE-2026-98002" ] }, advisory: { advisory_ids: [ fixable.advisory_id ] } }.each do |kind, target|
+    { tracker: { cve_ids: [ "CVE-2026-98002" ], tracker: "debian" }, advisory: { advisory_ids: [ fixable.advisory_id ] } }.each do |kind, target|
       TriageSignalChange.record!(kind, **target) # waits for the daily run
       get tab
       expect(kev_badge.()).to eq(pending), kind.to_s

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_14_383003) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1174,10 +1174,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_383003) do
     t.string "no_dsa_reason", limit: 32
     t.boolean "next_point_update", default: false, null: false
     t.string "scope", limit: 8
+    t.string "priority", limit: 16
+    t.string "reason", limit: 512
     t.index ["tracker", "release", "package", "cve_id"], name: "index_triage_entries_unique", unique: true
     t.check_constraint "no_dsa OR no_dsa_note IS NULL AND no_dsa_reason IS NULL", name: "triage_entries_no_dsa_consistent"
-    t.check_constraint "status::text = ANY (ARRAY['open'::character varying, 'resolved'::character varying, 'undetermined'::character varying]::text[])", name: "triage_entries_status_valid"
-    t.check_constraint "urgency::text = ANY (ARRAY['unimportant'::character varying, 'low'::character varying, 'medium'::character varying, 'high'::character varying, 'end-of-life'::character varying]::text[])", name: "triage_entries_urgency_valid"
+    t.check_constraint "priority IS NULL OR tracker::text = 'ubuntu'::text AND (priority::text = ANY (ARRAY['critical'::character varying, 'high'::character varying, 'medium'::character varying, 'low'::character varying, 'negligible'::character varying]::text[]))", name: "triage_entries_priority_by_tracker"
+    t.check_constraint "tracker::text = 'debian'::text AND (status::text = ANY (ARRAY['open'::character varying, 'resolved'::character varying, 'undetermined'::character varying]::text[])) OR tracker::text = 'ubuntu'::text AND (status::text = ANY (ARRAY['needed'::character varying, 'needs_triage'::character varying, 'deferred'::character varying, 'ignored'::character varying, 'pending'::character varying, 'released'::character varying, 'not_affected'::character varying, 'dne'::character varying]::text[]))", name: "triage_entries_status_by_tracker"
+    t.check_constraint "urgency IS NULL OR tracker::text = 'debian'::text AND (urgency::text = ANY (ARRAY['unimportant'::character varying, 'low'::character varying, 'medium'::character varying, 'high'::character varying, 'end-of-life'::character varying]::text[]))", name: "triage_entries_urgency_by_tracker"
   end
 
   create_table "triage_imports", force: :cascade do |t|
@@ -1221,9 +1224,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_383003) do
     t.string "cve_id", limit: 32
     t.bigint "advisory_id"
     t.datetime "created_at", null: false
+    t.string "tracker", limit: 16
     t.index ["kind", "advisory_id"], name: "index_triage_signal_changes_advisory", unique: true, where: "(advisory_id IS NOT NULL)"
-    t.index ["kind", "cve_id"], name: "index_triage_signal_changes_cve", unique: true, where: "(cve_id IS NOT NULL)"
+    t.index ["kind", "tracker", "cve_id"], name: "index_triage_signal_changes_cve_by_tracker", unique: true, where: "(cve_id IS NOT NULL)", nulls_not_distinct: true
     t.index ["kind"], name: "index_triage_signal_changes_all", unique: true, where: "((kind)::text = 'kev_all'::text)"
+    t.check_constraint "(kind::text = 'tracker'::text) = (tracker IS NOT NULL) AND (tracker IS NULL OR (tracker::text = ANY (ARRAY['debian'::character varying, 'ubuntu'::character varying]::text[])))", name: "triage_signal_changes_tracker_valid"
     t.check_constraint "(kind::text = ANY (ARRAY['kev'::character varying, 'epss'::character varying, 'tracker'::character varying]::text[])) = (cve_id IS NOT NULL) AND (kind::text = 'advisory'::text) = (advisory_id IS NOT NULL)", name: "triage_signal_changes_target_valid"
     t.check_constraint "kind::text = ANY (ARRAY['kev'::character varying, 'kev_all'::character varying, 'epss'::character varying, 'advisory'::character varying, 'tracker'::character varying]::text[])", name: "triage_signal_changes_kind_valid"
   end

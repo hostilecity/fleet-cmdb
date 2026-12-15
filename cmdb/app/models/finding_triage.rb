@@ -7,7 +7,13 @@
 # (DebianTriage::Releases.tracker_release, from the host's inventory; UB-TRACKERS), and its advisory's CVE ids
 # (FindingTriage.cve_ids). When there is none to show, the reason says why, naming the host's tracker, and the views say
 # its triage is not available rather than implying the distribution has no view. A tracker this server has no source
-# for (DebianTriage::Trackers.sourced?; Ubuntu's until UB-TRIAGE-SOURCE) is "not_available" until it has current data:
+# for (DebianTriage::Trackers.sourced?; none since UB-TRIAGE-SOURCE) is "not_available" until it has current data.
+#
+# Ubuntu's rows are per pocket (UB-TRIAGE-SOURCE, ADR 0036 section 5): for each CVE the row that decides is picked from
+# the pockets the finding's profile reads (UbuntuTriage::Pockets). When those have none, a fix released in another pocket
+# of the release (an esm-apps fix on a host without it) is shown as that pocket's, and the views say what the host needs
+# for it; any other status of another pocket is not shown (review of #460). It is shown only: the chip and the rules read
+# the host's own pockets.
 #
 #   triage = FindingTriage.load(findings)
 #   t = triage[finding]   # FindingTriage::Triage
@@ -30,7 +36,11 @@ class FindingTriage
 
   # tracker: the host's tracker ("debian", "ubuntu"). release: the host's release, or nil. cve_ids: the advisory's CVE
   # ids. entries: the triage found (empty unless available). reason: nil, or a key of REASONS; detail: its sentence.
-  Triage = Data.define(:tracker, :release, :cve_ids, :entries, :reason, :detail) do
+  # pockets: the pockets the host reads (Ubuntu's, UbuntuTriage::Pockets; [release] otherwise), so the views can say what a
+  # row of another pocket means for this host.
+  Triage = Data.define(:tracker, :release, :cve_ids, :entries, :reason, :detail, :pockets) do
+    def initialize(tracker:, release:, cve_ids:, entries:, reason:, detail:, pockets: [ release ].compact) = super
+
     def available? = reason.nil?
   end
 
@@ -62,6 +72,26 @@ class FindingTriage
 
     "NOT COALESCE(vulnerability_findings.ecosystem = '#{ecosystem}' AND vulnerability_findings.installed_version LIKE '%#{b['marker']}%', false)"
   end.join(" AND ").presence || "true"
+
+  # Ubuntu's chip (UB-S14, once-over default 2; approved mockup ubuntu/app-vulns.html): "Ubuntu: fix deferred or not
+  # planned", the open and reopened findings whose deciding row (UbuntuTriage::Pockets::PICK_SQL, over the pockets the
+  # host's profile reads) for one of the advisory's CVE ids is deferred or ignored. The host's triage must be available,
+  # as for Debian's.
+  DEFERRED_OR_IGNORED = <<~SQL.squish.freeze
+    EXISTS (SELECT 1 FROM unnest(#{AdvisoryCves::ADVISORIES_SQL}) AS c(cve_id)
+            CROSS JOIN LATERAL (SELECT t.status FROM triage_entries t
+                                WHERE t.tracker = :tracker AND t.release IN (:pockets) AND t.package = vulnerability_findings.source
+                                  AND t.cve_id = c.cve_id
+                                ORDER BY #{UbuntuTriage::Pockets::PICK_SQL} LIMIT 1) p
+            WHERE p.status IN ('deferred', 'ignored'))
+  SQL
+
+  # Ubuntu's chip only: a host of another tracker matches none. profile: the host's matching profile (its pockets).
+  def self.deferred_or_ignored(scope, release:, status:, profile:)
+    return scope.none if release.nil? || status.nil? || status.tracker != UbuntuTriage::TRACKER || status.never? || status.stale
+
+    scope.where(DEFERRED_OR_IGNORED, tracker: UbuntuTriage::TRACKER, pockets: UbuntuTriage::Pockets.for_profile(profile, release))
+  end
 
   # Debian's chip only (UB-TRACKERS): a host of another tracker matches none, so its tab sends no count for it.
   def self.no_dsa(scope, release:, status:)
@@ -115,7 +145,7 @@ class FindingTriage
     return {} if findings.empty?
 
     keys = findings.map { |f| [ tracker_of(f), release_of(f) ] }.uniq
-    scope = keys.map { |tracker, release| TriageEntry.where(tracker:, release:) }.reduce(:or)
+    scope = keys.map { |tracker, release| TriageEntry.where(tracker:, release: DebianTriage::Freshness.pockets(tracker, release)) }.reduce(:or)
     scope.where(package: findings.map(&:source).uniq, cve_id: findings.flat_map { |f| self.class.cve_ids(f.advisory) }.uniq)
          .index_by { |entry| [ entry.tracker, entry.release, entry.package, entry.cve_id ] }
   end
@@ -126,9 +156,24 @@ class FindingTriage
     cve_ids = self.class.cve_ids(finding.advisory)
     reason = unavailable_reason(finding)
     # In cve_ids' order (sorted in Ruby, so the database's collation does not decide it).
-    entries = reason ? [] : cve_ids.filter_map { |cve_id| @entries[[ tracker, release, finding.source, cve_id ]] }
+    entries = if reason then []
+    elsif tracker == UbuntuTriage::TRACKER then cve_ids.filter_map { |cve_id| ubuntu_entry(finding, release, cve_id) }
+    else cve_ids.filter_map { |cve_id| @entries[[ tracker, release, finding.source, cve_id ]] }
+    end
     reason ||= "no_entry" if entries.empty?
-    Triage.new(tracker:, release:, cve_ids:, entries:, reason:, detail: reason && detail(reason, tracker, release, finding))
+    pockets = tracker == UbuntuTriage::TRACKER && release ? UbuntuTriage::Pockets.for_profile(finding.ecosystem, release) : [ release ].compact
+    Triage.new(tracker:, release:, cve_ids:, entries:, reason:, detail: reason && detail(reason, tracker, release, finding), pockets:)
+  end
+
+  # The row that decides for the finding's own pockets. With none, a fix released in another pocket of the release (an
+  # esm-apps fix on a host without it) is shown as that pocket's, since it says a Pro fix exists (the approved mockups'
+  # only such case); any other status of a pocket the host does not read describes another build, so the finding has
+  # no entry (review of #460, ADR 0036 section 5).
+  def ubuntu_entry(finding, release, cve_id)
+    rows = UbuntuTriage.pockets(release).filter_map { |pocket| @entries[[ UbuntuTriage::TRACKER, pocket, finding.source, cve_id ]] }
+    read = UbuntuTriage::Pockets.for_profile(finding.ecosystem, release)
+    own, other = rows.partition { |row| read.include?(row.release) }
+    UbuntuTriage::Pockets.pick(own.presence || other.select { |row| row.status == "released" }, finding.installed_version)
   end
 
   def detail(reason, tracker, release, finding)

@@ -3,7 +3,7 @@
     confirmation through it (keep-edits, as on the Agents page; review of #129). %>
 <%= turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%# VT-D03 (#257): "Data sources" with the exploitation signals, as the approved mockup docs/mockups/vuln-triage/data-sources.html. %>
-<div class="page-head"><div><h1>Data sources</h1><p>Advisory data, Debian's triage, and exploitation signals: where they come from, how fresh they are, and what the last imports did. Every source is fetched by the server; agents never contact them.</p></div></div>
+<div class="page-head"><div><h1>Data sources</h1><p>Advisory data, each distribution's triage, and exploitation signals: where they come from, how fresh they are, and what the last imports did. Every source is fetched by the server; agents never contact them.</p></div></div>
 <% triage_line = safe_join(@trackers.flat_map(&:freshness_statuses).filter_map { |status| triage_freshness_text(status.release, status) }.uniq, " ") %>
 <%= render "hosts/advisory_freshness", statuses: @statuses, here: true, failed_refreshes: @failed_refreshes, triage: triage_line.presence %>
 <% if (apart = @sources.ubuntu_files_apart) %>
@@ -162,7 +162,9 @@
 </section>
 
 <% @trackers.each do |tracker| %>
-  <% if tracker.available? %>
+  <% if tracker.available? && tracker.tracker == UbuntuTriage::TRACKER %>
+    <%= render "data_sources/ubuntu_triage", tracker:, feed: @feeds.find { |feed| feed.key == UbuntuTriage::TRACKER } %>
+  <% elsif tracker.available? %>
     <%= render "data_sources/tracker", tracker:, feed_configured: @feeds.first.source.present? %>
   <% else %>
     <%= render "data_sources/tracker_not_available", tracker: %>

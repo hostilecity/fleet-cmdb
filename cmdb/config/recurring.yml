@@ -149,6 +149,11 @@ production:
   debian_triage_refresh:
     class: DebianTriageRefreshJob
     schedule: "56 */6 * * *"
+  # UB-TRIAGE-SOURCE (#385, ADR 0036 section 4): Ubuntu's triage from FLEET_UBUNTU_TRIAGE_URL (does nothing when it is
+  # empty), every 6 hours, 15 minutes after the Ubuntu advisory refresh, from the same publisher (owner decision 8).
+  ubuntu_triage_refresh:
+    class: UbuntuTriageRefreshJob
+    schedule: "6 1-23/6 * * *"
   # VT-S02 (#257, ADR 0032): CISA KEV from FLEET_KEV_URL (does nothing when it is empty), every 6 hours, 30 minutes after
   # the advisory refresh. Its own job, so its failures never hold up the advisory data, triage, or matching.
   kev_refresh:

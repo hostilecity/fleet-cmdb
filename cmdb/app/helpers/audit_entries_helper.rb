@@ -45,9 +45,11 @@ module AuditEntriesHelper
     Audit::Actions::ADVISORY_REFRESH_REFUSED => "Advisory refresh refused (cool-down)",
     Audit::Actions::ADVISORY_UPLOADED => "Advisory file uploaded",
     Audit::Actions::ADVISORY_WITHDRAWALS_CONFIRMED => "Advisory withdrawals confirmed (full import)",
-    Audit::Actions::ADVISORY_TRIAGE_IMPORTED => "Debian triage imported",
-    Audit::Actions::ADVISORY_TRIAGE_IMPORT_FAILED => "Debian triage import failed",
-    Audit::Actions::ADVISORY_TRIAGE_IMPORT_HELD_BACK => "Debian triage import held back (would drop too many entries)",
+    # The filter's labels name no distribution (UB-TRIAGE-SOURCE): each covers Debian's and Ubuntu's imports, and an entry's
+    # own label names its tracker (audit_entry_label).
+    Audit::Actions::ADVISORY_TRIAGE_IMPORTED => "Distribution triage imported",
+    Audit::Actions::ADVISORY_TRIAGE_IMPORT_FAILED => "Distribution triage import failed",
+    Audit::Actions::ADVISORY_TRIAGE_IMPORT_HELD_BACK => "Distribution triage import held back (would drop too many entries)",
     # Exploitation signals (VT-SIGNALS, #257).
     Audit::Actions::SIGNAL_KEV_IMPORTED => "Known exploited list (CISA KEV) imported",
     Audit::Actions::SIGNAL_KEV_IMPORT_FAILED => "Known exploited list (CISA KEV) import failed",

@@ -53,7 +53,7 @@ RSpec.describe Signals::Freshness do
     expect(retriage.()).to eq([ nil, nil ]) # never imported, nothing pending
     stored("kev", at: 1.hour.ago)
     advisory = Advisory.create!(advisory_id: "DSA-0001-1", source: "test", severity: "high", modified_at: Time.current)
-    targets = { "kev" => { cve_ids: [ "CVE-2026-98001" ] }, "tracker" => { cve_ids: [ "CVE-2026-98001" ] }, "kev_all" => {}, "advisory" => { advisory_ids: [ advisory.id ] } }
+    targets = { "kev" => { cve_ids: [ "CVE-2026-98001" ] }, "tracker" => { cve_ids: [ "CVE-2026-98001" ], tracker: "debian" }, "kev_all" => {}, "advisory" => { advisory_ids: [ advisory.id ] } }
     expect(targets.keys).to match_array(described_class::RETRIAGE_KINDS) # the SQL's one test per index covers each kind
     targets.each do |kind, target|
       TriageSignalChange.record!(kind, **target)

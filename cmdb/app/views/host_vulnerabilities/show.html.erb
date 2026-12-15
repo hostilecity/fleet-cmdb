@@ -9,7 +9,7 @@
 <% end %>
 <%# Not evaluated also while the inventory names a release outside the fleet profile, before the next match says so (HostSummary). %>
 <% evaluated = @summary.vulnerabilities_evaluated? %>
-<% filtered = @severity || @query.present? || @debian || @signal %>
+<% filtered = @severity || @query.present? || @debian || @ubuntu_chip || @signal %>
 <% unless evaluated %>
   <%= render "host_vulnerabilities/not_evaluated", host: @host, evaluation: @evaluation, context: @context, open_count: @state_counts["open"], summary: @summary %>
 <% end %>
@@ -45,7 +45,7 @@
     <% if b.more? %><p class="muted">Showing the first <%= b.packages.size %>.</p><% end %></div>
 <% end %>
 <% if evaluated || @state_counts["all"].positive? %>
-  <% link_params = { state: (@state unless @state == "open"), severity: @severity, signal: @signal, q: @query.presence, debian: @debian, bucket: @bucket, rule: @rule }.compact %>
+  <% link_params = { state: (@state unless @state == "open"), severity: @severity, signal: @signal, q: @query.presence, debian: @debian, triage: @ubuntu_chip, bucket: @bucket, rule: @rule }.compact %>
   <% if @sections && (@state_counts["open"].positive? || evaluated) %>
     <%= render "host_vulnerabilities/buckets", host: @host, counts: @bucket_counts, open: @state_counts["open"], work: @work, link_params:, bucket: @bucket %>
     <% kev = @signals.find { |status| status.signal == Signals::KEV } %>
@@ -60,14 +60,22 @@
   </ul>
   <% if @state == "open" && @triage_tracker == DebianTriage::TRACKER %>
     <%# Findings whose tracker entry has a no-DSA note of any reason: none, postponed, or ignored (T3). Counted within the state filter.
-        Debian hosts only (UB-TRACKERS; UB-TRIAGE-SOURCE adds Ubuntu's chip). %>
+        Debian hosts only (UB-TRACKERS). %>
     <ul class="chips triage-filter" aria-label="Filter findings by Debian's triage: no-DSA, postponed, or ignored" id="triage_filter">
       <li><%= link_to vulnerabilities_host_path(@host, link_params.merge(debian: ("no_dsa" unless @debian)).compact), "aria-current": (@debian ? "true" : nil) do %>Debian: no security update planned <span class="n"><%= @no_dsa_count %></span><% end %></li>
+    </ul>
+  <% elsif @state == "open" && @triage_tracker == UbuntuTriage::TRACKER && @triage_status && !@triage_status.stale %>
+    <%# Its place on a Ubuntu host (UB-TRIAGE-SOURCE, once-over default 2; approved mockup ubuntu/app-vulns.html): Ubuntu's deferred or
+        ignored, read from the host's own pockets, counted within the state filter as Debian's is. Drawn only while the host's
+        triage is current, so its count is never a 0 read from data that is not there. %>
+    <ul class="chips triage-filter" aria-label="Filter findings by Ubuntu's triage: deferred or ignored" id="triage_filter">
+      <li><%= link_to vulnerabilities_host_path(@host, link_params.merge(triage: (HostVulnerabilitiesController::UBUNTU_CHIP unless @ubuntu_chip)).compact), "aria-current": (@ubuntu_chip ? "true" : nil) do %>Ubuntu: fix deferred or not planned <span class="n"><%= @ubuntu_chip_count %></span><% end %></li>
     </ul>
   <% end %>
   <%= form_with url: vulnerabilities_host_path(@host), method: :get, class: "filters", role: "search", id: "finding_filters", data: { turbo_action: "replace", controller: "keep-edits", action: "turbo:before-morph-element->keep-edits#protect turbo:submit-start->keep-edits#submitted" } do %>
     <% if @state != "open" %><%= hidden_field_tag :state, @state, id: nil %><% end %>
     <% if @debian %><%= hidden_field_tag :debian, @debian, id: nil %><% end %>
+    <% if @ubuntu_chip %><%= hidden_field_tag :triage, @ubuntu_chip, id: nil %><% end %>
     <% if @bucket %><%= hidden_field_tag :bucket, @bucket, id: nil %><% end %>
     <% if @rule %><%= hidden_field_tag :rule, @rule, id: nil %><% end %>
     <label>Severity<%= select_tag :severity, options_for_select([ [ "All severities", "" ] ] + Advisory::SEVERITIES.map { |s| [ s.capitalize, s ] }, @severity) %></label>

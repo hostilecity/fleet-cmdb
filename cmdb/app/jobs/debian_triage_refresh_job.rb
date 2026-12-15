@@ -31,16 +31,16 @@ class DebianTriageRefreshJob < ApplicationJob
 
   def perform(allowed_drops: {}, operator_id: nil)
     @operator = operator_id && Operator.find_by(id: operator_id)
-    feed = DebianTriage.feed
+    feed = self.feed
     if feed.url.nil?
-      logger.info("[triage] no Debian Security Tracker configured (FLEET_DEBIAN_TRACKER_URL); refresh skipped")
+      logger.info("[triage] no #{source_name} configured (#{setting}); refresh skipped")
       return nil
     end
 
     @source = feed.source
     # No active host reports a release in the table: nothing to download (an import that says so, and drops any
     # stored data).
-    return DebianTriage::Import.new(origin: "feed", source: @source, operator: @operator).call(nil) if DebianTriage::Releases.in_use.empty?
+    return importer.new(origin: "feed", source: @source, operator: @operator).call(nil) if releases_in_use.empty?
 
     last = conditional_base
     download = feed.fetch(etag: last&.etag, last_modified: last&.last_modified)
@@ -70,37 +70,49 @@ class DebianTriageRefreshJob < ApplicationJob
     end
     logger.error("[triage] refresh failed after #{[ executions, 1 ].max} attempts: #{reason}")
     @operator ||= (id = arguments.first.to_h.symbolize_keys[:operator_id]) && Operator.find_by(id:)
-    DebianTriage::Import.record_failure(origin: "feed", source: @source || DebianTriage.feed.source, reason:, operator: @operator)
+    importer.record_failure(origin: "feed", source: @source || feed.source, reason:, operator: @operator)
   end
 
   private
+
+  # The tracker's pieces (UB-TRIAGE-SOURCE): UbuntuTriageRefreshJob overrides them, and nothing else.
+  def tracker = DebianTriage::TRACKER
+  def feed = DebianTriage.feed
+  def importer = DebianTriage::Import
+  def releases_in_use = DebianTriage::Releases.in_use
+  def source_name = "Debian Security Tracker"
+  def setting = "FLEET_DEBIAN_TRACKER_URL"
+  def reader(path) = DebianTriage::Reader.new(path, name: File.basename(@source))
 
   # The import whose validators may be sent, or nil: the latest import that stored or checked data, whatever its
   # origin or source, if it is a clean, complete success of the releases hosts now report from this feed. After a
   # file import, an import from another URL, a held-back import, or once a host reports another release, the same
   # document is needed again.
   def conditional_base
-    latest = TriageImport.debian.where(state: %w[succeeded held_back]).order(finished_at: :desc, id: :desc).first
+    latest = TriageImport.where(tracker:, state: %w[succeeded held_back]).order(finished_at: :desc, id: :desc).first
     return nil unless latest&.origin == "feed" && latest.source == @source && latest.state == "succeeded"
-    return nil unless latest.counts["malformed"].to_i.zero? && latest.releases.sort == DebianTriage::Releases.in_use
+    return nil unless latest.counts["malformed"].to_i.zero? && latest.releases.sort == kept_releases
 
     latest
   end
 
+  # What a clean import of the releases hosts now report stores (its releases): Debian's releases; Ubuntu's pockets.
+  def kept_releases = releases_in_use
+
   def import(download, allowed_drops)
-    DebianTriage::Import.new(origin: "feed", source: @source, operator: @operator, etag: download.etag, last_modified: download.last_modified, allowed_drops:)
-                        .call(DebianTriage::Reader.new(download.file.path, name: File.basename(@source)))
+    importer.new(origin: "feed", source: @source, operator: @operator, etag: download.etag, last_modified: download.last_modified, allowed_drops:)
+            .call(reader(download.file.path))
   end
 
   # Records "not modified" as a refresh of last's releases, under the import lock, if last is still the latest stored
   # snapshot; nil if another import stored data meanwhile.
   def not_modified(last)
     TriageImport.transaction do
-      DebianTriage::Import.lock!
+      importer.lock!
       next nil unless conditional_base&.id == last.id
 
       now = Time.current
-      TriageImport.create!(tracker: DebianTriage::TRACKER, origin: "feed", source: @source, operator: @operator, state: "succeeded", releases: last.releases,
+      TriageImport.create!(tracker:, origin: "feed", source: @source, operator: @operator, state: "succeeded", releases: last.releases,
                            counts: { "not_modified" => true }, etag: last.etag, last_modified: last.last_modified, started_at: now, finished_at: now)
     end
   end

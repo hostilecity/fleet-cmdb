@@ -74,13 +74,17 @@ module DebianTriage
     # Every release in the table, sorted.
     def names = table.values.uniq.sort
 
-    # The releases the import keeps (owner decision on #135): those an active host's inventory maps to, sorted. A
-    # release no active host reports is not imported, and its stored data is dropped.
-    def in_use
+    # The releases a tracker's import keeps (owner decision on #135): those an active host's inventory maps to in that
+    # tracker's table (Debian's by default, through table as before; Ubuntu's for UbuntuTriage::Import), sorted. A release
+    # no active host reports is not imported, and its stored data is dropped.
+    def in_use(tracker = DebianTriage::TRACKER)
       os_id = Arel.sql("lower(host_inventories.stable -> 'os' ->> 'id')")
       version = Arel.sql("host_inventories.stable -> 'os' ->> 'version_id'")
-      HostInventory.joins(:host).merge(Host.active).distinct.pluck(os_id, version)
-                   .filter_map { |id, version_id| for_os("id" => id, "version_id" => version_id) }.uniq.sort
+      rows = HostInventory.joins(:host).merge(Host.active).distinct.pluck(os_id, version)
+      return rows.filter_map { |id, version_id| for_os("id" => id, "version_id" => version_id) }.uniq.sort if tracker.to_s == DebianTriage::TRACKER
+
+      releases = trackers.fetch(tracker.to_s, {})
+      rows.filter_map { |id, version_id| releases[[ id.to_s, version_id.presence&.to_s ]] }.uniq.sort
     end
 
     # The release for an ecosystem ("Debian:13" => "trixie"), or nil (VT-SCORES #262: the tier's tracker qualifier).

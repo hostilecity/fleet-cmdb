@@ -8,8 +8,7 @@ module DebianTriage
   # the releases it did store, or a refresh the tracker answered "not modified". A release a held-back import kept
   # back is not refreshed by it, so it goes stale if that continues. A release an import later dropped (no active
   # host reported it; removed_releases) is never imported again until an import stores it, so a host that starts
-  # reporting it reads "not imported yet", not a stale or an empty result. A tracker with no import (Ubuntu's, until
-  # UB-TRIAGE-SOURCE) is never imported, so stale.
+  # reporting it reads "not imported yet", not a stale or an empty result. A tracker with no import is never imported, so stale.
   module Freshness
     Status = Data.define(:tracker, :release, :updated_at, :stale) do
       def never? = updated_at.nil?
@@ -27,13 +26,21 @@ module DebianTriage
       removed = latest.filter_map { |(tracker, release, kind), at| [ [ tracker, release ], at ] if kind == "removed" }.to_h
       Releases.trackers.flat_map do |tracker, table|
         table.values.uniq.sort.map do |release|
-          at = updated[[ tracker, release ]]
-          gone = removed[[ tracker, release ]]
-          at = nil if at && gone && gone >= at
+          # A Ubuntu release is as fresh as the least fresh of its pockets (UB-TRIAGE-SOURCE): one held back keeps old rows.
+          times = pockets(tracker, release).map do |pocket|
+            at = updated[[ tracker, pocket ]]
+            gone = removed[[ tracker, pocket ]]
+            at unless at && gone && gone >= at
+          end
+          at = times.all? ? times.min : nil
           Status.new(tracker:, release:, updated_at: at, stale: at.nil? || at < now - max_age)
         end
       end
     end
+
+    # The release names an import of the tracker stores a release's rows under: Debian's release itself; Ubuntu's pockets
+    # (UbuntuTriage.pockets: "resolute", "esm-infra/resolute", "esm-apps/resolute").
+    def pockets(tracker, release) = tracker == UbuntuTriage::TRACKER ? UbuntuTriage.pockets(release) : [ release ]
 
     # A release with no import: stale.
     def never(tracker, release) = Status.new(tracker:, release:, updated_at: nil, stale: true)

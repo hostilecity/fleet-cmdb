@@ -315,7 +315,7 @@ RSpec.describe "Distributions in the fleet views", :signed_in, type: :request do
       expect(page.css("#by_distribution thead th").map { |th| words(th) }).to eq([ "Distribution", "Active hosts", "Evaluated", "Fix available", "Needs attention", "Low risk", "Ignorable", "Data" ])
       expect(table_rows).to eq([
         [ "Debian 13", "1", "1", "1", "0", "1", "0", "Advisories about 3 hours ago (OSV, Debian)", "Triage: Debian's tracker for trixie, about 3 hours ago" ],
-        [ "Ubuntu 26.04 LTS", "1", "1", "0", "1", "0", "0", "Advisories: not imported yet", "Triage: Ubuntu's triage is not available on this server" ],
+        [ "Ubuntu 26.04 LTS", "1", "1", "0", "1", "0", "0", "Advisories: not imported yet", "Triage: Ubuntu's VEX data for resolute, not imported yet" ],
         [ "Not in the fleet profile", "1", "0", "0", "0", "3", "0", "Not evaluated", "Releases outside the fleet profile. Findings kept from each host's last evaluation, not re-checked" ],
         [ "Not reported", "1", "0", "0", "0", "0", "0", "Not evaluated", "No inventory names the distribution, or it is the previous machine's while a re-enrollment is pending or not yet reported" ]
       ])
@@ -334,7 +334,7 @@ RSpec.describe "Distributions in the fleet views", :signed_in, type: :request do
       get "/risk"
       rows = table_rows
       expect(rows[0].last(2)).to eq([ "Advisories about 3 hours ago (OSV, Debian)", "Triage: Debian's tracker for trixie, out of date since #{4.days.ago.utc.strftime('%Y-%m-%d %H:%M')} UTC" ])
-      expect(rows[1].last(2)).to eq([ "Advisories out of date since #{4.days.ago.utc.strftime('%Y-%m-%d %H:%M')} UTC (Canonical OSV)", "Triage: Ubuntu's triage is not available on this server" ])
+      expect(rows[1].last(2)).to eq([ "Advisories out of date since #{4.days.ago.utc.strftime('%Y-%m-%d %H:%M')} UTC (Canonical OSV)", "Triage: Ubuntu's VEX data for resolute, not imported yet" ])
       TriageImport.delete_all
       DebianTriage.config.tracker_url = nil
       feed = Advisories.config.feed_url

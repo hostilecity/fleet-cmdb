@@ -282,6 +282,28 @@ bin/rails advisories:status                               # also shows each rele
 
 `FLEET_ADVISORY_MAX_AGE_HOURS` and `FLEET_ADVISORY_WITHDRAW_SHARE` (above) apply to the triage too.
 
+### Ubuntu triage
+
+Ubuntu's own triage beside each Ubuntu finding (UB-TRIAGE-SOURCE, [ADR 0036](../docs/decisions/0036-ubuntu-2604-lts.md) sections 4 and 5, DEC-22): Canonical's VEX archive (`vex-all.tar.xz`), the second tracker beside Debian's, an annotation as Debian's is. How to run it is in [docs/operations/health-and-jobs.md](../docs/operations/health-and-jobs.md#ubuntu-triage); the settings (`FLEET_UBUNTU_TRIAGE_URL`, `FLEET_UBUNTU_TRIAGE_MAX_DOWNLOAD_MB`) in [configuration.md](../docs/operations/configuration.md).
+
+- **Import** (`UbuntuTriage::Import`, `app/services/ubuntu_triage`). The archive is read by UB-OSV's bounded tar.xz reader with the VEX caps (`UbuntuTriage::VEX_LIMITS`) and a 30-minute wall-clock limit. `UbuntuTriage::Document` reduces each `vex/cve/` document to (pocket, source package, CVE) rows from its statements' `arch=source` purls, with UB-SPIKE's mapping; a document whose bytes name no kept release (and have no `%`) is skipped before it is parsed, and one that fails to parse or validate is malformed while the rest imports; an error writing the rows fails the import. The read runs outside any transaction, writing COPY rows to a temporary file per pocket (unlinked at once; leftovers older than the limit are swept at the next import) in batches flushed by count and size, refused past 1,000,000 rows or 256 MiB of rows, each field bounded, before anything is staged. Then one short transaction, with its own 5-minute limit, checks the truncation and growth guards per pocket (`resolute`, `esm-infra/resolute`, `esm-apps/resolute`; an empty pocket guarded too after a first import) against the rows read, stages only the pockets that pass and applies only their differences. An archive read while a later import stored meanwhile stores nothing. Changes go to the daily re-triage as `TriageSignalChange` kind `tracker`, tracker `ubuntu`. Debian's import is untouched: each import reads, replaces and drops only its own tracker's rows, under its own lock.
+- **Measured** on the real archive of 2026-12-08 (81.8 MiB, 31.0 GiB, 87,673 documents), streamed, never unpacked, on a 2-CPU build VM shared with another test run (Ruby 3.3.6, PostgreSQL 16), through `bin/rails runner`, so the RSS is the whole Rails process (111 MiB idle):
+
+  | Import | Wall | Read | Transaction holding an xid | Temporary files | WAL | Dead rows | Peak RSS (Ruby / xz) |
+  |---|---|---|---|---|---|---|---|
+  | First, empty table | 446 s | 440 s | 4 s (store 5.3 s) | 20.7 MB | 113 MB | 0 | 351 MiB / 66 MiB |
+  | Again, unchanged | 444 s | 439 s | 5 s (store 5.5 s), 0 rows written | 20.7 MB | 0.4 MB | 0 | 329 MiB / 66 MiB |
+  | Again, unchanged, before the review of #460 | 416 s | inside the transaction | 415 s | 30 MB | 126 MB | 322,036 | 332 MiB / 66 MiB |
+  | The second review's hostile archive (330 KB; 999,600 rows of about 2.4 KB), after the real one | 55 s, refused | 55 s | none | 250.5 MiB, then removed | 0 | 0 | 676 MiB / not sampled |
+
+  Both imports stored 322,036 rows (318,685 `resolute`, 3,351 `esm-apps/resolute`; UB-SPIKE's counts exactly) and the table is 62 MB. Ruby used 377 to 400 s of CPU and `xz` 24 s; the read's wall time is recorded with each import (`read_seconds`), and Data sources warns past half the 30-minute limit. The pre-check skips 33,062 documents and saves about 3% of the CPU. **Worst case under the caps:** one 62 MiB document of 990,000 JSON values that is all `resolute` source purls (330,000 rows) peaked at 633 MiB (the hostile archive's 61 MiB documents, 676 MiB), the reader's entry, its long-number check, `JSON.parse` and the rows together; `xz` is held to 256 MiB of decoder memory and 768 MiB of address space; on disk, the byte cap bounds the temporary files at 256 MiB, about 12x the real archive's 20.7 MB of rows, and the row cap the staged rows at about 3x its 322,036.
+- **For the views** (`FindingTriage`): a Ubuntu finding reads the row of the pockets its profile reads (`UbuntuTriage::Pockets`), with ADR 0036 section 5's precedence; with none, another pocket's row is shown as that pocket's. The Ubuntu chip (`?triage=deferred_or_ignored`) is one SQL count with the same precedence (`Pockets::PICK_SQL`).
+
+```sh
+bin/rails advisories:triage_refresh TRACKER=ubuntu                          # run the scheduled refresh now [ALLOW_DROPS=esm-apps/resolute:40]
+bin/rails advisories:triage_import TRACKER=ubuntu FILE=vex-all.tar.xz       # for a server without internet access
+```
+
 ### Exploitation signals
 
 CISA's Known Exploited Vulnerabilities catalog and FIRST's EPSS scores, for the triage buckets (VT-SIGNALS, FR-2.6, [ADR 0032](../docs/decisions/0032-vulnerability-triage-buckets.md)); how to run them is in [docs/operations/health-and-jobs.md](../docs/operations/health-and-jobs.md#exploitation-signals), and the settings in [configuration.md](../docs/operations/configuration.md#advisory-data).

@@ -29,7 +29,7 @@ module DataSourcesHelper
 
   # What a feed's refresh chains after it, in the words of the approved mockup.
   def feed_chain_text(feed)
-    then_what = [ ("Debian's tracker" if Advisories::ManualRefresh.chains_triage?(feed.key)), ("KEV" if Signals.url_for(Signals::KEV)),
+    then_what = [ (DebianTriage::Trackers.words(feed.key)[:qualifier] if Advisories::ManualRefresh.chains_triage?(feed.key)), ("KEV" if Signals.url_for(Signals::KEV)),
                   ("EPSS" if Signals.url_for(Signals::EPSS)) ].compact
     "Refreshes #{feed.info.name}'s advisories#{", then #{then_what.to_sentence(last_word_connector: ' and ')}" if then_what.any?}."
   end

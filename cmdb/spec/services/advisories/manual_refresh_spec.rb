@@ -52,6 +52,30 @@ RSpec.describe Advisories::ManualRefresh do
       DebianTriage.config.tracker_url = saved
     end
 
+    # UB-TRIAGE-SOURCE (review of #394, owner decision T2 on #134 per feed): each feed chains its own distribution's triage
+    # only, and the job it chains is that tracker's.
+    it "chains Ubuntu's triage after Ubuntu's refresh and Debian's after Debian's, never the other's, unless it is turned off" do
+      config = Advisories.config
+      saved = [ config.ubuntu_feed_url, UbuntuTriage.config.url ]
+      config.ubuntu_feed_url = "https://security-metadata.example.lan/osv/osv-all.tar.xz"
+      UbuntuTriage.config.url = "https://security-metadata.example.lan/vex/vex-all.tar.xz"
+      ubuntu = described_class.request!(actor: operator, feed: "ubuntu", now:)
+      expect(ubuntu).to have_attributes(accepted?: true, triage: true)
+      expect(AdvisoryFeedRefreshJob).to have_been_enqueued.once.with(attempt_id: ubuntu.attempt.id, feed: "ubuntu", triage: true, signals: true)
+      expect(AuditEntry.sole.changeset).to include("feed" => "ubuntu", "triage_source" => "security-metadata.example.lan/vex/vex-all.tar.xz")
+      expect(request.attempt.feed).to eq("debian") # Debian's has its own cool-down
+      expect(AuditEntry.order(:id).last.changeset).to include("feed" => "debian", "triage_source" => "security-tracker.debian.org/tracker/data/json")
+      expect([ described_class.triage_job("ubuntu"), described_class.triage_job("debian") ]).to eq([ UbuntuTriageRefreshJob, DebianTriageRefreshJob ])
+      UbuntuTriage.config.url = nil
+      expect(described_class.chains_triage?("ubuntu")).to be(false)
+      expect(described_class.chains_triage?("debian")).to be(true)
+      later = described_class.request!(actor: operator, feed: "ubuntu", now: now + 5.minutes)
+      expect(later).to have_attributes(accepted?: true, triage: false)
+      expect(AuditEntry.order(:id).last.changeset).to include("feed" => "ubuntu", "triage_source" => nil)
+    ensure
+      config.ubuntu_feed_url, UbuntuTriage.config.url = saved
+    end
+
     it "refreshes the exploitation signals after it too, unless both are turned off (VT-D03, #257)" do
       saved = Signals.config.to_h.slice(:kev_url, :epss_url)
       Signals.config.kev_url = Signals.config.epss_url = nil

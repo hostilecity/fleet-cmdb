@@ -11,6 +11,8 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
     config = Advisories.config
     saved = config.to_h.slice(:feed_url, :ubuntu_feed_url, :refresh_cooldown)
     saved_tracker = DebianTriage.config.tracker_url
+    saved_ubuntu_triage = UbuntuTriage.config.url
+    UbuntuTriage.config.url = "https://security-metadata.example.lan/vex/vex-all.tar.xz"
     config.feed_url = "https://feeds.example.lan/osv/Debian/all.zip"
     config.ubuntu_feed_url = "https://security-metadata.example.lan/osv/osv-all.tar.xz"
     config.refresh_cooldown = 300.seconds
@@ -19,6 +21,7 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
   ensure
     config.feed_url, config.ubuntu_feed_url, config.refresh_cooldown = saved.values_at(:feed_url, :ubuntu_feed_url, :refresh_cooldown)
     DebianTriage.config.tracker_url = saved_tracker
+    UbuntuTriage.config.url = saved_ubuntu_triage
   end
 
   before do
@@ -47,7 +50,8 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
     near = AdvisoryImport.new(finished_at: Time.current, counts: { "largest_values" => 800_000 })
     expect(ApplicationController.helpers.feed_last_full_text(near)).to end_with("largest record about 800,000 JSON values, near the reader's cap of 1,000,000")
     expect(page.at_css("#refresh_ubuntu a")["href"]).to eq("/data-sources/refresh?feed=ubuntu")
-    expect(ubuntu.at_css(".hint").text.squish).to start_with("Refreshes Ubuntu's advisories, then KEV and EPSS.")
+    # UB-TRIAGE-SOURCE: Ubuntu's refresh chains Ubuntu's triage (words.html, "Refresh hint").
+    expect(ubuntu.at_css(".hint").text.squish).to start_with("Refreshes Ubuntu's advisories, then Ubuntu's triage, KEV and EPSS.")
     expect(page.at_css("#attribution_ubuntu").text).to eq("Ubuntu Security Notices data © Canonical Ltd., CC BY-SA 4.0.")
     expect(page.at_css("#feed_sheet .hint").text.squish).to start_with("Refreshes Debian's advisories, then Debian's tracker, KEV and EPSS.")
     expect(page.at_css("#last_full").text).to eq("None yet")
@@ -56,19 +60,24 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
     expect(page.css("#imports tbody tr").first.css("td")[1].text).to eq("Ubuntu")
   end
 
-  it "refreshes the Ubuntu feed on its own, with its own confirmation, cool-down and audit, chaining no Debian triage" do
+  it "refreshes the Ubuntu feed on its own, with its own confirmation, cool-down and audit, chaining Ubuntu's triage and never Debian's" do
     get "/data-sources/refresh", params: { feed: "ubuntu" }
     dialog = page.at_css("#refresh_dialog")
     expect(dialog.text).to include("security-metadata.example.lan/osv/osv-all.tar.xz")
     expect(dialog.text).not_to include("Debian's triage")
+    expect(dialog.text.squish).to include("Ubuntu's triage is refreshed right after it (Ubuntu's VEX data, security-metadata.example.lan/vex/vex-all.tar.xz); " \
+                                          "if that fails, the advisory data is still imported.")
     expect(dialog.at_css("form input[name=feed]")["value"]).to eq("ubuntu")
     freeze_time do
       post "/data-sources/refresh", params: { feed: "ubuntu" }
       expect(response).to redirect_to("/data-sources#feed_ubuntu")
       expect(flash[:notice]).to start_with("Ubuntu advisory refresh started.")
       expect(flash[:notice]).not_to include("Debian's triage")
+      expect(flash[:notice]).to include("Ubuntu's triage is refreshed right after it.")
       attempt = AdvisoryRefreshAttempt.sole
-      expect(AdvisoryFeedRefreshJob).to have_been_enqueued.once.with(attempt_id: attempt.id, feed: "ubuntu", triage: false, signals: true)
+      expect(AdvisoryFeedRefreshJob).to have_been_enqueued.once.with(attempt_id: attempt.id, feed: "ubuntu", triage: true, signals: true)
+      expect(AuditEntry.where(action: Audit::Actions::ADVISORY_REFRESH_REQUESTED).sole.changeset)
+        .to include("feed" => "ubuntu", "source" => "security-metadata.example.lan/osv/osv-all.tar.xz", "triage_source" => "security-metadata.example.lan/vex/vex-all.tar.xz")
       get "/data-sources"
       expect(page.at_css("#refresh_ubuntu button")["disabled"]).to eq("disabled")
       expect(page.at_css("#cool_ubuntu").text).to start_with("Available again in 5 minutes")

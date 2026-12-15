@@ -143,8 +143,8 @@ RSpec.describe "advisories rake tasks" do
 
   it "shows each ecosystem's freshness and the last import, then each release's Debian triage (P2-S16)" do
     never = %w[bookworm forky sid trixie].map { |r| "Debian triage, #{r}: never imported (older than 48 hours), 0 entries\n" }.join
-    # Each tracker's (UB-TRACKERS): Ubuntu's has no source on this server, so it says not available.
-    ubuntu_triage = "Ubuntu triage, resolute: not available (this server has no triage source for Ubuntu)\n"
+    # Each tracker's (UB-TRACKERS): Ubuntu's has a source since UB-TRIAGE-SOURCE, so it is never imported yet.
+    ubuntu_triage = "Ubuntu triage, resolute: never imported (older than 48 hours), 0 entries\n"
     debian = Advisories::Feeds.for("debian").source
     ubuntu = Advisories::Feeds.for("ubuntu").source
     expect(run("advisories:status")).to eq("Debian:13: never refreshed (older than 48 hours), 0 advisories\n" \
@@ -166,10 +166,11 @@ RSpec.describe "advisories rake tasks" do
                                               "Debian triage, forky: last updated 2026-11-06T12:00:00Z, 0 entries\n" \
                                               "Debian triage, sid: last updated 2026-11-06T12:00:00Z, 0 entries\n" \
                                               "Debian triage, trixie: last updated 2026-11-06T12:00:00Z, 1 entries\n#{ubuntu_triage}")
-      # A Ubuntu triage import (written by hand until UB-TRIAGE-SOURCE) is listed by its own tracker.
-      TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "succeeded", releases: %w[resolute], started_at: Time.current, finished_at: Time.current)
+      # A Ubuntu triage import is listed by its own tracker, with the rows of every pocket of the release.
+      TriageImport.create!(tracker: "ubuntu", origin: "file", source: "vex", state: "succeeded", releases: UbuntuTriage.pockets("resolute"), started_at: Time.current, finished_at: Time.current)
+      TriageEntry.create!(tracker: "ubuntu", release: "esm-apps/resolute", package: "node-postcss", cve_id: "CVE-2023-44270", status: "not_affected")
       expect(run("advisories:status")).to end_with("Debian triage, trixie: last updated 2026-11-06T12:00:00Z, 1 entries\n" \
-                                                   "Ubuntu triage, resolute: last updated 2026-11-06T13:00:00Z, 0 entries\n")
+                                                   "Ubuntu triage, resolute: last updated 2026-11-06T13:00:00Z, 1 entries\n")
     ensure
       Advisories.config.ubuntu_feed_url = saved
     end
@@ -226,14 +227,40 @@ RSpec.describe "advisories rake tasks" do
         .to start_with("sample.json: no active host reports a release in the release table (config/triage_releases.yml), so nothing was imported.\n")
     end
 
-    # UB-TRACKERS: TRACKER= names the tracker; only Debian's has an importer until UB-TRIAGE-SOURCE.
+    # UB-TRACKERS: TRACKER= names the tracker. Both have an importer since UB-TRIAGE-SOURCE, so a tracker with no source is
+    # drawn with Ubuntu taken out of SOURCED (option B of owner decision 2).
     it "takes TRACKER=, importing Debian's and refusing a tracker this server has no source for, or an unknown one" do
+      stub_const("DebianTriage::Trackers::SOURCED", %w[debian])
       expect(run("advisories:triage_import", "FILE" => sample, "TRACKER" => "debian")).to include("  trixie: 3 entries in the file")
       expect { expect { run("advisories:triage_import", "FILE" => sample, "TRACKER" => "ubuntu") }.to output(/Ubuntu's triage is not available: this server has no triage source for it yet/).to_stderr }
         .to raise_error(SystemExit)
       expect { expect { run("advisories:triage_refresh", "TRACKER" => "ubuntu") }.to output(/Ubuntu's triage is not available/).to_stderr }.to raise_error(SystemExit)
       expect { expect { run("advisories:triage_refresh", "TRACKER" => "redhat") }.to output(/TRACKER must be one of debian, ubuntu \(got "redhat"\)/).to_stderr }.to raise_error(SystemExit)
       expect(TriageImport.where(tracker: "ubuntu")).to be_empty
+    end
+
+    # UB-TRIAGE-SOURCE: Ubuntu's VEX archive by hand, through the bounded tar.xz reader, and its refresh when turned off.
+    it "imports Ubuntu's VEX archive with TRACKER=ubuntu, and says when Ubuntu's refresh is turned off" do
+      debian_host(os: { "id" => "ubuntu", "version_id" => "26.04" }, packages: nil)
+      archive = vex_archive(vex_fixture_entries).to_s
+      output = run("advisories:triage_import", "FILE" => archive, "TRACKER" => "ubuntu")
+      expect(output).to include("osv-all.tar.xz: 14 CVE documents (0 for no kept release, 2 USN documents skipped), 81 rows, 1 statements about single binary packages skipped, 0 malformed.",
+                                "  resolute: 78 entries in the file, 0 stored before, 0 dropped, replaced", "  esm-apps/resolute: 3 entries in the file")
+      expect(TriageImport.where(tracker: "ubuntu").sole).to have_attributes(origin: "file", state: "succeeded")
+      # Growth past the guard is held back with the exact ALLOW_GROWTH (review of #460).
+      stub_const("UbuntuTriage::Import::CHANGE_FLOOR", 0)
+      grown = vex_archive(vex_fixture_entries.merge("vex/cve/2026/CVE-2026-1.json" => vex_document(vex_statement("CVE-2026-0001", "affected", (1..10).map { |i| vex_purl("acme#{i}", "1.0") })))).to_s
+      expect { expect { run("advisories:triage_import", "FILE" => grown, "TRACKER" => "ubuntu") }.to output(/ALLOW_GROWTH=resolute:10 bin\/rails advisories:triage_import TRACKER=ubuntu/).to_stderr }
+        .to raise_error(SystemExit)
+      expect(run("advisories:triage_import", "FILE" => grown, "TRACKER" => "ubuntu", "ALLOW_GROWTH" => "resolute:10")).to include("  resolute: 88 entries in the file, 78 stored before")
+      saved = UbuntuTriage.config.url
+      UbuntuTriage.config.url = nil
+      expect(run("advisories:triage_refresh", "TRACKER" => "ubuntu")).to eq("No Ubuntu triage source is configured (FLEET_UBUNTU_TRIAGE_URL is empty).\n")
+      expect { expect { run("advisories:triage_import", "FILE" => "/nonexistent/vex-all.tar.xz", "TRACKER" => "ubuntu") }.to output(/Nothing imported: vex-all.tar.xz is not a file/).to_stderr }
+        .to raise_error(SystemExit)
+      expect(TriageImport.where(tracker: "ubuntu", state: "failed").sole.reason).to eq("vex-all.tar.xz is not a file")
+    ensure
+      UbuntuTriage.config.url = saved
     end
 
     it "records an unreadable file as failed, and explains usage" do

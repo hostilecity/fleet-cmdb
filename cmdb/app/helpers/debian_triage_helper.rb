@@ -9,7 +9,9 @@
 #
 # Per tracker since UB-TRACKERS (ADR 0036 honesty rules 3 and 8): every line, legend, reason and freshness text names the
 # host's own tracker (DebianTriage::Trackers), and a host whose tracker this server has no source for says its triage is
-# not available. The entry summaries below are Debian's; UB-TRIAGE-SOURCE adds Ubuntu's.
+# not available. Ubuntu's lines (UB-TRIAGE-SOURCE; approved mockups ubuntu/app-vulns.html, app-vuln-package.html and
+# words.html) name Ubuntu's status in its words, the priority, the pocket of a row from an ESM pocket with "Fix needs
+# Ubuntu Pro." on a fix there, and an ignored row's reason, quoted; their link is Ubuntu's CVE page.
 #
 # Every method is prefixed triage_, since Rails includes every helper in every view.
 module DebianTriageHelper
@@ -40,7 +42,7 @@ module DebianTriageHelper
 
     found = triage.entries.map(&:cve_id)
     lines = triage.entries.map { |entry| triage_line(finding, entry, triage, page:) }
-    lines += (triage.cve_ids - found).map { |cve_id| triage_unavailable("#{cve_id}: the tracker has no entry for it in #{triage.release}.", triage.tracker) }
+    lines += (triage.cve_ids - found).map { |cve_id| triage_unavailable("#{cve_id}: #{triage_tracker_name(triage.tracker)} has no entry for it in #{triage.release}.", triage.tracker) }
     safe_join(lines)
   end
 
@@ -56,6 +58,26 @@ module DebianTriageHelper
       triage_status(entry, release)
     end
     entry.next_point_update && entry.status != "resolved" ? safe_join([ summary, "; fix planned for the next point release" ]) : summary
+  end
+
+  # Ubuntu's status in Ubuntu's words (words.html, "Triage line"): "needed · priority high", "released in X", "released for
+  # Ubuntu Pro (esm-apps) in X", "ignored, will not fix in resolute". A row of an ESM pocket names it.
+  TRIAGE_UBUNTU_STATUS = { "needed" => "needed", "needs_triage" => "needs triage", "pending" => "being worked on", "deferred" => "deferred",
+                           "ignored" => "ignored, will not fix in %s", "not_affected" => "not affected in %s", "dne" => "does not exist in %s" }.freeze
+
+  def triage_ubuntu_summary(entry, release)
+    pro = entry.pro_pocket
+    status = if entry.status == "released" && entry.fixed_version.present?
+      safe_join([ "released#{" for Ubuntu Pro (#{pro})" if pro} in ", tag.span(entry.fixed_version, class: "mono") ])
+    elsif entry.status == "released" then "released#{" for Ubuntu Pro (#{pro})" if pro}"
+    elsif pro
+      # An ESM row's scope is its pocket, not the release (review of #460): "not affected in esm-apps/resolute (Ubuntu Pro)".
+      words = TRIAGE_UBUNTU_STATUS.fetch(entry.status, entry.status.tr("_", " "))
+      "#{words.include?('%s') ? format(words, entry.release) : "#{words} in #{entry.release}"} (Ubuntu Pro)"
+    else
+      format(TRIAGE_UBUNTU_STATUS.fetch(entry.status, entry.status.tr("_", " ")), release)
+    end
+    entry.priority ? safe_join([ status, " · priority #{entry.priority}" ]) : status
   end
 
   # An entry's status in our words, without its no-DSA note.
@@ -87,14 +109,66 @@ module DebianTriageHelper
   # Stale on the tab (T8): data was imported once but is older than the limit, and the source is on.
   def triage_stale?(status) = status.present? && status.stale && !status.never? && !DebianTriage::Trackers.url(status.tracker).nil?
 
-  # The host's tracker has no source on this server and no current data (UB-TRACKERS: Ubuntu's until UB-TRIAGE-SOURCE),
+  # The host's tracker has no source on this server and no current data (UB-TRACKERS; option B of owner decision 2: none since UB-TRIAGE-SOURCE),
   # so no line of it is shown and the rules that need it do not apply.
   def triage_not_available?(status) = status.present? && status.stale && !DebianTriage::Trackers.sourced?(status.tracker)
 
   # "The rules that need it (F2, I3, I4, N3 for "ignored", L4) do not apply, which is more cautious." (states.html#no-triage)
-  def triage_rules_sentence(tracker)
-    safe_join([ "The rules that need it (", *DebianTriage::Trackers.words(tracker)[:rules].map { |part| part.is_a?(Array) ? tag.q(part.first) : part },
-                ") do not apply, which is more cautious." ])
+  def triage_rules_sentence(tracker) = safe_join([ triage_rules_clause(tracker, "The"), "." ])
+
+  # "the rules that need it (F2, I3, I4, N3 for "ignored", L4) do not apply, which is more cautious" (states.html,
+  # data-sources-states.html#s-tnot).
+  def triage_rules_clause(tracker, article = "the")
+    safe_join([ "#{article} rules that need it (", *DebianTriage::Trackers.words(tracker)[:rules].map { |part| part.is_a?(Array) ? tag.q(part.first) : part },
+                ") do not apply, which is more cautious" ])
+  end
+
+  # Ubuntu's statuses as Data sources names them (words.html, "Triage statuses").
+  TRIAGE_UBUNTU_STATUS_NAMES = { "not_affected" => "not affected", "released" => "released", "needed" => "needed", "pending" => "being worked on",
+                                 "needs_triage" => "needs triage", "ignored" => "ignored", "dne" => "does not exist", "deferred" => "deferred" }.freeze
+
+  def triage_ubuntu_status_name(status) = TRIAGE_UBUNTU_STATUS_NAMES.fetch(status, status)
+
+  # Why a pocket was held back, by its cause (second review of #460): "removed 100% of resolute's entries", "grown
+  # esm-infra/resolute from 0 to 999,600 entries".
+  def triage_ubuntu_held_words(pocket, outcome)
+    if outcome["cause"] == "growth"
+      "grown #{pocket} from #{number_with_delimiter(outcome['stored'].to_i)} to #{number_with_delimiter(outcome['in_file'].to_i)} entries"
+    else
+      "removed #{triage_share(outcome['dropped'], outcome['stored'])} of #{pocket}'s entries"
+    end
+  end
+
+  # A Ubuntu import's file date (its Last-Modified), or nil.
+  def ubuntu_triage_file_date(import) = triage_http_time(import&.last_modified)
+
+  # The Ubuntu advisory feed's last full import's file date, or nil.
+  def ubuntu_advisory_file_date(feed) = triage_http_time(feed&.last_full&.last_modified)
+
+  def triage_http_time(value)
+    Time.httpdate(value).utc if value.present?
+  rescue ArgumentError
+    nil
+  end
+
+  # A Ubuntu import in one line: "resolute: 318,685 kept; esm-apps/resolute: 3,351 kept; 46,058 documents read; 0
+  # malformed", with what was held back, or why nothing was imported.
+  def triage_ubuntu_import_summary(import)
+    counts = import.counts
+    return "Nothing imported: #{import.reason}" if import.state == "failed"
+    return "Not modified since the last download; nothing imported" if counts["not_modified"]
+    return "#{import.origin == 'file' ? 'Nothing imported' : 'Nothing downloaded'}: no active host uses a Ubuntu release in the release table" if counts["no_hosts"]
+
+    pockets = counts["releases"].to_h.sort.select { |_, o| o.is_a?(Hash) && (o["outcome"] == "held_back" || o["stored"].to_i.positive? || o["in_file"].to_i.positive?) }
+    parts = pockets.map do |pocket, o|
+      dropped = number_with_delimiter(o["dropped"].to_i)
+      if o["outcome"] == "held_back" then "#{pocket}: held back (#{dropped} of #{number_with_delimiter(o['stored'].to_i)} would be removed)"
+      else "#{pocket}: #{number_with_delimiter(o['in_file'].to_i)} kept#{", #{dropped} removed" if o['dropped'].to_i.positive?}"
+      end
+    end
+    parts << "#{number_with_delimiter(counts['documents'].to_i)} #{'document'.pluralize(counts['documents'].to_i)} read"
+    parts << "#{number_with_delimiter(counts['malformed'].to_i)} malformed" if counts["malformed"].to_i.positive?
+    parts.join("; ")
   end
 
   # The Data sources anchor of a tracker's panel.
@@ -160,9 +234,14 @@ module DebianTriageHelper
   private
 
   def triage_line(finding, entry, triage, page:)
-    why = page == :package ? triage_package_why(finding, entry, triage) : triage_tab_why(finding, entry, triage)
+    ubuntu = triage.tracker == UbuntuTriage::TRACKER
+    why = if ubuntu then triage_ubuntu_why(finding, entry, triage, page:)
+    elsif page == :package then triage_package_why(finding, entry, triage)
+    else triage_tab_why(finding, entry, triage)
+    end
+    summary = ubuntu ? triage_ubuntu_summary(entry, triage.release) : triage_summary(entry, triage.release)
     tag.span(class: "triage") do
-      safe_join([ tag.span("#{DebianTriage::Trackers.label(triage.tracker)}:", class: "who"), " ", triage_summary(entry, triage.release),
+      safe_join([ tag.span("#{DebianTriage::Trackers.label(triage.tracker)}:", class: "who"), " ", summary,
                   (tag.span(safe_join(why, " "), class: "why") if why.any?) ].compact)
     end
   end
@@ -176,12 +255,41 @@ module DebianTriageHelper
     when "unmapped_release" then "This host's release (#{triage_os_name(os)}) is not mapped to a tracker release yet."
     when "not_available" then "This server has no triage source for #{DebianTriage::Trackers.label(triage.tracker)} yet."
     when "source_off" then "The #{DebianTriage::Trackers.words(triage.tracker)[:heading]} import is turned off on this server."
-    when "never_imported" then "The tracker data has not been imported yet."
-    when "stale" then "The tracker data is older than #{triage_hours} (last imported #{utc(status&.updated_at) || 'never'})."
+    when "never_imported" then "#{triage_data_name(triage.tracker)} has not been imported yet."
+    when "stale" then "#{triage_data_name(triage.tracker)} is older than #{triage_hours} (last imported #{utc(status&.updated_at) || 'never'})."
     when "no_cve" then "#{page == :package ? finding.advisory.advisory_id : 'This advisory'} names no CVE, so there is nothing to look up."
     when "backport" then triage.detail # #274: the release's triage is about its own package, not a backport
-    else "The tracker has no entry for #{triage.cve_ids.to_sentence(two_words_connector: ' or ', last_word_connector: ', or ')} in #{triage.release}."
+    else "#{triage_tracker_name(triage.tracker).upcase_first} has no entry for #{triage.cve_ids.to_sentence(two_words_connector: ' or ', last_word_connector: ', or ')} in #{triage.release}."
     end
+  end
+
+  # "The tracker data" (Debian's words, unchanged), "Ubuntu's triage data".
+  def triage_data_name(tracker) = tracker == UbuntuTriage::TRACKER ? "Ubuntu's triage data" : "The tracker data"
+
+  # "the tracker" (Debian's words, unchanged), "Ubuntu's triage".
+  def triage_tracker_name(tracker) = tracker == UbuntuTriage::TRACKER ? "Ubuntu's triage" : "the tracker"
+
+  # Under a Ubuntu line: which CVE it is for, "Fix needs Ubuntu Pro." on a fix in an ESM pocket, an ignored row's reason
+  # (VEX's free text, quoted and cut at TRIAGE_NOTE_MAX), and on the package page Ubuntu's CVE page.
+  def triage_ubuntu_why(finding, entry, triage, page:)
+    why = []
+    why << (page == :package ? "#{entry.cve_id}." : "For #{entry.cve_id}.") if triage_cve_named?(finding, entry)
+    note = triage_pro_note(entry, triage)
+    why << note if note
+    why << safe_join([ "Ubuntu's reason: ", tag.q(triage_note(entry.reason), class: "note") ]) if entry.status == "ignored" && entry.reason.present?
+    url = UbuntuTriage.cve_url_for(entry.cve_id) if page == :package
+    why << link_to("Ubuntu's page for #{entry.cve_id}", url, rel: "noopener noreferrer", target: "_blank") if url
+    why
+  end
+
+  # What a fix in an ESM pocket the host does not read needs: Ubuntu Pro on a host without it, the service on a Pro host
+  # that lacks it (review of #460; words.html: "No security fix for this host without esm-apps"). None when the host
+  # reads the pocket.
+  def triage_pro_note(entry, triage)
+    service = entry.pro_pocket
+    return nil unless entry.status == "released" && service && !triage.pockets.include?(entry.release)
+
+    triage.pockets.any? { |pocket| UbuntuTriage.pro_pocket(pocket) } ? "Fix needs #{service}." : "Fix needs Ubuntu Pro."
   end
 
   # Which CVE a line is for, when the advisory is not that CVE's own record (a DSA, DLA or USN; AdvisoryCves).
