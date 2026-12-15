@@ -104,11 +104,11 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
       expect(touches.call("Ubuntu:24.04:LTS" => %w[tar], "Debian:13" => [])).to eq([]) # read by no profile, or no source
     end
 
-    it "re-matches a signed-source change only in the profiles whose family has rows in the table" do
-      expect(EvaluationRun::Advisories.matching_scope(%w[linux])).to eq("packages" => { "Debian:13" => %w[linux] }, "reason" => "matching")
-      ubuntu_rows = { "linux-signed" => SignedSources::Rule.new(signed: "linux-signed", source: "linux", version: "binary", binaries: nil) }
-      allow(SignedSources).to receive(:table).and_return(SignedSources.table.merge("Ubuntu" => ubuntu_rows))
+    # Since UB-MATCH added Ubuntu's linux-signed row, each profile gets the sources its own family's rows map
+    # (spec/services/ubuntu_matching_spec.rb has the supersession of each kind of scope).
+    it "re-matches a signed-source change in the profiles whose family maps the source" do
       expect(EvaluationRun::Advisories.matching_scope(%w[linux])["packages"]).to eq("Debian:13" => %w[linux], "Ubuntu:26.04:LTS" => %w[linux])
+      expect(EvaluationRun::Advisories.matching_scope(%w[shim])["packages"]).to eq("Debian:13" => %w[shim])
       expect(SignedSources.reported(%w[linux], "Ubuntu:26.04:LTS+pro")).to eq(%w[linux linux-signed]) # by the profile's family
       expect(SignedSources.reported(%w[linux], "Debian:13")).to eq(%w[linux linux-signed-amd64 linux-signed-arm64])
     end

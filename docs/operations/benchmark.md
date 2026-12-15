@@ -233,3 +233,56 @@ A container with 2 CPUs and 7 GB of memory, a private PostgreSQL 16 instance (`s
 - **Growth with hosts.** From the two mixed seeds: about 44.7 KB a host (`cis_results` 14.2 KB with 71 rows a host, the summaries 4.0 KB, config snapshots 6.3 KB, inventory snapshots and the current rows most of the rest) on a fixed part of about 2.0 GB for the 10,000 package hosts. Ubuntu hosts still store 71 not-applicable CIS results each until UB-CIS-SKIP (#406) lands, which halves `cis_results`.
 - **A million hosts, extrapolated, not measured: 1,000,000 hosts of which 10,000 report packages, at the default 450/480 findings.** About 2.0 + 44.7 = **47 GB**, plus write-ahead log up to `max_wal_size` while it runs, which did not fit the 37 GB free here. The slope comes from two seeds, which cannot show that growth is linear. The 2.0 GB covers only the 10,000 package hosts; UB-MATCH's fleet, with about 4,000 findings on each package host (VT-M6), is much larger in its findings. The time is an order of magnitude, about an hour or two: on these shared, noisy CPUs another agent's load moved the phases more than the share did (the mixed 100k seed's `current state` was faster than the Debian one's, its `hosts` phase three times slower). The same seed with `--inventory-snapshots 1 --config-snapshots 1 --receipts 1 --status-events 1` would be about 30 GB (estimated from the bytes per row).
 - **Per-ecosystem advisory imports** (`bin/benchmark jobs --only "advisory import" --repeat 1` on the mixed 100,000-host seed): a changed `Debian:13` source re-matched 1 chunk (334 ms) and 5,001 Debian hosts (73 s, 14.6 ms a host); a changed `Ubuntu:26.04:LTS` source 1 chunk (40 ms) and 5,000 Ubuntu hosts (78 s, 15.6 ms a host). Neither touched the other distribution's chunks or hosts.
+
+### Ubuntu matching at 100,000 hosts (#383, UB-MATCH)
+
+The same container (2 CPUs, 7 GB of memory) with a private PostgreSQL 16 instance (`shared_buffers` 512 MB, otherwise its defaults), while other agents' work shared the CPUs (load 3 to 4.5 throughout), so times are rough and moved by up to 2.5 times between identical runs; counts and sizes are exact. Seed `--hosts 100000 --package-hosts 2000 --advisories-per-source 5 --ubuntu-share 50 --pro-share 10` with the triggers off (`PGOPTIONS="-c session_replication_role=replica"`), then `compliance_summaries:rebuild` (56 s): 599 s and 6.96 GB, 50,001 Debian and 50,000 Ubuntu hosts (5,000 of them Pro, matched on `Ubuntu:26.04:LTS` until UB-PRO), of which 1,001 Debian package hosts with 4,450 open findings and 1,000 Ubuntu package hosts with 4,480 (4,450 plus 30 whose only fix is in `esm-apps`), 8.93 million findings (2.73 GB). Disk did not allow 4,000 findings on every host: the other hosts report no packages. Before is `main` at `1e11e4c2` on the seeded database; after is this change, migrated onto the same database. The Debian-only seed is `--hosts 100000 --package-hosts 2000 --advisories-per-source 5`, seeded and measured with this change (478 s, 2,001 package hosts with 4,450 findings each, 8.90 million findings).
+
+| | Before | After |
+|---|---|---|
+| Each profile's chunks and verdicts (`bin/benchmark jobs` prints them) | `Debian:13` 64 chunks, 4,450 verdicts; `Ubuntu:26.04:LTS` 64 chunks, 4,480 verdicts | the same; 30 Ubuntu verdicts carry a Pro fix (`esm-apps`) |
+| A full match: every chunk again (`jobs --only "every chunk again" --repeat 5`, three rounds interleaved with `main`; medians) | `Debian:13` 0.40, 0.77, 1.03 s; `Ubuntu:26.04:LTS` 0.39, 0.60, 1.00 s | `Debian:13` 0.66, 0.78, 0.81 s; `Ubuntu:26.04:LTS` 0.61, 0.81, 0.73 s. Within the noise: a Debian slice runs no new statement, a Ubuntu slice one (its Pro fixes) |
+| The upgrade's re-match (`20261214383002`, scope "all changed" for `Ubuntu:26.04:LTS`) | | 64 chunks and 1,000 Ubuntu package hosts in 209 s (0.21 s a host); no Debian chunk or host |
+| One changed kernel advisory's run (`jobs --only "advisory import"`: a new `Ubuntu:26.04:LTS` advisory naming `linux`, fixed above the installed `7.0.0-44.44`; its bound, prepare, split and transitions) | (the image was not matched as `linux`) | 1,000 hosts reached (every Ubuntu host holding the kernel), 172 s, 172 ms a host |
+| One changed source's run, `Debian:13` (`simsrc-001`, no bound) | 1,001 hosts, 409 s | 1,001 hosts, 331 s |
+| One changed source's run, `Ubuntu:26.04:LTS` | not measured (stopped) | 1,000 hosts, 332 s |
+| Debian verdicts and findings, every Debian chunk matched again with force and the 1,001 Debian package hosts' transitions run (144.6 s) | checksums of `chunk_matches` and `chunk_evaluations` (`verdicts_version` included) for `Debian:13`, of the Debian hosts' 4,454,450 findings and of their summaries | **identical**; no finding opened, reopened or resolved |
+
+Page statements and database time (`bin/benchmark explain`, two rounds each; the Vulnerabilities tab on a package host of each profile):
+
+| Page | Mixed, before | Mixed, after | Debian-only, after |
+|---|---|---|---|
+| Fleet list `/hosts` | 6 statements, 115 to 219 ms | 6 statements, 122 to 142 ms | 6 statements, 133 to 173 ms |
+| Risk page | 10 statements, 155 to 227 ms | 10 statements, 197 to 219 ms | 10 statements, 173 to 225 ms |
+| Vulnerabilities tab, Debian host (4,450 open) | 28 statements, 63 to 128 ms | 28 statements, 68 to 78 ms | 28 statements, 93 to 95 ms |
+| Vulnerabilities tab, Ubuntu host (4,480 open) | 26 statements, 36 to 38 ms | 26 statements, 38 to 64 ms | |
+
+**A million hosts, extrapolated, not measured.** Matching grows with distinct chunks, not hosts (ADR 0028): a seeded fleet has 64 a profile, a real one many more, and each costs about 10 ms to match whatever the fleet's size. An import's run costs its hosts' transitions: about 0.17 to 0.33 s for a host with 4,000 to 4,500 open findings, the same for a Debian and a Ubuntu host. So one changed kernel advisory on a million hosts, half Ubuntu, reaches the 500,000 Ubuntu hosts on that kernel and no Debian host: about 24 hours of one process at 172 ms a host, divided by the evaluation workers, as a Debian kernel advisory already costs the Debian half (ADR 0034). A change to an advisory's text, or to a range no installed kernel is in, reaches no host. `chunk_matches` gains two nullable columns, NULL on every Debian verdict and on Ubuntu verdicts without a Pro fix (30 of 4,480 here). The findings table, about 330 bytes a row, is the size that matters: 4,000 findings on each of a million hosts is about 1.3 TB, unchanged by this issue.
+
+**Pro-only entries open findings (ADR 0036 Amendment 3, review of #461).** UB-SEED's simulated Pro-only records now have Canonical's real shape: a `Ubuntu:Pro:26.04:LTS` entry fixed in `esm-apps` and no standard entry. Seed `--hosts 10000 --package-hosts 2000 --advisories-per-source 5 --ubuntu-share 50 --pro-share 10` (325 s, 3.24 GB; findings exist only on the 2,001 package hosts, as at 100,000). Every chunk was matched again with force, and every package host's transitions run, with `main` (`1e11e4c2`) and then with this change. Same container and noise as above.
+
+| | `main` | This change |
+|---|---|---|
+| Open findings, 1,000 Ubuntu package hosts | 4,450,000 (4,450 a host) | **4,480,000 (4,480 a host)**: 30,000 reopened, the 10 Pro-only sources' 30 findings a host |
+| …of them with no fix | 3,800,000 | 3,830,000 (the 30,000 have no `fixed_version`; their Pro fix is beside them) |
+| …in Fix available | 650,000 | 650,000 (unchanged: never Fix available) |
+| The Pro-only findings' bucket | (none: hidden) | Low risk (L5) until UB-TRIAGE-RULES (#386) makes them N3 |
+| Open findings, 1,001 Debian package hosts | 4,454,450 | 4,454,450, with identical checksums (below) |
+| The pass (2,001 hosts) | 1,001 s | 362 s (the noise dominates) |
+
+On real data the effect depends on the host's universe packages: 2,507 (record, source) pairs in 169 sources (December 2026; 737 with a Pro fix), so about 200 more for a host with `imagemagick`, 240 with `ffmpeg`, none for a host without ESM-Apps packages.
+
+The Debian checksums, in both comparisons, are this SQL (the `chunk_matches` hash names every column `main` and this change share, not the whole row, which gains two columns; `chunk_evaluations` leaves out `evaluated_at` and the stamp, which a forced match moves):
+
+```sql
+SELECT count(*), md5(string_agg(row(package_chunk_id, advisory_id, package, architecture, source, installed_version, fixed_version, base_bucket,
+       base_rule, kev, triage_fixed_version, from_fixed_version, keep_only)::text, '|' ORDER BY package_chunk_id, advisory_id, package, architecture))
+  FROM chunk_matches WHERE ecosystem = 'Debian:13';
+SELECT count(*), md5(string_agg(row(package_chunk_id, not_evaluated, verdicts_version)::text, '|' ORDER BY package_chunk_id))
+  FROM chunk_evaluations WHERE ecosystem = 'Debian:13';
+SELECT count(*), md5(string_agg(row(f.host_id, f.advisory_id, f.package, f.architecture, f.state, f.resolution, f.last_source, f.last_installed_version,
+       f.last_fixed_version, f.bucket, f.bucket_rule, f.kev)::text, '|' ORDER BY f.host_id, f.advisory_id, f.package, f.architecture))
+  FROM vulnerability_findings f JOIN host_vulnerability_evaluations e ON e.host_id = f.host_id AND e.ecosystem = 'Debian:13';
+```
+
+The seeded Debian template holds no kernel and no shim, so these checksums do not reach the signed-source paths this change re-keys per family; `spec/services/ubuntu_matching_spec.rb` ("a mixed fleet's Debian findings") covers those with a signed Debian kernel.

@@ -57,7 +57,8 @@ RSpec.describe "An all-changed import's run (third review of #423)" do # rubocop
   # The reviewer's repro: before, the run looked up a package named "*" and matched no host.
   it "supersedes a failed re-match without a bound and re-matches every host on the profile, not none" do
     stub_const("Advisories::Import::Changed::LIMIT", 0)
-    failed = EvaluationRun.create!(kind: "advisories", scope: EvaluationRun::Advisories.matching_scope(%w[linux]), state: "failed", finished_at: Time.current)
+    failed = EvaluationRun.create!(kind: "advisories", scope: EvaluationRun::Advisories.matching_scope(%w[linux], profile: "Debian:13"), state: "failed",
+                                   finished_at: Time.current)
     seen = matched_hosts
     run = import_and_run(kernel_cve(fixed: "6.12.80-1", modified: "2026-10-22T00:00:00Z"))
     expect(failed.reload).to have_attributes(state: "superseded", superseded_by_id: run.id)

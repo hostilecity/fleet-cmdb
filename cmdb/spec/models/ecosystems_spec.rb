@@ -145,6 +145,11 @@ RSpec.describe Ecosystems do
         expect(Advisories::Freshness::FEEDS - described_class::FEEDS).to eq([])
       end
 
+      # UB-MATCH (review of #461, N2): a Pro ecosystem's pockets are read for its own release only.
+      it "refuses a Pro ecosystem with no release to read its pockets for" do
+        expect(refused(pro_releases: {})).to eq("Ecosystems::PRO_RELEASES: Ubuntu:Pro:26.04:LTS is read for Pro fixes but names no release")
+      end
+
       it "refuses a fleet profile row that maps to no profile, or to one that is not its own verdicts ecosystem" do
         expect(refused(table: described_class::TABLE.merge([ "ubuntu", "24.04" ] => "Ubuntu:24.04:LTS")))
           .to eq('Ecosystems::TABLE: ["ubuntu", "24.04"] maps to Ubuntu:24.04:LTS, which is not a profile')

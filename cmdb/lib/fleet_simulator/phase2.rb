@@ -35,7 +35,8 @@ module FleetSimulator
     UBUNTU_PRO = "Ubuntu:Pro:26.04:LTS".freeze
     # The simulated packages' versions on Ubuntu, as Ubuntu's security updates number them.
     UBUNTU_VERSIONS = { VULNERABLE_VERSION => "1.4-1ubuntu0.1", FIXED_VERSION => "2.0-1ubuntu0.1" }.freeze
-    # Sources after the vulnerable ones whose only fix is in Ubuntu Pro's esm-apps pocket (UB-SPIKE: 697 such records),
+    # Sources after the vulnerable ones whose only fix is in Ubuntu Pro's esm-apps pocket (UB-SPIKE: 697 such records;
+    # named only under Ubuntu:Pro:26.04:LTS, as Canonical publishes nearly all of them, review of #461),
     # as for a universe package synced from Debian unchanged: installed at PRO_INSTALLED_VERSION, which no simulated
     # upgrade changes, with ESM's version convention for the fix.
     PRO_SOURCES = 10
@@ -94,8 +95,9 @@ module FleetSimulator
     def self.source_name(index) = format("simsrc-%03d", index)
 
     # One OSV record per vulnerable source, in the shape osv.dev publishes for Debian. With ubuntu, the same for
-    # Ubuntu:26.04:LTS in the shape Canonical publishes (a purl with the pocket), then the Pro-only fixes: a standard
-    # entry with no fix and a Ubuntu:Pro:26.04:LTS entry fixed in esm-apps.
+    # Ubuntu:26.04:LTS in the shape Canonical publishes (a purl with the pocket), then the Pro-only fixes: a
+    # Ubuntu:Pro:26.04:LTS entry fixed in esm-apps and no standard entry, the shape of 2,507 of the 2,512 live Pro entries
+    # for 26.04 in UB-SPIKE's archive (review of #461), which open findings since ADR 0036 Amendment 3.
     def self.advisory_records(modified: "2026-11-01T00:00:00Z", ubuntu: false)
       debian = Array.new(VULNERABLE_SOURCES) do |i|
         record(format("SIM-%04d", i + 1), modified, i, [ entry("Debian:13", i, FIXED_VERSION) ])
@@ -106,7 +108,7 @@ module FleetSimulator
       debian + Array.new(VULNERABLE_SOURCES) { |i| record(format("SIMU-%04d", i + 1), modified, i, [ entry(UBUNTU, i, fixed, pocket: "resolute") ]) } +
         Array.new(PRO_SOURCES) do |n|
           i = VULNERABLE_SOURCES + n
-          record(format("SIMU-PRO-%04d", n + 1), modified, i, [ entry(UBUNTU, i, nil, pocket: "resolute"), entry(UBUNTU_PRO, i, PRO_FIXED_VERSION, pocket: "esm-apps/resolute") ])
+          record(format("SIMU-PRO-%04d", n + 1), modified, i, [ entry(UBUNTU_PRO, i, PRO_FIXED_VERSION, pocket: "esm-apps/resolute") ])
         end
     end
 

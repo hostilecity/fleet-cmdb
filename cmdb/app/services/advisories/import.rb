@@ -310,6 +310,7 @@ module Advisories
       existing = Advisory.where(advisory_id: records.map(&:advisory_id)).index_by(&:advisory_id)
       @stored_ecosystems = AdvisoryPackage.where(advisory_id: existing.values.map(&:id)).distinct.pluck(:advisory_id, :ecosystem)
                                           .group_by(&:first).transform_values { |rows| rows.map(&:last).sort }
+      @stored_pockets = stored_pockets(existing.values.map(&:id), records)
       changes = records.select do |record|
         stored = existing[record.advisory_id]
         unless own?(record.package_keys.map(&:first)) && (stored.nil? || own?(@stored_ecosystems.fetch(stored.id, [])))
@@ -361,11 +362,31 @@ module Advisories
       had = @stored_ecosystems.fetch(stored.id, [])
       held = held_ecosystems(had - ecosystems)
       held.each { |ecosystem| @lost[ecosystem] << stored.id }
-      diff = (ecosystems.to_set ^ had.to_set) - held
+      diff = ((ecosystems.to_set ^ had.to_set) - held) | pockets_changed(record, stored)
       return false if diff.empty?
 
       @refilled[record.advisory_id] = diff
       true
+    end
+
+    # { advisory id => { [ecosystem, package] => pocket } } of the stored rows of ecosystems read for Pro fixes
+    # (Ecosystems.pocketed?), for pockets_changed. One read per batch, by the rows' unique index, and none for a batch
+    # whose records name no such ecosystem (every Debian batch; review of #461, N3).
+    def stored_pockets(ids, records)
+      pocketed = records.flat_map { |record| record.packages.map(&:ecosystem) }.uniq.select { |ecosystem| Ecosystems.pocketed?(ecosystem) }
+      return {} if ids.empty? || pocketed.empty?
+
+      AdvisoryPackage.where(advisory_id: ids, ecosystem: pocketed).pluck(:advisory_id, :ecosystem, :package, :pocket)
+                     .group_by(&:first).transform_values { |rows| rows.to_h { |_, ecosystem, package, pocket| [ [ ecosystem, package ], pocket ] } }
+    end
+
+    # The Pro ecosystems whose entries' pockets differ from the stored rows' (UB-MATCH): rows stored before
+    # advisory_packages.pocket existed read NULL, so a record as modified as before is written again once, and its Pro
+    # sources count as changed, which re-matches their chunks with the pocket.
+    def pockets_changed(record, stored)
+      had = @stored_pockets.fetch(stored.id, {})
+      record.packages.select { |p| Ecosystems.pocketed?(p.ecosystem) && had.key?([ p.ecosystem, p.package ]) && had[[ p.ecosystem, p.package ]] != p.pocket }
+            .to_set(&:ecosystem)
     end
 
     # #304 (review of #309, S2): in a full import, the releases kept only for backports that a stored record has and the
@@ -419,12 +440,11 @@ module Advisories
       ids = Advisory.upsert_all(rows, unique_by: :advisory_id, returning: %i[id advisory_id], record_timestamps: false,
                                       update_only: rows.first.keys - %i[advisory_id created_at]).rows.to_h(&:reverse)
       hand_to_triage(records, existing, ids)
-      stored_rows = AdvisoryPackage.where(advisory_id: ids.values).pluck(:advisory_id, :ecosystem, :package, :ranges, :fixed_version)
-                                   .map { |id, ecosystem, package, ranges, fixed| { "advisory_id" => id, "ecosystem" => ecosystem, "package" => package, "ranges" => ranges, "fixed_version" => fixed } }
-                                   .group_by { |row| row["advisory_id"] }
+      columns = %w[advisory_id ecosystem package ranges fixed_version pocket]
+      stored_rows = AdvisoryPackage.where(advisory_id: ids.values).pluck(*columns).map { |row| columns.zip(row).to_h }.group_by { |row| row["advisory_id"] }
       AdvisoryPackage.where(advisory_id: ids.values).delete_all
       packages = records.flat_map do |r|
-        r.packages.map { |p| { advisory_id: ids.fetch(r.advisory_id), ecosystem: p.ecosystem, package: p.package, ranges: p.ranges, fixed_version: p.fixed_version } }
+        r.packages.map { |p| { advisory_id: ids.fetch(r.advisory_id), ecosystem: p.ecosystem, package: p.package, ranges: p.ranges, fixed_version: p.fixed_version, pocket: p.pocket } }
       end
       packages += records.flat_map { |r| held!(r, ids.fetch(r.advisory_id), stored_rows.fetch(ids.fetch(r.advisory_id), [])) }.map(&:symbolize_keys)
       # In slices, so one heavy record's rows never make one huge statement (review of #423).

@@ -276,23 +276,42 @@ RSpec.describe "vulnerabilities rake tasks" do
   describe "vulnerabilities:rematch (#270: after a row is added to config/signed_sources.yml)" do
     include ActiveJob::TestHelper
 
-    def rematch(sources)
+    def rematch(sources, profile: nil)
       Rake::Task["vulnerabilities:rematch"].reenable
-      saved = ENV.fetch("SOURCES", nil)
+      saved = ENV.fetch("SOURCES", nil), ENV.fetch("PROFILE", nil)
       ENV["SOURCES"] = sources
+      ENV["PROFILE"] = profile
       Rake::Task["vulnerabilities:rematch"].invoke
     ensure
-      ENV["SOURCES"] = saved
+      ENV["SOURCES"], ENV["PROFILE"] = saved
     end
 
-    it "queues a background re-match of the sources in every supported ecosystem, labelled as a matching change" do
+    # UB-MATCH (from the review of #420): each profile gets the sources its family's signed-source rows map; linux is
+    # mapped by both families' rows (linux-signed-amd64, linux-signed), shim by Debian's only.
+    it "queues a background re-match of each source in the profiles whose family maps it, labelled as a matching change" do
       allow(VulnerabilityMatchJob).to receive(:perform_later)
       debian_host(packages: [ [ "linux-image-6.12.48+deb13-amd64", "6.12.48-1", "linux-signed-amd64" ], [ "shim-unsigned", "16.1-2~deb13u1", "shim" ] ])
-      expect { rematch(" shim , linux") }.to output(/\AQueued re-match \d+ for shim, linux in Debian:13: its progress is on the Data sources page\.\n\z/).to_stdout
+      lines = "for linux, shim in Debian:13; linux in Ubuntu:26.04:LTS: its progress is on the Data sources page.\n" \
+              "It names more than one distribution, so only a later re-match, never an advisory import, supersedes it.\n"
+      expect { rematch(" shim , linux") }.to output(/\AQueued re-match \d+ #{Regexp.escape(lines)}\z/).to_stdout
         .and not_output.to_stderr
       run = EvaluationRun.sole
-      expect(run).to have_attributes(kind: "advisories", scope: { "packages" => { "Debian:13" => %w[linux shim] }, "reason" => "matching" })
+      expect(run).to have_attributes(kind: "advisories", scope: { "packages" => { "Debian:13" => %w[linux shim], "Ubuntu:26.04:LTS" => %w[linux] }, "reason" => "matching" })
       expect(EvaluationRunJob).to have_been_enqueued.with(run.id)
+      expect { rematch("shim") }.to output(/\AQueued re-match \d+ for shim in Debian:13: its progress is on the Data sources page\.\n\z/).to_stdout
+      expect(EvaluationRun.last.scope["packages"]).to eq("Debian:13" => %w[shim]) # Ubuntu's rows map no shim
+    end
+
+    it "queues a source no row maps in every profile, and PROFILE= limits it to one" do
+      allow(VulnerabilityMatchJob).to receive(:perform_later)
+      debian_host(packages: [ [ "openssl", "3.5.0-1", "openssl" ], [ "linux-image-6.12.48+deb13-amd64", "6.12.48-1", "linux-signed-amd64" ] ])
+      expect { rematch("openssl") }.to output(/for openssl in Debian:13; openssl in Ubuntu:26.04:LTS: /).to_stdout
+      expect { rematch("linux", profile: "Ubuntu:26.04:LTS") }.to output(/\AQueued re-match \d+ for linux in Ubuntu:26.04:LTS: its progress is on the Data sources page\.\n\z/).to_stdout
+        .and output(/no stored package is built from linux/).to_stderr # only Debian's kernel is stored: PROFILE= scopes the check too
+      expect(EvaluationRun.order(:id).last.scope["packages"]).to eq("Ubuntu:26.04:LTS" => %w[linux])
+      expect { rematch("linux", profile: "Ubuntu:26.04:LTS+pro") }.to raise_error(SystemExit)
+        .and output("PROFILE=Ubuntu:26.04:LTS+pro is not a profile of the fleet: use one of Debian:13, Ubuntu:26.04:LTS\n").to_stderr
+      expect(EvaluationRun.count).to eq(2)
     end
 
     it "warns about a source no stored package is built from, and still queues the run" do
@@ -335,7 +354,8 @@ RSpec.describe "vulnerabilities rake tasks" do
     Rake::Task["vulnerabilities:validate_triage_checks"].reenable
     expect { Rake::Task["vulnerabilities:validate_triage_checks"].invoke }
       .to output("chunk_matches_base_valid: already validated\nvulnerability_findings_bucket_valid: already validated\n" \
-                  "vulnerability_findings_listener_valid: already validated\n").to_stdout
+                  "vulnerability_findings_listener_valid: already validated\nchunk_matches_pro_pocket_valid: already validated\n" \
+                  "advisory_packages_pocket_valid: already validated\n").to_stdout
   end
 
   describe "vulnerabilities:triage (VT-BUCKETS #259)" do

@@ -13,8 +13,10 @@ module Ecosystems
   # ecosystems, each in one role:
   # - verdicts: the advisories whose ranges give the profile's verdicts and fixes. Exactly one, listed first.
   # - backports: read only for the release's backports (BACKPORTS, #274, #304).
-  # - pro_fix: read only for the Ubuntu Pro fix beside a verdict (UB-MATCH's pro_fixed_version), never a verdict or a fix.
+  # - pro_fix: read only for the Ubuntu Pro fix beside a verdict (UB-MATCH's pro_fixed_version and pro_pocket), never a
+  #   verdict or a fix.
   # - pro: the Pro entry decides where it has one in an enabled pocket ("pockets"), otherwise the verdicts entry (UB-PRO).
+  #   Until UB-PRO builds that, it is read as pro_fix: the Pro fix is stored beside the verdict, never as its fix.
   # Every place where a profile meets an ecosystem reads this table: VulnerabilityMatcher::Chunks.touches and restamp!,
   # AdvisoryImport.covering, HostContext's "no advisory data", Advisories::Freshness, HostComplianceRead's
   # advisory_data_stale, and SignedSources (by "family"). "feed" names the advisory feed the profile's data comes from.
@@ -148,6 +150,23 @@ module Ecosystems
 
   def imported?(ecosystem) = imported.include?(ecosystem)
 
+  # The roles in which an ecosystem's entries are Ubuntu Pro fixes, published in a pocket (POCKETS).
+  PRO_ROLES = %w[pro_fix pro].freeze
+
+  # Whether some profile reads the ecosystem for Pro fixes (Ubuntu:Pro:26.04:LTS): the importer keeps each of its
+  # entries' pocket (advisory_packages.pocket, UB-MATCH).
+  def pocketed?(ecosystem) = readers(ecosystem).any? { |_, role| PRO_ROLES.include?(role) }
+
+  # The ecosystems a profile reads for Pro fixes beside its verdicts ("Ubuntu:26.04:LTS" -> ["Ubuntu:Pro:26.04:LTS"]),
+  # [] for none: matching stores their fix as chunk_matches.pro_fixed_version, never as the verdict's fix (UB-MATCH).
+  def pro_fix_ecosystems(profile) = reads(profile).select { |_, role| PRO_ROLES.include?(role) }.keys
+
+  # The release whose ESM pockets a Pro ecosystem's entries name (their purl's distro qualifier, "esm-apps/resolute"):
+  # an entry naming another release's pocket reads as "other", never a fix (review of #461, N2; Amendment 1, A1).
+  PRO_RELEASES = { "Ubuntu:Pro:26.04:LTS" => "resolute" }.freeze
+
+  def pro_release(ecosystem) = PRO_RELEASES[ecosystem]
+
   # The ecosystem a host ecosystem's backports are built from ("Debian:13" -> "Debian:14"), or nil.
   def backports_from(ecosystem) = BACKPORTS.dig(ecosystem, "from")
 
@@ -192,7 +211,8 @@ module Ecosystems
 
   # Refuses a malformed fleet profile, so the server does not start with one (config/initializers/ecosystems.rb). Raises
   # ArgumentError naming the first problem. The tables are arguments so specs can check broken ones.
-  def check!(profiles: PROFILES, table: TABLE, backports: BACKPORTS, managers: MANAGERS, refreshed: Advisories::Freshness::FEEDS, names: DISTRIBUTION_NAMES)
+  def check!(profiles: PROFILES, table: TABLE, backports: BACKPORTS, managers: MANAGERS, refreshed: Advisories::Freshness::FEEDS, names: DISTRIBUTION_NAMES,
+             pro_releases: PRO_RELEASES)
     unknown = refreshed - FEEDS
     raise ArgumentError, "Advisories::Freshness::FEEDS: #{unknown.join(', ')} is not a feed in Ecosystems::FEEDS" if unknown.any?
 
@@ -205,6 +225,9 @@ module Ecosystems
     backports.each_key { |key| raise ArgumentError, "Ecosystems::BACKPORTS: #{key} is not a profile" unless profiles.key?(key) }
     unnamed = table.values - names.keys
     raise ArgumentError, "Ecosystems::DISTRIBUTION_NAMES: #{unnamed.join(', ')} has no name for the fleet views" if unnamed.any?
+    pocketed = profiles.values.flat_map { |row| row["reads"].select { |_, role| PRO_ROLES.include?(role) }.keys }.uniq
+    released = pocketed - pro_releases.keys
+    raise ArgumentError, "Ecosystems::PRO_RELEASES: #{released.join(', ')} is read for Pro fixes but names no release" if released.any?
 
     true
   end
