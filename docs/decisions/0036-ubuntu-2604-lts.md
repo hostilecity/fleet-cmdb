@@ -448,9 +448,11 @@ Decided here (conservative; approved by the owner on 2026-12-08):
 |---|---|
 | Live `Ubuntu:Pro:26.04:LTS` entries | 2,512 |
 | …whose record also names the source under `Ubuntu:26.04:LTS` | 5 |
-| **(source, CVE) pairs with a Pro entry and no `Ubuntu:26.04:LTS` entry in any record** | **2,353**, across **169 sources** |
-| …with a Pro fix (`esm-apps/resolute`) | 583 |
-| …with no fix anywhere | 1,770 |
+| **(record, source) pairs naming the source under `Ubuntu:Pro:26.04:LTS` and not under `Ubuntu:26.04:LTS`** | **2,507**, in 2,465 records, across **169 sources** |
+| …with a Pro fix (`esm-apps/resolute`) | 737 |
+| …with no fix | 1,770 |
+
+The (record, source) count is the reproducible one: the verification of #461 imported the archive through the app and matched a host holding every 26.04 source, and this rule opened exactly 2,507 verdicts (737 with a Pro fix, 1,770 without), none with a fix, while no standard verdict changed. The first review's "2,353 (source, CVE) pairs, 583 with a Pro fix" counted per CVE instead, which depends on how a USN's CVEs are counted (2,343 and 573 counting `UBUNTU-CVE` ids only, 2,503 and 733 counting a USN's `upstream` ids too; 1,770 unfixed either way). The owner's decision quotes no count.
 
 So every ESM-Apps (universe) package's flaws were hidden on a standard host: `ffmpeg` 240 pairs, `imagemagick` 203, `netty` 100, and so on. That broke section 5 ("never hidden"; "Universe, honestly") and honesty rule 2.
 

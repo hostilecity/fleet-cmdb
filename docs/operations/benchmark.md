@@ -270,7 +270,7 @@ Page statements and database time (`bin/benchmark explain`, two rounds each; the
 | Open findings, 1,001 Debian package hosts | 4,454,450 | 4,454,450, with identical checksums (below) |
 | The pass (2,001 hosts) | 1,001 s | 362 s (the noise dominates) |
 
-On real data the effect depends on the host's universe packages: 2,353 (source, CVE) pairs in 169 sources (December 2026), so about 200 more for a host with `imagemagick`, 240 with `ffmpeg`, none for a host without ESM-Apps packages.
+On real data the effect depends on the host's universe packages: 2,507 (record, source) pairs in 169 sources (December 2026; 737 with a Pro fix), so about 200 more for a host with `imagemagick`, 240 with `ffmpeg`, none for a host without ESM-Apps packages.
 
 The Debian checksums, in both comparisons, are this SQL (the `chunk_matches` hash names every column `main` and this change share, not the whole row, which gains two columns; `chunk_evaluations` leaves out `evaluated_at` and the stamp, which a forced match moves):
 
