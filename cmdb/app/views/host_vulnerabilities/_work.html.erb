@@ -4,7 +4,8 @@
     summary (HostSummary), attention (Needs attention findings), untriaged and open (findings not triaged yet, and all open
     ones): with none triaged yet, no work is counted, so "Nothing to install" never stands for findings with no bucket.
     advisories_stale: whether the host's advisory data is stale, for the run badge (VT-SCORES #262); kev: KEV's freshness
-    (Signals::Freshness::Status, read once for the page), for the "No known exploited exposure" badge (#300). %>
+    (Signals::Freshness::Status, read once for the page), for the "No known exploited exposure" badge (#300); ecosystem: the
+    host's profile, to name the running kernel's modules package (UB-KERNEL #384). %>
 <% shown = HostVulnerabilitiesHelper::UPGRADES_LISTED %>
 <div class="work" id="work">
   <section class="sheet" aria-labelledby="work_heading">
@@ -24,10 +25,10 @@
             <code>apt upgrade</code> or the update task installs them.</li>
         <% end %>
         <% if work.kernel_install %>
-          <li><strong>Install the new kernel package</strong> (<code>apt full-upgrade</code>), then reboot. It clears <%= pluralize(work.kernel_install.advisories, "kernel advisory", plural: "kernel advisories") %> on the running kernel. The update task installs no new packages, so this step is manual.</li>
+          <li><strong>Install the new kernel package</strong> (<code>apt full-upgrade</code>), then reboot. It clears <%= pluralize(work.kernel_install.advisories, "kernel advisory", plural: "kernel advisories") %> on the running kernel<%= kernel_modules_words(work.kernel_install, local_assigns[:ecosystem]) %>. The update task installs no new packages, so this step is manual.</li>
         <% end %>
         <% if work.reboot %>
-          <li><strong>Reboot</strong> into the newer kernel, which is installed but not running. It clears <%= pluralize(work.reboot.advisories, "kernel advisory", plural: "kernel advisories") %> on the running kernel: an installed kernel does nothing until it is booted.</li>
+          <li><strong>Reboot</strong> into the newer kernel, which is installed but not running. It clears <%= pluralize(work.reboot.advisories, "kernel advisory", plural: "kernel advisories") %> on the running kernel<%= kernel_modules_words(work.reboot, local_assigns[:ecosystem]) %>: an installed kernel does nothing until it is booted.</li>
         <% elsif work.reboot_flag_only? %>
           <li id="work_reboot_flag"><strong>Reboot</strong>: the host reports that one is required<%= safe_join([ ", for ", safe_join(work.reboot_packages.first(shown).map { |p| tag.span(p, class: "mono") }, ", ") ]) if work.reboot_packages.present? %>. Until then, updated libraries may still be loaded in running programs.</li>
         <% end %>

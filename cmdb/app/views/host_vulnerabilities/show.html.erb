@@ -44,13 +44,20 @@
     <ul id="backport_list"><% b.packages.each do |p| %><li><%= link_to "#{p.name}:#{p.architecture}", package_vulnerabilities_host_path(@host, package: p.name), class: "mono" %> <span class="mono"><%= p.version %></span></li><% end %></ul>
     <% if b.more? %><p class="muted">Showing the first <%= b.packages.size %>.</p><% end %></div>
 <% end %>
+<%# A running kernel the applicability table does not know (UB-KERNEL #384, ADR 0036 honesty rule 4; approved mockup
+    ubuntu/states.html#hwe), from the evaluation's kernel_not_matched, above the buckets. The mockup's "(from <metapackage>)"
+    and its link to the Baseline panel come with UB-DEVIATIONS (#388), which reads the kernel metapackage. %>
+<% if evaluated && @evaluation&.kernel_not_matched %>
+  <div class="notice" role="status" id="kernel_not_matched"><strong>This host runs a kernel this server does not recognise; its kernel findings may be incomplete.</strong>
+    <p><% running = @host.inventory&.stable&.dig("kernel_version") %><% if running.present? %>Running <span class="mono"><%= running %></span>, which<% else %>The running kernel<% end %> no installed image of a known kernel source matches. Its kernel packages are triaged as ordinary packages, never Ignorable, and no reboot is suggested for them.</p></div>
+<% end %>
 <% if evaluated || @state_counts["all"].positive? %>
   <% link_params = { state: (@state unless @state == "open"), severity: @severity, signal: @signal, q: @query.presence, debian: @debian, triage: @ubuntu_chip, bucket: @bucket, rule: @rule }.compact %>
   <% if @sections && (@state_counts["open"].positive? || evaluated) %>
     <%= render "host_vulnerabilities/buckets", host: @host, counts: @bucket_counts, open: @state_counts["open"], work: @work, link_params:, bucket: @bucket %>
     <% kev = @signals.find { |status| status.signal == Signals::KEV } %>
     <%= render "host_vulnerabilities/work", host: @host, work: @work, summary: @summary, attention: @bucket_counts["attention"], untriaged: @bucket_counts["untriaged"], open: @state_counts["open"],
-                                             advisories_stale: @advisories_stale, kev: kev %>
+                                             advisories_stale: @advisories_stale, kev: kev, ecosystem: @evaluation&.ecosystem %>
     <%= render "host_vulnerabilities/score", summary: @summary, exposure: @exposure, signals: @signals if @exposure %>
   <% end %>
   <ul class="chips" aria-label="Filter findings by state" id="state_filters">
@@ -117,7 +124,7 @@
     <% end %>
     <%= render "host_vulnerabilities/sections", host: @host, sections: @sections, counts: @bucket_counts, link_params:, open: @query.present?, filtered:,
                                                 signals: @signals, triage: @triage, triage_status: @triage_status, triage_os: @triage_os, listeners: @listeners,
-                                                due_elsewhere: (@work.due_ids - @work.attention_ids).filter_map { |id| @decisions.for(id) } %>
+                                                due_elsewhere: (@work.due_ids - @work.attention_ids).filter_map { |id| @decisions.for(id) }, ecosystem: @evaluation&.ecosystem %>
   <% end %>
   <% if @state != "open" %>
     <section aria-labelledby="resolved_heading" id="resolved_findings">

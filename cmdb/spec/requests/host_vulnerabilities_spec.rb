@@ -364,7 +364,7 @@ RSpec.describe "Host vulnerabilities", :signed_in, type: :request do
     # Versioned kernel images only: not the metapackages, whose findings apt upgrade clears (review of #272, item 3).
     helpers = ApplicationController.helpers
     names = %w[linux-image-6.12.48+deb13-arm64 linux-image-6.12.48+deb13-amd64-unsigned linux-image-amd64 linux-image-cloud-amd64 linux-headers-amd64 linux-libc-dev]
-    expect(names.map { |name| helpers.kernel_fix_note(name, 1).present? }).to eq([ true, true, false, false, false, false ])
+    expect(names.map { |name| helpers.kernel_fix_note(name, 1, "Debian:13").present? }).to eq([ true, true, false, false, false, false ])
   end
 
   it "gives no kernel note to the linux-image-amd64 metapackage when it has a finding with a fix (as after #272)" do

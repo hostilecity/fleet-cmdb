@@ -3,7 +3,7 @@
     count; a filter says how many of them it keeps. keep-open stops a live refresh from closing one the operator
     opened. locals: host, sections, counts, link_params, open, filtered, signals, triage, triage_status, triage_os,
     listeners (VulnerabilityTriage::HostFacts.listener_coverage), due_elsewhere (decisions due whose advisory has no
-    finding in Needs attention). %>
+    finding in Needs attention), ecosystem (the host's profile, for the kernel fix note). %>
 <% common = { host:, sections:, signals:, triage:, triage_status:, triage_os:, link_params:, open: } %>
 <% kept = ->(n, total) { filtered && n != total ? " (#{number_with_delimiter(n)} match the filters)" : "" } %>
 <div data-controller="keep-open" data-action="turbo:before-morph-attribute->keep-open#protect" id="bucket_sections">
@@ -130,7 +130,7 @@
       <% else %>
         <p class="muted" id="untriaged_counts"><%= pluralize(number_with_delimiter(sections.untriaged.finding_count), "finding") %>: <%= severity_counts(sections.untriaged.severity_counts) %></p>
         <%= render "host_vulnerabilities/groups", host:, groups: sections.untriaged, caption: "Open findings not triaged yet, by package", id: "untriaged_list", open:, link_params:,
-                                                  pager_label: "Findings not triaged yet pages", cursor_prefix: "untriaged_", triage:, triage_status:, triage_os: %>
+                                                  pager_label: "Findings not triaged yet pages", cursor_prefix: "untriaged_", triage:, triage_status:, triage_os:, ecosystem: local_assigns[:ecosystem] %>
       <% end %>
     </div>
   </details>

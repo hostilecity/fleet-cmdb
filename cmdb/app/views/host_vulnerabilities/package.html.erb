@@ -44,7 +44,7 @@
       <p class="none-open"><strong>No findings.</strong></p>
     <% else %>
       <p><strong><%= number_with_delimiter(open_count) %> open</strong><%= " (#{number_with_delimiter(@package_counts['reopened'])} reopened)" if @package_counts["reopened"].positive? %>, <strong><%= number_with_delimiter(@package_counts["resolved"]) %> resolved</strong>.</p>
-      <% if (note = kernel_fix_note(@package, @open_fixable)) %><p class="muted"><%= note %></p><% end %>
+      <% if (note = kernel_fix_note(@package, @open_fixable, @evaluation&.ecosystem || @context&.ecosystem)) %><p class="muted"><%= note %></p><% end %>
       <%# The notes below are for the open findings on this page, so a package with thousands of findings draws one page of them. %>
       <% open.select(&:fixed_version).each do |finding| %>
         <p class="muted">For <span class="mono"><%= finding.advisory.advisory_id %></span>, the affected range the installed version is in is fixed in <span class="mono"><%= finding.fixed_version %></span>. Check the advisory for any other affected range before relying on a later version.</p>
