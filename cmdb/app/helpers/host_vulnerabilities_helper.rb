@@ -249,9 +249,9 @@ module HostVulnerabilitiesHelper
       details = { kev_dates: sections.kev_dates, epss_scores: (sections.epss_scores unless epss.nil? || epss.never?) }.compact
       VulnerabilityTriage::Reasons.sentence(rule, inputs, kev:, epss:, details:)
     elsif inputs
-      "When triaged: #{VulnerabilityTriage::Reasons::SUMMARIES.fetch(rule)} #{RETRIAGE_PENDING}"
+      "When triaged: #{VulnerabilityTriage::Reasons.summary(rule, finding_ecosystem(finding))} #{RETRIAGE_PENDING}"
     else
-      [ VulnerabilityTriage::Reasons::SUMMARIES.fetch(rule), *rule_qualifiers(rule, signals) ].join(" ")
+      [ VulnerabilityTriage::Reasons.summary(rule, finding_ecosystem(finding)), *rule_qualifiers(rule, signals) ].join(" ")
     end
     reason = tag.span(safe_join([ text, tag.span(rule, class: "rule-id") ]), class: [ "reason", BUCKET_CLASSES.fetch(VulnerabilityTriage::RULES.fetch(rule)) ])
     if rule == "O1" && decision
@@ -261,6 +261,31 @@ module HostVulnerabilitiesHelper
     else
       reason
     end
+  end
+
+  # The profile a finding was matched on, for its reason's words: the detail column when the finding was read with its
+  # details, else the one stored at its last transition.
+  def finding_ecosystem(finding) = finding.attributes["ecosystem"] || finding.attributes["last_ecosystem"]
+
+  # The Pro-only fix line's sentence (approved words table, "Pro-only fix count"): count of the attention Needs attention
+  # findings have a fix in Ubuntu Pro the host cannot install. On the standard profile it has no Pro; on a Pro profile
+  # (UB-PRO) the fix is in the ESM service it lacks, or, with both, outside the ESM services (A1).
+  def pro_fix_words(count, attention, ecosystem)
+    missing = Ecosystems::POCKETS - (Ecosystems::PROFILES.dig(ecosystem, "pockets") || [])
+    where = if missing == Ecosystems::POCKETS then "a security fix only in Ubuntu Pro, which this host does not have"
+    elsif missing.any? then "a security fix in #{missing.to_sentence}, which this host does not have enabled"
+    else "a security fix only outside the ESM services this fleet allows"
+    end
+    "#{number_with_delimiter(count)} of the #{number_with_delimiter(attention)} Needs attention findings #{count == 1 ? 'has' : 'have'} #{where}. " \
+      "They are counted in Needs attention, never as fixable."
+  end
+
+  # [rule, N3 kind] for a Needs attention finding, for its suggested controls (VulnerabilityTriage::Controls): the kind
+  # from its inputs as they read now, nil when they cannot be read or the rule is not N3 (every kind's control is then shown).
+  def triage_control_pair(finding, sections)
+    rule = VulnerabilityTriage.rule_for(finding.bucket_rule)
+    inputs = sections.inputs[finding.id]
+    [ rule, (VulnerabilityTriage.n3_kind(inputs) if rule == "N3" && inputs) ]
   end
 
   # A decision on a Low risk finding that is not O1 (an acceptance, or a control no longer in force), on its nested
@@ -338,10 +363,11 @@ module HostVulnerabilitiesHelper
 
   DECISION_ENDINGS = { "operator" => "was ended by an operator", "expired" => "expired", "fixed" => "ended when a fix appeared", "resolved" => "ended when its findings resolved" }.freeze
 
-  # A rule's row in the Low risk and Ignorable tables: its summary and the KEV and EPSS qualifiers that rule takes
-  # (they depend on the rule alone; review of #281, S2).
-  def rule_summary(rule, signals)
-    text = [ VulnerabilityTriage::Reasons::SUMMARIES.fetch(rule), *rule_qualifiers(rule, signals) ].join(" ")
+  # A rule's row in the Low risk and Ignorable tables: its summary in the words of the host's distribution (ecosystem:
+  # its profile; UB-TRIAGE-RULES #386) and the KEV and EPSS qualifiers that rule takes (they depend on the rule alone;
+  # review of #281, S2).
+  def rule_summary(rule, signals, ecosystem = nil)
+    text = [ VulnerabilityTriage::Reasons.summary(rule, ecosystem), *rule_qualifiers(rule, signals) ].join(" ")
     tag.span(safe_join([ text, tag.span(rule, class: "rule-id") ]), class: [ "reason", BUCKET_CLASSES.fetch(VulnerabilityTriage::RULES.fetch(rule)) ])
   end
 
@@ -467,7 +493,7 @@ module HostVulnerabilitiesHelper
   # and keeps the filters the tab applies to it: severity, text, and, under "All", the signal (the Debian chip is the
   # open list's only, as Ubuntu's chip is).
   def package_more_path(host, group, link_params:, section:, rule: nil, state: "open")
-    filters = state == "resolved" ? %i[severity signal q] : %i[severity signal q debian triage]
+    filters = state == "resolved" ? %i[severity signal q] : %i[severity signal q debian triage pro_fix]
     params = { package: group.package, arch: group.architecture, state:, section: (section unless state == "resolved"), rule: (rule if section == "rule"),
                **link_params.slice(*filters), after: HostPackageFindings.cursor_of(group.shown.last), from: "tab" }
     package_vulnerabilities_host_path(host, params.compact)
@@ -484,6 +510,7 @@ module HostVulnerabilitiesHelper
     words << "signal: #{PACKAGE_SIGNAL_WORDS.fetch(filters[:signal])}" if filters[:signal]
     words << "Debian: no security update planned" if filters[:debian]
     words << "Ubuntu: fix deferred or not planned" if filters[:triage]
+    words << "only fix in Ubuntu Pro, which this host cannot install" if filters[:pro_fix]
     words << "matching \u201c#{filters[:q]}\u201d" if filters[:q]
     words.join(", ")
   end
