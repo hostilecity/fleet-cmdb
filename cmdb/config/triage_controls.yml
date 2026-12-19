@@ -44,7 +44,7 @@ pro_only:
   distribution: Ubuntu
   kinds: [pro_only]
   text: >-
-    Its fix is only in Ubuntu Pro. Attach Ubuntu Pro with esm-infra and esm-apps (the op-works baseline allows it), or
+    Its fix is only in Ubuntu Pro. Attach Ubuntu Pro with esm-infra and esm-apps (op-works' baseline allows it), or
     remove the package, or keep it away from untrusted input.
 pro_service:
   rules: [N3]

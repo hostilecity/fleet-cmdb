@@ -42,6 +42,9 @@ class HostVulnerabilitiesController < ApplicationController
   QUERY_MAX = 100
   UBUNTU_CHIP = "deferred_or_ignored".freeze
   PRO_FIX = "only".freeze
+  # The findings the Pro-only fix line counts (host_compliance_counts' pro_fix_count): flagged and in Needs attention, so
+  # the filter lists exactly them whatever other bucket a host rule moved a flagged finding to (review of #467).
+  PRO_FIX_WHERE = { pro_fix: true, bucket: VulnerabilityTriage::BUCKETS.fetch("attention") }.freeze
 
   reads_from_replica only: %i[show package] # a caught-up replica when one is configured (#198)
   before_action :load_host_tab
@@ -84,7 +87,7 @@ class HostVulnerabilitiesController < ApplicationController
       end
       scope = FindingTriage.no_dsa(scope, release: @triage_release, status: @triage_status) if @debian
       scope = ubuntu_chip(scope) if @ubuntu_chip
-      scope = scope.where(pro_fix: true) if @pro_fix
+      scope = scope.where(PRO_FIX_WHERE) if @pro_fix
       scope = with_signal(scope) if @signal
       cursors = HostTriageSections::CURSORS.to_h { |section| [ section, [ params[:"#{section}_after"], params[:"#{section}_before"] ] ] }
       # With no open finding triaged yet, only the not-triaged section is drawn: no bucket reads 0 for them (#277 item 15).
@@ -278,7 +281,7 @@ class HostVulnerabilitiesController < ApplicationController
     scope = filtered(findings)
     scope = FindingTriage.no_dsa(scope, release: @triage_release, status: @triage_status) if @debian
     scope = ubuntu_chip(scope) if @ubuntu_chip
-    scope = scope.where(pro_fix: true) if @pro_fix
+    scope = scope.where(PRO_FIX_WHERE) if @pro_fix
     scope = with_signal(scope) if @signal
     scope = HostTriageSections.section_scope(scope, @section, @rule) if @section
     @arch ? scope.where(architecture: @arch) : scope
