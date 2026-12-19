@@ -27,6 +27,15 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 **Merge-order condition (ADR 0036 Amendment 3; verification of #461, 2026-12-14):** UB-TRIAGE-RULES (#386) must merge before any Ubuntu host is enrolled in production, and before the initiative is signed off. Until it does, a finding whose only fix is in Ubuntu Pro (UB-MATCH, #383) is never Fix available but sits in its base bucket, Low risk for most (521 of 737 on the 2026-12-08 archive), rather than Needs attention (N3). CD deploys every push to `main`, so the order is kept by enrolment, not by deploy. This issue's Pro-only rule covers those verdicts: every verdict with `pro_fixed_version` and no `fixed_version`, whether it came from a standard entry or from a Pro entry alone (Amendment 3).
 
+### As built (#386)
+
+- **Rules** (`VulnerabilityTriage`): a tracker entry names its tracker; Ubuntu's are read from the pockets the host's profile installs from (`UbuntuTriage::Pockets`), so "`needs_pro` false" in F2 is that filter: on the standard profile an ESM pocket's `released` row never reaches the host. `released`, `not_affected` and `dne` are final; every other status is open. A Pro fix the host cannot install (`VulnerabilityTriage.pro_blocked_fix?`: a `pro_fixed_version`, no `fixed_version`, and a `pro_pocket` the profile does not install from, `other` and null included) is N3, before `ignored`.
+- **The flag and the count:** `vulnerability_findings.pro_fix`, written by the transitions from the verdict; `host_compliance_summaries.pro_fix_count` counts the open Needs attention findings with it.
+- **The Pro-only fix line** (approved mockup `app-vulns.html#pro_fix_count`) is drawn under the bucket strip only when the count is above 0. It says "N of the M Needs attention findings have a security fix only in Ubuntu Pro, which this host does not have" (on a Pro profile, "in esm-apps, which this host does not have enabled", or "only outside the ESM services this fleet allows"); it omits the mockup's "(esm-apps)" since the count spans pockets. Its "Show them" link is `?pro_fix=only&bucket=attention#attn` (the finding's flag), not the mockup's `?rule=pro_only`, since a Pro-only fix is a kind of N3, not a rule of its own.
+- **Reasons:** `Reasons.sentence` words F1, F2, I3, I4, N3, L4 and L5 for Ubuntu (words table); N1 and N2 add the Pro sentence when the fix is Pro-blocked. `Reasons.summary(rule, ecosystem)` gives the Low risk and Ignorable tables' summaries in Ubuntu's words; L4 is one row ("Ubuntu deferred the fix, or rates it negligible …"), not the mockup's two, since the rows are per rule.
+- **Suggested controls:** `config/triage_controls.yml` entries take an optional `distribution` and, for N3, `kinds` (`end_of_life`, `ignored`, `pro_only`, `pro_service`, `pro_other`). A Ubuntu host gets `likely_exploited_ubuntu`, `ubuntu_will_not_fix`, `pro_only`, `pro_service` and `pro_other`, never Debian's.
+- **Upgrade:** a background re-match of the Ubuntu chunks ([upgrades.md](../../operations/upgrades.md)).
+
 ## Test notes
 
 - One spec row per row of ADR 0036's table, plus:

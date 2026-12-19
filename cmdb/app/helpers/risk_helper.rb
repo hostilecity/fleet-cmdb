@@ -10,7 +10,7 @@
 module RiskHelper
   # Chart geometry, in the SVG's own units (it scales to its box).
   CHART = { width: 720, height: 220, left: 56, right: 700, top: 20, bottom: 186 }.freeze
-  MARK_WORDS = { "advisories" => "an advisory import", "kev" => "a KEV import", "daily" => "the daily EPSS and Debian tracker re-triage",
+  MARK_WORDS = { "advisories" => "an advisory import", "kev" => "a KEV import", "daily" => "the daily EPSS, Debian tracker and Ubuntu triage re-triage",
                  "all" => "a full re-triage" }.freeze
 
   # One series of a chart: its name, CSS class (its dash pattern), and value per daily total.

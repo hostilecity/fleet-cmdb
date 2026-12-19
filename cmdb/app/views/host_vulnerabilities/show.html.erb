@@ -9,7 +9,7 @@
 <% end %>
 <%# Not evaluated also while the inventory names a release outside the fleet profile, before the next match says so (HostSummary). %>
 <% evaluated = @summary.vulnerabilities_evaluated? %>
-<% filtered = @severity || @query.present? || @debian || @ubuntu_chip || @signal %>
+<% filtered = @severity || @query.present? || @debian || @ubuntu_chip || @pro_fix || @signal %>
 <% unless evaluated %>
   <%= render "host_vulnerabilities/not_evaluated", host: @host, evaluation: @evaluation, context: @context, open_count: @state_counts["open"], summary: @summary %>
 <% end %>
@@ -52,9 +52,16 @@
     <p><% running = @evaluation.kernel_release %><% if running.present? %>Running <span class="mono"><%= running %></span>, which<% else %>The running kernel<% end %> no installed image of a known kernel source matches. Its kernel packages are triaged as ordinary packages, never Ignorable, and no reboot is suggested for them.</p></div>
 <% end %>
 <% if evaluated || @state_counts["all"].positive? %>
-  <% link_params = { state: (@state unless @state == "open"), severity: @severity, signal: @signal, q: @query.presence, debian: @debian, triage: @ubuntu_chip, bucket: @bucket, rule: @rule }.compact %>
+  <% link_params = { state: (@state unless @state == "open"), severity: @severity, signal: @signal, q: @query.presence, debian: @debian, triage: @ubuntu_chip, pro_fix: @pro_fix, bucket: @bucket, rule: @rule }.compact %>
   <% if @sections && (@state_counts["open"].positive? || evaluated) %>
     <%= render "host_vulnerabilities/buckets", host: @host, counts: @bucket_counts, open: @state_counts["open"], work: @work, link_params:, bucket: @bucket %>
+    <%# The Pro-only fix count (UB-TRIAGE-RULES #386, owner decision 6; approved mockup ubuntu/app-vulns.html#pro_fix_count, O9): a line
+        under the strip, not a fifth card, since those findings are inside Needs attention; drawn only above 0. %>
+    <% if @summary.pro_fix_count.positive? && @state == "open" %>
+      <p class="pro-line" id="pro_fix_count"><strong>Pro-only fix: <%= number_with_delimiter(@summary.pro_fix_count) %></strong>
+        <span><%= pro_fix_words(@summary.pro_fix_count, @bucket_counts["attention"], @evaluation&.ecosystem) %></span>
+        <%= link_to "Show them", vulnerabilities_host_path(@host, link_params.except(:bucket, :rule).merge(pro_fix: HostVulnerabilitiesController::PRO_FIX, bucket: "attention", anchor: "attn")) unless @pro_fix %></p>
+    <% end %>
     <% kev = @signals.find { |status| status.signal == Signals::KEV } %>
     <%= render "host_vulnerabilities/work", host: @host, work: @work, summary: @summary, attention: @bucket_counts["attention"], untriaged: @bucket_counts["untriaged"], open: @state_counts["open"],
                                              advisories_stale: @advisories_stale, kev: kev, ecosystem: @evaluation&.ecosystem %>
@@ -83,6 +90,7 @@
     <% if @state != "open" %><%= hidden_field_tag :state, @state, id: nil %><% end %>
     <% if @debian %><%= hidden_field_tag :debian, @debian, id: nil %><% end %>
     <% if @ubuntu_chip %><%= hidden_field_tag :triage, @ubuntu_chip, id: nil %><% end %>
+    <% if @pro_fix %><%= hidden_field_tag :pro_fix, @pro_fix, id: nil %><% end %>
     <% if @bucket %><%= hidden_field_tag :bucket, @bucket, id: nil %><% end %>
     <% if @rule %><%= hidden_field_tag :rule, @rule, id: nil %><% end %>
     <label>Severity<%= select_tag :severity, options_for_select([ [ "All severities", "" ] ] + Advisory::SEVERITIES.map { |s| [ s.capitalize, s ] }, @severity) %></label>
@@ -100,6 +108,9 @@
       <p><%= listening_unknown_text(@listening.coverage) %> <%= link_to "Show the findings without this filter", vulnerabilities_host_path(@host, link_params.except(:signal)) %></p></div>
   <% elsif @listening %>
     <p class="state-note" id="listening_filter"><%= listening_filter_text(@listening) %></p>
+  <% end %>
+  <% if @pro_fix %>
+    <p class="muted" id="pro_fix_filter">Showing the findings whose only fix is in Ubuntu Pro, which this host cannot install. <%= link_to "Show every finding", vulnerabilities_host_path(@host, link_params.except(:pro_fix, :bucket)) %></p>
   <% end %>
   <% if @bucket %>
     <p class="muted" id="bucket_filter">Showing <%= @bucket == "untriaged" ? "the findings not triaged yet" : bucket_name(@bucket) %> only. <%= link_to "Show every bucket", vulnerabilities_host_path(@host, link_params.except(:bucket, :rule)) %></p>
