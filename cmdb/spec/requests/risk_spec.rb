@@ -141,7 +141,7 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(page.css("#burn_fix line.event").size).to eq(2)
     expect(page.css("#burn_fix_numbers tbody tr").map { |tr| words(tr) }).to eq([
       "#{(Date.current - 4).iso8601} 20 Changed by an advisory import and a KEV import", "#{(Date.current - 3).iso8601} 26",
-      "#{(Date.current - 2).iso8601} No total recorded: the daily job did not run; runs that changed the buckets then are marked on the next day's row", "#{(Date.current - 1).iso8601} 12 Changed by the daily EPSS and Debian tracker re-triage"
+      "#{(Date.current - 2).iso8601} No total recorded: the daily job did not run; runs that changed the buckets then are marked on the next day's row", "#{(Date.current - 1).iso8601} 12 Changed by the daily EPSS and distribution triage re-triage"
     ])
     expect(page.css("#burn_fix text.axis").map(&:text).first(3)).to eq(%w[0 25 50])
     # Needs attention, with the accepted risks as a share of it (still counted), told apart by dash pattern and legend.

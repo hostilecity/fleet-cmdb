@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_19_386002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -544,6 +544,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
     t.text "os_version_id"
     t.text "distribution", collation: "C"
     t.text "distribution_name", collation: "C"
+    t.integer "pro_fix_count", default: 0, null: false
     t.index "((- cis_critical)), ((- cis_high)), ((- cis_medium)), ((- cis_low)), COALESCE(pass_rate, (2)::numeric), name_key, host_id", name: "host_compliance_summaries_cis_worst", where: "((enrollment_state)::text = 'active'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_tier\n    ELSE NULL::smallint\nEND) DESC NULLS LAST, (\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_points\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_exposure", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN work_items\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_work", where: "((enrollment_state)::text <> 'retired'::text)"
@@ -1283,6 +1284,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
     t.integer "bucket_rule", limit: 2
     t.boolean "kev"
     t.integer "listener", limit: 2
+    t.boolean "pro_fix", default: false, null: false
     t.index ["advisory_id"], name: "index_vulnerability_findings_on_advisory_id"
     t.index ["host_id", "advisory_id", "package", "architecture"], name: "index_vulnerability_findings_unique", unique: true
     t.index ["last_ecosystem", "last_source", "host_id"], name: "index_vulnerability_findings_fix_available", where: "(bucket = 1)", include: ["bucket_rule", "advisory_id"]
@@ -1667,7 +1669,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
         --   so a run never counts days the server could not see (S4 of the review of #305). A gap in package reports ends a
         --   run too (host_compliance_summaries_flush v03).
         -- v05 (VT-RISK-PAGE, #263): also vuln_kernel_not_running, the open findings in rule I1, and vuln_decisions_suspended,
-        -- the suspended decisions due (host_compliance_counts v05).
+        -- the suspended decisions due (host_compliance_counts v05). v06 (UB-TRIAGE-RULES, #386): also pro_fix_count, the
+        -- Needs attention findings whose only fix is in Ubuntu Pro the host cannot install (host_compliance_counts v07).
         IF host_ids IS NULL OR cardinality(host_ids) = 0 THEN
           RETURN;
         END IF;
@@ -1693,7 +1696,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
                exposure_tier = c.exposure_tier, exposure_points = c.exposure_points, vuln_kev_advisories = c.vuln_kev_advisories,
                vuln_fix_critical = c.vuln_fix_critical, vuln_attention_undecided = c.vuln_attention_undecided,
                work_upgrades = c.work_upgrades, work_kernel_install = c.work_kernel_install, work_reboot = c.work_reboot, work_items = c.work_items,
-               vuln_kernel_not_running = c.vuln_kernel_not_running, vuln_decisions_suspended = c.vuln_decisions_suspended,
+               vuln_kernel_not_running = c.vuln_kernel_not_running, vuln_decisions_suspended = c.vuln_decisions_suspended, pro_fix_count = c.pro_fix_count,
                fixable_critical_since = r.fixable_since, no_fixable_critical_since = r.run_since
           FROM host_compliance_counts(host_ids) c
           JOIN host_compliance_summaries o ON o.host_id = c.host_id
@@ -1714,14 +1717,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
                 s.vuln_fix, s.vuln_attention, s.vuln_low_risk, s.vuln_ignorable, s.vuln_kev_open,
                 s.exposure_tier, s.exposure_points, s.vuln_kev_advisories, s.vuln_fix_critical, s.vuln_attention_undecided,
                 s.work_upgrades, s.work_kernel_install, s.work_reboot, s.work_items, s.fixable_critical_since, s.no_fixable_critical_since,
-                s.vuln_kernel_not_running, s.vuln_decisions_suspended)
+                s.vuln_kernel_not_running, s.vuln_decisions_suspended, s.pro_fix_count)
                IS DISTINCT FROM
                (c.cis_passed, c.cis_failed, c.cis_not_readable, c.cis_critical, c.cis_high, c.cis_medium, c.cis_low,
                 c.vuln_critical, c.vuln_high, c.vuln_medium, c.vuln_low, c.vuln_unknown, c.vuln_evaluated,
                 c.vuln_fix, c.vuln_attention, c.vuln_low_risk, c.vuln_ignorable, c.vuln_kev_open,
                 c.exposure_tier, c.exposure_points, c.vuln_kev_advisories, c.vuln_fix_critical, c.vuln_attention_undecided,
                 c.work_upgrades, c.work_kernel_install, c.work_reboot, c.work_items, r.fixable_since, r.run_since,
-                c.vuln_kernel_not_running, c.vuln_decisions_suspended);
+                c.vuln_kernel_not_running, c.vuln_decisions_suspended, c.pro_fix_count);
       END;
       $function$
   SQL
@@ -2017,6 +2020,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
         -- v05 (VT-BUCKETS, #259): or an open one's triage bucket or KEV flag changed (a re-triage, or a host fact).
         -- v06 (VT-SCORES, #262): or its rule (K2 to K1 is a new kernel installed: a work item changes, not the bucket), its
         -- listener (exposure points), or its source package (the upgrades are counted by source).
+        -- v08 (UB-TRIAGE-RULES, #386): or its pro_fix flag (the host's Pro-only fix count).
         ELSIF TG_TABLE_NAME = 'vulnerability_findings' THEN
           IF TG_OP = 'INSERT' THEN
             EXECUTE 'SELECT ARRAY(SELECT DISTINCT n.host_id FROM new_rows n WHERE n.state = ANY ($1))' INTO host_ids USING open_states;
@@ -2032,7 +2036,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
                         OR (o.last_fixed_version IS NULL) <> (n.last_fixed_version IS NULL)
                         OR o.bucket IS DISTINCT FROM n.bucket OR o.kev IS DISTINCT FROM n.kev
                         OR o.bucket_rule IS DISTINCT FROM n.bucket_rule OR o.listener IS DISTINCT FROM n.listener
-                        OR o.last_source IS DISTINCT FROM n.last_source))
+                        OR o.last_source IS DISTINCT FROM n.last_source OR o.pro_fix IS DISTINCT FROM n.pro_fix))
             $q$ INTO host_ids USING open_states;
           END IF;
         END IF;
@@ -2427,7 +2431,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
 
   create_function :host_compliance_counts, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.host_compliance_counts(host_ids bigint[])
-       RETURNS TABLE(host_id bigint, cis_passed integer, cis_failed integer, cis_not_readable integer, cis_critical integer, cis_high integer, cis_medium integer, cis_low integer, vuln_critical integer, vuln_high integer, vuln_medium integer, vuln_low integer, vuln_unknown integer, vuln_evaluated boolean, vuln_fix integer, vuln_attention integer, vuln_low_risk integer, vuln_ignorable integer, vuln_kev_open integer, exposure_tier smallint, exposure_points integer, vuln_kev_advisories integer, vuln_fix_critical integer, vuln_attention_undecided integer, work_upgrades integer, work_kernel_install boolean, work_reboot boolean, work_items integer, vuln_kernel_not_running integer, vuln_decisions_suspended integer)
+       RETURNS TABLE(host_id bigint, cis_passed integer, cis_failed integer, cis_not_readable integer, cis_critical integer, cis_high integer, cis_medium integer, cis_low integer, vuln_critical integer, vuln_high integer, vuln_medium integer, vuln_low integer, vuln_unknown integer, vuln_evaluated boolean, vuln_fix integer, vuln_attention integer, vuln_low_risk integer, vuln_ignorable integer, vuln_kev_open integer, exposure_tier smallint, exposure_points integer, vuln_kev_advisories integer, vuln_fix_critical integer, vuln_attention_undecided integer, work_upgrades integer, work_kernel_install boolean, work_reboot boolean, work_items integer, vuln_kernel_not_running integer, vuln_decisions_suspended integer, pro_fix_count integer)
        LANGUAGE sql
        STABLE
       AS $function$
@@ -2479,6 +2483,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
         -- not evaluated now. Read from the inventory the host still has, one probe of its primary key, not from the summary's
         -- distribution: that copy is NULL while a re-enrollment is pending or redeemed (HostDistribution's rule) and 'unsynced'
         -- until the backfill reaches the row, and the host's last match is still the one from before its upgrade then.
+        -- v07 (UB-TRIAGE-RULES #386, owner decision 6 of ADR 0036): pro_fix_count, the open findings in Needs attention whose
+        -- only fix is one in Ubuntu Pro this host cannot install (vulnerability_findings.pro_fix, which the transitions write
+        -- from the verdict's Pro fix and the profile's ESM services), for the host tab's "Pro-only fix" line. Counted for every
+        -- host, as the bucket counts are; never in Fix available, the work, or the score's fix counts. Read in the same pass.
         -- The KEV, EPSS, and tracker sources' freshness is not here: it is a read-time qualifier, so a feed going stale
         -- rewrites no summary and never lowers a score.
         SELECT h.id,
@@ -2496,7 +2504,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
                scored.yes AND (vulns.reboot OR COALESCE(ha.reboot_required, false)),
                CASE WHEN scored.yes THEN vulns.upgrades + vulns.kernel_install::integer + (vulns.reboot OR COALESCE(ha.reboot_required, false))::integer END,
                vulns.kernel_not_running,
-               vulns.suspended_due
+               vulns.suspended_due,
+               vulns.pro_fix
           FROM (SELECT DISTINCT unnest(host_ids) AS id) h
           LEFT JOIN LATERAL (
             SELECT count(*) FILTER (WHERE r.result = 'pass')::integer AS passed,
@@ -2528,6 +2537,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
                    COALESCE(sum(g.kev_findings) FILTER (WHERE g.set = 0), 0)::integer AS kev_open,
                    COALESCE(sum(g.untriaged) FILTER (WHERE g.set = 0), 0)::integer AS untriaged,
                    COALESCE(sum(g.kernel_not_running) FILTER (WHERE g.set = 0), 0)::integer AS kernel_not_running,
+                   COALESCE(sum(g.pro_fix) FILTER (WHERE g.set = 0), 0)::integer AS pro_fix,
                    count(*) FILTER (WHERE g.set = 1 AND g.upgrade)::integer AS upgrades,
                    COALESCE(bool_or(g.kernel_install) FILTER (WHERE g.set = 0), false) AS kernel_install,
                    COALESCE(bool_or(g.reboot) FILTER (WHERE g.set = 0), false) AS reboot,
@@ -2554,6 +2564,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_385002) do
                        count(*) FILTER (WHERE f.kev) AS kev_findings,
                        count(*) FILTER (WHERE f.bucket IS NULL) AS untriaged,
                        count(*) FILTER (WHERE f.bucket_rule = 1) AS kernel_not_running,
+                       count(*) FILTER (WHERE f.bucket = 2 AND f.pro_fix) AS pro_fix,
                        -- rules F1 and F2 (5, 6) are package upgrades, K2 (4) a new kernel package, K1 (3) a reboot
                        bool_or(f.bucket_rule IN (5, 6)) AS upgrade,
                        bool_or(f.bucket_rule = 4) AS kernel_install,

@@ -11,7 +11,7 @@ class HostSummary
                  .map { |sql| Arel.sql(sql) }.freeze
 
   attr_reader :cis, :package_set, :vulnerability_evaluation, :open_by_severity, :open_by_bucket, :received, :open_tasks,
-              :intervals, :now, :scores, :work_done, :work_cleared, :badges
+              :intervals, :now, :scores, :work_done, :work_cleared, :badges, :pro_fix_count
 
   def initialize(host, now: Time.current)
     @now = now
@@ -122,6 +122,8 @@ class HostSummary
   # queries.
   def load_scores(host_id)
     row = HostComplianceSummary.find_by(host_id:)
+    # The host's Needs attention findings whose only fix is in Ubuntu Pro it cannot install (UB-TRIAGE-RULES #386).
+    @pro_fix_count = row&.pro_fix_count.to_i
     @scores = row && VulnerabilityExposure::Scores.from(row, packages_received_at: received["packages"])
     @work_done, cleared = VulnerabilityWorkEvent.where(host_id:, occurred_at: (now - HostVulnerabilityWork::WINDOW)..now)
                                                 .pick(Arel.sql("count(*)"), Arel.sql("COALESCE(sum(findings_cleared), 0)"))
