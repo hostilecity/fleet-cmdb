@@ -259,8 +259,21 @@ module HostVulnerabilitiesHelper
     elsif VulnerabilityTriage::RULES.fetch(rule) == "low_risk" && (other = sections.decisions&.for(finding.advisory_id))
       safe_join([ reason, decision_note(finding.host_id, other, sections.decisions) ].compact)
     else
-      reason
+      safe_join([ reason, pro_fix_note(finding, inputs) ].compact)
     end
+  end
+
+  # ESM services and what they carry, for the Pro-only fix note (approved mockup ubuntu/app-vulns.html#pro_only).
+  ESM_CARRIES = { "esm-apps" => "universe's fixes", "esm-infra" => "main's fixes" }.freeze
+
+  # Under a finding the Pro-only fix line counts (pro_fix, in Needs attention): that it is counted there, and which ESM
+  # service carries its fix when that is known.
+  def pro_fix_note(finding, inputs)
+    return unless finding.pro_fix && finding.bucket == VulnerabilityTriage::BUCKETS.fetch("attention")
+
+    pocket = inputs&.pro_pocket
+    where = (" Ubuntu's fix is in #{pocket}, the ESM service that carries #{ESM_CARRIES.fetch(pocket)}." if ESM_CARRIES.key?(pocket))
+    tag.span("Pro-only fix: counted above.#{where}", class: "state-note")
   end
 
   # The profile a finding was matched on, for its reason's words: the detail column when the finding was read with its
@@ -270,6 +283,9 @@ module HostVulnerabilitiesHelper
   # The Pro-only fix line's sentence (approved words table, "Pro-only fix count"): count of the attention Needs attention
   # findings have a fix in Ubuntu Pro the host cannot install. On the standard profile it has no Pro; on a Pro profile
   # (UB-PRO) the fix is in the ESM service it lacks, or, with both, outside the ESM services (A1).
+  # Worded from the profile alone: a fix outside the ESM services (A1) on a standard profile would read as "only in
+  # Ubuntu Pro" here, but no such fix reaches a host today (UB-SPIKE: only Livepatch notices have one, and they are
+  # skipped); each finding's own reason names it correctly.
   def pro_fix_words(count, attention, ecosystem)
     missing = Ecosystems::POCKETS - (Ecosystems::PROFILES.dig(ecosystem, "pockets") || [])
     where = if missing == Ecosystems::POCKETS then "a security fix only in Ubuntu Pro, which this host does not have"

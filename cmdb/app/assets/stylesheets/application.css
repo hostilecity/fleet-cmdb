@@ -742,6 +742,7 @@ pre.output { margin: 0; font-family: var(--mono); font-size: 0.8125rem; line-hei
 /* The Pro-only fix line under the bucket strip (UB-TRIAGE-RULES #386; approved mockup ubuntu/app-vulns.html#pro_fix_count). */
 .pro-line { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: baseline; margin: -0.25rem 0 1rem; padding: 0.5rem 0.75rem; background: var(--sheet); border: 1px solid var(--rule); border-left: 4px solid #b42318; border-radius: 0 4px 4px 0; font-size: 0.9375rem; }
 .pro-line strong { white-space: nowrap; }
+@media (max-width: 52rem) { .pro-line { margin-top: 0; } }
 
 /* Progress: native <meter> with a sentence beside it */
 .progress-line { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin: 0.25rem 0 0; }
