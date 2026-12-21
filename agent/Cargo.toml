@@ -58,7 +58,7 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring", "s
 # with a throwaway certificate authority generated per test (P1-A02). minisign generates throwaway
 # release keys and signs test manifests, so no key is checked in (P1-PACKAGING).
 [dev-dependencies]
-jsonschema = { version = "0.65.0", default-features = false }
+jsonschema = { version = "0.66.1", default-features = false }
 minisign = "0.11.0"
 rcgen = "0.14.10"
 
