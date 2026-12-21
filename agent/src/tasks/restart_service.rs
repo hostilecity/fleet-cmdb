@@ -316,7 +316,8 @@ mod tests {
     }
 
     /// A stand-in for systemctl (test code may run a shell): logs every call to `calls`, exits
-    /// `restart_exit` for restart, and answers is-active from the `active` file. After
+    /// `restart_exit` for restart, and answers is-active from the `active` file, or, after
+    /// [`FakeSystemctl::become_active_after`], by how often it was asked. After
     /// [`FakeSystemctl::hold_restart_until_asked`], restart first waits for the `asked` file.
     struct FakeSystemctl {
         dir: TempDir,
@@ -328,15 +329,17 @@ mod tests {
             let log = dir.path("calls");
             let active = dir.path("active");
             let hold = dir.path("hold");
+            let activating = dir.path("activating");
             let wait = wait_for_file(&dir.path("asked"));
             let script = dir.path("systemctl");
             std::fs::write(
                 &script,
                 format!(
-                    "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  restart) if [ -f '{hold}' ]; then {wait}; fi; echo restarting; exit {restart_exit} ;;\n  is-active) if [ -f '{active}' ]; then echo active; exit 0; fi; echo activating; exit 3 ;;\n  status) echo '  Active: failed'; exit 3 ;;\nesac\nexit 1\n",
+                    "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  restart) if [ -f '{hold}' ]; then {wait}; fi; echo restarting; exit {restart_exit} ;;\n  is-active) if [ -s '{activating}' ]; then sed -i 1d '{activating}'; echo activating; exit 3; fi; if [ -f '{active}' ]; then echo active; exit 0; fi; echo activating; exit 3 ;;\n  status) echo '  Active: failed'; exit 3 ;;\nesac\nexit 1\n",
                     log = log.display(),
                     active = active.display(),
                     hold = hold.display(),
+                    activating = activating.display(),
                 ),
             )
             .unwrap();
@@ -351,6 +354,13 @@ mod tests {
             } else {
                 let _ = std::fs::remove_file(path);
             }
+        }
+
+        /// Makes is-active answer `activating` the first `asks` times and `active` from then on. The
+        /// answer depends only on how often it was asked, never on how fast this machine is.
+        fn become_active_after(&self, asks: usize) {
+            std::fs::write(self.dir.path("activating"), "activating\n".repeat(asks)).unwrap();
+            self.set_active(true);
         }
 
         /// Makes restart wait until the agent has asked about a cancel at least once, and returns the
@@ -470,7 +480,15 @@ mod tests {
         assert_eq!(ran.details["unit_active"], false);
         let calls = systemctl.calls();
         assert_eq!(calls.first().unwrap(), "restart -- nginx.service");
-        assert!(calls.iter().filter(|c| c.starts_with("is-active")).count() >= 2);
+        // How often it was asked in `active_wait` depends on the machine's speed: a slow first answer
+        // can use up the whole wait. `a_unit_that_becomes_active_while_activating_succeeds` pins that it
+        // is asked again.
+        let asks = &calls[1..calls.len() - 1];
+        assert!(!asks.is_empty());
+        assert!(
+            asks.iter().all(|c| c == "is-active -- nginx.service"),
+            "{calls:?}"
+        );
         assert_eq!(
             calls.last().unwrap(),
             "status --no-pager --full --lines=20 -- nginx.service"
@@ -481,17 +499,34 @@ mod tests {
 
     #[test]
     fn a_unit_that_becomes_active_while_activating_succeeds() {
+        // The fake counts the asks, so no timer races them (#466). The wait is far longer than three
+        // asks take, so only a hang could use it up.
         let systemctl = FakeSystemctl::new(0);
-        let registry = registry(systemctl.task(vec![]), allowing(&["nginx.service"]));
-        let ran = thread::scope(|scope| {
-            scope.spawn(|| {
-                thread::sleep(Duration::from_millis(120));
-                systemctl.set_active(true);
-            });
-            run(&registry, "nginx.service")
-        });
+        systemctl.become_active_after(2);
+        let task = RestartService {
+            active_wait: Duration::from_secs(120),
+            recheck: Duration::from_millis(1),
+            ..systemctl.task(vec![])
+        };
+        let registry = registry(task, allowing(&["nginx.service"]));
+        let ran = run(&registry, "nginx.service");
         assert_eq!(ran.outcome, Outcome::Succeeded, "{}", ran.output);
-        assert!(ran.output.contains("activating\n"), "{}", ran.output);
+        assert_eq!(ran.details["unit_active"], true);
+        assert_eq!(
+            systemctl.calls(),
+            [
+                "restart -- nginx.service",
+                "is-active -- nginx.service",
+                "is-active -- nginx.service",
+                "is-active -- nginx.service",
+            ]
+        );
+        assert_eq!(
+            ran.output.matches("activating\n").count(),
+            2,
+            "{}",
+            ran.output
+        );
     }
 
     #[test]
