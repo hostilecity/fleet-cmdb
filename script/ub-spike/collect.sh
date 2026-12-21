@@ -1083,6 +1083,20 @@ MAC = re.compile(r"(?<![0-9A-Za-z:])([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})(?![0-
 # User information runs to the last "@" before the host, so a password with "/" or "@" is covered.
 URL_HOST = re.compile(r"[a-z][a-z0-9+.-]*://(?:[^\s\"'<>]*@)?(\[[^\]]+\]|[^/\s:\"'\]]+)", re.I)
 USERINFO = re.compile(r"([a-z][a-z0-9+.-]*://)[^\s\"'<>]*@", re.I)
+# apt's own placeholders in `apt-config dump` ("https://changelogs.ubuntu.com/changelogs/pool/@CHANGEPATH@/changelog")
+# look like user information. Only these two words, only after a plain host and "/", and only when no "@" follows, are
+# hidden from the URL patterns, so a password that happens to hold one is still removed.
+APT_PLACEHOLDER = re.compile(r"(://[A-Za-z0-9.-]+/[^\s\"'<>@]*)@(CHANGEPATH|SNAPSHOTID)@(?![^\s\"'<>]*@)")
+
+
+def hide_placeholders(text):
+    return APT_PLACEHOLDER.sub("\\1\x01\\2\x01", text)
+
+
+def show_placeholders(text):
+    return re.sub("\x01(CHANGEPATH|SNAPSHOTID)\x01", r"@\1@", text)
+
+
 NETWORK_FILES = ("sshd", "ssh.socket", "nft", "ufw", "sources", "apt-config", "resolv", "uaclient",
                  "network", "listen", "systemctl", "environment", "status.json", "proxy")
 # Columns that hold versions, where a dotted quad is a version and not an address.
@@ -1128,7 +1142,7 @@ def addresses_in(text):
 def hosts_in(text):
     """URL hosts in text, split into names and addresses (an IPv6 literal loses its brackets)."""
     names, ips = set(), set()
-    for h in URL_HOST.findall(text):
+    for h in URL_HOST.findall(hide_placeholders(text)):
         h = h.strip("[]")
         (ips if as_ip(h) is not None else names).add(h)
     return names, ips
@@ -1279,7 +1293,9 @@ def build_map():
             new = f"host-{other}.example.lan"
         rep.append((name_rx(name.rstrip(".")), new, "hostname", name.rstrip(".")))
     for d in sorted(domains, key=len, reverse=True):
-        if d.lower() in GENERIC or PUBLIC_HOSTS.search(d.lower()):
+        # systemd-resolved writes "search ." when there is no search domain: the root names nothing, and
+        # replacing it would rewrite every full stop that stands alone.
+        if not d.strip(".") or d.lower() in GENERIC or PUBLIC_HOSTS.search(d.lower()):
             continue
         rep.append((label_rx(d), "example.lan", "domain", d))
     for i, mac in enumerate(sorted(macs)):
@@ -1381,7 +1397,8 @@ def sanitise(root, skip_dirs):
                 continue
             text = raw.decode("utf-8", "surrogateescape")
             orig = text
-            text, n = USERINFO.subn(r"\1<redacted>@", text)
+            text, n = USERINFO.subn(r"\1<redacted>@", hide_placeholders(text))
+            text = show_placeholders(text)
             counts["url_credentials"] += n
             vcols = tsv_version_columns(fn, text)
 
@@ -1725,8 +1742,9 @@ cap "$H/apt-lists.txt" ls -l /var/lib/apt/lists
 KREL=$(uname -r)
 {
   echo "running release: $KREL"
-  echo "owners of /lib/modules/$KREL and /boot/vmlinuz-$KREL:"
-  dpkg-query -S "/lib/modules/$KREL" "/boot/vmlinuz-$KREL" 2>&1 | sed 's/^/  /'
+  # dpkg knows the modules by their merged path, /usr/lib/modules.
+  echo "owners of /usr/lib/modules/$KREL and /boot/vmlinuz-$KREL:"
+  dpkg-query -S "/usr/lib/modules/$KREL" "/boot/vmlinuz-$KREL" 2>&1 | sed 's/^/  /'
   echo "installed packages named after the running release:"
   awk -F '\t' -v r="$KREL" 'index($2, r) {print "  " $2 " (source " $5 ", " $4 ")"}' "$H/dpkg-query.tsv"
   echo "archive binaries named after the running release (source linux, linux-signed, linux-meta):"

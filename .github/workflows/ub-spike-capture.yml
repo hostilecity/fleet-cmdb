@@ -1,0 +1,70 @@
+# Captures what a stock Ubuntu 26.04 server cloud image looks like to the fleet agent (UB-SPIKE, #379): runs
+# script/ub-spike/collect.sh and vm-steps.sh on a throwaway VM and prints the sanitised result to the job log
+# (vm-capture.sh says how to read it back). Run by hand only, when Ubuntu ships a new point release or the
+# fixtures under agent/tests/fixtures/ubuntu/ need refreshing: Actions > Ubuntu capture > Run workflow.
+#
+# It captures a cloud image, not op-works' hardened image, and never attaches Ubuntu Pro. The image, its checksum
+# and the signing key are the ones pinned in agent-vm.yml, so there is one pin to move.
+#
+# GitHub-hosted, never self-hosted: the repository is public.
+name: Ubuntu capture
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    name: Capture a stock Ubuntu 26.04 cloud image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check the scripts
+        run: |
+          shellcheck -x script/ub-spike/*.sh
+          python3 -I script/ub-spike/test_collect.py
+
+      - name: Install QEMU and let the runner user use KVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage
+          sudo chmod 0666 /dev/kvm || echo "no /dev/kvm on this runner: the VM will use TCG"
+
+      - name: Read the image pinned in agent-vm.yml
+        run: |
+          set -eu
+          sed -n "s/^  \(UBUNTU_[A-Z0-9_]*\): '\{0,1\}\([^' ]*\)'\{0,1\}\$/\1=\2/p" .github/workflows/agent-vm.yml | tee "$RUNNER_TEMP/pins"
+          [ "$(grep -c '=.' "$RUNNER_TEMP/pins")" = 5 ] || { echo "::error::expected 5 UBUNTU_ settings in agent-vm.yml"; exit 1; }
+          cat "$RUNNER_TEMP/pins" >> "$GITHUB_ENV"
+
+      - name: Download the image and check it against the signed checksums and the pin
+        run: |
+          set -eu
+          base="$UBUNTU_CLOUD_BASE/$UBUNTU_IMAGE_BUILD"
+          mkdir -p "$RUNNER_TEMP/image" && cd "$RUNNER_TEMP/image"
+          curl -fsSL --retry 3 -O "$base/SHA256SUMS" -O "$base/SHA256SUMS.gpg" -O "$base/$UBUNTU_IMAGE_NAME"
+          scripts="$GITHUB_WORKSPACE/agent/scripts"
+          "$scripts/verify-signed-sums.sh" SHA256SUMS SHA256SUMS.gpg "$scripts/ubuntu-cloudimg-signing-key.asc" "$UBUNTU_SIGNING_KEY"
+          # The signed list must name the pinned checksum for this file, and the file must match it.
+          awk -v n="$UBUNTU_IMAGE_NAME" -v s="$UBUNTU_IMAGE_SHA256" '{ f = $2; sub(/^\*/, "", f) } f == n && $1 == s { ok = 1 } END { exit !ok }' SHA256SUMS
+          echo "$UBUNTU_IMAGE_SHA256  $UBUNTU_IMAGE_NAME" | sha256sum -c -
+
+      - name: Capture
+        run: script/ub-spike/vm-capture.sh "$RUNNER_TEMP/image/$UBUNTU_IMAGE_NAME" "$RUNNER_TEMP/capture"
+
+      - name: The VM's console, if the capture failed
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/capture/console.log" || true
+
+      - name: Upload the capture
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ub-spike-vm
+          path: ${{ runner.temp }}/capture/ub-spike-vm.tar.xz
+          retention-days: 14

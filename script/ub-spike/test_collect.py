@@ -142,6 +142,16 @@ class Sanitise(Base):
         self.assertIn("subsystem sftp internal-sftp", out)
         self.assertIn("x db.example.lan example.lan", out)
 
+    def test_the_root_search_domain_is_not_a_domain(self):
+        # `search .` in resolv.conf, which systemd-resolved writes on a host with no search domain.
+        DOMAINS.add(".")
+        try:
+            self.put("config/notes.txt", "one . two ... x.internal\n")
+            self.run_all()  # the leak check passes too
+        finally:
+            DOMAINS.discard(".")
+        self.assertEqual(self.get("config/notes.txt"), "one . two ... x.example.lan\n")
+
     def test_ipv6_mirror_with_port_in_apt_list_names(self):
         self.put("host/apt-lists.txt", "-rw-r--r-- 1 root root 9 fd00:abcd:12::9:3142_ubuntu_dists_resolute_InRelease\n")
         self.run_all()
@@ -161,6 +171,14 @@ class Sanitise(Base):
         self.assertEqual(names, {"proxy.corp-example.internal"})
         names, ips = u.hosts_in("deb http://[fd00:abcd:12::9]:3142/ubuntu resolute main")
         self.assertEqual(ips, {"fd00:abcd:12::9"})
+
+    def test_apt_placeholders_are_not_credentials(self):
+        line = 'Acquire::Changelogs::URI::Origin::Ubuntu "https://changelogs.ubuntu.com/changelogs/pool/@CHANGEPATH@/changelog";\n'
+        self.put("config/apt-config-dump.txt", line + 'X "http://bob:p@CHANGEPATH@mirror.corp-example.internal/";\n')
+        self.run_all()
+        self.assertEqual(self.get("config/apt-config-dump.txt"), line + 'X "http://<redacted>@host-1.example.lan/";\n')
+        names, _ips = u.hosts_in(line)
+        self.assertEqual(names, {"changelogs.ubuntu.com"})
 
     def test_url_credentials(self):
         self.put("config/apt-config-dump.txt", 'Acquire::http::Proxy "http://bob:hunter2@mirror.corp-example.internal:3128";\n')
