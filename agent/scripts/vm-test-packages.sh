@@ -6,6 +6,9 @@
 #   vm-test-packages.sh build NAME VERSION [POSTINST [CONTROL]]
 #                                                       /srv/fvt/debs/NAME_VERSION_all.deb; CONTROL is
 #                                                       one more control field, e.g. "Conflicts: x"
+#   vm-test-packages.sh repack NAME SUFFIX              the installed package NAME again, with its own files and
+#                                                       maintainer scripts and SUFFIX added to its version; prints
+#                                                       the file's name (a real libc6 upgrade, #487)
 #   vm-test-packages.sh publish DEB...                  the local repository lists exactly these, with a
 #                                                       Release file; /srv/fvt/debs/DEB.index, if present, holds
 #                                                       more fields for DEB's entry in the index
@@ -79,6 +82,26 @@ case ${1:?} in
         dpkg-deb --root-owner-group --build "$d" "/srv/fvt/debs/${name}_${version}_all.deb" > /dev/null
         rm -rf "$d"
         ;;
+    repack)
+        name=${2:?} suffix=${3:?}
+        arch=$(dpkg-query -W -f '${Architecture}' "$name") version=$(dpkg-query -W -f '${Version}' "$name")$suffix
+        d=$(mktemp -d)
+        mkdir -p "$d/DEBIAN" /srv/fvt/debs
+        for file in preinst postinst prerm postrm config templates triggers shlibs symbols conffiles; do
+            for info in "/var/lib/dpkg/info/$name:$arch.$file" "/var/lib/dpkg/info/$name.$file"; do
+                [ ! -f "$info" ] || cp -p "$info" "$d/DEBIAN/$file"
+            done
+        done
+        dpkg-query -s "$name" | awk -v version="$version" '/^[^ ]/ { skip = /^(Status|Conffiles|Config-Version):/ } skip { next } /^Version:/ { $0 = "Version: " version } { print }' > "$d/DEBIAN/control"
+        # Directories come with their files; what the image leaves out (documentation) is left out here too.
+        dpkg-query -L "$name" | while read -r path; do
+            { [ ! -L "$path" ] && [ ! -f "$path" ]; } || cp -a --parents "$path" "$d"
+        done
+        chmod 0755 "$d"
+        dpkg-deb --root-owner-group -Zgzip -z1 --build "$d" "/srv/fvt/debs/${name}_${version}_$arch.deb" > /dev/null
+        rm -rf "$d"
+        echo "${name}_${version}_$arch.deb"
+        ;;
     publish)
         # FVT_REPO and FVT_SUITE pick another repository: the security-pocket check uses /srv/fvt/secrepo, suite
         # fvt-security (UB-TASKS).
@@ -107,7 +130,7 @@ case ${1:?} in
         chmod -R a+rX /srv/fvt
         ;;
     *)
-        echo "usage: vm-test-packages.sh build|publish ..." >&2
+        echo "usage: vm-test-packages.sh build|repack|publish ..." >&2
         exit 2
         ;;
 esac

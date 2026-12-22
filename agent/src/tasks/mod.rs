@@ -117,6 +117,7 @@ mod tests {
         let registry = executor::Registry::production(
             TaskSettings::default(),
             std::sync::Arc::new(crate::report::Refresh::new()),
+            crate::libc_watch::LibcWatch::new(std::path::Path::new("/nonexistent")),
         );
         let mut implemented = IMPLEMENTED.to_vec();
         implemented.sort_unstable();

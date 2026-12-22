@@ -168,8 +168,9 @@ module AgentTasks
     OpenSSL::Digest::SHA256.hexdigest(JSON.generate(fields))
   end
 
+  # A null says nothing and is dropped, except for reboot_required: the agent could not tell, which is not a no (#487).
   def details(payload)
-    kept = payload["details"].is_a?(Hash) ? payload["details"].slice(*DETAIL_KEYS).compact : {}
+    kept = payload["details"].is_a?(Hash) ? payload["details"].slice(*DETAIL_KEYS).reject { |key, value| value.nil? && key != "reboot_required" } : {}
     kept.presence
   end
 

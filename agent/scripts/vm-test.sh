@@ -135,6 +135,9 @@
 #                            needrestart's stock configuration. Only "no reboot" and "no task unit left"
 #                            fail it. These are UB-SPIKE's VM questions (#379) as far as a cloud image
 #                            answers them.
+#   libc6 alone              the installed libc6 again with a higher version, its own files and maintainer scripts:
+#                            its script does not write /run/reboot-required in the task's unit, and the task's
+#                            result and the inventory still say that a reboot is required, until one (#487)
 #
 # Last, recovery mode (#180, ADR 0030), with two more builds: fleet-agent-1.1.0, the VM fault build
 # (src/vm_fault.rs; `VM_FAULT=1 update-smoke-build.sh`), and fleet-agent-1.1.1, a normal build:
@@ -1983,6 +1986,74 @@ ubuntu_archive_measured() {
     printf '%s' "measured: $(task_result | jq -r '.outcome + (if .reason then " (" + .reason + ")" else "" end)'); upgraded $(task_result | jq -r '.details.packages_upgraded // "unknown"'), phased $(task_result | jq -c '.details.packages_phased // "unknown"'), reboot flag $(vm 'test -e /run/reboot-required && echo written || echo absent') ($(vm 'cat /run/reboot-required.pkgs 2>/dev/null | tr "\n" " "' || true)); no reboot" > "$tmp/last-result"
 }
 
+# What the maintainer scripts installed here do about the reboot flag, and which of them first ask whether they run in a
+# chroot (#487).
+reboot_flag_scripts() {
+    # shellcheck disable=SC2016 # expanded in the guest
+    vm 'cd /var/lib/dpkg/info && for f in *.preinst *.postinst *.triggers; do
+            grep -qE "reboot-required|notify-reboot" "$f" || continue
+            if grep -qE "ischroot|systemd-detect-virt|is_chroot" "$f"; then echo "  $f: writes the flag, and asks whether it is in a chroot"; else echo "  $f: writes the flag"; fi
+        done; ls -l /etc/kernel/postinst.d/ 2> /dev/null | grep -i notif || true; ls -l /usr/share/update-notifier/notify-reboot-required 2>&1' || true
+}
+
+# libc6 alone upgraded by the task (#487): the installed libc6 again, with its own files and maintainer scripts and a higher
+# version. Its script skips /run/reboot-required in the task's unit, whose mount namespace makes ischroot say yes, and
+# every running program still uses the old library: the task and the inventory say that a reboot is required, until one.
+libc_upgrade_needs_reboot() {
+    local boot deb flag check
+    # The command install-agent.md gives to find a VM whose libc6 was replaced in this boot, as it stands there.
+    # shellcheck disable=SC2016 # the text of the command
+    check=$(grep -F '[ "$(stat -c %Z ' "$here/../../docs/operations/install-agent.md") || fail "install-agent.md no longer has the libc6 check"
+    documented_check() { vm "$check || true"; }
+    # shellcheck disable=SC2016 # expanded in the guest
+    vm 'dpkg --remove --force-remove-reinstreq fvt-hang > /dev/null 2>&1; dpkg --configure -a > /dev/null 2>&1
+        mkdir -p /root/vm-test-sources-379 && find /etc/apt/sources.list.d -maxdepth 1 -type f -exec mv {} /root/vm-test-sources-379/ \;
+        rm -f /etc/apt/sources.list; echo "deb [trusted=yes] file:/srv/fvt/repo ./" > /etc/apt/sources.list.d/fvt.list'
+    # What needs the very same version (libc6-dev on Ubuntu's image) would make apt hold libc6 back.
+    # shellcheck disable=SC2016 # expanded in the guest
+    vm 'same=$(dpkg-query -W -f "\${binary:Package}\t\${db:Status-Abbrev}\t\${Pre-Depends}, \${Depends}\n" | grep -E "\bii " | grep -E "libc6(:[a-z0-9]+)? \(= " | cut -f 1)
+        echo "packages that need this very libc6: ${same:-none}" | tr "\n" " "; echo
+        [ -z "$same" ] || NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get -q -y remove $same > /dev/null' 2>&1
+    deb=$(vm 'bash /tmp/vm-test-packages.sh repack libc6 +fvt1') || fail "libc6 was not packed again"
+    vm "bash /tmp/vm-test-packages.sh publish '$deb'"
+    # From a boot of its own, so nothing before it counts.
+    reboot_vm soft
+    vm 'systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service 2> /dev/null || true'
+    put "$tmp/task-unit.sh" /tmp/vm-test-task-unit.sh
+    echo "maintainer scripts and the reboot flag:"; reboot_flag_scripts
+    echo "ischroot in a root shell: $(vm 'ischroot && echo yes || echo no'); in the task's unit: $(vm '. /tmp/vm-test-task-unit.sh; in_task_unit /usr/bin/ischroot && echo yes || echo no')"
+    ! vm_ok 'test -e /run/reboot-required' || fail "/run/reboot-required exists right after a boot"
+    fresh_reports
+    wait_until "an inventory report before the upgrade" 60 inventory_since_now
+    jq -e '.reboot_required == null' "$stub/inventory.json" > /dev/null || fail "the inventory asks for a reboot right after one"
+    # shellcheck disable=SC2016 # expanded in the guest
+    echo "stat, date and uptime here: $(vm 'for c in stat date uptime; do readlink -f "$(command -v $c)"; done' | tr '\n' ' ')"
+    [ -z "$(documented_check)" ] || fail "the documented check says '$(documented_check)' before libc6 was upgraded"
+    boot=$(boot_id)
+    run_task "$1" 3600
+    expect_task succeeded '' 600
+    [[ "$(version_of libc6)" == *+fvt1 ]] || fail "libc6 was not upgraded: $(version_of libc6)"
+    task_result | jq -e '.details.packages_upgraded == 1' > /dev/null || fail "not libc6 alone: $(task_result | jq -c .details)"
+    flag=$(vm 'test -e /run/reboot-required && echo written || echo absent')
+    echo "after the task: /run/reboot-required $flag; $(task_result | jq -c .details)"
+    task_result | jq -r .output | grep -E 'reboot|no service|old code' || true
+    [ "$(boot_id)" = "$boot" ] || fail "the VM rebooted"
+    fresh_reports
+    wait_until "an inventory report after the upgrade" 60 inventory_since_now
+    echo "inventory: $(jq -c '{reboot_required, reboot_required_packages}' "$stub/inventory.json")"
+    [ "$(documented_check)" = reboot ] || fail "the documented check says '$(documented_check)' after libc6 was upgraded, not 'reboot'"
+    [ "$flag" = absent ] || fail "/run/reboot-required was written: this no longer tests what the agent finds itself"
+    task_result | jq -e '.details.reboot_required == true' > /dev/null || fail "the task does not say that a reboot is required (flag file: $flag)"
+    output_has 'libc6 was replaced since the VM started and running programs still use the old one'
+    jq -e '.reboot_required == true and (.reboot_required_packages | index("libc6"))' "$stub/inventory.json" > /dev/null || fail "the inventory does not say that libc6 needs a reboot"
+    reboot_vm soft
+    fresh_reports
+    wait_until "an inventory report after the reboot" 60 inventory_since_now
+    jq -e '.reboot_required == null and .reboot_required_packages == null' "$stub/inventory.json" > /dev/null || fail "the inventory still asks for a reboot after one: $(jq -c '{reboot_required, reboot_required_packages}' "$stub/inventory.json")"
+    [ -z "$(documented_check)" ] || fail "the documented check says '$(documented_check)' after the reboot"
+    printf '%s' "libc6 upgraded alone, flag file $flag: reboot required in the task's result, the inventory and the documented check, gone after a reboot" > "$tmp/last-result"
+}
+
 # --- Memory and task limits (#182) -------------------------------------------------------------------
 
 # agent_limits LABEL: the service's peaks so far (since its last start) and its limit events; fails if the
@@ -2096,6 +2167,7 @@ if in_group packages; then
     if [ "$distro" = ubuntu-26.04 ]; then
         scenario 378 "Ubuntu's archive: a real upgrade, measured and recorded (UB-TASKS, #379)" ubuntu_archive_measured
     fi
+    scenario 379 "libc6 upgraded alone by the task: a reboot is required, until one (#487)" libc_upgrade_needs_reboot
 fi
 # In "all", after the package scenarios as before; in a group, last, for what ran in its VM.
 [ "$group" != all ] || scenario 374 "The agent stays inside its memory and task limits (#182)" within_limits

@@ -199,6 +199,16 @@ struct FakeHost {
     /// How many more lock checks find a lock held.
     held_for: AtomicU32,
     lock_checks: AtomicU32,
+    libc_replaced: Mutex<Option<Result<bool, String>>>,
+}
+
+/// A watch that finds a library and can record nothing: production's, for the tests that do not look at it.
+fn no_watch() -> LibcWatch {
+    LibcWatch::new(std::path::Path::new("/nonexistent"))
+}
+
+fn real_system() -> RealSystem {
+    RealSystem { libc: no_watch() }
 }
 
 impl FakeHost {
@@ -244,6 +254,14 @@ impl System for FakeHost {
         self.held_for
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
+    }
+
+    fn libc_replaced(&self) -> Result<bool, String> {
+        self.libc_replaced
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(Ok(false))
     }
 }
 
@@ -512,7 +530,7 @@ fn a_lock_held_past_the_wait_fails_lock_timeout_with_nothing_run() {
 fn the_production_task_waits_five_minutes_for_the_locks() {
     // Every build but the VM test's fault build (#288) waits the full five minutes (D3).
     assert_eq!(LOCK_WAIT, Duration::from_secs(300));
-    let task = ApplyUpdates::production(Arc::new(Reports::default()));
+    let task = ApplyUpdates::production(Arc::new(Reports::default()), no_watch());
     assert_eq!(task.lock_wait, LOCK_WAIT);
 }
 
@@ -813,6 +831,89 @@ fn recovered(rig: &Rig) -> crate::tasks::executor::Execution {
 }
 
 #[test]
+fn a_replaced_c_library_needs_a_reboot_though_no_flag_says_so() {
+    let why = "reboot required (libc6 was replaced since the VM started and running programs still use the old one); the task never reboots";
+    // By the watch, or by the packages the upgrade changed when the watch cannot tell, and never for another library.
+    for (watch, package, required) in [
+        (true, "acme:amd64", true),
+        (false, "libc6:amd64", true),
+        (false, "libc6:i386", true),
+        (false, "libc6-dbg:amd64", false),
+    ] {
+        let rig = debian();
+        rig.host.listing(&[(package, "1")]);
+        rig.host.listing(&[(package, "2")]);
+        *rig.host.libc_replaced.lock().unwrap() = Some(Ok(watch));
+        let ran = rig.run(3600, &TestControl::default()).unwrap();
+        assert_eq!(ran.outcome, Outcome::Succeeded, "{}", ran.output);
+        assert_eq!(ran.details["reboot_required"], json!(required), "{package}");
+        assert_eq!(ran.output.contains(why), required, "{}", ran.output);
+    }
+}
+
+#[test]
+fn a_c_library_that_cannot_be_checked_is_never_no_reboot() {
+    let unknown =
+        "whether libc6 was replaced since the VM started is not known: /proc/x: permission denied";
+    // Not known, unless something else asks for a reboot, or this upgrade replaced it itself.
+    for (package, flag, expected) in [
+        ("acme:amd64", false, json!(null)),
+        ("acme:amd64", true, json!(true)),
+        ("libc6:amd64", false, json!(true)),
+    ] {
+        let rig = debian();
+        rig.host.listing(&[(package, "1")]);
+        rig.host.listing(&[(package, "2")]);
+        if flag {
+            rig.host.add(apt::REBOOT_FLAG);
+        }
+        *rig.host.libc_replaced.lock().unwrap() = Some(Err("/proc/x: permission denied".into()));
+        let ran = rig.run(3600, &TestControl::default()).unwrap();
+        assert_eq!(ran.outcome, Outcome::Succeeded, "{}", ran.output);
+        assert_eq!(ran.details["reboot_required"], expected, "{package}");
+        assert!(!ran.output.contains("no reboot required"), "{}", ran.output);
+        assert_eq!(
+            ran.output.contains(unknown),
+            package != "libc6:amd64",
+            "{}",
+            ran.output
+        );
+    }
+
+    let rig = debian();
+    *rig.host.libc_replaced.lock().unwrap() = Some(Err("/proc/x: permission denied".into()));
+    rig.apt.reply(UPGRADE, 0, "Setting up acme (1.1) ...\n");
+    left(&rig, &[(UPGRADE_STEP, UPGRADE)]);
+    let ran = recovered(&rig);
+    assert_eq!(Value::Object(ran.details), json!({"reboot_required": null}));
+    assert!(ran.output.contains("reboot required: not known"));
+    assert!(ran.output.contains(unknown), "{}", ran.output);
+}
+
+#[test]
+fn the_real_host_asks_the_watch() {
+    let host = crate::libc_watch::tests::Host::new();
+    let system = RealSystem { libc: host.watch() };
+    assert_eq!(system.libc_replaced(), Ok(false));
+    let _old = host.upgrade("2.43-2");
+    assert_eq!(system.libc_replaced(), Ok(true));
+    host.boot("not a boot id");
+    assert!(system.libc_replaced().is_err());
+}
+
+#[test]
+fn a_recovered_upgrade_of_the_c_library_needs_a_reboot() {
+    let rig = debian();
+    *rig.host.libc_replaced.lock().unwrap() = Some(Ok(true));
+    rig.apt
+        .reply(UPGRADE, 0, "Setting up libc6:amd64 (2.43-2) ...\n");
+    left(&rig, &[(UPGRADE_STEP, UPGRADE)]);
+    let ran = recovered(&rig);
+    assert_eq!(Value::Object(ran.details), json!({"reboot_required": true}));
+    assert!(ran.output.contains("reboot required: yes"));
+}
+
+#[test]
 fn a_recovered_upgrade_that_ended_with_0_succeeded() {
     for steps in [
         vec![(UPGRADE_STEP, UPGRADE)],
@@ -925,8 +1026,8 @@ fn a_lock_held_by_another_process_is_seen_and_a_free_one_is_not() {
     let path = dir.write("lock-frontend", "");
     let file = std::fs::File::open(&path).unwrap();
     assert!(!lock_held(&file));
-    assert!(!RealSystem.locked(path.to_str().unwrap()));
-    assert!(!RealSystem.locked("/nonexistent/fleet-agent-test-lock"));
+    assert!(!real_system().locked(path.to_str().unwrap()));
+    assert!(!real_system().locked("/nonexistent/fleet-agent-test-lock"));
 
     // A child process takes a write lock, as apt does, and waits to be killed.
     let (mut ready, writer) = std::io::pipe().unwrap();
@@ -950,7 +1051,7 @@ fn a_lock_held_by_another_process_is_seen_and_a_free_one_is_not() {
     drop(writer);
     let mut byte = [0u8; 1];
     std::io::Read::read_exact(&mut ready, &mut byte).unwrap();
-    let seen = lock_held(&file) && RealSystem.locked(path.to_str().unwrap());
+    let seen = lock_held(&file) && real_system().locked(path.to_str().unwrap());
     unsafe {
         libc::kill(pid, libc::SIGKILL);
         libc::waitpid(pid, std::ptr::null_mut(), 0);
@@ -1003,12 +1104,12 @@ fn privilege_smoke_the_lock_check_and_the_listing_work_inside_the_sandbox() {
     // The smoke script holds /var/lib/dpkg/lock-frontend from another process, as apt would, for
     // the length of this run. The agent's file system is read-only: F_GETLK must still see it.
     assert!(
-        RealSystem.locked(apt::LOCKS[0]),
+        real_system().locked(apt::LOCKS[0]),
         "the held frontend lock was not seen"
     );
-    let installed = RealSystem.installed(&Shutdown::default()).unwrap();
+    let installed = real_system().installed(&Shutdown::default()).unwrap();
     assert!(installed.len() > 50, "{} packages", installed.len());
-    assert!(apt::Apt.present(&RealSystem));
+    assert!(apt::Apt.present(&real_system()));
 }
 
 // --- Ubuntu 26.04 (UB-TASKS) -------------------------------------------------------------------------

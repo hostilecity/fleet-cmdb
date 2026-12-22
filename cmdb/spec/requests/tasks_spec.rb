@@ -335,6 +335,26 @@ RSpec.describe "Tasks pages", type: :request do
       expect(Rack::Utils.parse_nested_query(URI(again["href"]).query)).to eq("type" => "apply_package_updates", "target" => { "host_ids" => [ failed.host_id, result.tasks.last.host_id ].map(&:to_s) })
     end
 
+    it "counts the hosts whose agent could not tell apart from those that need a reboot (#487)" do
+      hosts = %w[sim-021 sim-022 sim-023 sim-024].map { |name| task_host(name:) }
+      show = lambda do |values|
+        result = create_task_batch(hosts, type: "apply_package_updates", confirm_host_count: 4)
+        result.tasks.zip(values) { |task, value| run(task).succeed!(actor: task.host, exit_status: 0, report: report("reboot_required" => value)) }
+        get "/tasks/batches/#{result.batch.id}"
+        [ rows("#batch_tasks").map { |row| row.at_css("td[data-label=Result]").text }, page.css("#batch_outcome p").map { |p| p.text.squish }, page.at_css(".bar-legend").text ]
+      end
+      expect(show.([ true, nil, false, nil ])).to eq([
+        [ "Reboot required.", "Reboot required: Not known.", "Finished.", "Reboot required: Not known." ],
+        [ "1 host needs a reboot (sim-021). Reboot them yourself; no task reboots a host.", "Not known whether 2 hosts need a reboot (sim-022, sim-024). Each task's output says why." ],
+        "4 succeeded. 1 of the 4 that succeeded needs a reboot; the task never reboots. Reboot required: Not known for 2 of the 4 that succeeded."
+      ])
+      _, outcome, legend = show.([ false, nil, false, false ])
+      expect(outcome).to eq([ "Not known whether 1 host needs a reboot (sim-022). Each task's output says why." ])
+      expect(legend).to eq("4 succeeded. Reboot required: Not known for 1 of the 4 that succeeded.")
+      _, outcome, legend = show.([ false ] * 4)
+      expect([ outcome, legend ]).to eq([ [], "4 succeeded." ])
+    end
+
     it "claims a restarted service is active only when the agent said so" do
       allow_restart("nginx.service")
       # Rows sort by host name, so the names are fixed: the factory's "VM 9" sorts after "VM 10".
@@ -365,6 +385,11 @@ RSpec.describe "Tasks pages", type: :request do
       later.fail!(actor: host, reason: "nonzero_exit", exit_status: 1, report: report("reboot_required" => true))
       unreported = run(create_task(host, type: "apply_package_updates"))
       unreported.time_out!(actor: Audit::SYSTEM)
+      unknown = run(create_task(host, type: "apply_package_updates")) # the agent could not tell (#487): never a no
+      unknown.succeed!(actor: host, exit_status: 0, report: report("reboot_required" => nil))
+      get "/tasks/#{unknown.id}"
+      expect(page.css("dt").find { |term| term.text == "Reboot required" }.next_element.text).to eq("Not known")
+      expect(page.text).not_to include("reboot_required: true")
       done = later
       running = run(create_task(host))
       create_task(host)
@@ -376,7 +401,7 @@ RSpec.describe "Tasks pages", type: :request do
       expect(page.css("#now p.intro").size).to eq(2)
       expect(page.at_css("#now").text).to include("##{running.id}", "The agent runs one task at a time.")
       expect(page.at_css("#reboot_required").text).to include("##{done.id}")
-      expect(rows("#host_task_history").size).to eq(5)
+      expect(rows("#host_task_history").size).to eq(6)
       expect(page.at_css("#run_task")["href"]).to eq("/tasks/new?target%5Bhost_ids%5D%5B%5D=#{host.id}")
       expect(page.at_css("a[href^='/tasks?host=']")["href"]).to eq("/tasks?host=#{host.hostname}")
     end

@@ -406,8 +406,13 @@ pub struct Registry {
 impl Registry {
     /// The task types this agent version implements ([`super::IMPLEMENTED`]). `reports` is how
     /// `refresh_reports` asks the report loops for fresh reports ([`crate::report::refresh`]), and how
-    /// `apply_package_updates` asks for a package report after an upgrade.
-    pub fn production(settings: TaskSettings, reports: Arc<crate::report::Refresh>) -> Self {
+    /// `apply_package_updates` asks for a package report after an upgrade; `libc` tells it whether the C library was
+    /// replaced (#487).
+    pub fn production(
+        settings: TaskSettings,
+        reports: Arc<crate::report::Refresh>,
+        libc: crate::libc_watch::LibcWatch,
+    ) -> Self {
         let tasks: Vec<Box<dyn TaskImpl>> = vec![
             // P3-A04, P3-A06 (#36): refresh_reports and restart_service.
             Box::new(super::refresh_reports::RefreshReports::new(Arc::clone(
@@ -415,7 +420,9 @@ impl Registry {
             ))),
             Box::new(super::restart_service::RestartService::production()),
             // --- P3-AGENT-UPDATES (#37): apply_package_updates (DEC-16), apt on Debian. ---
-            Box::new(super::apply_updates::ApplyUpdates::production(reports)),
+            Box::new(super::apply_updates::ApplyUpdates::production(
+                reports, libc,
+            )),
             // --- end of #37's block ---
         ];
         Self::new(

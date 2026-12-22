@@ -25,6 +25,7 @@ mod facts;
 mod fsx;
 mod in_use;
 mod install;
+mod libc_watch;
 mod logging;
 mod owner;
 mod packages;

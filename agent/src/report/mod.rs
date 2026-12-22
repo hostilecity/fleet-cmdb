@@ -67,6 +67,7 @@ use crate::client::{ApiError, ApiResponse, Client, Conditional};
 use crate::collect::Collector;
 use crate::config::Config;
 use crate::facts::host::{Host, RealHost};
+use crate::libc_watch::LibcWatch;
 use crate::retry::{Backoff, RetryPolicy, Rng, SplitMix64};
 use crate::shutdown::Shutdown;
 use crate::tasks::executor::Registry;
@@ -174,10 +175,19 @@ pub fn run(
         client,
         shutdown,
         started,
-        &Collector::new(),
+        &watching_libc(Collector::new(), LibcWatch::new(&config.state_dir)),
         &RealHost::new(),
         updater,
     )
+}
+
+/// `collector`, reporting what `watch` finds. The library is looked at here, before any loop starts, so the one recorded is
+/// the one this boot started with, as nearly as the agent can tell (#487).
+fn watching_libc(collector: Collector, watch: LibcWatch) -> Collector {
+    if let Err(error) = watch.replaced() {
+        tracing::warn!(%error, "cannot tell whether the C library is replaced while the VM runs");
+    }
+    collector.watching_libc(watch)
 }
 
 /// [`run`] with the transport, collector and fact reader's host given (tests).
@@ -460,7 +470,11 @@ fn tasks_loop(
     refresh: &Arc<Refresh>,
 ) {
     // P3-A03: the registry of implemented task types (`tasks::IMPLEMENTED`).
-    let executor = Registry::production(config.tasks.clone(), Arc::clone(refresh));
+    let executor = Registry::production(
+        config.tasks.clone(),
+        Arc::clone(refresh),
+        LibcWatch::new(&config.state_dir),
+    );
     let api = TasksApi(transport);
     let mut poller = Poller::new(
         &config.state_dir,
@@ -969,6 +983,28 @@ pub(crate) mod tests {
             format!(r#"{{"report_id":"{id}","duplicate":false}}"#)
         };
         crate::test_support::http_reply("200 OK", &["X-Request-Id: req-1"], &body)
+    }
+
+    #[test]
+    fn the_c_library_is_recorded_before_the_first_report_which_then_says_when_it_is_replaced() {
+        let host = crate::libc_watch::tests::Host::new();
+        let collector = watching_libc(
+            Collector::with(
+                host.root().to_owned(),
+                Arc::new(crate::collect::HostSystem),
+                Duration::from_secs(5),
+            ),
+            host.watch(),
+        );
+        assert!(host.state().join(crate::libc_watch::RECORD_NAME).exists());
+        // Replaced before the first report.
+        let _old = host.upgrade("2.43-2");
+        let inventory = collector.collect();
+        assert_eq!(inventory.reboot_required, Some(true));
+        assert_eq!(
+            inventory.reboot_required_packages,
+            Some(vec!["libc6".to_owned()])
+        );
     }
 
     #[test]

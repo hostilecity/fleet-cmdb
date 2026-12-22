@@ -9,6 +9,7 @@
 <% requested = @tasks.select(&:cancel_requested?) %>
 <% cancellable = open.any? { |task| !(task.state == "running" && task.cancel_requested?) } %>
 <% reboot = task_reboot_hosts(@tasks) %>
+<% reboot_unknown = @tasks.select { |task| task_reboot_unknown?(task) }.map { |task| task.host.name } %>
 <p><%= link_to "← Tasks", tasks_path %></p>
 <div class="host-head">
   <div>
@@ -38,7 +39,8 @@
   <% css, headline, sentence = task_batch_outcome(@counts) %>
   <div class="notice <%= css %>" role="status" id="batch_outcome"><strong><%= headline %></strong>
     <% if sentence %><p><%= sentence %></p><% end %>
-    <% if reboot.any? %><p><%= pluralize(reboot.size, "host") %> <%= reboot.one? ? "needs" : "need" %> a reboot (<%= reboot.join(", ") %>). Reboot them yourself; no task reboots a host.</p><% end %></div>
+    <% if reboot.any? %><p><%= pluralize(reboot.size, "host") %> <%= reboot.one? ? "needs" : "need" %> a reboot (<%= reboot.join(", ") %>). Reboot them yourself; no task reboots a host.</p><% end %>
+    <% if reboot_unknown.any? %><p id="reboot_unknown">Not known whether <%= pluralize(reboot_unknown.size, "host") %> <%= reboot_unknown.one? ? "needs" : "need" %> a reboot (<%= reboot_unknown.join(", ") %>). Each task's output says why.</p><% end %></div>
 <% end %>
 
 <div class="taskstrip" role="group" aria-label="Tasks in this batch by state" id="batch_counts">
@@ -47,7 +49,7 @@
   <% end %>
 </div>
 <div class="bar-stack" aria-hidden="true"><% task_bar_segments(@counts).each do |state, count| %><span class="b-<%= state %> g-<%= count %>"></span><% end %></div>
-<p class="bar-legend"><%= task_bar_sentence(@counts) %><% if reboot.any? %> <strong><%= reboot.size %> of the <%= @counts["succeeded"] %> that succeeded <%= reboot.one? ? "needs" : "need" %> a reboot</strong>; the task never reboots.<% end %></p>
+<p class="bar-legend"><%= task_bar_sentence(@counts) %><% if reboot.any? %> <strong><%= reboot.size %> of the <%= @counts["succeeded"] %> that succeeded <%= reboot.one? ? "needs" : "need" %> a reboot</strong>; the task never reboots.<% end %><% if reboot_unknown.any? %> Reboot required: Not known for <%= reboot_unknown.size %> of the <%= @counts["succeeded"] %> that succeeded.<% end %></p>
 
 <% if open.empty? && @counts["succeeded"] < total && TaskCatalog.current.type?(@batch.task_type) %>
   <% again = @tasks.reject { |task| task.state == "succeeded" } %>

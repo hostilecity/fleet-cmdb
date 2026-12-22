@@ -49,6 +49,17 @@ pub fn parse_kernel_build(bytes: &[u8]) -> Result<String, String> {
     single_value(bytes, 256)
 }
 
+/// The contract's limit on `reboot_required_packages`.
+const MAX_REBOOT_PACKAGES: usize = 50;
+
+/// Adds `name` to the packages that asked for a reboot, once, in place of the last when the list is full.
+pub fn add_reboot_package(names: &mut Vec<String>, name: &str) {
+    if !names.iter().any(|n| n == name) {
+        names.truncate(MAX_REBOOT_PACKAGES - 1);
+        names.push(name.to_owned());
+    }
+}
+
 /// `/run/reboot-required.pkgs`: one binary package name per line. Each name once, in the file's order;
 /// lines that are not package names are left out; at most 50 (the contract's limit).
 pub fn parse_reboot_packages(bytes: &[u8]) -> Vec<String> {
@@ -58,7 +69,7 @@ pub fn parse_reboot_packages(bytes: &[u8]) -> Vec<String> {
         if crate::packages::valid_name(name) && !names.iter().any(|n| n == name) {
             names.push(name.to_owned());
         }
-        if names.len() == 50 {
+        if names.len() == MAX_REBOOT_PACKAGES {
             break;
         }
     }

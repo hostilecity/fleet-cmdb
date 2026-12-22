@@ -113,7 +113,7 @@ module TasksHelper
     details = task.result_details.to_h
     case task.task_type
     when "apply_package_updates"
-      words = [ ("Reboot required." if details["reboot_required"]) ]
+      words = [ ("Reboot required." if details["reboot_required"]), ("Reboot required: Not known." if task_reboot_unknown?(task)) ]
       services = Array(details["services_needing_restart"])
       words << "#{pluralize(services.size, 'service')} #{services.one? ? 'uses' : 'use'} old libraries." if services.any?
       words.compact.join(" ").presence
@@ -219,6 +219,12 @@ module TasksHelper
     return nil if seconds <= 60
 
     human_duration(seconds) || "#{seconds} s"
+  end
+
+  # Whether a finished package update said that the agent could not tell (null, #487): never read as a no.
+  def task_reboot_unknown?(task)
+    details = task.result_details.to_h
+    task.state == "succeeded" && details.key?("reboot_required") && details["reboot_required"].nil?
   end
 
   # Hosts whose finished package update said a reboot is required.
