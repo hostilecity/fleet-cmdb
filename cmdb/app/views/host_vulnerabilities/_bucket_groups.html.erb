@@ -2,30 +2,45 @@
     rule id (VT-HOST-TAB #260, mockup host-vulns.html). locals: host, groups, id, caption, action (:kernel, :upgrade,
     or :none: the last column), sections (HostTriageSections), signals, triage, triage_status, triage_os, link_params,
     cursor (the section's cursor parameters' prefix), pager_label, open (disclosures open: a text search), anchor.
+    A kernel release's packages can be one row (HostKernelGroups, #464): a link and one count of findings per row, and
+    each advisory once, or once per package where they differ (kernel_verdicts).
     keep-open stops a live refresh from closing a disclosure the operator opened. %>
 <% heading = { kernel: "Action", upgrade: "Action", none: "Fixes" }.fetch(action) %>
 <div class="table-wrap"><table id="<%= id %>" class="findings" data-controller="keep-open" data-action="turbo:before-morph-attribute->keep-open#protect"><caption class="visually-hidden"><%= caption %></caption>
   <thead><tr><th scope="col">Package</th><th scope="col">Advisories</th><th scope="col">Severity</th><th scope="col"><%= heading %></th></tr></thead>
   <% groups.groups.each do |group| %>
+    <% name = group.merged? ? "the running kernel" : group.key %>
     <tbody>
+      <% if group.merged? %>
+      <% versions = group.packages.map { |package| group.installed_version(package) } %>
+      <tr class="pkg-group"><th scope="row"><%= safe_join(group.packages.zip(versions).map { |package, version| safe_join([ link_to(group.key(package), package_vulnerabilities_host_path(host, package:), class: "mono"), (tag.span(version, class: "mono") if versions.uniq.many?) ].compact, " ") }, ", ") %>
+        <span class="state-note"><span class="muted"><%= kernel_row_words(group) %><%= "," if versions.uniq.one? %></span><% if versions.uniq.one? %> <span class="mono"><%= versions.first %></span><% end %></span></th>
+        <td><%= pluralize(group.total, "advisory", plural: "advisories") %> <span class="state-note"><%= kernel_row_counts(group) %></span></td>
+      <% else %>
       <tr class="pkg-group"><th scope="row"><%= link_to group.key, package_vulnerabilities_host_path(host, package: group.package), class: "mono" %>
-        <span class="state-note"><% if action == :kernel %><span class="muted"><%= sections.inputs[group.findings.first.id]&.image&.companion ? "the running kernel's modules," : "the running kernel," %></span> <% end %><% if group.findings.first.source && group.findings.first.source != group.package %><span class="muted">source</span> <span class="mono"><%= group.findings.first.source %></span>, <% end %><span class="muted">installed</span> <span class="mono"><%= group.installed_version %></span></span></th>
+        <span class="state-note"><% if action == :kernel %><span class="muted"><%= kernel_row_words(group) %>,</span> <% end %><% if group.findings.first.source && group.findings.first.source != group.package %><span class="muted">source</span> <span class="mono"><%= group.findings.first.source %></span>, <% end %><span class="muted">installed</span> <span class="mono"><%= group.installed_version %></span></span></th>
         <td><%= pluralize(group.total, "advisory", plural: "advisories") %></td>
+      <% end %>
         <td><%= severity_tag(group.worst) %> <span class="state-note"><%= finding_severity_breakdown(group) %></span></td>
         <td><%= case action when :kernel then kernel_action(group, sections) when :upgrade then upgrade_action(group, sections) else fixable_count(group) end %></td></tr>
       <tr class="advisories"><td colspan="4">
-        <details class="advisories" id="<%= "#{id}_#{Digest::SHA256.hexdigest(group.key).first(16)}" %>"<%= " open" if local_assigns[:open] %>>
-          <summary><span class="when-closed">Show the <%= pluralize(group.total, "advisory", plural: "advisories") %></span><span class="when-open">Hide the <%= pluralize(group.total, "advisory", plural: "advisories") %></span><span class="visually-hidden"> for <%= group.key %></span></summary>
-          <table class="nested-findings"><caption class="visually-hidden">Advisories for <%= group.key %></caption>
+        <details class="advisories" id="<%= "#{id}_#{Digest::SHA256.hexdigest(group.merged? ? group.release : group.key).first(16)}" %>"<%= " open" if local_assigns[:open] %>>
+          <summary><span class="when-closed">Show the <%= pluralize(group.total, "advisory", plural: "advisories") %></span><span class="when-open">Hide the <%= pluralize(group.total, "advisory", plural: "advisories") %></span><span class="visually-hidden"> for <%= name %></span></summary>
+          <table class="nested-findings"><caption class="visually-hidden">Advisories for <%= name %></caption>
             <thead><tr><th scope="col">Advisory</th><th scope="col">Severity</th><th scope="col">Fixed in</th><th scope="col">Why this bucket</th></tr></thead><tbody>
-            <% group.shown.each do |finding| %>
-              <tr class="nested finding <%= finding.state %>"><td><%= advisory_cell(finding.advisory) %><% if finding.state == "reopened" %><span class="state-note">Reopened <%= utc(finding.reopened_at) %></span><% end %><% if triage %><%= triage_lines(finding, triage[finding], page: :tab, status: triage_status, os: triage_os) %><% end %></td>
+            <% kernel_verdicts(group, sections).each do |verdict| %>
+              <% finding = verdict.finding %>
+              <tr class="nested finding <%= finding.state %>"><td><%= advisory_cell(finding.advisory) %><% if verdict.packages %><span class="state-note mono"><%= verdict.packages.map { |package| group.key(package) }.join(", ") %></span><% end %><% if finding.state == "reopened" %><span class="state-note">Reopened <%= utc(finding.reopened_at) %></span><% end %><% if triage %><%= triage_lines(finding, triage[finding], page: :tab, status: triage_status, os: triage_os) %><% end %></td>
                 <td><%= severity_tag(finding.advisory.severity) %></td>
                 <td><%= fixed_in(finding, sections.inputs[finding.id]) %></td>
-                <td><%= triage_reason(finding, sections, signals) %></td></tr>
+                <td><%= triage_reason(finding, sections, signals, companion_note: verdict.image) %></td></tr>
             <% end %>
             <% if group.more.positive? %>
+              <% if group.merged? %>
+              <tr class="nested more"><td colspan="4">Open the package pages, <%= kernel_more_links(host, group, link_params:) %>: <%= number_with_delimiter(group.more) %> more advisories here match. The first <%= group.drawn_max %> are shown, worst severity first; the package pages list every finding with the same filters, in pages.</td></tr>
+              <% else %>
               <tr class="nested more"><td colspan="4"><%= link_to "Open the package page", package_more_path(host, group, link_params:, section: cursor, rule: sections.rule) %>: <%= number_with_delimiter(group.more) %> more findings here match. The first <%= group.drawn_max %> are shown, worst severity first; the package page lists the rest with the same filters, in pages.</td></tr>
+              <% end %>
             <% end %>
           </tbody></table>
         </details></td></tr>
