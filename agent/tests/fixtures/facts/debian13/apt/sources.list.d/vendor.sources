@@ -1,0 +1,11 @@
+# Switched off: apt does not read it.
+Enabled: no
+Types: deb
+URIs: https://vendor.example.lan/apt
+Suites: stable
+Components: main
+Signed-By:
+ -----BEGIN PGP PUBLIC KEY BLOCK-----
+ .
+ bm90IGEga2V5
+ -----END PGP PUBLIC KEY BLOCK-----

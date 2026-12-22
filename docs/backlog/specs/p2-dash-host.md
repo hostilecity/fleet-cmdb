@@ -24,7 +24,7 @@ Static HTML mockups in `docs/mockups/phase-2/`:
 
 ### Scope
 
-- Latest config facts grouped by area, with unreadable and unsupported facts shown with their reasons.
+- Latest config facts grouped by area, with unreadable and unsupported facts shown with their reasons. By default: the ones a rule checks or that are not OK. Facts for other distributions than the host's are left out, neither listed nor counted, behind "Show the N facts for other systems" (`?other_facts=1`; owner, 2026-12-08, on #418; built by [UB-AGENT-EVIDENCE](ub-agent-evidence.md)).
 - CIS results per rule (pass, fail, not applicable, not readable, not evaluated), filterable, with severity, observed value, and remediation text; per-host summary; result change history.
 - Snapshot picker and diff between any two config snapshots.
 - "Request fresh report" button using [P2-S03](p2-config-reports.md), showing outstanding state.

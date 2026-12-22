@@ -34,8 +34,15 @@
 //! | `firewall.*` (2) | [`firewall`] | `systemctl show` of the firewall units, `/etc/ufw/ufw.conf` |
 //! | `services.running`, `services.enabled` | [`systemd`] | `systemctl list-units`, `systemctl list-unit-files` |
 //! | `users.*` (3) | [`users`] | `/etc/passwd` |
+//! | `apt.*` (2) | [`apt`] | `/etc/apt/sources.list{,.d}`; the allow-listed repositories' indexes in `/var/lib/apt/lists/`, `dpkg-query` |
+//! | `pro.*` (3) | [`pro`] | `/var/lib/ubuntu-advantage/status.json` |
+//! | `needrestart.mode` | [`needrestart`] | `/etc/needrestart/`, `/etc/apt/apt.conf.d/99needrestart` |
+//! | `snaps.count`, `livepatch.state`, `kernel.metapackage` | [`software`] | the names in `/var/lib/snapd/snaps`; `systemctl show`, `/sys/kernel/livepatch`; `dpkg-query` |
 //! | `file:<path>` | [`files`] | `stat(2)` |
 //! | `service:<unit>` | [`systemd`] | `systemctl show` |
+//!
+//! A fact the manifest limits to other distributions (`applies_to`, by `os-release` ID) is not read: it is
+//! `unsupported`, "not applicable to this host's operating system".
 //!
 //! Each source is read at most once per collection, and only when the manifest has a fact for it.
 //! Reading is separate from parsing: the parsers are pure functions over bytes, tested with fixture
@@ -55,18 +62,24 @@
 //! refuses a path that resolves to one through a symlink, and the readers do not ask. `/etc/shadow` and `/etc/gshadow` are only `stat`ed; `/etc/passwd` is read for names, ids,
 //! homes, and shells; `sshd -T` output is reduced to the listed keywords.
 
+pub mod apt;
+mod apt_uri;
 #[cfg(test)]
 pub(crate) mod fake;
 pub mod files;
 pub mod firewall;
 pub mod host;
 pub mod manifest;
+pub mod needrestart;
 pub mod policy;
+pub mod pro;
+pub mod software;
 pub mod sshd;
 pub mod systemd;
 pub mod updates;
 pub mod users;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::sync::LazyLock;
@@ -78,7 +91,9 @@ use serde_json::Value;
 pub use host::Host;
 use host::{Command, RunError, Stat};
 
+use crate::packages::{self, Collected, Package};
 use crate::shutdown::Shutdown;
+use crate::tasks::fleet_profile::OS_RELEASE;
 use manifest::{FactType, Manifest, ManifestFact};
 
 /// Longest a collection may spend running commands in all. Each command also has its own limit.
@@ -198,6 +213,10 @@ pub struct Ctx<'a> {
     host: &'a dyn Host,
     deadline: Instant,
     stop: Option<&'a Shutdown>,
+    /// What more than one reader uses, read once, when first asked for.
+    distribution: OnceCell<Result<String, String>>,
+    apt_sources: OnceCell<Result<Vec<apt::Entry>, String>>,
+    packages: OnceCell<Result<Vec<Package>, String>>,
 }
 
 impl<'a> Ctx<'a> {
@@ -206,7 +225,59 @@ impl<'a> Ctx<'a> {
             host,
             deadline: Instant::now() + budget,
             stop: None,
+            distribution: OnceCell::new(),
+            apt_sources: OnceCell::new(),
+            packages: OnceCell::new(),
         }
+    }
+
+    /// The host's `os-release` ID, or why it is not known.
+    pub fn distribution(&self) -> &Result<String, String> {
+        self.distribution.get_or_init(|| {
+            let mut problem = String::new();
+            for path in OS_RELEASE {
+                match self.read(path, 64 * 1024) {
+                    Ok(bytes) => {
+                        return crate::collect::parse_os_release(&bytes)
+                            .map_err(|e| format!("{path} {e}"))?
+                            .id
+                            .ok_or_else(|| format!("{path} gives no ID"));
+                    }
+                    Err(e) => problem = io_reason(path, &e),
+                }
+            }
+            Err(problem)
+        })
+    }
+
+    /// The enabled apt sources ([`apt::sources`]).
+    pub fn apt_sources(&self) -> &Result<Vec<apt::Entry>, String> {
+        self.apt_sources.get_or_init(|| apt::sources(self))
+    }
+
+    /// The installed packages, as the package report lists them.
+    pub fn packages(&self) -> &Result<Vec<Package>, String> {
+        self.packages
+            .get_or_init(|| match packages::collect_with(self, self.stop) {
+                Collected::Dpkg(listing) => Ok(listing.packages),
+                Collected::Unsupported(reason) | Collected::Unreadable(reason) => Err(reason),
+                Collected::Stopping => Err("not read: the agent is stopping".into()),
+            })
+    }
+
+    /// [`Host::each_line`], within the budget; refuses secret files.
+    pub fn each_line(
+        &self,
+        path: &str,
+        max_bytes: u64,
+        visit: crate::fsx::LineVisitor,
+    ) -> io::Result<()> {
+        self.in_time()?;
+        if host::is_secret_path(path) {
+            return Err(host::refused());
+        }
+        self.host
+            .each_line(std::path::Path::new(path), max_bytes, visit)
     }
 
     /// No command or filesystem call starts once `stop` is requested (Rust practice review of
@@ -327,9 +398,16 @@ enum Source {
     Firewall,
     Services,
     Users,
+    AptSources,
+    VendorPackages,
+    Pro,
+    Needrestart,
+    Snaps,
+    Livepatch,
+    Kernel,
 }
 
-const SOURCES: [Source; 8] = [
+const SOURCES: [Source; 15] = [
     Source::Sshd,
     Source::LoginDefs,
     Source::Useradd,
@@ -338,6 +416,13 @@ const SOURCES: [Source; 8] = [
     Source::Firewall,
     Source::Services,
     Source::Users,
+    Source::AptSources,
+    Source::VendorPackages,
+    Source::Pro,
+    Source::Needrestart,
+    Source::Snaps,
+    Source::Livepatch,
+    Source::Kernel,
 ];
 
 impl Source {
@@ -352,10 +437,19 @@ impl Source {
             Self::Firewall => firewall::KEYS.to_vec(),
             Self::Services => SERVICE_KEYS.to_vec(),
             Self::Users => users::KEYS.to_vec(),
+            Self::AptSources => apt::SOURCES_KEYS.to_vec(),
+            Self::VendorPackages => apt::VENDOR_KEYS.to_vec(),
+            Self::Pro => pro::KEYS.to_vec(),
+            Self::Needrestart => needrestart::KEYS.to_vec(),
+            Self::Snaps => software::SNAP_KEYS.to_vec(),
+            Self::Livepatch => software::LIVEPATCH_KEYS.to_vec(),
+            Self::Kernel => software::KERNEL_KEYS.to_vec(),
         }
     }
 
-    fn read(self, ctx: &Ctx) -> HashMap<&'static str, Outcome> {
+    /// `fact` is the manifest's entry that asked first; only [`Source::VendorPackages`], which answers one
+    /// key, takes parameters from it.
+    fn read(self, ctx: &Ctx, fact: &ManifestFact) -> HashMap<&'static str, Outcome> {
         match self {
             Self::Sshd => sshd::read(ctx),
             Self::LoginDefs => policy::read_login_defs(ctx),
@@ -365,6 +459,13 @@ impl Source {
             Self::Firewall => firewall::read(ctx),
             Self::Services => read_services(ctx),
             Self::Users => users::read(ctx),
+            Self::AptSources => apt::read_sources(ctx),
+            Self::VendorPackages => apt::read_vendor_packages(ctx, fact),
+            Self::Pro => pro::read(ctx),
+            Self::Needrestart => needrestart::read(ctx),
+            Self::Snaps => software::read_snaps(ctx),
+            Self::Livepatch => software::read_livepatch(ctx),
+            Self::Kernel => software::read_kernel(ctx),
         }
     }
 }
@@ -455,6 +556,10 @@ pub fn collect_within(
     let mut units: Vec<&ManifestFact> = Vec::new();
 
     for fact in &manifest.facts {
+        if let Some(outcome) = not_for_this_host(&ctx, fact) {
+            outcomes.insert(&fact.key, outcome);
+            continue;
+        }
         let outcome = match plan(fact, known) {
             Plan::Unknown => {
                 Outcome::Unsupported("this agent version has no reader for this fact".to_owned())
@@ -465,7 +570,9 @@ pub fn collect_within(
                 ty.name()
             )),
             Plan::Named(source, _) => {
-                let answers = read.entry(source).or_insert_with(|| source.read(&ctx));
+                let answers = read
+                    .entry(source)
+                    .or_insert_with(|| source.read(&ctx, fact));
                 answers.remove(fact.key.as_str()).unwrap_or_else(|| {
                     Outcome::Unreadable("the reader gave no answer for this fact".to_owned())
                 })
@@ -517,6 +624,20 @@ pub fn collect_within(
             (fact.key.clone(), finalize(fact, outcome))
         })
         .collect()
+}
+
+/// The outcome of a fact the manifest limits to some distributions, unless this host's is one of them.
+fn not_for_this_host(ctx: &Ctx, fact: &ManifestFact) -> Option<Outcome> {
+    let ids = fact.applies_to.as_ref()?;
+    match ctx.distribution() {
+        Ok(id) if ids.contains(id) => None,
+        Ok(_) => Some(Outcome::Unsupported(
+            "not applicable to this host's operating system".to_owned(),
+        )),
+        Err(reason) => Some(Outcome::Unreadable(format!(
+            "this host's operating system is not known: {reason}"
+        ))),
+    }
 }
 
 fn type_mismatch(fact: &ManifestFact, expected: &str) -> String {
@@ -669,6 +790,8 @@ pub fn check(fact: &ManifestFact, value: &Value) -> Result<(), String> {
     }
 }
 
+#[cfg(test)]
+mod evidence_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

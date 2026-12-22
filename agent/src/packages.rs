@@ -183,7 +183,8 @@ pub fn collect(host: &dyn Host, stop: Option<&Shutdown>) -> Collected {
     collect_with(&ctx, stop)
 }
 
-fn collect_with(ctx: &Ctx, stop: Option<&Shutdown>) -> Collected {
+/// [`collect`] with the caller's own time budget.
+pub(crate) fn collect_with(ctx: &Ctx, stop: Option<&Shutdown>) -> Collected {
     let stopping = || stop.is_some_and(Shutdown::is_requested);
     match ctx.stat(DPKG_STATUS) {
         Ok(_) => {}

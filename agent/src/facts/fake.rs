@@ -103,6 +103,18 @@ impl FakeHost {
         );
         host.dirs
             .insert("/etc/security/pwquality.conf.d".into(), Vec::new());
+        host.files.insert(
+            "/etc/os-release".into(),
+            include_bytes!("../../tests/fixtures/collect/debian13/etc/os-release").to_vec(),
+        );
+        let host = host.with_part(
+            "debian.sources",
+            &fixture("apt/sources.list.d/debian.sources"),
+        );
+        let mut host = host.with_part(
+            "vendor.sources",
+            &fixture("apt/sources.list.d/vendor.sources"),
+        );
         for (path, mode, group) in [
             ("/etc/passwd", 0o644, 0),
             ("/etc/passwd-", 0o644, 0),
@@ -186,6 +198,19 @@ impl FakeHost {
             ("/etc/pam.d/common-password", "facts/common-password"),
             ("/etc/ufw/ufw.conf", "facts/ufw.conf.off"),
             ("/etc/os-release", "collect/etc/os-release"),
+            ("/etc/apt/sources.list", "evidence/apt/sources.list"),
+            (
+                "/var/lib/ubuntu-advantage/status.json",
+                "evidence/pro/status.json.detached",
+            ),
+            (
+                "/etc/needrestart/needrestart.conf",
+                "evidence/needrestart/needrestart.conf.stock",
+            ),
+            (
+                "/etc/apt/apt.conf.d/99needrestart",
+                "evidence/needrestart/99needrestart.stock",
+            ),
         ] {
             host.files.insert(path.into(), ubuntu_fixture(name));
         }
@@ -219,7 +244,36 @@ impl FakeHost {
         ] {
             host.outputs.insert(key.into(), Ok(ubuntu_fixture(name)));
         }
-        host
+        for (path, mode) in [
+            ("/usr/sbin/needrestart", 0o755),
+            ("/usr/bin/pro", 0o755),
+            ("/var/lib/dpkg/status", 0o644),
+        ] {
+            host = host.with_stat(path, mode, 0, 0);
+        }
+        // snapd is installed, with no snap: only its download directory is there.
+        host.with_dir("/var/lib/snapd/snaps", &["partial"])
+            .with_dir("/etc/needrestart/conf.d", &[])
+            .with_part(
+                "ubuntu.sources",
+                &ubuntu_fixture("evidence/apt/sources.list.d/ubuntu.sources.cloud-image"),
+            )
+    }
+
+    /// A file of `/etc/apt/sources.list.d/`, listed there too.
+    pub fn with_part(mut self, name: &str, contents: &[u8]) -> Self {
+        let names = self
+            .dirs
+            .entry("/etc/apt/sources.list.d".into())
+            .or_default();
+        names.push(name.to_owned());
+        names.sort();
+        self.with_file(&format!("/etc/apt/sources.list.d/{name}"), contents)
+    }
+
+    /// An index in `/var/lib/apt/lists/`.
+    pub fn with_index(self, name: &str, contents: &[u8]) -> Self {
+        self.with_file(&format!("/var/lib/apt/lists/{name}"), contents)
     }
 
     /// The units of a captured fixture (`ubuntu_units`) in place of the ones the host has.
@@ -429,6 +483,8 @@ pub fn server_manifest() -> Value {
                     json!(value.parse::<i64>().unwrap())
                 }
                 "ordered" => json!(value == "true"),
+                "applies_to" => json!(inline_list(value)),
+                "repositories" => vendor_repositories(),
                 _ => json!(value.trim_matches('"')),
             };
             fields.insert(name.to_owned(), parsed);
@@ -474,12 +530,53 @@ pub fn server_manifest() -> Value {
             for (name, default) in defaults {
                 fact.insert((*name).into(), get(name).unwrap_or_else(|| default.clone()));
             }
+            for name in ["applies_to", "repositories"] {
+                if let Some(value) = get(name) {
+                    fact.insert(name.into(), value);
+                }
+            }
             Value::Object(fact)
         })
         .collect();
     let mut facts = facts;
     facts.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
     json!({"schema_version": 1, "manifest_version": version, "facts": facts})
+}
+
+/// `[a, b]`.
+fn inline_list(text: &str) -> Vec<&str> {
+    text.trim_matches(['[', ']']).split(", ").collect()
+}
+
+/// The vendor repositories of `cmdb/config/baselines/`, as the server publishes them with
+/// `apt.vendor_packages`: one `- { name: ..., host: ... }` a line.
+fn vendor_repositories() -> Value {
+    let mut all = Map::new();
+    for (id, file) in [("debian", "debian-13"), ("ubuntu", "ubuntu-26.04")] {
+        let path = format!(
+            "{}/../cmdb/config/baselines/{file}.yml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let (_, list) = text.split_once("  vendor_repositories:\n").expect(&path);
+        let list: Vec<Value> = list
+            .lines()
+            .map_while(|line| line.trim().strip_prefix("- { ")?.strip_suffix(" }"))
+            .map(|line| {
+                let (words, components) = line.split_once(", components: ").expect(&path);
+                let mut repository: Map<String, Value> = words
+                    .split(", ")
+                    .map(|field| field.split_once(": ").expect(&path))
+                    .filter(|(name, _)| *name != "name")
+                    .map(|(name, value)| (name.to_owned(), json!(value)))
+                    .collect();
+                repository.insert("components".into(), json!(inline_list(components)));
+                Value::Object(repository)
+            })
+            .collect();
+        all.insert(id.into(), json!(list));
+    }
+    Value::Object(all)
 }
 
 /// [`server_manifest`], parsed as the agent parses a manifest.

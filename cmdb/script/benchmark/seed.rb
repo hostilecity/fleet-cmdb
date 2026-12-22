@@ -121,7 +121,7 @@ module FleetBenchmark
       host.id
     end
 
-    # What a template ended up with, said plainly, so what UB-AGENT-EVIDENCE or UB-PRO have not built yet shows.
+    # What a template ended up with, said plainly, so what UB-PRO has not built yet shows.
     def template_line(distribution, id)
       results = CisResult.where(host_id: id).group(:result).count.sort.map { |result, n| "#{n} #{result}" }.join(", ")
       profile = HostVulnerabilityEvaluation.where(host_id: id).pick(:ecosystem) || "none"
@@ -129,8 +129,6 @@ module FleetBenchmark
              "#{VulnerabilityFinding.where(host_id: id).count} findings, matched on #{profile}"
       return line if distribution == :debian
 
-      ignored = HostConfig.where(host_id: id).pick(:ignored_keys).to_a & FleetSimulator::Phase2::PRO_FACTS.keys
-      line += "; its Pro facts were #{ignored.any? ? 'ignored, as the server does not know them yet (UB-AGENT-EVIDENCE)' : 'stored'}"
       line += "; not on a +pro profile yet (UB-PRO)" if distribution == :ubuntu_pro && !profile.include?("+pro")
       line + pro_only_caveat(id)
     end

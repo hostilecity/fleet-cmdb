@@ -1,0 +1,12 @@
+# Modelled on the file Debian 13's installer and cloud images write; the hosts are examples.
+Types: deb deb-src
+URIs: http://deb.example.lan/debian/
+Suites: trixie trixie-updates
+Components: main contrib non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb deb-src
+URIs: http://security.example.lan/debian-security/
+Suites: trixie-security
+Components: main contrib non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg

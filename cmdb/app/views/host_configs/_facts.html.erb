@@ -1,0 +1,17 @@
+<%# locals: (facts:, not_applicable_to: nil) %>
+<%# Configuration facts by area. not_applicable_to: the host's release, for the facts of other systems. %>
+<% ConfigArea.group(facts.to_a, &:first).each do |area, in_area| %>
+  <div class="group-head"><h3><%= area %></h3></div>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="<%= area %>: facts"><table class="facts-table"><caption class="visually-hidden"><%= area %>: facts</caption>
+    <thead><tr><th scope="col">Fact</th><th scope="col">State</th><th scope="col">Value</th><th scope="col">Reason</th></tr></thead><tbody>
+    <% in_area.each do |key, fact| %>
+      <% definition = ConfigManifest.current.fact(key) %>
+      <tr class="fact <%= not_applicable_to ? "not_applicable" : fact["state"] %>">
+        <td><span class="mono"><%= key %></span><% if definition %><span class="state-note"><%= definition.description %></span><% end %></td>
+        <td><%= not_applicable_to ? result_lamp("not_applicable") : fact_state_lamp(fact["state"]) %></td>
+        <td><%= fact["state"] == "ok" ? tab_fact_value(key, fact["value"], definition) : tag.span("No value", class: "unavailable") %></td>
+        <td><%= fact["state"] == "ok" ? tag.span("—", class: "muted") : tag.span(not_applicable_to ? "Not applicable to #{not_applicable_to}" : fact["reason"], class: "reason-line") %></td>
+      </tr>
+    <% end %>
+  </tbody></table></div>
+<% end %>

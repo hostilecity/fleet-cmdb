@@ -54,15 +54,9 @@ RSpec.describe FleetBenchmark::Seed do
     expect(digest).to eq("06202c9d08a30e6498160846a3b07b4c")
   end
 
-  # With the Pro facts in the manifest (as UB-AGENT-EVIDENCE will add them), the stored facts tell a Pro host from a
+  # The stored Pro facts (UB-AGENT-EVIDENCE) tell a Pro host from a
   # plain Ubuntu one, so a host copied from the wrong template fails here (review of #422).
   it "copies every Pro host from the Pro template and every plain Ubuntu host from the Ubuntu one" do
-    data = YAML.safe_load_file(ConfigManifest::PATH)
-    data["facts"] += [ { "key" => "pro.attached", "type" => "boolean", "since" => 1, "description" => "Pro attached.", "example" => false },
-                       { "key" => "pro.services", "type" => "string_list", "since" => 1, "description" => "Pro services.", "max_items" => 8, "example" => [] } ]
-    file = Rails.root.join("tmp/ub-seed-manifest-#{SecureRandom.hex(4)}.yml")
-    file.write(YAML.dump(data))
-    allow(ConfigManifest).to receive(:current).and_return(ConfigManifest.load(file))
     seed(hosts: 20, package_hosts: 4, ubuntu_share: 50, pro_share: 40)
     seen = Host.where("name LIKE 'bench-%'").map do |host|
       distribution = FleetSimulator::Phase2.distribution(host.name.delete_prefix("bench-").to_i, ubuntu_share: 50, pro_share: 40)
@@ -75,8 +69,6 @@ RSpec.describe FleetBenchmark::Seed do
       distribution
     end
     expect(seen.tally).to eq(debian: 11, ubuntu: 6, ubuntu_pro: 4)
-  ensure
-    FileUtils.rm_f(file) if file
   end
 
   it "upgrades a Ubuntu variant's packages as Ubuntu rebuilds, a Debian one's as before" do
@@ -106,8 +98,7 @@ RSpec.describe FleetBenchmark::Seed do
                             .partition { |r| r.cis_rule_version.applies_to.any? { |p| p["distribution"] == (ubuntu ? "ubuntu" : "debian") } }
       expect(own.map(&:result)).to include("pass")
       expect(other.map(&:result).uniq - [ "not_applicable" ]).to eq([])
-      # The Pro facts are reported; the server ignores them until UB-AGENT-EVIDENCE adds them to the manifest.
-      expect(HostConfig.find_by!(host_id: host.id).ignored_keys).to include("pro.attached", "pro.services") if ubuntu
+      expect(HostConfig.find_by!(host_id: host.id).ignored_keys).to eq([])
     end
     ubuntu_set = HostPackageSet.find_by!(host_id: hosts.find { |h| expected[h.name] == :ubuntu }.id).package_set_id
     names = PackageStore.packages(ubuntu_set).map(&:name)

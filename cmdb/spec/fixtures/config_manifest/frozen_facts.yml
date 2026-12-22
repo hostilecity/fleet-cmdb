@@ -92,3 +92,12 @@ facts:
   - { key: "users.accounts", type: string_list, since: 1, max_items: 1000, item_max_length: 256, ordered: false }
   - { key: "users.login", type: string_list, since: 1, max_items: 1000, item_max_length: 256, ordered: false }
   - { key: "users.uid0", type: string_list, since: 1, max_items: 100, item_max_length: 256, ordered: false }
+  - { key: "apt.sources", type: string_list, since: 2, max_items: 64, item_max_length: 512, ordered: false }
+  - { key: "apt.vendor_packages", type: string_list, since: 2, max_items: 512, item_max_length: 512, ordered: false }
+  - { key: "kernel.metapackage", type: string_list, since: 2, max_items: 32, item_max_length: 128, ordered: false }
+  - { key: "livepatch.state", type: string, since: 2, max_length: 16 }
+  - { key: "needrestart.mode", type: string, since: 2, max_length: 16 }
+  - { key: "pro.attached", type: boolean, since: 2 }
+  - { key: "pro.contract_expires", type: string, since: 2, max_length: 16 }
+  - { key: "pro.services", type: string_list, since: 2, max_items: 32, item_max_length: 32, ordered: false }
+  - { key: "snaps.count", type: integer, since: 2, minimum: 0, maximum: 10000 }

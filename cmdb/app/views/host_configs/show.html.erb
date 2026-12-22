@@ -26,6 +26,7 @@
       <% if @result_filter != "attention" %><%= hidden_field_tag :result, @result_filter, id: nil %><% end %>
       <% if params[:facts] == "all" %><%= hidden_field_tag :facts, "all", id: nil %><% end %>
       <% if @show_other %><%= hidden_field_tag :other, "1", id: nil %><% end %>
+      <% if @show_other_facts %><%= hidden_field_tag :other_facts, "1", id: nil %><% end %>
       <label>Severity<%= select_tag :severity, options_for_select([ [ "All severities", "" ] ] + HostConfigsController::SEVERITY_ORDER.map { |s| [ s.capitalize, s ] }, @severity) %></label>
       <label>Search checks<%= search_field_tag :q, @query, placeholder: "ssh or 5.1", maxlength: HostConfigsController::QUERY_MAX %></label>
       <button class="btn quiet" type="submit">Apply</button>
@@ -37,7 +38,7 @@
     <% ConfigArea.group(@shown_checks) { |check| check.version.fact }.each do |area, checks| %>
       <% in_area = by_area.fetch(area) %>
       <div class="group-head"><h3><%= area %></h3><span class="muted"><%= in_area.count(&:attention?) %> of <%= pluralize(in_area.size, "check") %> <%= in_area.count(&:attention?) == 1 ? "needs" : "need" %> attention</span></div>
-      <div class="table-wrap"><table class="checks-table"><caption class="visually-hidden"><%= area %>: checks</caption>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="<%= area %>: checks"><table class="checks-table"><caption class="visually-hidden"><%= area %>: checks</caption>
         <thead><tr><th scope="col">Result</th><th scope="col">Severity</th><th scope="col">Check</th><th scope="col">Observed and expected</th></tr></thead><tbody>
         <% checks.each do |check| %>
           <% version = check.version %>
@@ -72,20 +73,10 @@
     <div class="sheet empty"><p><strong>No config report yet.</strong></p><p class="muted">Facts appear after the agent sends its first config report, every 6 hours or when you ask with the button above.</p></div>
   <% else %>
     <p class="muted"><%= pluralize(@fact_total, "fact") %> in the latest snapshot: <%= fact_state_counts(@fact_counts) %>. Unreadable, unsupported, and missing facts keep their reason; they are never hidden or guessed.</p>
-    <% ConfigArea.group(@shown_facts.to_a, &:first).each do |area, facts| %>
-      <div class="group-head"><h3><%= area %></h3></div>
-      <div class="table-wrap"><table class="facts-table"><caption class="visually-hidden"><%= area %>: facts</caption>
-        <thead><tr><th scope="col">Fact</th><th scope="col">State</th><th scope="col">Value</th><th scope="col">Reason</th></tr></thead><tbody>
-        <% facts.each do |key, fact| %>
-          <% definition = ConfigManifest.current.fact(key) %>
-          <tr class="fact <%= fact["state"] %>">
-            <td><span class="mono"><%= key %></span><% if definition %><span class="state-note"><%= definition.description %></span><% end %></td>
-            <td><%= fact_state_lamp(fact["state"]) %></td>
-            <td><%= fact["state"] == "ok" ? fact_value(key, fact["value"], definition) : tag.span("No value", class: "unavailable") %></td>
-            <td><%= fact["state"] == "ok" ? tag.span("—", class: "muted") : tag.span(fact["reason"], class: "reason-line") %></td>
-          </tr>
-        <% end %>
-      </tbody></table></div>
+    <%= render "facts", facts: @shown_facts %>
+    <% if @other_facts.any? %>
+      <p class="muted" id="other_facts"><% if @show_other_facts %>Listed: <%= pluralize(@other_facts.size, "fact") %> for other systems, which <%= @other_facts.one? ? "does" : "do" %> not apply to this host's operating system. <%= link_to "Hide the facts for other systems", with_params(other_facts: nil) + "#other_facts" %><% else %><%= pluralize(@other_facts.size, "fact") %> for other systems <%= @other_facts.one? ? "is" : "are" %> not listed here: <%= @other_facts.one? ? "it does" : "they do" %> not apply to this host's operating system. <%= link_to "Show the #{pluralize(@other_facts.size, 'fact')} for other systems", with_params(other_facts: "1") + "#other_facts" %><% end %></p>
+      <% if @show_other_facts %><%= render "facts", facts: @other_facts, not_applicable_to: os_release_name(@os) %><% end %>
     <% end %>
     <p class="pager" id="facts_pager">
       <% if @all_facts %>
@@ -103,7 +94,7 @@
   <% if @snapshots.empty? %>
     <p class="muted">No snapshots yet.</p>
   <% else %>
-    <div class="table-wrap"><table id="snapshot_list"><caption class="visually-hidden">Config snapshots</caption>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Recent config snapshots"><table id="snapshot_list"><caption class="visually-hidden">Config snapshots</caption>
       <thead><tr><th scope="col" class="when">Recorded (UTC)</th><th scope="col">What changed</th><th scope="col">Check results that changed</th><th scope="col">Compare</th></tr></thead><tbody>
       <% latest = @snapshots.first[:snapshot] %>
       <% @snapshots.each do |row| %>
@@ -144,7 +135,7 @@
   <% if shown.empty? %>
     <p class="muted">No changes yet.</p>
   <% else %>
-    <div class="table-wrap"><table id="result_changes"><caption class="visually-hidden">Recent check result changes</caption>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Recent check result changes"><table id="result_changes"><caption class="visually-hidden">Recent check result changes</caption>
       <thead><tr><th scope="col" class="when">When (UTC)</th><th scope="col">Check</th><th scope="col">Change</th><th scope="col">Because of</th></tr></thead><tbody>
       <% shown.each do |entry| %>
         <tr><td><%= utc(entry.occurred_at) %></td><td><code><%= entry.rule_key %></code></td>

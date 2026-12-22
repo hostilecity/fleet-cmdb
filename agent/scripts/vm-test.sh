@@ -26,8 +26,8 @@
 # and starts from the same fresh install, so CI runs them side by side, one VM each (agent-vm.yml).
 #
 #   all        every scenario below, in one VM, in the order below (the default)
-#   install    290, 291, 300, 309 to 312: the install refusals, the tools line waiting out apt's lists
-#              lock, the package report, what is in use, the inventory
+#   install    290, 291, 300, 309 to 313: the install refusals, the tools line waiting out apt's lists
+#              lock, the package report, what is in use, the config report, the inventory
 #              against the VM's own tools, the units' sandbox exposure, and (Ubuntu) AppArmor (fleet-agent-1.0.0)
 #   updates-a  301 to 304: the supervisor killed, a hard reset, a reboot after confirming (1.0.0, 1.0.1)
 #   updates-b  305, 306, 308: a reboot before the switch, a crash loop, the units refresh (1.0.0, 1.0.1)
@@ -176,6 +176,10 @@ LEAK=vm-test-leak
 SERVER_NAME=agent.example.lan
 PORT=8443
 SSH_PORT=${VM_SSH_PORT:-2222}
+# The local package repositories of scenario 313, served from the runner: one the test's manifest allows, one it does not.
+REPO_PORT=8081
+VENDOR_REPO=vendor.example.lan:$REPO_PORT
+OTHER_REPO=other.example.lan:$REPO_PORT
 CREDENTIAL="EXAMPLEkey01.EXAMPLE-secret-not-a-real-credential-0001"
 ENROLL_TOKEN="EXAMPLE-enrollment-token-not-real-0001"
 LIB=/usr/lib/fleet-agent
@@ -289,7 +293,7 @@ write_files:
     content: |
       127.0.0.1 localhost
       127.0.1.1 vm-01.example.lan vm-01
-      10.0.2.2 $SERVER_NAME
+      10.0.2.2 $SERVER_NAME ${VENDOR_REPO%:*} ${OTHER_REPO%:*}
 EOF
 printf 'instance-id: vm-test-01\nlocal-hostname: vm-01\n' > "$tmp/meta-data"
 genisoimage -quiet -output "$tmp/seed.iso" -volid cidata -joliet -rock "$tmp/user-data" "$tmp/meta-data"
@@ -1246,6 +1250,160 @@ inventory_matches_host() {
     printf '%s' "$(jq -r '"\(.os.pretty_name), \(.disks | length) disks"' "$inv"): equal to the VM's tools" > "$tmp/last-result"
 }
 
+# --- The config report, before anyone has logged in (UB-AGENT-EVIDENCE) --------------------------------
+
+# local_repository DIR PACKAGE: an apt repository on the runner (suite stable, component main) that offers PACKAGE 1.0.
+local_repository() {
+    local root=$1 name=$2 build
+    build=$(mktemp -d)
+    mkdir -p "$build/DEBIAN" "$root/pool" "$root/dists/stable/main/binary-amd64"
+    printf 'Package: %s\nVersion: 1.0\nArchitecture: all\nMaintainer: vm-test <vm-test@example.com>\nDescription: fleet-agent VM test package\n' "$name" > "$build/DEBIAN/control"
+    dpkg-deb --root-owner-group --build "$build" "$root/pool/${name}_1.0_all.deb" > /dev/null
+    rm -rf "$build"
+    (
+        cd "$root"
+        {
+            dpkg-deb -f "pool/${name}_1.0_all.deb"
+            printf 'Filename: pool/%s_1.0_all.deb\nSize: %s\nSHA256: %s\n' "$name" "$(stat -c %s "pool/${name}_1.0_all.deb")" \
+                "$(sha256sum "pool/${name}_1.0_all.deb" | cut -d' ' -f1)"
+        } > dists/stable/main/binary-amd64/Packages
+        cd dists/stable
+        printf 'Origin: %s\nSuite: stable\nCodename: stable\nArchitectures: amd64\nComponents: main\nDate: %s\nSHA256:\n %s %s main/binary-amd64/Packages\n' "$name" \
+            "$(date -u -R)" "$(sha256sum main/binary-amd64/Packages | cut -d' ' -f1)" "$(stat -c %s main/binary-amd64/Packages)" > Release
+    )
+}
+
+# However the scenario ends: its repositories' server stops, and the other scenarios get no manifest, as before.
+repo_pid=
+config_cleanup() {
+    [ -z "$repo_pid" ] || kill "$repo_pid" 2> /dev/null || true
+    rm -f "$stub/config-manifest.json"
+    vm 'rm -f /etc/apt/sources.list.d/fvt-vendor.sources /etc/apt/sources.list.d/fvt-other.list
+        dpkg --purge fvt-vendor fvt-other > /dev/null 2>&1; rm -f /var/lib/apt/lists/vendor.example.lan* /var/lib/apt/lists/other.example.lan*' || true
+}
+
+config_since() { event_exists "[.[] | select(.kind == \"config\" and .status == 200 and .at > $since)] | length > 0"; }
+
+# 313: the agent's config report under its own unit, sent after a boot nobody has logged in to, so nothing here may log
+# in until the report is in; then, on Ubuntu, once more with ssh.socket waiting and sshd not running (UB-FACTS). Every fact of the
+# server's own manifest is there; the baseline's evidence is read, or not applicable on Debian; and of two local
+# repositories only the one the manifest allows makes its package a vendor package.
+config_report_before_login() {
+    reset
+    trap config_cleanup EXIT
+    local_repository "$tmp/repo/vendor" fvt-vendor
+    local_repository "$tmp/repo/other" fvt-other
+    python3 -m http.server --bind 127.0.0.1 --directory "$tmp/repo" "$REPO_PORT" > "$tmp/repo.log" 2>&1 &
+    repo_pid=$!
+    python3 "$here/test-config-manifest.py" "$here/../../cmdb/config" "$VENDOR_REPO" vendor stable main > "$stub/config-manifest.json"
+    vm "printf 'Types: deb\nURIs: http://$VENDOR_REPO/vendor\nSuites: stable\nComponents: main\nTrusted: yes\n' > /etc/apt/sources.list.d/fvt-vendor.sources
+        echo 'deb [trusted=yes] http://$OTHER_REPO/other stable main' > /etc/apt/sources.list.d/fvt-other.list
+        export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+        apt-get -q update > /dev/null && apt-get -q install -y --no-install-recommends fvt-vendor fvt-other > /dev/null"
+    # A first start after the boot (no inventory record), so the startup splay (#200) does not hold the report back.
+    vm "systemctl stop fleet-agent && rm -f $STATE/inventory.json"
+    local before report=$stub/config.json facts not_read expected collected first_login
+    before=$(boot_id)
+    since=$(date +%s.%N)
+    rm -f "$report"
+    vm 'systemctl reboot' > /dev/null 2>&1 || true
+    wait_until "the config report after the boot, with nobody logged in" 300 config_since
+    wait_until "SSH" 300 booted_since "$before"
+    # Nobody logged in between the boot and the report: the first login of this boot is the check above. Both times are
+    # UTC with a fraction, since the two can fall in one second.
+    collected=$(jq -r .collected_at "$report")
+    first_login=$(vm "journalctl -b -o short-iso-precise --utc -t sshd -t sshd-session | grep -m 1 Accepted | cut -d' ' -f1")
+    echo "report collected at $collected; first login of this boot at $first_login; ssh.service in this boot:"
+    vm 'journalctl -b -o short-iso --no-pager -u ssh.service -u ssh.socket | head -n 12'
+    if [ -z "$first_login" ] || [[ ! "${collected%Z}" < "${first_login%+*}" ]]; then
+        fail "somebody logged in ($first_login) before the report was collected ($collected)"
+    fi
+    facts='.facts | to_entries'
+    [ "$(jq -r '.facts | keys[]' "$report" | sort)" = "$(jq -r '.facts[].key' "$stub/config-manifest.json" | sort)" ] \
+        || fail "the report does not have exactly the manifest's facts"
+    echo "facts that were not read, with their reasons:"
+    jq -r "$facts | map(select(.value.state != \"ok\"))[] | \"  \(.key): \(.value.state): \(.value.reason)\"" "$report"
+    echo "the baseline's evidence:"
+    jq -c "$facts | map(select(.key | test(\"^(apt|pro|livepatch|snaps|needrestart|kernel)[.]\")))[] | [.key, .value.value]" "$report"
+    not_read=$(jq -r "$facts | map(select(.value.state != \"ok\" and .value.reason != \"not applicable to this host's operating system\") | .key) | join(\" \")" "$report")
+    # What the stock images do not state: login.defs has no UMASK line, and libpam-pwquality is not installed.
+    expected="login_defs.umask pwquality.dcredit pwquality.lcredit pwquality.maxrepeat pwquality.minclass pwquality.minlen pwquality.ocredit pwquality.retry pwquality.ucredit"
+    [ "$not_read" = "$expected" ] || fail "the facts that were not read are '$not_read', expected '$expected'"
+    value() { jq -c --arg key "$1" '.facts[$key].value' "$report"; }
+    is() { [ "$(value "$1")" = "$2" ] || fail "$1 is $(value "$1"), expected $2 ($3)"; }
+    is apt.vendor_packages "[\"fvt-vendor all 1.0 $VENDOR_REPO\"]" "the allow-listed repository's package only"
+    for entry in "$VENDOR_REPO stable main" "$OTHER_REPO stable main"; do
+        jq -e --arg entry "$entry" '.facts["apt.sources"].value | index($entry)' "$report" > /dev/null || fail "apt.sources lacks '$entry': $(value apt.sources)"
+    done
+    if [ "$distro" = ubuntu-26.04 ]; then
+        is sshd.usepam true "read before the first login"
+        is pro.attached false "the stock image"
+        is pro.services '[]' "the stock image"
+        is pro.contract_expires '"not_present"' "the stock image"
+        is livepatch.state '"absent"' "the stock image"
+        is snaps.count "$(vm 'snap list 2> /dev/null | tail -n +2 | wc -l')" "snap list"
+        is needrestart.mode '"ubuntu_auto"' "the stock image"
+        # With ssh.socket waiting and ssh.service not running there is no /run/sshd, and only sshd -G answers (UB-FACTS). In
+        # one session, since a new one would start the service: it outlives the stop (KillMode=process).
+        rm -f "$report"
+        since=$(date +%s.%N)
+        vm "systemctl stop fleet-agent ssh.service && test ! -e /run/sshd && rm -f $STATE/inventory.json && systemctl reset-failed fleet-agent && systemctl start fleet-agent
+            for i in \$(seq 60); do sleep 1; journalctl -u fleet-agent --since -\${i}s -o cat | grep -q 'config report sent' && break; done"
+        config_since || fail "no config report with ssh.service stopped"
+        is service:ssh.service '{"active":"inactive","enabled":"disabled"}' "ssh.service was stopped"
+        is sshd.usepam true "sshd -G, under the agent's unit"
+        is kernel.metapackage '["linux-virtual"]' "$(vm "dpkg-query -W 'linux-virtual*' 'linux-generic*'" 2>&1 | tr '\n' ' ')"
+    else
+        [ "$(jq '[.facts[] | select(.reason == "not applicable to this host'"'"'s operating system" and .state == "unsupported")] | length' "$report")" = 7 ] \
+            || fail "Ubuntu's seven facts are not all not applicable on $os"
+    fi
+    agent_limits "startup reports with the config report"
+    hostile_index
+    printf '%s' "$(jq '.facts | length' "$report") facts before any login; not read: $(printf '%s' "$not_read" | wc -w)" > "$tmp/last-result"
+}
+
+# Part of 313 (review of #497): the allowed repository's index grown to just under the 64 MiB the agent reads, with over
+# a million tiny packages, a paragraph of 100,000 names and one line of 4 MiB, under the unit's own memory limit. The
+# report still comes, with the same vendor package, and nothing is killed. The page cache is dropped first, so the
+# file is read, and counted, in the agent's own control group.
+hostile_index() {
+    local seen vendor=$tmp/vendor-packages
+    jq -c '.facts["apt.vendor_packages"]' "$report" > "$vendor"
+    vm "set -e
+        index=\$(ls /var/lib/apt/lists/vendor.example.lan*_Packages)
+        cp \"\$index\" /tmp/fvt-index
+        {
+            awk 'BEGIN { for (i = 0; i < 1300000; i++) printf \"Package: p%d\\nVersion: 1\\nArchitecture: all\\n\\n\", i }' | head -c 58M
+            echo; echo
+            awk 'BEGIN { for (i = 0; i < 100000; i++) print \"Package: q\" i; print \"\" }'
+            head -c 4M /dev/zero | tr '\\0' x
+            echo; echo
+            cat /tmp/fvt-index
+        } > \"\$index\"
+        ls -l \"\$index\"
+        test \"\$(stat -c %s \"\$index\")\" -lt 67108864
+        systemctl stop fleet-agent; rm -f $STATE/inventory.json; systemctl reset-failed fleet-agent
+        sync; echo 3 > /proc/sys/vm/drop_caches"
+    rm -f "$report"
+    since=$(date +%s.%N)
+    vm 'systemctl start fleet-agent'
+    wait_until "the config report with a hostile index" 120 config_since
+    # shellcheck disable=SC2016 # expanded in the guest
+    seen=$(vm 'cg=/sys/fs/cgroup$(systemctl show fleet-agent -p ControlGroup --value)
+        echo "memory.max $(cat "$cg/memory.max")"; echo "memory.peak $(cat "$cg/memory.peak")"; cat "$cg/memory.events"
+        grep -E "^(anon|file) " "$cg/memory.stat"
+        grep VmHWM "/proc/$(systemctl show fleet-agent -p MainPID --value)/status"')
+    echo "with a hostile index: $(printf '%s\n' "$seen" | tr '\n' ' ')"
+    [ "$(printf '%s\n' "$seen" | awk '$1 == "memory.max" { print $2 }')" = 134217728 ] || fail "the agent does not run under MemoryMax=128M"
+    [ "$(printf '%s\n' "$seen" | awk '$1 == "oom_kill" { print $2 }')" = 0 ] || fail "a hostile index got the agent killed"
+    [ "$(vm 'systemctl show fleet-agent -p NRestarts --value')" = 0 ] || fail "the agent restarted over a hostile index"
+    [ "$(jq -c '.facts["apt.vendor_packages"]' "$report")" = "$(cat "$vendor")" ] \
+        || fail "with a hostile index apt.vendor_packages is $(jq -c '.facts["apt.vendor_packages"]' "$report")"
+    # A new control group for the checks that follow, whose counters the page cache has not touched.
+    vm "cp /tmp/fvt-index /var/lib/apt/lists/\$(basename /var/lib/apt/lists/vendor.example.lan*_Packages); rm -f /tmp/fvt-index
+        systemctl stop fleet-agent; systemctl reset-failed fleet-agent; systemctl start fleet-agent"
+}
+
 # exposure UNIT: the overall exposure systemd-analyze security gives the installed UNIT, times ten.
 exposure() {
     vm "systemd-analyze security --no-pager $1" | tail -n 1 | sed -n 's/.*: \([0-9]*\)\.\([0-9]\).*/\1\2/p'
@@ -1896,6 +2054,7 @@ record_header() {
     echo "The limits scenario (#182) checks the installed unit's memory and task limits are applied, and that no scenario in this VM brought the agent to them; it lists the peaks the scenarios measured."
     echo "The recovery mode scenario (#180, ADR 0030) makes a confirmed $FAULTY (the VM fault build) crash-loop and checks that recovery mode installs $FIXED."
     echo "The inventory scenario (UB-AGENT-INSTALL) compares the inventory report with hostnamectl, os-release, uname, /proc/meminfo and findmnt on the VM; the exposure scenario reads systemd-analyze security for the installed units (at most 1.9 for the service, and no more than that for recovery mode)."
+    echo "The config report scenario (UB-AGENT-EVIDENCE) reboots the VM, connects to nothing until the agent's report is in, and checks it against the server's own fact manifest, with two local package repositories of which the manifest allows one."
     [ "$distro" != ubuntu-26.04 ] || echo "The AppArmor scenario (UB-AGENT-INSTALL) checks that the agent runs unconfined under Ubuntu's AppArmor defaults with no profile of its own and no denial, that the library scan reads the maps of a listener confined by a profile, and that a scan whose reads a profile denies reports that it failed and why, never a listener that loads nothing."
     echo "The memory-limit scenario (#251) makes a confirmed $FAULTY leak once, so the kernel kills it at MemoryMax, and checks that the restarted agent's heartbeat reports systemd's restart count and how it stopped."
     echo "Each update scenario ends by checking that exactly one working version runs (links, installed versions, the service's binary, one agent process, no supervisor or update record left, an acknowledged heartbeat), that the configuration and credential are unchanged, and that a state record holds exactly what it should: kept after a confirmed update, restored by a rollback."
@@ -1911,6 +2070,7 @@ if in_group install; then
     scenario 309 "What is in use: listening services, the reboot flag, the library scan (VT-APPLICABILITY)" in_use_reported
     scenario 310 "Inventory matches hostnamectl, os-release, uname, meminfo and findmnt (UB-AGENT-INSTALL)" inventory_matches_host
     scenario 311 "systemd-analyze security: service at most 1.9, recovery no higher (UB-AGENT-INSTALL)" sandbox_exposure
+    scenario 313 "Config report before anyone has logged in: every fact, vendor packages from the allowed repository (UB-AGENT-EVIDENCE)" config_report_before_login
     if [ "$distro" = ubuntu-26.04 ]; then
         scenario 312 "Ubuntu's AppArmor defaults: agent unconfined, confined listener scanned, denied scan reported (UB-AGENT-INSTALL)" apparmor_defaults
     fi

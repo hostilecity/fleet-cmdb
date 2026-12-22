@@ -12,6 +12,10 @@
 #   file_attributes  {mode, owner, group} of a file, or null when the file does not exist
 #   service_state    {active, enabled} of a systemd unit, or null when no such unit is installed
 #
+# A fact may name the distributions it is for (applies_to). A host of another one has no value for it, whatever its agent
+# says (an older agent does not know the fact, a newer one calls it not applicable), so the Configuration tab leaves it
+# out as "for other systems"; nothing about it is stored.
+#
 # The manifest names fact keys only, never commands: an agent decides how to read a fact it knows, and reports
 # the rest as unsupported. A fact is never removed, renamed, or given another type (docs/operations/config-facts.md),
 # so a report made against an older manifest version stays valid.
@@ -47,7 +51,14 @@ module ConfigManifest
   FILE_EXAMPLE = { "mode" => "0644", "owner" => "root", "group" => "root" }.freeze
   SERVICE_EXAMPLE = { "active" => "active", "enabled" => "enabled" }.freeze
 
-  Fact = Data.define(:key, :type, :since, :description, :constraints, :example) do
+  # applies_to: the os-release IDs of the distributions the fact is for, or nil for every one (UB-AGENT-EVIDENCE).
+  # repositories: whether the baselines' vendor repositories are published with it (Baselines.published_repositories).
+  Fact = Data.define(:key, :type, :since, :description, :constraints, :example, :applies_to, :repositories) do
+    def initialize(applies_to: nil, repositories: false, **fields) = super
+
+    # Whether the fact is for a host that reports this os-release ID; true when the host's is not known.
+    def for_distribution?(id) = applies_to.nil? || id.nil? || applies_to.include?(id.downcase)
+
     # Problems with a value for this fact, as sentences; empty when it is acceptable.
     def value_errors(value)
       case type
@@ -61,12 +72,16 @@ module ConfigManifest
     end
 
     # What the manifest endpoint publishes for this fact.
-    def as_json(*) = { "key" => key, "type" => type, "since" => since, "description" => description }.merge(constraints)
+    def as_json(*) = { "key" => key, "type" => type, "since" => since, "description" => description }.merge(constraints).merge(parameters)
 
     # An unordered list in a canonical order; any other value as it is.
     def normalize(value) = type == "string_list" && !constraints["ordered"] && value.is_a?(Array) ? value.sort : value
 
     private
+
+    def parameters
+      { "applies_to" => applies_to, "repositories" => (Baselines.published_repositories if repositories) }.compact
+    end
 
     def string_errors(value)
       return [ "must be a string" ] unless value.is_a?(String)
@@ -180,10 +195,14 @@ module ConfigManifest
       return nil
     end
 
-    unknown = entry.keys - %w[key type since description example] - CONSTRAINTS.fetch(type).keys.map(&:to_s)
+    unknown = entry.keys - %w[key type since description example applies_to repositories] - CONSTRAINTS.fetch(type).keys.map(&:to_s)
     errors << "#{key}: unknown or misplaced fields #{unknown.join(', ')}" if unknown.any?
+    errors << "#{key}: applies_to must list distributions of the fleet profile" if entry.key?("applies_to") && !distributions?(entry["applies_to"])
+    errors << "#{key}: repositories must be baseline" if entry.key?("repositories") && entry["repositories"] != "baseline"
     build_fact(key:, type:, entry:, constraints: CONSTRAINTS.fetch(type).to_h { |name, default| [ name, entry.fetch(name, default) ] }, example: entry["example"], errors:)
   end
+
+  def distributions?(ids) = ids.is_a?(Array) && ids.any? && (ids - Ecosystems::TABLE.keys.map(&:first)).empty?
 
   def path_fact(entry, errors)
     path = entry["path"].to_s
@@ -203,7 +222,7 @@ module ConfigManifest
     description = entry["description"]
     errors << "#{key}: since must be a positive integer" unless since.is_a?(Integer) && since.positive?
     errors << "#{key}: description must be 1 to 512 characters" unless description.is_a?(String) && description.length.between?(1, 512)
-    fact = Fact.new(key:, type:, since:, description:, constraints:, example:)
+    fact = Fact.new(key:, type:, since:, description:, constraints:, example:, applies_to: entry["applies_to"], repositories: entry["repositories"] == "baseline")
     limit_problems = limit_errors(constraints)
     errors.concat(limit_problems.map { |problem| "#{key}: #{problem}" })
     problems = limit_problems.empty? ? fact.value_errors(example) : [] # an example cannot be judged against limits that are wrong
@@ -232,5 +251,5 @@ module ConfigManifest
     errors << "manifest_version is #{version} but no fact has since #{version}, or one has a higher since" unless sinces.max == version
   end
 
-  private_class_method :build, :list, :listed_fact, :path_fact, :unit_fact, :build_fact, :limit_errors, :check_set
+  private_class_method :build, :list, :listed_fact, :path_fact, :unit_fact, :build_fact, :limit_errors, :check_set, :distributions?
 end
