@@ -110,7 +110,7 @@ Everything that depends on the distribution is keyed by an **ecosystem** string,
 |---|---|---|
 | `Debian:13` | `Debian:13`; `Debian:14` and `Debian:15` for backports only (ADR 0011) | Every Debian host. Today's behaviour, now written in the table |
 | `Ubuntu:26.04:LTS` | `Ubuntu:26.04:LTS` for verdicts and fixes; `Ubuntu:Pro:26.04:LTS` for `chunk_matches.pro_fixed_version` and `pro_pocket`, and, where the advisory does not name the source under `Ubuntu:26.04:LTS`, for a verdict with no fix (Amendment 3) | Every Ubuntu host without Pro evidence, and a Pro-attached host with no ESM service enabled or whose services cannot be read |
-| `Ubuntu:26.04:LTS+pro` | Both. For each advisory and source, the Pro entry decides where there is one and its pocket is `esm-infra` or `esm-apps`; otherwise the standard entry decides | A host whose evidence shows Pro attached with both `esm-infra` and `esm-apps` enabled (UB-PRO). Since Amendment 1 (owner, 2026-12-08) this is the baseline's Pro setup, not a deviation |
+| `Ubuntu:26.04:LTS+pro` | Both. For each advisory and source, the Pro entry decides where there is one and its pocket is `esm-infra` or `esm-apps` (but clears only an ESM build: Amendment 4, proposed); otherwise the standard entry decides | A host whose evidence shows Pro attached with both `esm-infra` and `esm-apps` enabled (UB-PRO). Since Amendment 1 (owner, 2026-12-08) this is the baseline's Pro setup, not a deviation |
 | `Ubuntu:26.04:LTS+pro-infra`, `Ubuntu:26.04:LTS+pro-apps` | Both, as `+pro`, but the Pro entry decides only where its pocket is the one enabled service | A Pro-attached host with only `esm-infra` or only `esm-apps` enabled. It carries `pro_services_incomplete` (Amendment 1), and the missing pocket's fixes stay N3, named |
 
 **One table, `Ecosystems::PROFILES`, used everywhere a profile meets an ecosystem:**
@@ -466,6 +466,15 @@ So every ESM-Apps (universe) package's flaws were hidden on a standard host: `ff
 **Cost.** One read of the Pro entries per slice of chunks, as before. A host gains a finding for each such pair its packages are in: about 200 for a host with `imagemagick`, none for one without ESM-Apps packages. On UB-SEED's mixed seed, where every Ubuntu package host holds 10 Pro-only sources, a Ubuntu package host has 4,480 open findings with this rule and 4,450 without it (UB-MATCH's PR).
 
 **Issues it affects:** UB-MATCH (#383, built there), UB-TRIAGE-RULES (#386: N3 and `pro_fix_count` cover these verdicts), UB-PRO (#389: on a Pro profile such an entry is the host's fix when its pocket's service is enabled), UB-SEED (its simulated Pro-only records take the real shape).
+
+## Amendment 4 (proposed, awaiting the owner's OK): an ESM fix is evidence only for an ESM build
+
+*Not yet approved. Written by UB-PRO (#389) after its check of the 2026-12-08 archives; the owner's OK and its date go here when given.*
+
+1. **What was found.** Section 3 says that on a Pro profile "the Pro entry decides where there is one". Followed to the letter, it clears an affected package. `tomcat11` has four CVE records with both entries: fixed in `11.0.18-1ubuntu0.1~esm1` in `esm-apps`, and in `11.0.27~us1-0ubuntu1~26.04.1` in the standard archive. The standard archive's update `11.0.22-2ubuntu2~26.04.1` sorts above the ESM fix, and its standard entry says it is affected. `USN-8450-1` names `tomcat11` under Pro only, for the same CVEs.
+2. **The change.** On a Pro profile the Pro entry clears a version only when that version was built for an ESM pocket: it ends in `~esmN` or `+esmN`. Every one of the archive's 741 Pro fixes does, and no standard version does. A standard build at or above the Pro fix is judged by the standard entry. With no standard entry the finding stays open with no fix of its own, as on the standard profile (Amendment 3), and the triage rules decide its bucket. Everything else in section 3 stands.
+3. **The same for section 5's VEX rows.** On a Pro profile, a row of an ESM pocket that says `not-affected`, `DNE`, or `released` at a version not above the installed one makes I3 or I4 apply only to an ESM build. For a standard build it reads as no entry. `released` at a newer version still gives F2.
+4. **What it costs.** A Pro host with a standard build that has the fix keeps such a finding open until Ubuntu's triage says so (I4). It can only leave a finding open, never clear one.
 
 ## Alternatives considered
 

@@ -497,7 +497,7 @@ RSpec.describe "Distributions in the fleet views", :signed_in, type: :request do
       VulnerabilityQuickWin.create!(kind: "upgrade", position: 2, ecosystem: "Debian:12", source: "curl", fixed_version: "1",
                                     findings: 1, hosts: 1, critical: 0, high: 0, built_at: Time.current)
       get "/risk"
-      expect(page.css("#quick_wins > li .line").map { |l| words(l) }).to eq([ "clears 14 findings on 7 hosts · Ubuntu 26.04 LTS", "clears 1 finding on 1 host · Debian:12" ])
+      expect(page.css("#quick_wins > li .line").map { |l| words(l) }).to eq([ "clears 14 findings on 7 hosts · Ubuntu 26.04 LTS (Pro)", "clears 1 finding on 1 host · Debian:12" ])
       expect(words(page.at_css("#quick_wins_as_of"))).to start_with("By source package and distribution, so one row is one upgrade on hosts that share the same fixed version")
     end
 

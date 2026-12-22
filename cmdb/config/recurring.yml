@@ -173,6 +173,11 @@ production:
   triage_listener_expiry:
     class: TriageListenerExpiryJob
     schedule: every hour at minute 19
+  # UB-PRO (#389, ADR 0036 Amendment 1): hosts on a Ubuntu Pro profile whose contract expired, or whose config report is more
+  # than three days old, are matched as hosts without Pro again. A host that reports is moved by its report.
+  pro_evidence_expiry:
+    class: ProEvidenceExpiryJob
+    schedule: every hour at minute 33
   # VT-S06 (#261): finding decisions past their last day expire, and those whose evidence got worse are suspended; each
   # re-triages its findings. Hourly, so a decision ends within about an hour of the end of its last day (UTC).
   finding_decision_expiry:

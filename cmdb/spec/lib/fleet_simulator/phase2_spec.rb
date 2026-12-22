@@ -219,7 +219,7 @@ RSpec.describe "fleet simulator, Phase 2 (P2-S12)" do
       expect(out.string).to include("2 of them Ubuntu 26.04 LTS (1 with Pro)", "150 Ubuntu 26.04")
       Host.where("name LIKE 'sim-%'").find_each do |host|
         ubuntu = HostInventory.find_by!(host_id: host.id).stable.dig("os", "id") == "ubuntu"
-        expect(HostVulnerabilityEvaluation.find_by!(host_id: host.id).ecosystem).to eq(ubuntu ? "Ubuntu:26.04:LTS" : "Debian:13")
+        expect(Ecosystems.primary(HostVulnerabilityEvaluation.find_by!(host_id: host.id).ecosystem)).to eq(ubuntu ? "Ubuntu:26.04:LTS" : "Debian:13")
         ids = VulnerabilityFinding.where(host_id: host.id).joins(:advisory).pluck("advisories.advisory_id")
         expect(ids).to be_present
         expect(ids).to all(ubuntu ? start_with("SIMU-") : start_with("SIM-0"))

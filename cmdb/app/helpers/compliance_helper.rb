@@ -17,7 +17,7 @@ module ComplianceHelper
   def vuln_reason_line(row)
     return "Not matched against advisories yet" unless (line = VULN_REASONS[row.vuln_reason])
 
-    format(line, row.vuln_ecosystem)
+    format(line, Ecosystems.primary(row.vuln_ecosystem) || row.vuln_ecosystem) # never a +pro key (UB-PRO)
   end
 
   # long: the Compliance page's cell, which says in full why a host outside the fleet profile has no result (UB-DASH;

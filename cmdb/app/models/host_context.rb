@@ -22,23 +22,25 @@ class HostContext
     AdvisoryImport.succeeded.from("advisory_imports, unnest(advisory_imports.ecosystems) AS ecosystem").distinct.pluck("ecosystem").to_set
   end
 
-  # One HostContext per id, in id order.
+  # One HostContext per id, in id order. The Ubuntu Pro evidence comes with the inventory (ProEvidence, UB-PRO).
   def self.load(ids, with_data: ecosystems_with_data)
     # superseded: a re-enrolled host's previous machine's reports (HostEvidence, #430), in the statement that reads the inventory.
-    inventories = HostInventory.where(host_id: ids).joins(:host).joins("LEFT JOIN host_package_sets ON host_package_sets.host_id = hosts.id")
-                               .pluck(:host_id, Arel.sql("host_inventories.stable -> 'os'"), Arel.sql("host_inventories.stable ->> 'kernel_version'"), Arel.sql(HostEvidence::VULNERABILITIES))
+    inventories = HostInventory.where(host_id: ids).joins(:host).joins("LEFT JOIN host_package_sets ON host_package_sets.host_id = hosts.id").joins(ProEvidence::JOIN)
+                               .pluck(:host_id, Arel.sql("host_inventories.stable -> 'os'"), Arel.sql("host_inventories.stable ->> 'kernel_version'"),
+                                      Arel.sql(ProEvidence::COLUMN), Arel.sql(HostEvidence::VULNERABILITIES))
                                .to_h { |id, *rest| [ id, rest ] }
     sets = HostPackageSet.where(host_id: ids).pluck(:host_id, :manager, :unsupported_reason).to_h { |id, *rest| [ id, rest ] }
     ids.map do |id|
-      os, kernel_version, superseded = inventories[id]
-      new(id, inventories.key?(id), os, kernel_version, sets[id], with_data, superseded: superseded || false)
+      os, kernel_version, pro, superseded = inventories[id]
+      new(id, inventories.key?(id), os, kernel_version, pro, sets[id], with_data, superseded: superseded || false)
     end
   end
 
-  def initialize(host_id, inventoried, os, kernel_version, package_set, with_data, superseded: false)
+  def initialize(host_id, inventoried, os, kernel_version, pro, package_set, with_data, superseded: false)
     @host_id = host_id
     @kernel_version = kernel_version
-    @ecosystem = Ecosystems.for_os(os)
+    standard = Ecosystems.for_os(os)
+    @ecosystem = standard && ProEvidence.from_row(pro).profile(standard)
     manager, unsupported_reason = package_set
     @reason, argument =
       if superseded then [ HostEvidence::REASON ]
@@ -47,7 +49,7 @@ class HostContext
       elsif package_set.nil? then [ "no_package_report" ]
       elsif manager == "unsupported" then [ "unsupported_package_manager", unsupported_reason ]
       elsif manager == "unreadable" then [ "unreadable_packages", unsupported_reason ]
-      elsif !with_data.include?(Ecosystems.primary(@ecosystem)) then [ "no_advisory_data", @ecosystem ]
+      elsif !with_data.include?(Ecosystems.primary(@ecosystem)) then [ "no_advisory_data", standard ]
       end
     @detail = @reason && format(REASONS.fetch(@reason), argument).truncate(512)
   end

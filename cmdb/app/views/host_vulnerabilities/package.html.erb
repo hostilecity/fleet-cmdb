@@ -25,7 +25,7 @@
           <dt>Version</dt><dd class="mono"><%= package.version %></dd>
           <dt>Source package</dt><dd><%= package.source ? tag.span(package.source, class: "mono") : tag.span("None recorded", class: "muted") %></dd>
           <dt>Package manager</dt><dd><%= @set&.manager %></dd>
-          <dt>Ecosystem</dt><dd><%= @ecosystem ? tag.span(@ecosystem, class: "mono") : tag.span("Not known", class: "muted") %></dd>
+          <dt>Ecosystem</dt><dd><%= @ecosystem ? tag.span(Ecosystems.primary(@ecosystem) || @ecosystem, class: "mono") : tag.span("Not known", class: "muted") %></dd>
           <% triage_name = DebianTriage::Trackers.label(@triage_tracker) %>
           <dt><%= triage_name %> triage for</dt><dd><%= @triage_release ? safe_join([ tag.span(@triage_release, class: "mono"), " ", tag.span("(#{triage_os_name(@triage_os)})", class: "muted"),
                                                                               (tag.span(". #{triage_name}'s triage is not available", class: "muted") if triage_not_available?(@triage_status)) ].compact) : tag.span("No release in the tracker's release table", class: "muted") %></dd>
@@ -96,7 +96,7 @@
     <% @findings.each do |finding| %>
       <tr class="finding <%= finding.state %>"><td><%= severity_tag(finding.advisory.severity) %></td><td><%= advisory_cell(finding.advisory) %></td>
         <td><span class="mono"><%= finding.package %>:<%= finding.architecture %></span></td><td><span class="mono"><%= finding.installed_version %></span></td>
-        <td><%= finding.fixed_version ? tag.span(finding.fixed_version, class: "mono") : fixed_in(finding) %></td>
+        <td><%= package_fixed_in(finding, @page.inputs[finding.id]) %></td>
         <td><%= finding_state_lamp(finding) %><% if finding.resolution %><span class="state-note"><%= HostVulnerabilitiesHelper::RESOLUTIONS.fetch(finding.resolution) %></span><% end %></td>
         <td><%= triage_lines(finding, @triage[finding], page: :package, status: @triage_status, os: @triage_os) %></td>
         <td><%= finding_history(finding) %></td>

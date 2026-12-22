@@ -27,7 +27,7 @@ RSpec.describe Ecosystems do
     expect(described_class).to be_supported("Debian:13")
     expect(described_class).to be_supported("Ubuntu:26.04:LTS")
     expect(described_class).not_to be_supported("Debian:12")
-    expect(described_class).not_to be_supported("Ubuntu:26.04:LTS+pro") # a profile, but no os maps to it until UB-PRO
+    expect(described_class).not_to be_supported("Ubuntu:26.04:LTS+pro") # a profile, but no os maps to it: a host's Pro evidence gives it
     expect(described_class.manager("Debian:13")).to eq("dpkg")
     expect(described_class.manager("Ubuntu:26.04:LTS")).to eq("dpkg")
     expect(described_class.manager("Ubuntu:Pro:26.04:LTS")).to eq("dpkg")
