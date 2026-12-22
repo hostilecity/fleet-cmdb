@@ -266,9 +266,11 @@ Seed `--hosts 100000 --package-hosts 500 --advisories-per-source 5 --ubuntu-shar
 
 | Hourly job | |
 |---|---|
-| Nothing lapsed | 9.0 s |
-| All 100,000 lapsed | 3.0 s, 5,000 hosts queued |
-| The next one, none moved yet | 0.3 to 0.5 s, 0 queued |
+| Nothing lapsed | 8.3 to 9.4 s |
+| All 100,000 lapsed | 10.0 s, 5,000 hosts queued |
+| The next one, none moved yet | 8.4 to 8.7 s, 0 queued |
+| The same, with 100 silent detached hosts behind the lapses | 9.5 s, those 100 queued |
+| Places of both kinds full | 0.6 s, 0 queued |
 
 - **A change while lapses fill their 5,000 places:** 20 hosts reported another service. Each got a place, and all were moved within a second or so of the last report, with 4,679 lapses still waiting (hosts without findings, so only the order is measured).
 - **All 100,000, simulated** from those rates, each host reporting every 6 hours and at most 5,000 waiting: an attach takes 12 hours at 13,500 an hour (half in 4) and 18 at 5,838 (half in 9). At the higher rate most of the end is hosts waiting for their next report. A lapse of hosts that no longer report takes 20 hours, at 5,000 an hour.

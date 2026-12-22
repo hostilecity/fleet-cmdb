@@ -73,15 +73,33 @@ RSpec.describe ProEvidenceExpiryJob do
     expect([ ProProfileMoveJob.queue!(hosts.last(1), priority: lapse), described_class.perform_now(now: later) ]).to eq([ [], [] ])
   end
 
-  it "queues only the hosts not waiting while there is room, and reads no more evidence than it has room for" do
+  it "queues only the hosts not waiting while there is room, and does not count those waiting as found" do
     stub_const("#{described_class}::BATCH", 1)
     stub_const("ProProfileMoveJob::LIMIT", 3)
     hosts = Array.new(5) { pro_host.id }
+    ProProfileMoveJob.queue!(Array.new(3) { pro_host(ecosystem: standard).id }, priority: change) # so the lapses' room alone ends the scan
     expect(ProProfileMoveJob.queue!(hosts.first(1), priority: lapse)).to eq(hosts.first(1))
     expect(ProProfileMoveJob.queue!(hosts.first(2), priority: lapse)).to eq([ hosts[1] ])
-    allow(ProEvidence).to receive(:moves).and_call_original
     expect(described_class.perform_now(now: later)).to eq([ hosts[2] ])
-    expect(ProEvidence).to have_received(:moves).exactly(3).times # two waiting ones left out, the third fills the room
+  end
+
+  it "finds a silent detached host behind more lapses than have room, and stops reading once neither kind has any" do
+    stub_const("#{described_class}::BATCH", 1)
+    stub_const("ProProfileMoveJob::LIMIT", 1)
+    lapsed = Array.new(3) { pro_host.id }
+    detached = Array.new(2) { pro_host }
+    pro_host
+    detached.each { |host| report_pro(host, attached: false) }
+    SolidQueue::Job.delete_all # they found no room
+    allow(ProEvidence).to receive(:moves).and_call_original
+
+    expect(described_class.perform_now(now: later)).to contain_exactly(lapsed.first, detached.first.id)
+    expect(moves).to contain_exactly([ lapsed.first, lapse ], [ detached.first.id, change ])
+    expect(ProEvidence).to have_received(:moves).exactly(4).times # the hosts after it are not read
+
+    jobs.find_by!(priority: change).finished! # the lapses' place is full already
+    HostVulnerabilityEvaluation.where(host_id: detached.first.id).update_all(ecosystem: standard)
+    expect(described_class.perform_now(now: later)).to eq([ detached.second.id ])
   end
 
   it "does not take a running or a failed job for a waiting one" do

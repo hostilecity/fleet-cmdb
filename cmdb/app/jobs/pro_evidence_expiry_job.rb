@@ -4,8 +4,9 @@
 # otherwise stay Fix available. Hourly (config/recurring.yml). Retired hosts are never matched, so they are left out.
 #
 # One scan of the evaluations for the hosts on a Pro profile, then one read of their evidence a BATCH until
-# ProProfileMoveJob has no more room for lapses. A host that detached, found no room and reports no more is found here too,
-# and queued as the change it is. Repeating it changes nothing: a waiting host is not queued twice.
+# ProProfileMoveJob has no more room for a move of either kind. A host that detached, found no room and reports no more is
+# found here too, and queued as the change it is, so the scan goes on when only the lapses' places are full. A mass lapse
+# then costs what an hour with none does. Repeating it changes nothing: a waiting host is not queued twice.
 class ProEvidenceExpiryJob < ApplicationJob
   queue_as :default
 
@@ -14,12 +15,12 @@ class ProEvidenceExpiryJob < ApplicationJob
   # Returns the hosts queued.
   def perform(now: Time.current)
     profiles = Ecosystems.supported.flat_map { |standard| Ecosystems.pro_profiles(standard).keys }
-    room = ProProfileMoveJob.room(ProProfileMoveJob::LAPSED_PRIORITY)
+    rooms = [ ProProfileMoveJob::CHANGED_PRIORITY, ProProfileMoveJob::LAPSED_PRIORITY ].index_with { |priority| ProProfileMoveJob.room(priority) }
     waiting = ProProfileMoveJob.waiting_host_ids
     moves = Hash.new { |hash, priority| hash[priority] = [] }
     HostVulnerabilityEvaluation.where(state: "evaluated", ecosystem: profiles).where(host_id: Host.in_fleet.select(:id)).order(:host_id)
                                .pluck(:host_id, :ecosystem).each_slice(BATCH) do |slice|
-      break if moves[ProProfileMoveJob::LAPSED_PRIORITY].size >= room
+      break if rooms.all? { |priority, room| moves[priority].size >= room }
 
       ProEvidence.moves(slice.reject { |host_id, _| waiting.include?(host_id) }, now:).each { |host_id, priority| moves[priority] << host_id }
     end
