@@ -36,6 +36,13 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 - **Debian's view, one change.** The kernel fix note now follows Debian's image pattern, so a `linux-image-*-dbg` debug-symbol package (I2, Ignorable; its counts are unchanged) no longer says on the not-triaged list and its package page that `apt-get upgrade` does not replace it. Bullseye-backports names, which the old pattern also matched, are outside the fleet profile and never evaluated.
 - **Rolling back.** The older code ignores the columns, and its next match of each Ubuntu host triages its kernel packages as ordinary again, `bpftool` at its own version. Dropping the columns is `bin/rails db:migrate:down VERSION=20261214384001` before deploying the older image (`20261214384002` undoes nothing; not `db:rollback`, which would undo #385's newer migrations first).
 
+## A re-enrolled host is not evaluated until its new machine reports (#430)
+
+**No step.** Migration `20261221430001` changes no row. It queues one matching job and one CIS evaluation job per 500 hosts whose re-enrollment is under way (pending with an earlier credential, or re-enrolled and not reported yet), so they read as not evaluated too. It reads the hosts with more than one agent credential, or pending.
+
+- **What changes.** From a re-enrollment until the new machine's reports are evaluated, the host's pages, the fleet list and the operator API's compliance read say it is not evaluated, instead of the previous machine's counts. Its findings are kept and none is resolved. A host whose re-enrollment is started but never finished stays not evaluated.
+- **Rolling back.** The older code evaluates such a host again at its next changed report, advisory import or rule change.
+
 ## Ubuntu verdicts keep their Pro fix, Pro-only advisories open findings, and signed Ubuntu kernels get their findings (#383)
 
 **No step.** Migration `20261214383001` adds `chunk_matches.pro_fixed_version` and `pro_pocket`, and `advisory_packages.pocket`: nullable columns with no default, so no row is rewritten. Their checks are added `NOT VALID`, so adding them reads no row; `20261214383003` then validates them (SHARE UPDATE EXCLUSIVE: imports and matching keep writing) on tables of at most 2 GB of heap, which `chunk_matches` (it grows with distinct chunks, not hosts) and `advisory_packages` (about 100 MB) are. A larger table is left `NOT VALID`, new rows still checked, and logged: run `docker exec fleet-cmdb bin/rails vulnerabilities:validate_triage_checks` with the server up. Each statement gives up if its lock is not granted within 3 s.

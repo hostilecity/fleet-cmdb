@@ -8,7 +8,8 @@
 #
 # A new report, changed or not, satisfies the host's pending config report request (ReportRequests, P2-S03).
 #
-# Rule evaluation (P2-S06) runs after a new snapshot, for that host, once the transaction commits.
+# Rule evaluation (P2-S06) runs after a new snapshot, or a re-enrolled host's first report (HostEvidence), for that host,
+# once the transaction commits.
 module ConfigRecorder
   Result = Data.define(:report_id, :duplicate, :snapshot)
 
@@ -23,14 +24,15 @@ module ConfigRecorder
 
     ReportRequests.satisfy!(host:, report_type: "config", report:, now:) # an operator's request (P2-S03)
     current = HostConfig.find_or_initialize_by(host_id:)
+    first = HostEvidence.first_report?(host, current.received_at) # a re-enrolled host's new machine (#430)
     hash = report.content_hash
     snapshot = current.content_hash != hash
     details = { facts: report.facts, content_hash: hash, state_counts: report.counts, manifest_version: report.manifest_version,
                 report_id: report.report_id, collected_at: report.collected_at, received_at: now }
     if snapshot
       ConfigSnapshot.create!(host_id:, **details)
-      CisEvaluationJob.after_snapshot(host_id)
     end
+    CisEvaluationJob.after_snapshot(host_id) if snapshot || first
     current.update!(**details, ignored_keys: report.ignored_keys.first(AgentApi::ConfigReport::MAX_IGNORED), schema_version: report.schema_version)
     Result.new(report_id: report.report_id, duplicate: false, snapshot:)
   end

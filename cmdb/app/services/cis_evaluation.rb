@@ -4,7 +4,8 @@
 # host, every rule), and after a rule is created, edited, enabled, or disabled (every host, that rule).
 #
 # - One CisResult per host and rule that can apply to it, always naming the rule version and the snapshot used. A
-#   disabled rule is not_evaluated, as is every rule on a host that has sent no config report.
+#   disabled rule is not_evaluated, as is every rule on a host that has sent no config report, or that was re-enrolled and
+#   whose new machine has not sent its inventory and config report (HostEvidence, #430).
 # - A rule whose applies_to cannot match the host's os (a Debian host and an Ubuntu rule) gets no row and no history
 #   (UB-CIS-SKIP, ADR 0036 section 7): readers derive what it would have stored from the host's os (stored?, derived).
 #   A host whose os is unknown gets a row for every rule, since nothing says the rule cannot apply. When a rule stops
@@ -34,6 +35,7 @@ module CisEvaluation
 
   DISABLED = "The rule is disabled."
   NO_REPORT = "The host has not sent a config report."
+  REENROLLED = "The host was re-enrolled, and its new machine has not sent its inventory and config report yet."
   LATEST_SNAPSHOT = { received_at: :desc, id: :desc }.freeze # a host's latest config snapshot comes first
   OS = Arel.sql("stable -> 'os'") # the os-release id and version_id applies_to is matched against, from HostInventory
   COLUMNS = %i[host_id cis_rule_id cis_rule_version_id config_snapshot_id result observed reason evaluated_at changed_at].freeze
@@ -121,7 +123,8 @@ module CisEvaluation
   # or the version a failure is counted under.
   def evaluate_hosts(host_ids, rules, now)
     os = HostInventory.where(host_id: host_ids).pluck(:host_id, OS).to_h
-    snapshots = latest_snapshot_ids(host_ids)
+    superseded = HostEvidence.superseded_configs(host_ids) # a re-enrolled host's previous machine's reports (#430)
+    snapshots = latest_snapshot_ids(host_ids).except(*superseded)
     facts = latest_facts(host_ids.select { |id| snapshots.key?(id) && needs_facts?(rules, os[id]) }, snapshots, rules)
     existing = CisResult.where(host_id: host_ids, cis_rule_id: rules.map(&:id)).index_by { |result| [ result.host_id, result.cis_rule_id ] }
     rows = []
@@ -135,6 +138,7 @@ module CisEvaluation
       shown = false
       rules.each do |rule|
         outcome = outcome(rule.current_version, enabled: rule.enabled, facts: host_facts, os: os[host_id])
+        outcome = outcome.with(reason: REENROLLED) if outcome.reason == NO_REPORT && superseded.include?(host_id)
         before = existing[[ host_id, rule.id ]]
         unless stored?(rule.current_version.applies_to, os[host_id])
           next unless before

@@ -31,12 +31,13 @@ module CisCompliance
   end
 
   # Where each host stands for rules that cannot apply to it: { host_id => [os, reported] }, os from its inventory (nil
-  # when it has none) and reported when it has sent a config report (HostConfig). One query.
+  # when it has none) and reported when it has sent a config report (HostConfig), its current machine's (HostEvidence). One
+  # query.
   def platforms(host_ids)
     return {} if host_ids.empty?
 
     Host.where(id: host_ids).left_joins(:inventory, :host_config)
-        .pluck(:id, Arel.sql("host_inventories.stable -> 'os'"), Arel.sql("host_configs.id IS NOT NULL")).to_h { |id, os, reported| [ id, [ os, reported ] ] }
+        .pluck(:id, Arel.sql("host_inventories.stable -> 'os'"), Arel.sql("host_configs.id IS NOT NULL AND NOT #{HostEvidence::CIS}")).to_h { |id, os, reported| [ id, [ os, reported ] ] }
   end
 
   # The result a rule has on a host with no stored row: the derived one when the rule cannot apply, else nil (not

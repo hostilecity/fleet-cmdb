@@ -33,7 +33,8 @@ module AgentHostLock
   module_function
 
   def lock!(host_id:, credential_id:)
-    host = Host.joins(:agent_credentials).where(id: host_id, agent_credentials: { id: credential_id, state: "active" })
+    # credential_created_at: when the machine sending this enrolled (HostEvidence.first_report?), from the joined row.
+    host = Host.joins(:agent_credentials).select(Host.arel_table[Arel.star], "agent_credentials.created_at AS credential_created_at").where(id: host_id, agent_credentials: { id: credential_id, state: "active" })
                .lock("FOR UPDATE OF hosts FOR SHARE OF agent_credentials").take
     raise Refused.new(:unauthorized) if host.nil? || host.retired?
     raise Refused.new(:reenrollment_required) if host.enrollment_state == "pending"

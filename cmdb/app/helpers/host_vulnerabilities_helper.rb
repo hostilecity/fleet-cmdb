@@ -9,6 +9,7 @@ module HostVulnerabilitiesHelper
   }.freeze
   # What each reason for not evaluating means for the operator, after the server's own sentence (HostContext).
   NEXT_STEPS = {
+    "reenrolled" => "It is evaluated as soon as the new machine's agent sends its inventory and package reports.",
     "no_inventory" => "It is evaluated as soon as the agent sends its first inventory and package reports.",
     "unmapped_distribution" => "Adding a distribution needs a new decision; until then its packages are listed but not matched.",
     "no_package_report" => :request_packages,

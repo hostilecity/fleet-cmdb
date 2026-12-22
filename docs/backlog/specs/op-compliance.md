@@ -42,3 +42,11 @@ Implementation details for the GitHub issue with this key. The issue states only
   - A part not evaluated has `null` for every count, `score`, `failing_rules` and `evaluated_at`, and the caveat `not_evaluated`. A host not evaluated now keeps its findings (the dashboard lists them as "may be out of date"); they are not counted here.
 - Measured at 100,001 hosts (1,001 with about 4,450 open findings each, 4.46 million in all; test-mode Rails through the whole Rack stack, query cache off, 2 shared CPUs, median of 200, two runs): 13 to 15 ms a request (p99 20 to 24 ms) for a host with 4,450 findings and for one with none, 15 statements either way (17 since the review of #360: the listener evidence's primary-key read and `Partitions.with_set_aside`'s catalog probe, not measured again at scale), none reading `vulnerability_findings`. The host's statement is five key probes (0.05 ms in `EXPLAIN ANALYZE`), the fleet-wide one three index or tiny-table probes (0.01 ms).
 
+## A re-enrolled host (#430)
+
+From the start of a re-enrollment until the new machine's own reports have been evaluated, both parts are not evaluated, and so are the host's pages and its summary row (`HostEvidence`):
+
+- **At the start** (`Host#begin_reenrollment!`, the dashboard's token, an approved onboarding re-enrollment, or `hosts:reenroll`), in the same transaction, the host's evaluation row becomes `not_evaluated` with the reason `reenrolled`, and its CIS results become `not_evaluated`, each change recorded in the history.
+- **Until the new machine reports**, matching and CIS evaluation refuse a report received while the host is pending with a credential, or before the newest credential of a host enrolled more than once. So an advisory import or a rule change in between does not evaluate the previous machine again. `cis` needs the new machine's inventory and config report, `vulnerabilities` its inventory and package report.
+- **The new machine's first report of each type is evaluated even when its content is unchanged** (a VM rebuilt from the same image), which otherwise queues nothing.
+- **Nothing is resolved or deleted** by the re-enrollment. The findings are kept as any host's not evaluated now; the next evaluation resolves those that no longer apply.

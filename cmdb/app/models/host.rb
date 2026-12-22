@@ -318,6 +318,7 @@ class Host < ApplicationRecord
       Audit.record(actor:, action: rule[:action], target: self,
                    changes: { "enrollment_state" => [ before, rule[:to] ] }.merge(revoked, details))
       tasks.where(state: TaskCancellation::UNSTARTED).order(:id).lock.each { |task| task.cancel!(actor:) } if TASK_CANCELLING_EVENTS.include?(event)
+      HostEvidence.begin!(self) if event == :begin_reenrollment # its reports are the previous machine's from here on (#430)
       FleetBroadcast.hosts_changed([ id ])
     ensure
       @transitioning = false

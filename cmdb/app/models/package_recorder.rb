@@ -17,7 +17,8 @@
 # - What is in use (in_use, FR-2.6) goes to HostApplicability, written only when it changes; a report without it
 #   (unreadable and unsupported ones included) clears it.
 #
-# Vulnerability matching (P2-S11) runs after a new snapshot, for that host, once the transaction commits.
+# Vulnerability matching (P2-S11) runs after a new snapshot, or a re-enrolled host's first report (HostEvidence), for that
+# host, once the transaction commits.
 module PackageRecorder
   Result = Data.define(:report_id, :duplicate, :snapshot)
 
@@ -32,6 +33,7 @@ module PackageRecorder
 
     ReportRequests.satisfy!(host:, report_type: "packages", report:, now:) # an operator's request (P2-S03)
     set = HostPackageSet.find_or_initialize_by(host_id:)
+    first = HostEvidence.first_report?(host, set.received_at) # a re-enrolled host's new machine (#430)
     hash = report.content_hash
     snapshot = set.content_hash != hash
     if snapshot
@@ -40,14 +42,14 @@ module PackageRecorder
                               package_count: report.packages.size, content_hash: hash, package_set_id:,
                               skipped: report.skipped.map(&:to_h), warnings: report.warnings, report_id: report.report_id, collected_at: report.collected_at, received_at: now)
       set.package_set_id = package_set_id unless report.unreadable?
-      VulnerabilityMatchJob.after_snapshot(host_id)
     end
+    VulnerabilityMatchJob.after_snapshot(host_id) if snapshot || first
     set.update!(manager: report.manager, unsupported_reason: report.unsupported_reason, package_count: report.unreadable? ? set.package_count.to_i : report.packages.size,
                 content_hash: hash, skipped: report.skipped.map(&:to_h), warnings: report.warnings, report_id: report.report_id, schema_version: report.schema_version,
                 collected_at: report.collected_at, received_at: now)
     # What is in use (FR-2.6, #258), written only when it changes. A new snapshot has queued the host's re-triage already,
     # so a change of listener evidence in the same report queues no second one (final review of #268, S3).
-    HostApplicability.record_in_use!(host_id:, report:, now:, retriage: !snapshot)
+    HostApplicability.record_in_use!(host_id:, report:, now:, retriage: !snapshot && !first)
     Result.new(report_id: report.report_id, duplicate: false, snapshot:)
   end
 end

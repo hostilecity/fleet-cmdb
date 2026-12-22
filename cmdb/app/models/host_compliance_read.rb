@@ -13,6 +13,8 @@
 # - vulnerabilities: the host's summary row only (ADR 0026, as the fleet list and the Risk page read it): never a scan
 #   of its findings.
 #
+# - A re-enrolled host is not evaluated on both parts until its new machine's own reports are evaluated (HostEvidence, #430).
+#
 # The numbers never make a host look safer than the evidence (the dashboard's honesty rules, VT-M5):
 # - A part never evaluated is evaluated: false with no counts (null), never zeros.
 # - Open findings with no bucket yet are counted apart (not_triaged), from the same row, so the four buckets are never
@@ -70,11 +72,11 @@ class HostComplianceRead
   HOST_SQL = <<~SQL.squish.freeze
     SELECT s.host_id IS NOT NULL, s.vuln_evaluated, s.vuln_fix, s.vuln_attention, s.vuln_low_risk, s.vuln_ignorable, s.vuln_open,
            e.evaluated_at, e.ecosystem, e.package_set_id, COALESCE(e.not_evaluated_count, 0), e.retriage_requested_at IS NOT NULL, p.package_set_id,
-           p.received_at, c.received_at, i.stable -> 'os',
+           p.received_at, c.received_at, #{HostEvidence.superseded_sql(host_id: "h.id", state: "h.state", times: %w[i.received_at c.received_at])}, i.stable -> 'os',
            EXISTS (SELECT 1 FROM host_compliance_recounts q WHERE q.host_id = :id),
            EXISTS (SELECT 1 FROM finding_decisions d WHERE d.host_id = :id AND d.ended_at IS NULL AND d.kind = 'control' AND d.expires_on < :today),
            #{HostDistribution::COMPLIANCE_SQL}
-      FROM (SELECT :id::bigint AS id) h
+      FROM (SELECT :id::bigint AS id, :state::text AS state) h
       LEFT JOIN host_compliance_summaries s ON s.host_id = h.id
       LEFT JOIN host_vulnerability_evaluations e ON e.host_id = h.id
       LEFT JOIN host_package_sets p ON p.host_id = h.id
@@ -110,13 +112,13 @@ class HostComplianceRead
   end
 
   def load_host
-    sql = ApplicationRecord.sanitize_sql_array([ HOST_SQL, { id: @host.id, today: @now.in_time_zone.to_date } ])
+    sql = ApplicationRecord.sanitize_sql_array([ HOST_SQL, { id: @host.id, state: @host.enrollment_state, today: @now.in_time_zone.to_date } ])
     @summary, @vuln_evaluated, fix, attention, low_risk, ignorable, @open, @evaluated_at, @ecosystem, @evaluated_set, @not_checked, @retriage_queued,
-      @package_set, @packages_received_at, @config_received_at, os, @queued, @control_lapsed, *distribution = connection.select_all(sql).cast_values.first
+      @package_set, @packages_received_at, @config_received_at, superseded, os, @queued, @control_lapsed, *distribution = connection.select_all(sql).cast_values.first
     @distribution = HostDistribution.build(*distribution, enrollment_state: @host.enrollment_state)
     @outside_profile = HostDistribution.outside_profile?(@distribution)
     @buckets = [ fix, attention, low_risk, ignorable ]
-    @rows = CisCompliance.tab_rows(@host.id, platform: [ os.is_a?(String) ? JSON.parse(os) : os, !@config_received_at.nil? ])
+    @rows = CisCompliance.tab_rows(@host.id, platform: [ os.is_a?(String) ? JSON.parse(os) : os, !@config_received_at.nil? && !superseded ])
     # As the Vulnerabilities tab reads it (HostFacts.listener_coverage): one primary-key read of host_applicability.
     @listeners = VulnerabilityTriage::HostFacts.listener_coverage(@host.id, now: @now)
   end
