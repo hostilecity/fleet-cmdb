@@ -58,8 +58,17 @@ class AdvisoryDataSources
     end
   end
 
-  # { feed => { ecosystem => records refused } } of each feed's last full import (Advisories::Freshness.refused_counts).
-  def refused = @refused ||= Advisories::Freshness.refused_counts
+  # { feed => { ecosystem => [records refused, the import that refused them] } } (Advisories::Freshness.refused_imports):
+  # mostly the feed's last full import, already read; one query more when a later one had no records for an ecosystem.
+  def refused
+    @refused ||= begin
+      counts = Advisories::Freshness.refused_imports
+      imports = feeds.filter_map(&:last_full).index_by(&:id)
+      earlier = counts.values.flat_map { |by| by.values.map(&:last) }.uniq - imports.keys
+      imports.merge!(AdvisoryImport.where(id: earlier).index_by(&:id)) if earlier.any?
+      counts.transform_values { |by| by.transform_values { |refused, id| [ refused, imports.fetch(id) ] } }
+    end
+  end
 
   # { [ecosystem, current?] => advisories }, one query for every ecosystem.
   def counts = @counts ||= AdvisoryPackage.joins(:advisory).group(:ecosystem, Arel.sql("advisories.withdrawn_at IS NULL")).distinct.count(:advisory_id)

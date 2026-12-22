@@ -12,8 +12,8 @@
 <% end %>
 <%# ADR 0036 honesty rule 9 (UB-OSV): records the last full import of a feed refused are an error, never only a count. %>
 <% @feeds.each do |feed| %>
-  <% @sources.refused.fetch(feed.key, {}).sort.each do |ecosystem, refused| %>
-    <% if (notice = refused_records_notice(ecosystem, refused, feed.last_full)) %>
+  <% @sources.refused.fetch(feed.key, {}).sort_by(&:first).each do |ecosystem, (refused, import)| %>
+    <% if (notice = refused_records_notice(ecosystem, refused, import, last: import == feed.last_full)) %>
       <div class="notice" role="alert" id="<%= "refused_#{ecosystem.parameterize(separator: '_')}" %>"><strong><%= notice.first %></strong><p><%= notice.last %></p></div>
     <% end %>
   <% end %>

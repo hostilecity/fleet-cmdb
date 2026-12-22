@@ -270,8 +270,23 @@ RSpec.describe Advisories::Import do
       expect(other.counts).to include("malformed" => 1)
       expect(other.counts.keys).not_to include("unreadable", "malformed_by_ecosystem")
       named = import_zip(osv_zip("a.json" => JSON.generate(good)[0..-3], "b.json" => good), feed: "debian") # cut off after its release
-      expect(named.counts).to include("malformed_by_ecosystem" => { "Debian:13" => 1 })
-      expect(named.counts).not_to include("unreadable")
+      expect(named.counts).to include("malformed_by_ecosystem" => { "Debian:13" => 1 }, "unreadable" => 1)
+      expect(named.counts).not_to include("unreadable_by_ecosystem") # no other release is shown
+    end
+
+    # Second review of #495: it may have gone on to name the others.
+    it "counts one cut off after naming a release for that one, and as one that may name each other" do
+      import_zip(osv_zip("b.json" => good, "c.json" => forky), feed: "debian")
+      cut = JSON.generate(forky)[0..-3]
+      large = JSON.generate(forky.merge("details" => "x" * Advisories::Reader::MAX_RECORD_BYTES))
+      { cut => 0, large => 1 }.each do |bytes, oversized|
+        import = import_zip(osv_zip("a.json" => bytes, "b.json" => good, "c.json" => forky), feed: "debian")
+        expect(import.counts).to include("malformed" => 1, "unreadable" => 1, "oversized" => oversized, "malformed_by_ecosystem" => { "Debian:14" => 1, "Debian:13" => 1 },
+                                         "unreadable_by_ecosystem" => { "Debian:13" => 1 })
+        expect(refused).to eq("debian" => { "Debian:13" => 1, "Debian:14" => 1 })
+      end
+      import_zip(osv_zip("b.json" => good, "c.json" => forky), feed: "debian")
+      expect(refused).to eq({})
     end
 
     it "counts against the feed an upload turns out to be of, and in the totals alone when no record names one" do

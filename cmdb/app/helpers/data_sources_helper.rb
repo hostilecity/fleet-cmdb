@@ -66,25 +66,27 @@ module DataSourcesHelper
     "all packages of #{names} treated as changed (more than #{number_with_delimiter(Advisories::Import::Changed::LIMIT)} changed names exceeded the limit)"
   end
 
-  # The refused-records error (ADR 0036 honesty rule 9) for one ecosystem, or nil: [heading, detail].
-  def refused_records_notice(ecosystem, refused, import)
+  # The refused-records error (ADR 0036 honesty rule 9) for one ecosystem, or nil: [heading, detail]. import: the one that
+  # refused them; last: whether it is also the feed's last full one (a later one may have had no records for the ecosystem).
+  def refused_records_notice(ecosystem, refused, import, last: true)
     return nil unless refused.to_i.positive? && import
 
     own = import.problems.select { |p| Array(p["ecosystems"]).include?(ecosystem) } # only records naming this ecosystem (review of #423)
     # Those that may name any release of the feed (#485) are counted for this one, but not said to name it.
-    unreadable = import.counts["unreadable"].to_i
+    unreadable = import.counts.dig("unreadable_by_ecosystem", ecosystem).to_i
+    which = "The last full #{import_feed_name(import)} import#{" with records for #{ecosystem}" unless last}"
     naming = refused - unreadable
     parts = []
     if naming.positive?
       names = own.filter_map { |p| p["id"] || File.basename(p["location"].to_s, ".json").presence }.first(2)
       more = naming - names.size
       listed = names.any? ? " (#{[ *names, ("#{more} more" if more.positive?) ].compact.to_sentence})" : ""
-      parts << "The last full #{import_feed_name(import)} import (#{utc(import.finished_at)}) refused #{pluralize(number_with_delimiter(naming), 'record')} naming " \
+      parts << "#{which} (#{utc(import.finished_at)}) refused #{pluralize(number_with_delimiter(naming), 'record')} naming " \
                "#{ecosystem}#{listed}, as malformed or over the feed's limits."
     else
-      parts << "The last full #{import_feed_name(import)} import was on #{utc(import.finished_at)}."
+      parts << "#{which} was on #{utc(import.finished_at)}."
     end
-    parts << "#{pluralize(number_with_delimiter(unreadable), 'record')} could not be read at all, so #{unreadable == 1 ? 'it' : 'they'} may be about any release this feed covers." if unreadable.positive?
+    parts << "#{pluralize(number_with_delimiter(unreadable), 'record')} could not be read, and may be about any release this feed covers." if unreadable.positive?
     [ "#{pluralize(number_with_delimiter(refused), "#{Ecosystems.display_name(ecosystem) || ecosystem} record")} could not be read; findings may be missing.",
       "#{parts.join(' ')} Hosts' findings for them are missing until a full import reads them. The feed's limits are in docs/operations/configuration.md." ]
   end
