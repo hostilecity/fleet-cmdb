@@ -1335,6 +1335,7 @@ config_report_before_login() {
     value() { jq -c --arg key "$1" '.facts[$key].value' "$report"; }
     is() { [ "$(value "$1")" = "$2" ] || fail "$1 is $(value "$1"), expected $2 ($3)"; }
     is apt.vendor_packages "[\"fvt-vendor all 1.0 $VENDOR_REPO\"]" "the allow-listed repository's package only"
+    is services.telnet_rsh_servers '[]' "the stock image has no telnet or rsh server"
     for entry in "$VENDOR_REPO stable main" "$OTHER_REPO stable main"; do
         jq -e --arg entry "$entry" '.facts["apt.sources"].value | index($entry)' "$report" > /dev/null || fail "apt.sources lacks '$entry': $(value apt.sources)"
     done

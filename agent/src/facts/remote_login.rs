@@ -73,8 +73,13 @@ fn listening(ctx: &Ctx) -> Result<BTreeSet<&'static str>, String> {
 fn listed(listing: &Listing) -> Result<BTreeSet<&'static str>, String> {
     let unnamed = listing.unnamed + listing.skipped_not_named;
     if unnamed > 0 {
+        let (packages, one) = if unnamed == 1 {
+            ("package", "it")
+        } else {
+            ("packages", "one")
+        };
         return Err(format!(
-            "dpkg-query lists packages this agent cannot name ({unnamed}), and one could be such a server"
+            "dpkg-query lists {unnamed} {packages} this agent did not name; {one} could be a telnet or rsh server"
         ));
     }
     let installed = listing.packages.iter().map(|package| &package.name);
@@ -193,13 +198,16 @@ mod tests {
         ] {
             assert_eq!(
                 unreadable([answer("installed\tbash"), line.to_vec()].concat()),
-                "dpkg-query lists packages this agent cannot name (1), and one could be such a server",
+                "dpkg-query lists 1 package this agent did not name; it could be a telnet or rsh server",
                 "{line:?}"
             );
         }
         // More interrupted installations than the listing names.
         let many: String = (0..70).map(|n| format!("unpacked\tp{n}\n")).collect();
-        assert!(unreadable(answer(&many)).contains("cannot name (6)"));
+        assert_eq!(
+            unreadable(answer(&many)),
+            "dpkg-query lists 6 packages this agent did not name; one could be a telnet or rsh server"
+        );
         let denied = Err(RunError::PermissionDenied("/usr/bin/dpkg-query".into()));
         for host in [
             FakeHost::debian13().without_output(WHAT),
