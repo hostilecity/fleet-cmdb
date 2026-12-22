@@ -9,7 +9,8 @@
 //!
 //! The boot id ends it: after a reboot the file there is then is recorded anew. No clock is compared, so a VM that was
 //! suspended, or whose clock was set, changes nothing. What happened in this boot before the agent first ran is not known,
-//! and not reported as known. A damaged record leaves that open for the rest of the boot, and every look says so.
+//! and not reported as known. A damaged record leaves that open for the rest of the boot, and every look says so;
+//! it cannot say which boot it was from, so one damaged by a crash leaves the whole next boot open.
 
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -22,7 +23,7 @@ pub const RECORD_NAME: &str = "libc-at-boot.json";
 const MAX_RECORD_BYTES: u64 = 4096;
 
 /// The error while a damaged record leaves the question open.
-const DAMAGED: &str = "libc-at-boot.json was damaged, so whether libc6 was replaced earlier in this boot is not known";
+const DAMAGED: &str = "libc-at-boot.json was damaged, so a libc6 upgrade earlier in this boot may have been missed; a reboot clears this";
 
 /// The package that owns the library on Debian and Ubuntu.
 pub const PACKAGE: &str = "libc6";

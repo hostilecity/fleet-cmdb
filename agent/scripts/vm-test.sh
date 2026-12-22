@@ -2000,7 +2000,11 @@ reboot_flag_scripts() {
 # version. Its script skips /run/reboot-required in the task's unit, whose mount namespace makes ischroot say yes, and
 # every running program still uses the old library: the task and the inventory say that a reboot is required, until one.
 libc_upgrade_needs_reboot() {
-    local boot deb flag
+    local boot deb flag check
+    # The command install-agent.md gives to find a VM whose libc6 was replaced in this boot, as it stands there.
+    # shellcheck disable=SC2016 # the text of the command
+    check=$(grep -F '[ "$(stat -c %Z ' "$here/../../docs/operations/install-agent.md") || fail "install-agent.md no longer has the libc6 check"
+    documented_check() { vm "$check || true"; }
     # shellcheck disable=SC2016 # expanded in the guest
     vm 'dpkg --remove --force-remove-reinstreq fvt-hang > /dev/null 2>&1; dpkg --configure -a > /dev/null 2>&1
         mkdir -p /root/vm-test-sources-379 && find /etc/apt/sources.list.d -maxdepth 1 -type f -exec mv {} /root/vm-test-sources-379/ \;
@@ -2022,6 +2026,9 @@ libc_upgrade_needs_reboot() {
     fresh_reports
     wait_until "an inventory report before the upgrade" 60 inventory_since_now
     jq -e '.reboot_required == null' "$stub/inventory.json" > /dev/null || fail "the inventory asks for a reboot right after one"
+    # shellcheck disable=SC2016 # expanded in the guest
+    echo "stat, date and uptime here: $(vm 'for c in stat date uptime; do readlink -f "$(command -v $c)"; done' | tr '\n' ' ')"
+    [ -z "$(documented_check)" ] || fail "the documented check says '$(documented_check)' before libc6 was upgraded"
     boot=$(boot_id)
     run_task "$1" 3600
     expect_task succeeded '' 600
@@ -2034,6 +2041,7 @@ libc_upgrade_needs_reboot() {
     fresh_reports
     wait_until "an inventory report after the upgrade" 60 inventory_since_now
     echo "inventory: $(jq -c '{reboot_required, reboot_required_packages}' "$stub/inventory.json")"
+    [ "$(documented_check)" = reboot ] || fail "the documented check says '$(documented_check)' after libc6 was upgraded, not 'reboot'"
     [ "$flag" = absent ] || fail "/run/reboot-required was written: this no longer tests what the agent finds itself"
     task_result | jq -e '.details.reboot_required == true' > /dev/null || fail "the task does not say that a reboot is required (flag file: $flag)"
     output_has 'libc6 was replaced since the VM started and running programs still use the old one'
@@ -2042,7 +2050,8 @@ libc_upgrade_needs_reboot() {
     fresh_reports
     wait_until "an inventory report after the reboot" 60 inventory_since_now
     jq -e '.reboot_required == null and .reboot_required_packages == null' "$stub/inventory.json" > /dev/null || fail "the inventory still asks for a reboot after one: $(jq -c '{reboot_required, reboot_required_packages}' "$stub/inventory.json")"
-    printf '%s' "libc6 upgraded alone, flag file $flag: reboot required in the task's result and the inventory, gone after a reboot" > "$tmp/last-result"
+    [ -z "$(documented_check)" ] || fail "the documented check says '$(documented_check)' after the reboot"
+    printf '%s' "libc6 upgraded alone, flag file $flag: reboot required in the task's result, the inventory and the documented check, gone after a reboot" > "$tmp/last-result"
 }
 
 # --- Memory and task limits (#182) -------------------------------------------------------------------
