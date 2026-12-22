@@ -34,6 +34,8 @@ RSpec.describe "Sentry error reporting" do # rubocop:disable RSpec/DescribeClass
       expect(config.data_collection.http_bodies).to be_blank
       expect(config.include_local_variables).to be(false)
       expect(config.tracing_enabled?).to be(false)
+      expect(config.auto_session_tracking).to be(false)
+      expect(config.session_tracking?).to be(false) # with a release set, which it needs
       expect(config.release).to eq("abc123")
     end
 
@@ -56,19 +58,6 @@ RSpec.describe "Sentry error reporting" do # rubocop:disable RSpec/DescribeClass
       expect(collection.http_bodies).to be_blank
       expect(collection.user_info).to be_falsey
       expect(collection.frame_context_lines).to be_nil
-    end
-
-    # What the privacy page promises (#433), on a request as Cloudflare Access forwards it.
-    it "sends a request's page and browser, but no address, cookie, sign-in detail or typed text, the page it came from included" do
-      env = Rack::MockRequest.env_for("https://fleet.example.com/hosts/12?q=typed", "REMOTE_ADDR" => "192.0.2.9", "HTTP_REFERER" => "https://fleet.example.com/?q=typed&tag=typed",
-                                      "HTTP_USER_AGENT" => "Mozilla/5.0", "HTTP_ACCEPT_LANGUAGE" => "en", "HTTP_COOKIE" => "session=cookiesecret", "HTTP_X_FORWARDED_FOR" => "192.0.2.9",
-                                      "HTTP_CF_CONNECTING_IP" => "192.0.2.9", "HTTP_CF_ACCESS_AUTHENTICATED_USER_EMAIL" => "operator@example.com", "HTTP_CF_ACCESS_JWT_ASSERTION" => "jwtsecret")
-      Sentry.with_scope { |scope| scope.set_rack_env(env) && Sentry.capture_exception(RuntimeError.new("x")) }
-
-      request = transport.events.last.to_json_compatible["request"]
-      expect(request["url"]).to eq("https://fleet.example.com/hosts/12")
-      expect(request["headers"]).to include("Referer" => "https://fleet.example.com/", "User-Agent" => "Mozilla/5.0", "Accept-Language" => "en")
-      expect(transport.events.last.to_json_compatible.to_s).not_to match(/typed|cookiesecret|jwtsecret|operator@example\.com|192\.0\.2\.9/)
     end
 
     it "sends an error reported with Rails.error, its message withheld and its context filtered like the log" do

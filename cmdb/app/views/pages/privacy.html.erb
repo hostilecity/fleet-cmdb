@@ -31,7 +31,7 @@
     <% sources = OutsideSources.security_information %>
     <li>The server downloads <%= "public security information (from #{sources.to_sentence}) and " if sources.any? %>agent updates (from GitHub). Nothing about you is sent to them.</li>
     <% if OutsideSources.error_reports? %>
-      <li id="error_reports"><strong>Sentry</strong> receives a report when something goes wrong on the server: the kind of error, where in the code it happened, the address of the page, and your browser's type and language. It does not receive your network address, your cookies, your sign-in details, or anything you typed (<a href="https://sentry.io/privacy/" rel="noopener noreferrer">Sentry's privacy policy</a>).</li>
+      <li id="error_reports"><strong>Sentry</strong> receives a report when something goes wrong on the server: the kind of error, where in the code it happened, the address of the page and of the page you came from, and your browser's type, language and operating system. It does not receive your network address, your cookies, your sign-in details, or anything you typed (<a href="https://sentry.io/privacy/" rel="noopener noreferrer">Sentry's privacy policy</a>).</li>
     <% end %>
   </ul>
 

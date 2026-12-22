@@ -31,8 +31,8 @@ RSpec.describe "Privacy page", type: :request do
     stub_const("ENV", ENV.to_h.merge("SENTRY_DSN" => "https://key@sentry.example.test/1"))
     get privacy_path
     expect(page.at_css("#error_reports").text).to eq(
-      "Sentry receives a report when something goes wrong on the server: the kind of error, where in the code it happened, the address of the page, " \
-      "and your browser's type and language. It does not receive your network address, your cookies, your sign-in details, or anything you typed (Sentry's privacy policy)."
+      "Sentry receives a report when something goes wrong on the server: the kind of error, where in the code it happened, the address of the page " \
+      "and of the page you came from, and your browser's type, language and operating system. It does not receive your network address, your cookies, your sign-in details, or anything you typed (Sentry's privacy policy)."
     )
     expect(page.at_css("#error_reports a")["href"]).to eq("https://sentry.io/privacy/")
     expect(page.at_css("article.privacy > p.muted").text).to eq("Last updated 21 December 2026")
