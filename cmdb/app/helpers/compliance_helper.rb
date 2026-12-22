@@ -5,6 +5,7 @@
 module ComplianceHelper
   # Why a host's vulnerabilities are not evaluated, in a short line (the host's Vulnerabilities tab says it in full).
   VULN_REASONS = {
+    "reenrolled" => "Re-enrolled, and its new machine has not reported yet",
     "no_inventory" => "No inventory yet, so the distribution is not known",
     "unmapped_distribution" => "Its distribution is not in the fleet profile",
     "no_package_report" => "No package report yet",

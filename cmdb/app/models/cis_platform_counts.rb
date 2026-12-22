@@ -24,7 +24,9 @@ module CisPlatformCounts
   # #424); spec/models/cis_rule_counts_os_spec.rb checks that it uses PRESENT_SQL and agrees with the evaluator.
   OS_ID = "cis_rule_counts_os_id(host_inventories.stable)".freeze
   OS_VERSION = "cis_rule_counts_os_version(host_inventories.stable)".freeze
-  REPORTED = "host_configs.host_id IS NOT NULL".freeze
+  # Whether the host's current machine has sent a config report: a re-enrolled host's previous one's does not count
+  # (HostEvidence, #430). cis_rule_counts_sync keeps the same.
+  REPORTED = "(host_configs.host_id IS NOT NULL AND NOT #{HostEvidence::CIS})".freeze
   JOINS = "LEFT JOIN host_inventories ON host_inventories.host_id = hosts.id LEFT JOIN host_configs ON host_configs.host_id = hosts.id".freeze
 
   module_function

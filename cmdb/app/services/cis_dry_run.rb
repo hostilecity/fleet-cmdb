@@ -88,9 +88,11 @@ module CisDryRun
     flag_unchanged = stored.nil? || stored.enabled == enabled
     saves = next_version || !flag_unchanged # whether saving re-evaluates the rule (CisRule.define!, enable!, disable!)
 
-    hosts = Host.in_fleet.order(:id).pluck(:id, :name, :hostname)
+    # superseded: a re-enrolled host's previous machine's report says nothing of it, here as when the rule is saved (#430).
+    hosts = Host.in_fleet.left_joins(:inventory, :host_config).order(:id).pluck(:id, :name, :hostname, Arel.sql(HostEvidence::CIS))
+    superseded = hosts.filter_map { |id, *, previous_machine| id if previous_machine }
     ids = hosts.map(&:first)
-    facts = latest_facts(ids, definition.fact)
+    facts = latest_facts(ids, definition.fact).except(*superseded)
     os = HostInventory.where(host_id: ids).pluck(:host_id, CisEvaluation::OS).to_h
     results = stored ? CisResult.where(cis_rule_id: stored.id, host_id: ids).pluck(:host_id, :result, :observed).to_h { |id, *rest| [ id, rest ] } : {}
     keeps_row = ->(host_os) { CisEvaluation.stored?(definition.applies_to, host_os) }

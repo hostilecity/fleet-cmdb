@@ -38,7 +38,7 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 
 ## A re-enrolled host is not evaluated until its new machine reports (#430)
 
-**No step.** Migration `20261221430001` changes no row. It queues one matching job and one CIS evaluation job per 500 hosts whose re-enrollment is under way (pending with an earlier credential, or re-enrolled and not reported yet), so they read as not evaluated too. It reads the hosts with more than one agent credential, or pending.
+**No step.** Migration `20261221430001` replaces one function (`cis_rule_counts_sync`). `20261221430002` queues one matching job and one CIS evaluation job per 500 hosts whose re-enrollment is under way (pending with an earlier credential, or re-enrolled and not reported yet), so they read as not evaluated too. It checks only the hosts with more than one agent credential, or pending, and brings their keys in the kept rule counts in line.
 
 - **What changes.** From a re-enrollment until the new machine's reports are evaluated, the host's pages, the fleet list and the operator API's compliance read say it is not evaluated, instead of the previous machine's counts. Its findings are kept and none is resolved. A host whose re-enrollment is started but never finished stays not evaluated.
 - **Rolling back.** The older code evaluates such a host again at its next changed report, advisory import or rule change.

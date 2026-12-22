@@ -36,6 +36,7 @@ module CisEvaluation
   DISABLED = "The rule is disabled."
   NO_REPORT = "The host has not sent a config report."
   REENROLLED = "The host was re-enrolled, and its new machine has not sent its inventory and config report yet."
+  NO_REPORTS = [ NO_REPORT, REENROLLED ].freeze # nothing from the host's current machine
   LATEST_SNAPSHOT = { received_at: :desc, id: :desc }.freeze # a host's latest config snapshot comes first
   OS = Arel.sql("stable -> 'os'") # the os-release id and version_id applies_to is matched against, from HostInventory
   COLUMNS = %i[host_id cis_rule_id cis_rule_version_id config_snapshot_id result observed reason evaluated_at changed_at].freeze
@@ -115,6 +116,9 @@ module CisEvaluation
     outcome(definition, enabled:, facts: reported ? {} : nil, os:)
   end
 
+  # Why a host with no report of its current machine is not evaluated: it sent none, or it was re-enrolled since (superseded).
+  def no_report(superseded) = superseded ? REENROLLED : NO_REPORT
+
   # The next chunk's size, scaled from how long the last one held its locks so it takes about LOCK_TARGET.
   def next_chunk_size(size, seconds, cap) = (size * LOCK_TARGET / [ seconds, 0.001 ].max).floor.clamp(1, cap)
 
@@ -138,7 +142,7 @@ module CisEvaluation
       shown = false
       rules.each do |rule|
         outcome = outcome(rule.current_version, enabled: rule.enabled, facts: host_facts, os: os[host_id])
-        outcome = outcome.with(reason: REENROLLED) if outcome.reason == NO_REPORT && superseded.include?(host_id)
+        outcome = outcome.with(reason: no_report(superseded.include?(host_id))) if outcome.reason == NO_REPORT
         before = existing[[ host_id, rule.id ]]
         unless stored?(rule.current_version.applies_to, os[host_id])
           next unless before

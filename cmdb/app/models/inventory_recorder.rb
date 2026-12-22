@@ -43,6 +43,7 @@ module InventoryRecorder
     end
     check_machine_id(host, credential_id, report.machine_id, now)
     HostApplicability.record_inventory!(host_id:, report:, now:) # the reboot flag (FR-2.6, #258), only when it changes
+    HostEvidence.sync_rule_counts!(host_id) if rebuilt
     # A rule's applies_to depends on the operating system, so a host whose os changes (or is first known) is
     # evaluated again (P2-S06).
     CisEvaluationJob.after_snapshot(host_id) if rebuilt || os_before != report.stable["os"]

@@ -35,18 +35,27 @@ module HostEvidence
   # The hosts of ids whose inventory or config report is a previous machine's. One query.
   def superseded_configs(ids) = Host.where(id: ids).left_joins(:inventory, :host_config).where(CIS).pluck(:id).to_set
 
+  # Brings the host's key in the kept per-rule counts in line (cis_rule_counts_sync v02 counts a config report only when it
+  # is the current machine's), for the rules list and the rule pages. Called where the answer changes: here, and by the
+  # recorders at the new machine's first inventory and config report. An ordinary report calls nothing.
+  def sync_rule_counts!(host_ids) = ApplicationRecord.connection.execute(ApplicationRecord.sanitize_sql_array([ "SELECT cis_rule_counts_sync(ARRAY[?]::bigint[])", Array(host_ids) ]))
+
   # Whether a report from host (as AgentHostLock.lock! loads it, with its credential's time) is its machine's first of a
   # type the host already has, last received at received_at (nil: the host has none, and its first is evaluated anyway).
+  # Both times are the server's, but with several web nodes they can be two nodes' clocks. Should the one taking the first
+  # reports be behind the one that redeemed the token by more than the time between, those reports count as the previous
+  # machine's, and the host stays not evaluated until its next report of each type.
   def first_report?(host, received_at) = !received_at.nil? && received_at < host.credential_created_at
 
   # Marks a host not evaluated as its re-enrollment starts, under its row lock. A host never matched has no evaluation row
   # and reads as not evaluated already. The evaluation keeps the ecosystem and set its findings were last moved from, by
-  # which they are still re-triaged while kept. Its CIS results become not evaluated through the evaluator, which records
+  # which they are still re-triaged while kept, and the matcher leaves both as they are for this reason. Its CIS results become not evaluated through the evaluator, which records
   # each change in the history.
   def begin!(host)
     HostVulnerabilityEvaluation.where(host_id: host.id)
                                .update_all(state: "not_evaluated", reason: REASON, detail: DETAIL, not_evaluated: [], not_evaluated_count: 0,
                                            kernel_not_matched: nil, kernel_release: nil, updated_at: Time.current)
     CisEvaluation.evaluate!([ host.id ])
+    sync_rule_counts!(host.id)
   end
 end

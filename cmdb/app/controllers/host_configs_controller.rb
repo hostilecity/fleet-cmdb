@@ -62,8 +62,8 @@ class HostConfigsController < ApplicationController
 
   def load_checks
     # The rows the operator API's compliance read counts too (CisCompliance.tab_rows, OP-COMPLIANCE #348).
-    os, reported = CisCompliance.platforms([ @host.id ]).fetch(@host.id, [ nil, false ])
-    @checks = CisCompliance.tab_rows(@host.id, platform: [ os, reported ]).map do |rule, result|
+    os, * = platform = CisCompliance.platforms([ @host.id ]).fetch(@host.id, [ nil, false, false ])
+    @checks = CisCompliance.tab_rows(@host.id, platform:).map do |rule, result|
       shown = result&.result || "not_evaluated"
       Check.new(rule:, version: result&.cis_rule_version || rule.current_version, result: shown,
                 observed: result&.observed, reason: result ? result.reason : "The rule has not been evaluated on this host yet.",

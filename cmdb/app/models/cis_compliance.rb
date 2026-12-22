@@ -30,22 +30,23 @@ module CisCompliance
     def cis_rule_version_id = cis_rule_version&.id
   end
 
-  # Where each host stands for rules that cannot apply to it: { host_id => [os, reported] }, os from its inventory (nil
-  # when it has none) and reported when it has sent a config report (HostConfig), its current machine's (HostEvidence). One
-  # query.
+  # Where each host stands for rules that cannot apply to it: { host_id => [os, reported, superseded] }, os from its inventory (nil
+  # when it has none) and reported when it has sent a config report (HostConfig), its current machine's; superseded
+  # when the one it has is its previous machine's (HostEvidence). One query.
   def platforms(host_ids)
     return {} if host_ids.empty?
 
     Host.where(id: host_ids).left_joins(:inventory, :host_config)
-        .pluck(:id, Arel.sql("host_inventories.stable -> 'os'"), Arel.sql("host_configs.id IS NOT NULL AND NOT #{HostEvidence::CIS}")).to_h { |id, os, reported| [ id, [ os, reported ] ] }
+        .pluck(:id, Arel.sql("host_inventories.stable -> 'os'"), Arel.sql(CisPlatformCounts::REPORTED), Arel.sql(HostEvidence::CIS)).to_h { |id, *rest| [ id, rest ] }
   end
 
   # The result a rule has on a host with no stored row: the derived one when the rule cannot apply, else nil (not
   # evaluated yet).
-  def derived(rule, os, reported)
+  def derived(rule, os, reported, superseded: false)
     version = rule.current_version
     outcome = CisEvaluation.derived(version, enabled: rule.enabled, reported:, os:)
-    outcome && Derived.new(result: outcome.result, reason: outcome.reason, cis_rule_version: (version if outcome.result == "not_applicable"))
+    reason = outcome&.reason == CisEvaluation::NO_REPORT ? CisEvaluation.no_report(superseded) : outcome&.reason
+    outcome && Derived.new(result: outcome.result, reason:, cis_rule_version: (version if outcome.result == "not_applicable"))
   end
 
   def for_host(host_id) = for_hosts([ host_id ]).fetch(host_id)
@@ -55,12 +56,12 @@ module CisCompliance
   # the host's stored CisResult for it; a Derived result when the rule cannot apply to the host's os (UB-CIS-SKIP); or
   # nil when it has none yet (the tab shows that as not evaluated). Five queries (the rules, their current versions, the
   # host's results, their rule versions, and the host's os and report, unless the caller gives platform as [os,
-  # reported]), bounded by the number of rules.
+  # reported, superseded]), bounded by the number of rules.
   def tab_rows(host_id, platform: nil)
     rules = CisRule.includes(:current_version).order(:key).to_a.select(&:current_version)
     results = CisResult.where(host_id:).includes(:cis_rule_version).index_by(&:cis_rule_id)
-    os, reported = platform || platforms([ host_id ]).fetch(host_id, [ nil, false ])
-    rules.map { |rule| [ rule, results[rule.id] || derived(rule, os, reported) ] }
+    os, reported, superseded = platform || platforms([ host_id ]).fetch(host_id, [ nil, false, false ])
+    rules.map { |rule| [ rule, results[rule.id] || derived(rule, os, reported, superseded:) ] }
   end
 
   # { host_id => Summary } for each id, in three queries whatever the number of hosts: the rules, the hosts' stored

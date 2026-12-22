@@ -34,6 +34,7 @@ module ConfigRecorder
     end
     CisEvaluationJob.after_snapshot(host_id) if snapshot || first
     current.update!(**details, ignored_keys: report.ignored_keys.first(AgentApi::ConfigReport::MAX_IGNORED), schema_version: report.schema_version)
+    HostEvidence.sync_rule_counts!(host_id) if first
     Result.new(report_id: report.report_id, duplicate: false, snapshot:)
   end
 end

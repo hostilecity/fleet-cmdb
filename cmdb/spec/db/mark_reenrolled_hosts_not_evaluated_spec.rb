@@ -1,5 +1,5 @@
 require "rails_helper"
-require Rails.root.join("db/migrate/20261221430001_mark_reenrolled_hosts_not_evaluated")
+require Rails.root.join("db/migrate/20261221430002_mark_reenrolled_hosts_not_evaluated")
 
 # The upgrade of #430: hosts whose re-enrollment is under way are marked not evaluated in the background; no other is touched.
 RSpec.describe MarkReenrolledHostsNotEvaluated do

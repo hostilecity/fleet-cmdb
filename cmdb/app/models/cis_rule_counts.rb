@@ -303,10 +303,11 @@ module CisRuleCounts
   def sync_out_of_date!
     ids = connection.select_values(<<~SQL.squish).map(&:to_i)
       SELECT h.id FROM hosts h LEFT JOIN host_inventories i ON i.host_id = h.id LEFT JOIN cis_rule_count_hosts k ON k.host_id = h.id
+                         LEFT JOIN host_configs c ON c.host_id = h.id
        WHERE k.host_id IS NULL
           OR (k.counted, k.os_id, k.os_version, k.reported) IS DISTINCT FROM
              (h.enrollment_state <> 'retired', cis_rule_counts_os_id(i.stable), cis_rule_counts_os_version(i.stable),
-              EXISTS (SELECT 1 FROM host_configs c WHERE c.host_id = h.id))
+              c.host_id IS NOT NULL AND NOT #{HostEvidence.superseded_sql(host_id: 'h.id', state: 'h.enrollment_state', times: %w[i.received_at c.received_at])})
        ORDER BY h.id
     SQL
     busy = []

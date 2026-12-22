@@ -17,13 +17,14 @@ class RuleResults
 
   def rows
     @rows ||= begin
-      hosts = Host.in_fleet.left_joins(:inventory).select("hosts.*", "host_inventories.stable -> 'os' AS cis_os").to_a
+      hosts = Host.in_fleet.left_joins(:inventory, :host_config).select("hosts.*", "host_inventories.stable -> 'os' AS cis_os", "#{HostEvidence::CIS} AS superseded").to_a
       results = CisResult.where(cis_rule_id: @rule.id, host_id: hosts.map(&:id)).includes(:cis_rule_version).index_by(&:host_id)
       reporting = Partitions.with_set_aside(ConfigSnapshot).where(host_id: hosts.map(&:id)).distinct.pluck(:host_id).to_set
+      hosts.each { |host| reporting.delete(host.id) if host["superseded"] } # a re-enrolled host's previous machine's (#430)
       hosts.map do |host|
         stored = results[host.id]
-        derived = stored ? nil : CisCompliance.derived(@rule, host["cis_os"], reporting.include?(host.id))
-        reason = stored&.reason || derived&.reason || (reporting.include?(host.id) ? "The rule has not been evaluated on this host yet." : CisEvaluation::NO_REPORT)
+        derived = stored ? nil : CisCompliance.derived(@rule, host["cis_os"], reporting.include?(host.id), superseded: host["superseded"])
+        reason = stored&.reason || derived&.reason || (reporting.include?(host.id) ? "The rule has not been evaluated on this host yet." : CisEvaluation.no_report(host["superseded"]))
         Row.new(host:, stored:, result: stored&.result || derived&.result || "not_evaluated", reason:, version: stored ? stored.cis_rule_version : derived&.cis_rule_version)
       end.sort_by { |row| [ ORDER.index(row.result), row.host.name.downcase, row.host.id ] }
     end
@@ -36,7 +37,7 @@ class RuleResults
   # Hosts with a real result: every host with a config report once the rule is enabled and evaluated.
   def evaluated = count("pass") + count("fail") + count("not_readable") + count("not_applicable")
 
-  def without_report = rows.count { |row| row.reason == CisEvaluation::NO_REPORT }
+  def without_report = rows.count { |row| CisEvaluation::NO_REPORTS.include?(row.reason) }
 
   def failing = rows.select { |row| row.result == "fail" }.map(&:host)
 end

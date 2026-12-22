@@ -2235,6 +2235,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
         -- changed, the host and its CIS results move: minus one at the old key, plus one at the new, in cis_rule_count_deltas.
         -- A host with no row yet (made now, or not reached by the backfill) gets one, and its results are added as they are.
         --
+        -- v02 (#430): a re-enrolled host has sent no config report until its new machine has sent its inventory and config
+        -- report: the stored ones are the previous machine's (the rule of the app's HostEvidence, which calls this when the
+        -- answer changes; the triggers do not fire on it).
+        --
         -- Its rows are locked first, in host id order, and read in later statements, so they see what the locks' holders
         -- committed. cis_rule_counts_results takes the same rows FOR SHARE before it reads a key, so a host never moves while
         -- another transaction counts a result under its old key, nor the other way round.
@@ -2244,8 +2248,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
           WITH truth AS (
             SELECT h.id AS host_id, h.enrollment_state <> 'retired' AS counted,
                    cis_rule_counts_os_id(i.stable) AS os_id, cis_rule_counts_os_version(i.stable) AS os_version,
-                   EXISTS (SELECT 1 FROM host_configs hc WHERE hc.host_id = h.id) AS reported
-              FROM hosts h LEFT JOIN host_inventories i ON i.host_id = h.id
+                   hc.host_id IS NOT NULL AND NOT EXISTS (
+                     SELECT 1 FROM agent_credentials ac
+                      WHERE ac.host_id = h.id
+                        AND (h.enrollment_state = 'pending'
+                             OR (ac.created_at > LEAST(i.received_at, hc.received_at)
+                                 AND EXISTS (SELECT 1 FROM agent_credentials earlier WHERE earlier.host_id = ac.host_id AND earlier.id < ac.id)))
+                   ) AS reported
+              FROM hosts h LEFT JOIN host_inventories i ON i.host_id = h.id LEFT JOIN host_configs hc ON hc.host_id = h.id
              WHERE h.id = ANY (pending)
           ), was AS (
             SELECT t.*, o.host_id IS NOT NULL AS existed, COALESCE(o.counted, false) AS old_counted,
