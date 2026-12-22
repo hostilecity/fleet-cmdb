@@ -124,6 +124,12 @@ RSpec.describe "A re-enrolled host's compliance", type: :request do
     end
     reenroll
     check.call
+    # The daily reconcile finds the same: a key as the function before the upgrade kept it is brought in line, once.
+    sync = ->(version) { ApplicationRecord.connection.execute(Rails.root.join("db/functions/cis_rule_counts_sync_v0#{version}.sql").read) }
+    sync.call(1)
+    HostEvidence.sync_rule_counts!(host.id)
+    sync.call(2)
+    expect(Array.new(2) { CisRuleCounts.send(:sync_out_of_date!) }).to eq([ [ 1, [] ], [ 0, [] ] ])
     redeem
     check.call
     record_config(host)
