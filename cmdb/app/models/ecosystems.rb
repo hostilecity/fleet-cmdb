@@ -122,9 +122,10 @@ module Ecosystems
   # The ecosystems whose entries can give a profile's verdict: its verdicts ecosystem, and the Pro one on a Pro profile.
   def deciding(profile) = reads(profile).select { |_, role| %w[verdicts pro].include?(role) }.keys
 
-  # Whether a version was built for an ESM pocket ("8.5.8-1ubuntu0.1~esm1", "5.15.18+dfsg-1ubuntu1+esm1"). In UB-SPIKE's
-  # archive every Pro fix is, and no version of the standard archive.
-  def esm_build?(version) = version.to_s.match?(/[~+]esm\d+\z/)
+  # Whether a version is marked as built for an ESM pocket ("8.5.8-1ubuntu0.1~esm1", "1.9.14-1ubuntu2+esm1~24.04.1"). In
+  # UB-SPIKE's archive every Pro fix for 26.04 is, and no version of the standard archive; older releases also have ESM fixes
+  # that are not (their kernels, openjdk).
+  def esm_build?(version) = version.to_s.match?(/[~+]esm\d+/)
 
   # The ESM services a profile installs from ("pockets"), [] for a profile without Ubuntu Pro.
   def pockets(profile) = PROFILES.dig(profile, "pockets") || []

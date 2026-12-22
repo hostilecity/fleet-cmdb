@@ -29,7 +29,7 @@ RSpec.describe "A host with Ubuntu Pro", :signed_in, type: :request do
   def pro!(services, **)
     clear_enqueued_jobs
     services ? report_pro(host, services:, **) : report_pro(host, attached: false, services: [])
-    perform_enqueued_jobs(only: VulnerabilityMatchJob)
+    perform_enqueued_jobs(only: ProProfileMoveJob)
   end
 
   F1_PRO = "Ubuntu fixed it for 26.04 in Ubuntu Pro (%<service>s) in 8.5.8+~cs9.3.30-1ubuntu0.1~esm1; this host has %<service>s and 8.5.8+~cs9.3.30-1.".freeze

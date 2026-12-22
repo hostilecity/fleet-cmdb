@@ -1,24 +1,28 @@
-# Matches again the hosts on a Ubuntu Pro profile whose evidence no longer gives it (UB-PRO #389, ADR 0036 Amendment 1): the
+# Moves the hosts on a Ubuntu Pro profile whose evidence no longer gives it (UB-PRO #389, ADR 0036 Amendment 1): the
 # contract's date passed, or the last config report is older than ProEvidence::FRESH. A host that reports is moved by its
-# report (ProEvidence.reconsider!); this is for one that does not, whose Pro fixes would otherwise stay Fix available for
-# ever. Hourly (config/recurring.yml).
+# report (ProEvidence.reconsider!); this is for one that does not, or that found no room then, whose Pro fixes would
+# otherwise stay Fix available. Hourly (config/recurring.yml). Retired hosts are never matched, so they are left out.
 #
-# One scan of the evaluations for the hosts on a Pro profile, then one read of their evidence a BATCH, and one job a host to
-# move, as its report would queue: a move writes every active finding of the host (about 0.7 s for 4,480, holding its row), so
-# a job of many hosts would hold them all for as long. A run repeated before those jobs ran queues them again, and the
-# second match of a host changes nothing.
+# One scan of the evaluations for the hosts on a Pro profile, then one read of their evidence a BATCH until
+# ProProfileMoveJob has no more room for lapses. A host that detached, found no room and reports no more is found here too,
+# and queued as the change it is. Repeating it changes nothing: a waiting host is not queued twice.
 class ProEvidenceExpiryJob < ApplicationJob
   queue_as :default
 
   BATCH = 1_000
 
+  # Returns the hosts queued.
   def perform(now: Time.current)
     profiles = Ecosystems.supported.flat_map { |standard| Ecosystems.pro_profiles(standard).keys }
-    on_pro = HostVulnerabilityEvaluation.where(state: "evaluated", ecosystem: profiles).order(:host_id).pluck(:host_id, :ecosystem)
-    on_pro.each_slice(BATCH).flat_map do |slice|
-      ids = ProEvidence.moved(slice, now:)
-      ActiveJob.perform_all_later(ids.map { |id| VulnerabilityMatchJob.new(host_ids: [ id ]) })
-      ids
+    room = ProProfileMoveJob.room(ProProfileMoveJob::LAPSED_PRIORITY)
+    waiting = ProProfileMoveJob.waiting_host_ids
+    moves = Hash.new { |hash, priority| hash[priority] = [] }
+    HostVulnerabilityEvaluation.where(state: "evaluated", ecosystem: profiles).where(host_id: Host.in_fleet.select(:id)).order(:host_id)
+                               .pluck(:host_id, :ecosystem).each_slice(BATCH) do |slice|
+      break if moves[ProProfileMoveJob::LAPSED_PRIORITY].size >= room
+
+      ProEvidence.moves(slice.reject { |host_id, _| waiting.include?(host_id) }, now:).each { |host_id, priority| moves[priority] << host_id }
     end
+    moves.flat_map { |priority, host_ids| ProProfileMoveJob.queue!(host_ids, priority:) }
   end
 end

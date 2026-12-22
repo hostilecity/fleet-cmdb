@@ -30,7 +30,8 @@ RSpec.describe "Matching hosts with Ubuntu Pro (UB-PRO)" do # rubocop:disable RS
 
   def match(*hosts) = VulnerabilityMatcher.match!(hosts.map(&:id))
   # Runs the matches the last report queued, and only those.
-  def run_queued = perform_enqueued_jobs(only: VulnerabilityMatchJob)
+  def run_queued = perform_enqueued_jobs(only: ProProfileMoveJob)
+  def moves = enqueued_jobs.select { |j| j["job_class"] == "ProProfileMoveJob" }
   def profile(host) = HostVulnerabilityEvaluation.find_by!(host_id: host.id).ecosystem
   def pro_fix_count(host) = HostComplianceSummary.find_by!(host_id: host.id).pro_fix_count
 
@@ -86,19 +87,19 @@ RSpec.describe "Matching hosts with Ubuntu Pro (UB-PRO)" do # rubocop:disable RS
     it "queues a match only when a report changes the profile, and once per change" do
       host = ubuntu_host(packages)
       report_pro(host) # not matched yet: its package report's job reads the evidence
-      expect(enqueued_jobs.count { |j| j["job_class"] == "VulnerabilityMatchJob" }).to eq(0)
+      expect(moves.size).to eq(0)
       match(host)
       report_pro(host)
       report_pro(host, services: both + %w[livepatch])
-      expect(enqueued_jobs.count { |j| j["job_class"] == "VulnerabilityMatchJob" }).to eq(0)
+      expect(moves.size).to eq(0)
       report_pro(host, services: %w[esm-infra])
-      expect(enqueued_jobs.count { |j| j["job_class"] == "VulnerabilityMatchJob" }).to eq(1)
+      expect(moves.map { |j| j.values_at("queue_name", "priority") }).to eq([ [ "evaluation", ProProfileMoveJob::CHANGED_PRIORITY ] ])
 
       debian = debian_host
       vulns_evaluated!(debian)
       clear_enqueued_jobs
       report_pro(debian)
-      expect(enqueued_jobs.count { |j| j["job_class"] == "VulnerabilityMatchJob" }).to eq(0)
+      expect(moves.size).to eq(0)
     end
 
     it "moves every active finding to each profile and back, those that could not be compared included" do
@@ -174,15 +175,40 @@ RSpec.describe "Matching hosts with Ubuntu Pro (UB-PRO)" do # rubocop:disable RS
       snapshots = ConfigSnapshot.count
       travel_to Time.utc(2027, 1, 30, 23) do
         report_pro(host, expires: "2027-01-31")
-        expect(enqueued_jobs.count { |j| j["job_class"] == "VulnerabilityMatchJob" }).to eq(0)
+        expect(moves.size).to eq(0)
       end
       travel_to Time.utc(2027, 1, 31, 5) do
         report_pro(host, expires: "2027-01-31")
+        expect(moves.sole["priority"]).to eq(ProProfileMoveJob::LAPSED_PRIORITY)
         run_queued
       end
       expect(ConfigSnapshot.count).to eq(snapshots)
       expect(profile(host)).to eq(standard)
       expect(findings(host)).to eq([ [ "USN-9386-1", "open", "N3", nil, standard, true ] ])
+    end
+
+    it "does nothing in a queued move whose host was matched meanwhile" do
+      host = ubuntu_host([ postcss ])
+      match(host)
+      report_pro(host)
+      match(host)
+      allow(VulnerabilityMatcher).to receive(:match!).and_call_original
+      run_queued
+      expect(VulnerabilityMatcher).not_to have_received(:match!)
+    end
+
+    it "re-triages a host whose move is still queued on the profile its findings are from" do
+      host = ubuntu_host([ postcss ])
+      match(host, ubuntu_host([ postcss ], services: both)) # so the new profile has verdicts for the same packages
+      before = findings(host)
+      report_pro(host)
+      retriage = -> { VulnerabilityMatcher.retriage!([ host.id ], advisory_ids: Advisory.pluck(:id)) }
+      retriage.call
+      expect(findings(host)).to eq(before) # N3 and flagged, never F1 with no fix
+      KevEntry.create!(cve_id: "CVE-2023-44270", date_added: Date.current)
+      VulnerabilityTriage::Base.refresh!(ChunkEvaluation.pluck(:package_chunk_id))
+      retriage.call
+      expect(findings(host)).to eq([ [ "USN-9386-1", "open", "N1", nil, standard, true ] ]) # and no signal waits for the move
     end
 
     it "keeps a host that cannot be matched now on the profile its findings are from, so they are still re-triaged" do
@@ -269,6 +295,23 @@ RSpec.describe "Matching hosts with Ubuntu Pro (UB-PRO)" do # rubocop:disable RS
       expect(both_open.call("11.0.27~us1-0ubuntu1~26.04.1")["USN-8450-1"]).to eq([ "open", "I4", nil, false ])
     end
 
+    # The shapes of ESM fixes for older releases in the same archive: openjdk's have no mark, haveged's has it before the end.
+    it "resolves a finding once exactly its Pro fix is installed, whether the fix is marked as an ESM build or not" do
+      fixes = { "openjdk-lts" => "11.0.30+7-1ubuntu1~26.04", "haveged" => "1.9.14-1ubuntu2+esm1~26.04.1", "linux" => "7.0.0-48.48" }
+      import_advisories(*fixes.each_with_index.map { |(source, fix), i| record("UBUNTU-CVE-2026-9506#{i}", [ source, "esm-apps/resolute", fix, true ]) })
+      host = ubuntu_host([ [ "openjdk-lts", "11.0.20+8-1", "openjdk-lts" ], [ "haveged", "1.9.14-1ubuntu2", "haveged" ], [ "linux", "7.0.0-44.44", "linux" ] ], services: both)
+      match(host)
+      expect(VulnerabilityFinding.pluck(:package, :last_fixed_version).to_h).to eq(fixes)
+      report_packages(host, fixes.map { |source, fix| [ source, fix, source ] })
+      match(host)
+      expect(VulnerabilityFinding.pluck(:state, :resolution).uniq).to eq([ %w[resolved fixed] ])
+
+      # A standard build above each: evidence of the unmarked fix, not of the marked one.
+      other = ubuntu_host([ [ "openjdk-lts", "11.0.31+1-1", "openjdk-lts" ], [ "haveged", "1.9.14-2", "haveged" ] ], services: both)
+      match(other)
+      expect(VulnerabilityFinding.where(host: other).pluck(:package, :state, :last_fixed_version)).to eq([ [ "haveged", "open", nil ] ])
+    end
+
     it "the Pro entry decides over a standard one, with or without a fix, and a withdrawn one never does" do
       import_advisories(record("UBUNTU-CVE-2026-95020", [ "one", "resolute", nil ], [ "one", "esm-apps/resolute", "1.0-1ubuntu0.1~esm1", true ]),
                         record("UBUNTU-CVE-2026-95021", [ "two", "resolute", "1.0-1ubuntu0.1" ], [ "two", "esm-apps/resolute", nil, true ]),
@@ -315,6 +358,9 @@ RSpec.describe "Matching hosts with Ubuntu Pro (UB-PRO)" do # rubocop:disable RS
       expect(rules("1.0-1", both)).to eq("95041" => "L5", "95042" => "L5", "95043" => "F2", "95044" => "N3")
       expect(rules("1.0-1ubuntu0.1~esm1", both)).to eq("95041" => "I3", "95042" => "I3", "95043" => "I4", "95044" => "N3")
       expect(rules("1.0-2", both)).to include("95043" => "L5") # sorts above the ESM fix, and is no ESM build
+      TriageEntry.find_by!(cve_id: "CVE-2026-95043").update!(fixed_version: "1.0-1ubuntu1") # no mark, as openjdk's: compared in normal order
+      ChunkEvaluation.delete_all
+      expect(rules("1.0-1ubuntu1", both)).to include("95043" => "I4", "95041" => "L5")
       expect(rules("1.0-1", %w[esm-infra]).values.uniq).to eq([ "L5" ]) # another pocket's rows describe another build
     end
 

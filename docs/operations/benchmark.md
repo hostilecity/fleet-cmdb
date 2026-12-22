@@ -251,6 +251,29 @@ The same container (2 CPUs, 7 GB of memory, load 3 to 4 from other work) with a 
 - **Reading the evidence.** 81 ms of SQL for 1,000 hosts with a cold cache, in `HostContext`'s inventory statement. `ProEvidenceExpiryJob` over 5,000 Pro hosts: 0.8 to 1.0 s, of which the scan of 100,001 evaluations is 14 ms.
 - **Quick wins:** 2.1 s for the whole build.
 
+#### 100,000 hosts that attach Ubuntu Pro, or lose it, at once
+
+Seed `--hosts 100000 --package-hosts 500 --advisories-per-source 5 --ubuntu-share 100 --pro-share 100`. For the attach, every evaluation and finding was put on `Ubuntu:26.04:LTS`, then hosts with Pro facts reported. For the lapse, every host was on `+pro` and every config report made four days old. Real Solid Queue workers with the default threads (two on the evaluation queue). Load 2 to 3.
+
+| | Attach (a changed report, priority 5) | Lapse (priority 10) |
+|---|---|---|
+| Moves (500 hosts of 4,480 findings) | 133 s: 0.27 s a host with two threads, 13,500 an hour | 0.24 s a host, 15,000 an hour |
+| The same on a busier machine (load 3 to 5, 358 hosts) | not measured | 0.62 s a host, 5,838 an hour |
+| A run's job (priority 0) queued meanwhile, time to finish | 0.1 to 0.5 s | 0.1 to 1.2 s (busier machine) |
+| A job on the default queue meanwhile | 0.0 to 0.9 s | 0.0 to 0.9 s (busier machine) |
+| A report's extra time with room, once a host | 44 ms, the mean while 5,000 places fill | 58 ms with 4,900 waiting |
+| A report's extra time, no room | 9 ms | 10 ms |
+
+| Hourly job | |
+|---|---|
+| Nothing lapsed | 9.0 s |
+| All 100,000 lapsed | 3.0 s, 5,000 hosts queued |
+| The next one, none moved yet | 0.3 to 0.5 s, 0 queued |
+
+- **A change while lapses fill their 5,000 places:** 20 hosts reported another service. Each got a place, and all were moved within a second or so of the last report, with 4,679 lapses still waiting (hosts without findings, so only the order is measured).
+- **All 100,000, simulated** from those rates, each host reporting every 6 hours and at most 5,000 waiting: an attach takes 12 hours at 13,500 an hour (half in 4) and 18 at 5,838 (half in 9). At the higher rate most of the end is hosts waiting for their next report. A lapse of hosts that no longer report takes 20 hours, at 5,000 an hour.
+- **Runs go first.** While 5,000 attaches waited, a fleet-wide CIS run was resumed, and its batches ran before the moves still waiting. Until the second review of #498, a changed report's move had priority -10, and a run waited behind every one of them.
+
 ### Ubuntu matching at 100,000 hosts (#383, UB-MATCH)
 
 The same container (2 CPUs, 7 GB of memory) with a private PostgreSQL 16 instance (`shared_buffers` 512 MB, otherwise its defaults), while other agents' work shared the CPUs (load 3 to 4.5 throughout), so times are rough and moved by up to 2.5 times between identical runs; counts and sizes are exact. Seed `--hosts 100000 --package-hosts 2000 --advisories-per-source 5 --ubuntu-share 50 --pro-share 10` with the triggers off (`PGOPTIONS="-c session_replication_role=replica"`), then `compliance_summaries:rebuild` (56 s): 599 s and 6.96 GB, 50,001 Debian and 50,000 Ubuntu hosts (5,000 of them Pro, matched on `Ubuntu:26.04:LTS` until UB-PRO), of which 1,001 Debian package hosts with 4,450 open findings and 1,000 Ubuntu package hosts with 4,480 (4,450 plus 30 whose only fix is in `esm-apps`), 8.93 million findings (2.73 GB). Disk did not allow 4,000 findings on every host: the other hosts report no packages. Before is `main` at `1e11e4c2` on the seeded database; after is this change, migrated onto the same database. The Debian-only seed is `--hosts 100000 --package-hosts 2000 --advisories-per-source 5`, seeded and measured with this change (478 s, 2,001 package hosts with 4,450 findings each, 8.90 million findings).

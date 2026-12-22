@@ -7,8 +7,10 @@
 # - pro.attached is not read as true, or pro.services is not a list naming esm-infra or esm-apps (A4, A5; Livepatch alone
 #   is no ESM service);
 # - the contract has expired (owner, 2026-12-08): the date is before the server's clock, so from 00:00 UTC of the day it
-#   names. With no date, or one that could not be read, the services decide (ADR 0036, "Expired contracts");
-# - the report is older than FRESH, so a host that stopped reporting is not credited for ever;
+#   names. With no date given, the services decide (ADR 0036, "Expired contracts");
+# - a date is there and cannot be read (owner, 2026-12-22);
+# - the report is older than FRESH, by the earlier of when the agent collected it and when the server received it (an agent
+#   sends a failed report again with its first body), so a host that stopped reporting is not credited for ever;
 # - the report is a previous machine's: the host is pending a re-enrollment, or has a newer credential (HostDistribution's
 #   rule);
 # - a fact is missing, as on every host whose agent predates them.
@@ -20,6 +22,7 @@ class ProEvidence
   FACTS = %w[pro.attached pro.services pro.contract_expires].freeze
   # How long a config report is evidence: 12 of the agent's default 6-hour intervals.
   FRESH = 3.days
+  NO_DATE = "not_present".freeze
   DATE = /\A\d{4}-\d{2}-\d{2}\z/
 
   # Over host_inventories. Only for the distributions with a Pro profile (Ecosystems.pro_distributions), so no other host's
@@ -31,27 +34,25 @@ class ProEvidence
           AND pro_hosts.enrollment_state <> 'pending'
           AND NOT EXISTS (SELECT 1 FROM agent_credentials pro_credentials WHERE pro_credentials.host_id = pro_configs.host_id
                           AND pro_credentials.created_at > pro_configs.received_at)
-         THEN jsonb_build_object('received_at', extract(epoch FROM pro_configs.received_at),
+         THEN jsonb_build_object('dated_at', extract(epoch FROM LEAST(pro_configs.collected_at, pro_configs.received_at)),
                                  'pro.attached', pro_configs.facts -> 'pro.attached',
                                  'pro.services', pro_configs.facts -> 'pro.services',
                                  'pro.contract_expires', pro_configs.facts -> 'pro.contract_expires') END
   SQL
 
-  attr_reader :received_at
-
   # row: COLUMN's value, or nil.
   def self.from_row(row)
     row = row.presence || {}
-    new(row, received_at: row["received_at"] && Time.at(row["received_at"].to_r).utc)
+    new(row, dated_at: row["dated_at"] && Time.at(row["dated_at"].to_r).utc)
   end
 
   # One host's evidence, or evidence of nothing when it has no inventory.
   def self.of(host_id) = from_row(HostInventory.where(host_id:).joins(JOIN).pick(Arel.sql(COLUMN)))
 
-  # facts: { key => { "state" =>, "value" => } }, as HostConfig stores them.
-  def initialize(facts, received_at:)
+  # facts: { key => { "state" =>, "value" => } }, as HostConfig stores them. dated_at: when they were true, at the latest.
+  def initialize(facts, dated_at:)
     @facts = facts
-    @received_at = received_at
+    @dated_at = dated_at
   end
 
   def attached? = value("pro.attached") == true
@@ -62,7 +63,7 @@ class ProEvidence
     names.is_a?(Array) ? Ecosystems::POCKETS & names : []
   end
 
-  # The date the contract expires, or nil when none was read ("not_present", unreadable, or an agent without the fact).
+  # The date the contract expires, or nil when none was read.
   def contract_expires
     text = value("pro.contract_expires")
     Date.iso8601(text) if text.is_a?(String) && text.match?(DATE)
@@ -70,31 +71,56 @@ class ProEvidence
     nil
   end
 
+  # Whether the status file has a date this server cannot read, so whether the contract has expired is not known: not when it
+  # has none ("not_present") or the agent does not report the fact.
+  def contract_unreadable?
+    row = @facts["pro.contract_expires"]
+    return false unless row.is_a?(Hash) && %w[ok unreadable].include?(row["state"])
+
+    row["state"] == "unreadable" || (row["value"] != NO_DATE && contract_expires.nil?)
+  end
+
   def expired?(now) = !contract_expires.nil? && contract_expires.beginning_of_day <= now
 
-  def fresh?(now) = !received_at.nil? && received_at > now - FRESH
+  def fresh?(now) = !@dated_at.nil? && @dated_at > now - FRESH
 
   # The ESM services the host can install from now: [] unless every condition above holds.
-  def services(now: Time.current) = attached? && fresh?(now) && !expired?(now) ? listed_services : []
+  def services(now: Time.current) = attached? && fresh?(now) && !contract_unreadable? && !expired?(now) ? listed_services : []
 
   # The profile of a host of a standard profile ("Ubuntu:26.04:LTS"): a Pro one, or the standard one.
   def profile(standard, now: Time.current) = Ecosystems.pro_profile(standard, services(now:)) || standard
 
-  # The hosts among evaluations ([host id, the profile its findings were matched on]) that are now of another profile of
-  # the same release. One statement.
-  def self.moved(evaluations, now: Time.current)
-    rows = HostInventory.where(host_id: evaluations.map(&:first)).joins(JOIN).pluck(:host_id, Arel.sql(COLUMN)).to_h
-    evaluations.filter_map { |host_id, profile| host_id if from_row(rows[host_id]).profile(Ecosystems.primary(profile), now:) != profile }
+  # Whether only time took the profile from the host: the contract's date passed or the report got old, and what the report
+  # says would still give it.
+  def lapsed?(profile)
+    attached? && !contract_unreadable? && Ecosystems.pro_profile(Ecosystems.primary(profile), listed_services) == profile
   end
 
-  # After a config report is stored, under its host's lock: matches the host again when its evidence now gives another
-  # profile than its findings were matched on. Only for an evaluated host: any other is matched when it becomes one. One
-  # read by key for a host of a distribution with no Pro profile, two for the rest.
+  # The hosts among evaluations ([host id, the profile its findings were matched on]) that are now of another profile of
+  # the same release, each with its move's priority: a lapse, or a change of what its report says. Read from the evidence
+  # and not from what the last report changed, so a host left out for lack of room keeps its priority when it is tried
+  # again. One statement.
+  def self.moves(evaluations, now: Time.current)
+    rows = HostInventory.where(host_id: evaluations.map(&:first)).joins(JOIN).pluck(:host_id, Arel.sql(COLUMN)).to_h
+    evaluations.each_with_object({}) do |(host_id, profile), moves|
+      evidence = from_row(rows[host_id])
+      next if evidence.profile(Ecosystems.primary(profile), now:) == profile
+
+      moves[host_id] = evidence.lapsed?(profile) ? ProProfileMoveJob::LAPSED_PRIORITY : ProProfileMoveJob::CHANGED_PRIORITY
+    end
+  end
+
+  # After a config report is stored, under its host's lock: moves the host when its evidence now gives another profile than
+  # its findings were matched on (ProProfileMoveJob, once the report has committed). Only for an evaluated host: any other
+  # is matched when it becomes one, and a match under way that reads the new evidence under the host's lock, without the
+  # verdicts for it, queues another (VulnerabilityMatcher::Run#host). One read by key for a host of a distribution with no
+  # Pro profile, two for the rest.
   def self.reconsider!(host_id)
     profile = HostVulnerabilityEvaluation.where(host_id:, state: "evaluated").pick(:ecosystem)
     return unless profile && Ecosystems.pro_profiles(Ecosystems.primary(profile)).any?
 
-    VulnerabilityMatchJob.after_snapshot(host_id) if moved([ [ host_id, profile ] ]).any?
+    priority = moves([ [ host_id, profile ] ])[host_id] or return
+    ActiveRecord.after_all_transactions_commit { ProProfileMoveJob.queue!([ host_id ], priority:) }
   end
 
   private

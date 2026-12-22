@@ -24,7 +24,7 @@ module UbuntuProHelpers
   # A config report with this Pro evidence; services: nil leaves pro.services unreadable, expires: nil sends no date.
   def report_pro(host, attached: true, services: %w[esm-apps esm-infra], expires: nil, **facts)
     record_config(host, { "pro.attached" => ok_fact(attached), "pro.services" => services ? ok_fact(services) : unreadable_fact,
-                          "pro.contract_expires" => ok_fact(expires || "not_present") }.merge(facts.transform_keys(&:to_s)))
+                          "pro.contract_expires" => ok_fact(expires || "not_present") }.merge(facts.transform_keys(&:to_s)), Time.current)
   end
 
   def unreadable_fact = { "state" => "unreadable", "value" => nil, "reason" => "the status file could not be parsed" }
