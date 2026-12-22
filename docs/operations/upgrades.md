@@ -122,7 +122,9 @@ A server without the guard (development, CI, or one where the step was never run
 
 ## Kept findings show when they were last checked (#447)
 
-**No step.** Migration `20261221447001` adds `host_vulnerability_evaluations.kept_from_at` and `kept_from_ecosystem`, nullable columns with no default, so no row is rewritten; it gives up if its lock is not granted within 3 s. There is no backfill: a host that was already not evaluated at the upgrade keeps saying "from its last evaluation", since that time was not stored. **Rolling back:** the older code ignores the columns. `bin/rails db:migrate:down:primary VERSION=20261221447001` before deploying the older image drops them.
+**No step.** Migration `20261221447001` adds `host_vulnerability_evaluations.kept_from_at` and `kept_from_ecosystem`, nullable columns with no default, so no row is rewritten; it gives up if its lock is not granted within 3 s. There is no backfill: a host that was already not evaluated at the upgrade keeps saying "from its last evaluation", since that time was not stored.
+
+- **Rolling back.** Before starting the older image, run `bin/rails db:migrate:down:primary VERSION=20261221447001`, which drops the columns; the next upgrade adds them again. Do not leave them: the older code neither clears nor updates them, so a host it evaluates and then stops evaluating would show an older date, and perhaps another release, after the next upgrade. The dates stored so far are lost, so a host not evaluated then says "from its last evaluation" again.
 
 ## Re-matching only the hosts whose chunk verdicts changed (#273)
 
