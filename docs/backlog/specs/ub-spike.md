@@ -22,7 +22,7 @@ Filled in by the UB-SPIKE PR (2026-12-08); methods, fixtures, the VM half (measu
 
 ## UB-S02: Fixtures
 
-Commit under `cmdb/spec/fixtures/ubuntu/` and `agent/tests/fixtures/ubuntu/`. Trim each to what the specs need, and keep no hostnames or addresses (use `vm-01.example.lan` and 192.0.2.0/24):
+Commit under `server/spec/fixtures/ubuntu/` and `agent/tests/fixtures/ubuntu/`. Trim each to what the specs need, and keep no hostnames or addresses (use `vm-01.example.lan` and 192.0.2.0/24):
 
 - **OSV.** Five to ten records:
   - a USN with a `Ubuntu:26.04:LTS` fix (USN-8477-1, tar, is one);

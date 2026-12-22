@@ -6,7 +6,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## UB-S16: The baseline files
 
-`cmdb/config/baselines/ubuntu-26.04.yml` holds ADR 0036's baseline B2 to B7 as data:
+`server/config/baselines/ubuntu-26.04.yml` holds ADR 0036's baseline B2 to B7 as data:
 
 - the allowed apt hosts (the Ubuntu archive and the mirror the owner names), suites and components;
 - the allow-listed vendor repositories (owner decision 7): Docker (`download.docker.com`) and PostgreSQL's PGDG (`apt.postgresql.org`), and nothing else (owner, 2026-12-07, second round on #394), each with its Ubuntu suite;
@@ -16,7 +16,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 - automatic updates on;
 - no snaps.
 
-**`cmdb/config/baselines/debian-13.yml`** ([owner decision 10](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07) holds Debian's package sources only, in the same `apt:` shape:
+**`server/config/baselines/debian-13.yml`** ([owner decision 10](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07) holds Debian's package sources only, in the same `apt:` shape:
 
 - the allowed apt hosts (the Debian archive, its security host, and the mirror the owner names), suites (`trixie`, `trixie-updates`, `trixie-security`, and `trixie-backports`, which Debian's matching supports, ADR 0011) and components (`main`, `contrib`, `non-free`, `non-free-firmware`);
 - the allow-listed vendor repositories for Debian: the same two vendors, Docker (`download.docker.com`) and PostgreSQL's PGDG (`apt.postgresql.org`), with their Debian suites (Docker's and PGDG's Debian repositories are separate from their Ubuntu ones). Any other repository is flagged on both distributions.

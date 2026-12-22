@@ -11,7 +11,7 @@
 # SessionLock.hold that is not a call it read (review of #361).
 module AdvisoryLockNamespaces
   # Relative to the repository: the server's code, scripts and SQL, and the ops scripts and SQL (review of #361).
-  SOURCES = [ "cmdb/{app,lib,db,config}/**/*.{rb,rake,sql}", "cmdb/{bin,script}/**/*", "ops/**/*.{sh,sql}" ].freeze
+  SOURCES = [ "server/{app,lib,db,config}/**/*.{rb,rake,sql}", "server/{bin,script}/**/*", "ops/**/*.{sh,sql}" ].freeze
   # SQL is case-insensitive, and a space may come before the parenthesis.
   SQL_CALL = /\bpg_(?:try_)?advisory_(?:xact_)?(?:un)?lock(?:_shared)?\s*\(/i
   SESSION_CALL = /\bSessionLock\s*\.\s*hold\s*\(/
@@ -21,7 +21,7 @@ module AdvisoryLockNamespaces
   CONSTANT = /(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*/
   DIGITS = /\A-?\d+\z/
   # SessionLock's own statements take the key its callers pass, which the scan reads at SessionLock.hold.
-  PASS_THROUGH = %w[cmdb/app/models/session_lock.rb].freeze
+  PASS_THROUGH = %w[server/app/models/session_lock.rb].freeze
   # A full-line comment (Ruby, shell, or a Ruby string's #{ excepted). [ \t], not \s, so the newlines before it stay.
   COMMENT = /^[ \t]*#(?!\{).*$/
 

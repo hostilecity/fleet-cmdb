@@ -10,8 +10,8 @@ There is one file per distribution and release, and each carries `platforms` (se
 
 | File | For | Rules | Keys | References |
 |---|---|---|---|---|
-| `cmdb/config/rules/debian-13.yml` | Debian 13 (DEC-01) | 71 | as below, such as `ssh-root-login-off` | CIS Debian Linux 13 Benchmark v1.0.0 |
-| `cmdb/config/rules/ubuntu-26.04.yml` | Ubuntu 26.04 LTS (DEC-36) | 73 | `ubuntu-2604-` and the Debian key, such as `ubuntu-2604-ssh-root-login-off` | CIS Ubuntu Linux 26.04 LTS Benchmark v1.0.0 |
+| `server/config/rules/debian-13.yml` | Debian 13 (DEC-01) | 71 | as below, such as `ssh-root-login-off` | CIS Debian Linux 13 Benchmark v1.0.0 |
+| `server/config/rules/ubuntu-26.04.yml` | Ubuntu 26.04 LTS (DEC-36) | 73 | `ubuntu-2604-` and the Debian key, such as `ubuntu-2604-ssh-root-login-off` | CIS Ubuntu Linux 26.04 LTS Benchmark v1.0.0 |
 
 Each rule applies to its own release only, so a Debian host shows every Ubuntu rule as not applicable, and the reverse; not applicable rules are left out of the pass rate, which therefore does not change when the other file is imported.
 
@@ -114,14 +114,14 @@ The Level 2 and our own rules are kept because `debian-13.yml` has the same rule
 
 ## Adding a rule
 
-1. **Pick the fact** from the manifest (`GET /api/v1/manifest/config`, or `cmdb/config/fact_manifest.yml`). If the fact you need is not there, add it first: see [config-facts.md](config-facts.md).
+1. **Pick the fact** from the manifest (`GET /api/v1/manifest/config`, or `server/config/fact_manifest.yml`). If the fact you need is not there, add it first: see [config-facts.md](config-facts.md).
 2. **Give it a key** that is lower case with hyphens, such as `ssh-max-auth-tries`. Never reuse a key for another rule, because results and history are kept by key.
 3. **Write the condition** with the operators in [docs/api/rules](../api/rules/README.md#a-rule). Quote `yes`, `no`, `on`, and `off`, because YAML reads them as booleans. For a file or unit that may not exist, wrap the condition in `any: [{ absent: true }, ...]` if a missing file is fine.
 4. **Write the title and remediation in your own words** (see "Licensing" below). The title is a short statement of the good state ("SSH does not accept logins as root"), not an instruction. The remediation says what to change and how to apply it.
    - A rule inspects one fact, so the title claims only what that fact shows. For example, "SSH password authentication is off", not "SSH accepts keys only", which also depends on keyboard-interactive and public key settings.
    - When the setting is only part of the story, the remediation says what else to check. For example, `ENCRYPT_METHOD` in `login.defs` is not what PAM uses for passwords changed with `passwd`.
 5. **Set `reference`** to the benchmark section as a pointer only: `CIS Debian Linux 13 v1.0.0 5.1.21`, or `CIS Ubuntu Linux 26.04 LTS v1.0.0 5.1.22`. If no single section matches, name the section the rule belongs to, such as `CIS Debian Linux 13 v1.0.0 2.1`.
-6. **Add fixtures**: give the rule a passing and a failing value in the fixtures file of the same name under `cmdb/spec/fixtures/cis_rules/`, plus edge cases under `also_pass` and `also_fail`. Choose the values by hand, as a host would report them, so a wrong condition fails its own test.
+6. **Add fixtures**: give the rule a passing and a failing value in the fixtures file of the same name under `server/spec/fixtures/cis_rules/`, plus edge cases under `also_pass` and `also_fail`. Choose the values by hand, as a host would report them, so a wrong condition fails its own test.
 7. **Run the specs**: `bundle exec rspec spec/rules`. The spec checks four things:
    - the file validates and imports;
    - every rule has fixtures that are valid values for its fact;

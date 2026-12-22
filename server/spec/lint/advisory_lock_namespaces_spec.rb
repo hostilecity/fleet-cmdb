@@ -24,10 +24,10 @@ RSpec.describe "Advisory lock namespaces" do
 
   it "scans the server's code, scripts and SQL, and the ops scripts and SQL (review of #361)" do
     paths = AdvisoryLockNamespaces.paths
-    expect(paths).to include("cmdb/app/services/vulnerability_matcher/chunks.rb", "cmdb/db/functions/audit_entries_append_only_v01.sql",
-                             "cmdb/lib/tasks/packages.rake", "cmdb/config/application.rb", "cmdb/bin/docker-entrypoint",
-                             "cmdb/script/dpkg-corpus.sh", "ops/deploy/deploy.sh", "ops/backup/package-backfill.sh", "ops/postgres/audit-guard.sql")
-    expect(paths.grep(%r{\Acmdb/spec/})).to be_empty
+    expect(paths).to include("server/app/services/vulnerability_matcher/chunks.rb", "server/db/functions/audit_entries_append_only_v01.sql",
+                             "server/lib/tasks/packages.rake", "server/config/application.rb", "server/bin/docker-entrypoint",
+                             "server/script/dpkg-corpus.sh", "ops/deploy/deploy.sh", "ops/backup/package-backfill.sh", "ops/postgres/audit-guard.sql")
+    expect(paths.grep(%r{\Aserver/spec/})).to be_empty
   end
 
   it "reads every advisory lock call and SessionLock key in the repository" do
@@ -50,7 +50,7 @@ RSpec.describe "Advisory lock namespaces" do
     # The families taken in more than one place are each seen everywhere: the chunk locks in both services, and the
     # backfill's lock in its SessionLock key and its LOCK statement (the specs hold it from another session).
     at = ->(namespace) { locks.select { |lock| lock.namespace == namespace }.map { |lock| lock.at.split(":").first }.uniq.sort }
-    expect(at.(196)).to eq([ "cmdb/app/services/vulnerability_matcher/chunks.rb", "cmdb/app/services/vulnerability_triage/base.rb" ])
+    expect(at.(196)).to eq([ "server/app/services/vulnerability_matcher/chunks.rb", "server/app/services/vulnerability_triage/base.rb" ])
     expect(locks.count { |lock| lock.family == "PackageStoreBackfill::LOCK_KEY (session)" }).to eq(2)
   end
 
@@ -71,77 +71,77 @@ RSpec.describe "Advisory lock namespaces" do
 
     it "fails when two families share a namespace, whatever form each takes" do
       sources = {
-        "cmdb/app/services/chunked.rb" => "x = \"SELECT pg_advisory_xact_lock(\#{VulnerabilityMatcher::Chunks::LOCK_NAMESPACE}, hashtext('a'))\"",
-        "cmdb/app/services/backfill.rb" => "SessionLock.hold(\"196, 3\") { }",
-        "cmdb/app/services/literal.rb" => "c.execute(\"SELECT pg_try_advisory_xact_lock_shared(259, 7)\")",
-        "cmdb/app/services/rollouts.rb" => "SessionLock.hold(ApplicationRecord.sanitize_sql_array([ \"?, ?::int\", PREPARE_LOCK_KEY, id ]), &)"
+        "server/app/services/chunked.rb" => "x = \"SELECT pg_advisory_xact_lock(\#{VulnerabilityMatcher::Chunks::LOCK_NAMESPACE}, hashtext('a'))\"",
+        "server/app/services/backfill.rb" => "SessionLock.hold(\"196, 3\") { }",
+        "server/app/services/literal.rb" => "c.execute(\"SELECT pg_try_advisory_xact_lock_shared(259, 7)\")",
+        "server/app/services/rollouts.rb" => "SessionLock.hold(ApplicationRecord.sanitize_sql_array([ \"?, ?::int\", PREPARE_LOCK_KEY, id ]), &)"
       }
       locks, unreadable = scan(sources)
       expect(unreadable).to be_empty
       expect(locks.map { |lock| [ lock.namespace, lock.family ] }).to contain_exactly(
-        [ 196, "VulnerabilityMatcher::Chunks::LOCK_NAMESPACE (transaction)" ], [ 196, "literal at cmdb/app/services/backfill.rb:1 (session)" ],
-        [ 259, "literal at cmdb/app/services/literal.rb:1 (transaction)" ], [ 0x726f6c6c, "Rollouts::PREPARE_LOCK_KEY (session)" ]
+        [ 196, "VulnerabilityMatcher::Chunks::LOCK_NAMESPACE (transaction)" ], [ 196, "literal at server/app/services/backfill.rb:1 (session)" ],
+        [ 259, "literal at server/app/services/literal.rb:1 (transaction)" ], [ 0x726f6c6c, "Rollouts::PREPARE_LOCK_KEY (session)" ]
       )
-      expect(AdvisoryLockNamespaces.shared(locks)).to eq(196 => [ "VulnerabilityMatcher::Chunks::LOCK_NAMESPACE (transaction)", "literal at cmdb/app/services/backfill.rb:1 (session)" ])
+      expect(AdvisoryLockNamespaces.shared(locks)).to eq(196 => [ "VulnerabilityMatcher::Chunks::LOCK_NAMESPACE (transaction)", "literal at server/app/services/backfill.rb:1 (session)" ])
     end
 
     it "would have found the overlap #359 fixed" do
-      sources = { "cmdb/app/services/package_store_backfill.rb" => "LOCK_KEY = \"196, 3\"\nSessionLock.hold(LOCK_KEY) { }",
-                  "cmdb/app/services/vulnerability_matcher/chunks.rb" => "c.execute(\"SELECT pg_advisory_xact_lock(\#{LOCK_NAMESPACE}, hashtext(k))\")" }
+      sources = { "server/app/services/package_store_backfill.rb" => "LOCK_KEY = \"196, 3\"\nSessionLock.hold(LOCK_KEY) { }",
+                  "server/app/services/vulnerability_matcher/chunks.rb" => "c.execute(\"SELECT pg_advisory_xact_lock(\#{LOCK_NAMESPACE}, hashtext(k))\")" }
       stub_const("PackageStoreBackfill::LOCK_KEY", "196, 3")
       expect(AdvisoryLockNamespaces.shared(scan(sources).first)).to eq(196 => [ "PackageStoreBackfill::LOCK_KEY (session)", "VulnerabilityMatcher::Chunks::LOCK_NAMESPACE (transaction)" ])
     end
 
     it "reads a SessionLock key string with interpolations, the per-id form (review of #361)" do
-      sources = { "cmdb/app/services/a.rb" => "SessionLock.hold(\"\#{VulnerabilityMatcher::Chunks::LOCK_NAMESPACE}, \#{id}\") { }",
-                  "cmdb/app/services/b.rb" => "SessionLock.hold(\"196, \#{rollout.id}\") { }",
-                  "cmdb/app/services/c.rb" => "SessionLock.hold(\"\#{PackageStoreBackfill::LOCK_KEY}\") { }" }
-      expect(found(sources)).to contain_exactly([ 196, "VulnerabilityMatcher::Chunks::LOCK_NAMESPACE (session)" ], [ 196, "literal at cmdb/app/services/b.rb:1 (session)" ],
+      sources = { "server/app/services/a.rb" => "SessionLock.hold(\"\#{VulnerabilityMatcher::Chunks::LOCK_NAMESPACE}, \#{id}\") { }",
+                  "server/app/services/b.rb" => "SessionLock.hold(\"196, \#{rollout.id}\") { }",
+                  "server/app/services/c.rb" => "SessionLock.hold(\"\#{PackageStoreBackfill::LOCK_KEY}\") { }" }
+      expect(found(sources)).to contain_exactly([ 196, "VulnerabilityMatcher::Chunks::LOCK_NAMESPACE (session)" ], [ 196, "literal at server/app/services/b.rb:1 (session)" ],
                                                 [ 1961, "PackageStoreBackfill::LOCK_KEY (session)" ])
     end
 
     it "counts a constant taken at two levels as two families: a session lock on the chunk namespace shares it (review of #361)" do
-      sources = { "cmdb/app/services/vulnerability_matcher/chunks.rb" => "c.execute(\"SELECT pg_advisory_xact_lock(\#{LOCK_NAMESPACE}, hashtext(k))\")",
-                  "cmdb/app/services/probe.rb" => "SessionLock.hold(\"\#{VulnerabilityMatcher::Chunks::LOCK_NAMESPACE}, \#{id}\") { }",
-                  "cmdb/app/services/vulnerability_triage/base.rb" => "c.execute(\"SELECT pg_advisory_xact_lock(\#{VulnerabilityMatcher::Chunks::LOCK_NAMESPACE}, hashtext(k))\")" }
+      sources = { "server/app/services/vulnerability_matcher/chunks.rb" => "c.execute(\"SELECT pg_advisory_xact_lock(\#{LOCK_NAMESPACE}, hashtext(k))\")",
+                  "server/app/services/probe.rb" => "SessionLock.hold(\"\#{VulnerabilityMatcher::Chunks::LOCK_NAMESPACE}, \#{id}\") { }",
+                  "server/app/services/vulnerability_triage/base.rb" => "c.execute(\"SELECT pg_advisory_xact_lock(\#{VulnerabilityMatcher::Chunks::LOCK_NAMESPACE}, hashtext(k))\")" }
       expect(AdvisoryLockNamespaces.shared(scan(sources).first)).to eq(196 => [ "VulnerabilityMatcher::Chunks::LOCK_NAMESPACE (session)", "VulnerabilityMatcher::Chunks::LOCK_NAMESPACE (transaction)" ])
-      expect(AdvisoryLockNamespaces.shared(scan(sources.except("cmdb/app/services/probe.rb")).first)).to be_empty
+      expect(AdvisoryLockNamespaces.shared(scan(sources.except("server/app/services/probe.rb")).first)).to be_empty
     end
 
     it "finds SQL in any case, with a space before the parenthesis (review of #361)" do
-      sources = { "cmdb/db/functions/f.sql" => "SELECT PG_ADVISORY_XACT_LOCK(1961, 2);\nSELECT pg_advisory_xact_lock (196, 1);" }
-      expect(found(sources)).to eq([ [ 1961, "literal at cmdb/db/functions/f.sql:1 (transaction)" ], [ 196, "literal at cmdb/db/functions/f.sql:2 (transaction)" ] ])
+      sources = { "server/db/functions/f.sql" => "SELECT PG_ADVISORY_XACT_LOCK(1961, 2);\nSELECT pg_advisory_xact_lock (196, 1);" }
+      expect(found(sources)).to eq([ [ 1961, "literal at server/db/functions/f.sql:1 (transaction)" ], [ 196, "literal at server/db/functions/f.sql:2 (transaction)" ] ])
     end
 
     it "prints the line of the call, after blank lines and comments (review of #361)" do
       text = "class A\n\n  # a comment\n\n  # another\n  def x = c.execute(\"SELECT pg_advisory_lock(42, 1)\")\nend\n"
-      expect(found("cmdb/app/services/a.rb" => text)).to eq([ [ 42, "literal at cmdb/app/services/a.rb:6 (session)" ] ])
+      expect(found("server/app/services/a.rb" => text)).to eq([ [ 42, "literal at server/app/services/a.rb:6 (session)" ] ])
       expect(AdvisoryLockNamespaces.strip_comments(text).lines.size).to eq(text.lines.size)
     end
 
     it "leaves the one-number locks out, and comments" do
-      sources = { "cmdb/app/models/liveness.rb" => "SessionLock.hold(EVALUATION_LOCK_KEY.to_s) { }\n# pg_advisory_lock(196, 1) in a comment",
-                  "cmdb/app/services/onboarding/start.rb" => "c.execute(\"SELECT pg_advisory_xact_lock(\#{LOCK_KEY})\")",
-                  "cmdb/app/services/named.rb" => "c.execute(\"SELECT pg_advisory_xact_lock(hashtext(\#{c.quote('a, b')}))\")",
-                  "cmdb/app/services/digits.rb" => "SessionLock.hold(\"42\") { }\nSessionLock.hold('7') { }",
+      sources = { "server/app/models/liveness.rb" => "SessionLock.hold(EVALUATION_LOCK_KEY.to_s) { }\n# pg_advisory_lock(196, 1) in a comment",
+                  "server/app/services/onboarding/start.rb" => "c.execute(\"SELECT pg_advisory_xact_lock(\#{LOCK_KEY})\")",
+                  "server/app/services/named.rb" => "c.execute(\"SELECT pg_advisory_xact_lock(hashtext(\#{c.quote('a, b')}))\")",
+                  "server/app/services/digits.rb" => "SessionLock.hold(\"42\") { }\nSessionLock.hold('7') { }",
                   "ops/backup/lock.sh" => "#!/bin/sh\n# pg_advisory_lock(1, 2) in a shell comment\npsql -c 'SELECT pg_advisory_lock(42)'" }
       expect(scan(sources)).to eq([ [], [] ])
     end
 
     it "reports a lock whose key it cannot read, rather than skipping it" do
-      sources = { "cmdb/app/services/opaque.rb" => "SessionLock.hold(key) { }\nc.execute(\"SELECT pg_advisory_lock(\#{key_sql})\")\nc.execute(\"SELECT pg_advisory_lock(\#{ns}, 1)\")",
-                  "cmdb/app/services/words.rb" => "SessionLock.hold(\"chunks\") { }\nSessionLock.hold(\"\#{name}\") { }\nSessionLock.hold(\"1, 2, 3\") { }" }
-      expect(unreadable(sources)).to contain_exactly("cmdb/app/services/opaque.rb:1", "cmdb/app/services/opaque.rb:2", "cmdb/app/services/opaque.rb:3",
-                                                     "cmdb/app/services/words.rb:1", "cmdb/app/services/words.rb:2", "cmdb/app/services/words.rb:3")
+      sources = { "server/app/services/opaque.rb" => "SessionLock.hold(key) { }\nc.execute(\"SELECT pg_advisory_lock(\#{key_sql})\")\nc.execute(\"SELECT pg_advisory_lock(\#{ns}, 1)\")",
+                  "server/app/services/words.rb" => "SessionLock.hold(\"chunks\") { }\nSessionLock.hold(\"\#{name}\") { }\nSessionLock.hold(\"1, 2, 3\") { }" }
+      expect(unreadable(sources)).to contain_exactly("server/app/services/opaque.rb:1", "server/app/services/opaque.rb:2", "server/app/services/opaque.rb:3",
+                                                     "server/app/services/words.rb:1", "server/app/services/words.rb:2", "server/app/services/words.rb:3")
     end
 
     it "reports a call it cannot parse, and a lock it does not recognise as a call (review of #361)" do
-      sources = { "cmdb/app/services/a.rb" => "c.execute(\"SELECT pg_advisory_lock(hashtext(\#{c.quote(\"a}b\")})\")",
-                  "cmdb/db/functions/f.sql" => "SELECT pg_advisory_lock(hashtext($q$it's$q$));",
-                  "cmdb/app/services/b.rb" => "SessionLock.hold LOCK_KEY do\nend\nc.get_advisory_lock(1)" }
+      sources = { "server/app/services/a.rb" => "c.execute(\"SELECT pg_advisory_lock(hashtext(\#{c.quote(\"a}b\")})\")",
+                  "server/db/functions/f.sql" => "SELECT pg_advisory_lock(hashtext($q$it's$q$));",
+                  "server/app/services/b.rb" => "SessionLock.hold LOCK_KEY do\nend\nc.get_advisory_lock(1)" }
       reported = scan(sources).last.to_h { |entry| [ entry.at, entry.call[/\A[^:]*/] ] }
-      expect(reported).to eq("cmdb/app/services/a.rb:1" => "no closing parenthesis", "cmdb/db/functions/f.sql:1" => "no closing parenthesis",
-                             "cmdb/app/services/b.rb:1" => "not a call the scan reads", "cmdb/app/services/b.rb:3" => "not a call the scan reads")
+      expect(reported).to eq("server/app/services/a.rb:1" => "no closing parenthesis", "server/db/functions/f.sql:1" => "no closing parenthesis",
+                             "server/app/services/b.rb:1" => "not a call the scan reads", "server/app/services/b.rb:3" => "not a call the scan reads")
     end
   end
 end

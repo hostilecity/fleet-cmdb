@@ -16,7 +16,7 @@ image=$(readlink -f "$1")
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
-manifest=$here/../../cmdb/config/fact_manifest.yml
+manifest=$here/../../server/config/fact_manifest.yml
 port=2222
 tmp=$(mktemp -d)
 cleanup() {

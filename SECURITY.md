@@ -10,7 +10,7 @@ Include what you found, how to reproduce it, and the version or commit. You can 
 
 ## Scope
 
-In scope: the Rails server and dashboard (`cmdb/`), the agent (`agent/`), the agent API, and the deployment configuration in this repository.
+In scope: the Rails server and dashboard (`server/`), the agent (`agent/`), the agent API, and the deployment configuration in this repository.
 
 Particularly interesting reports, given the design (`docs/requirements.md`):
 

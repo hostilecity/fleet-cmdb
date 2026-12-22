@@ -799,7 +799,7 @@ impl Warnings {
 }
 
 /// A name as the server compares it: with the control characters it strips removed (U+0000 to
-/// U+001F and U+007F to U+009F, `cmdb/lib/agent_api/inventory_report.rb`).
+/// U+001F and U+007F to U+009F, `server/lib/agent_api/inventory_report.rb`).
 fn server_key(name: &str) -> String {
     name.chars()
         .filter(|c| !matches!(u32::from(*c), 0..=0x1f | 0x7f..=0x9f))

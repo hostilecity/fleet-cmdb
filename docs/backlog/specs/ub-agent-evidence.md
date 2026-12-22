@@ -6,7 +6,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## UB-A04: Facts
 
-These are added to `cmdb/config/fact_manifest.yml` with schemas. The agent reads each read-only, with no new privilege, no network call and no change to the unit's sandbox (exposure stays at most 1.9). A fact the agent cannot read is reported as unreadable with a reason (FR-2.1). **`apt.sources` and `apt.vendor_packages` are reported on Debian hosts too** ([owner decision 10](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07: vendor-repository caveats fire on both distributions, "for example when Docker is present or installed from a vendor repository"). On Debian, the other facts (Pro, Livepatch, snaps, needrestart's mode, the kernel metapackage) are `not_applicable`; snap caveats stay Ubuntu-only.
+These are added to `server/config/fact_manifest.yml` with schemas. The agent reads each read-only, with no new privilege, no network call and no change to the unit's sandbox (exposure stays at most 1.9). A fact the agent cannot read is reported as unreadable with a reason (FR-2.1). **`apt.sources` and `apt.vendor_packages` are reported on Debian hosts too** ([owner decision 10](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07: vendor-repository caveats fire on both distributions, "for example when Docker is present or installed from a vendor repository"). On Debian, the other facts (Pro, Livepatch, snaps, needrestart's mode, the kernel metapackage) are `not_applicable`; snap caveats stay Ubuntu-only.
 
 | Fact | Type | Source (confirmed by UB-SPIKE) |
 |---|---|---|
@@ -27,7 +27,7 @@ These are added to `cmdb/config/fact_manifest.yml` with schemas. The agent reads
 ### As built
 
 - **`not_applicable` is not a state on the wire.** The agent reports a fact for another distribution as `unsupported` ("not applicable to this host's operating system"), reading nothing for it, and the dashboard shows it as "Not applicable". A new state would have made an older server refuse the whole report. The manifest says which distributions a fact is for (`applies_to`), so an older agent's `unsupported` on a Debian host reads the same.
-- **The allow-list** is `apt.vendor_repositories` in `cmdb/config/baselines/debian-13.yml` and `ubuntu-26.04.yml`, which this issue adds with only that; UB-DEVIATIONS adds the rest. The manifest publishes it with `apt.vendor_packages` (`repositories`, by `os-release` ID).
+- **The allow-list** is `apt.vendor_repositories` in `server/config/baselines/debian-13.yml` and `ubuntu-26.04.yml`, which this issue adds with only that; UB-DEVIATIONS adds the rest. The manifest publishes it with `apt.vendor_packages` (`repositories`, by `os-release` ID).
 - **`apt.sources`**: a source not fetched over HTTP(S) or FTP is named by its method (`file:`, `mirror+file:`), and a port stays with its host. Credentials in a URI are dropped.
 - **`apt.vendor_packages`** is unreadable, not empty, when an allowed repository is enabled but was never fetched, or its index is compressed.
 - **`livepatch.state`**: `applied` comes from the kernel's own list (`/sys/kernel/livepatch`), the rest from the client's unit. A running client counts as `enabled` whether or not it has a token, which is the cautious reading.

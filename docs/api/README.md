@@ -2,7 +2,7 @@
 
 This directory is the single source of truth for the agent API (FR-S.2, NFR-5). The server validates requests against these schemas, and both test suites read the schemas and examples from here rather than keeping copies:
 
-- `cmdb/spec/contract/api_contract_spec.rb`, with `cmdb/spec/support/api_contract.rb`
+- `server/spec/contract/api_contract_spec.rb`, with `server/spec/support/api_contract.rb`
 - `agent/tests/contract.rs`, with `agent/tests/support/contract.rs`
 
 The conventions below are decided in [DEC-08](../decisions/0008-api-conventions.md).
@@ -154,7 +154,7 @@ Machine IDs, boot IDs, and report IDs use visibly patterned values, for example 
 
 ## Tests that guard the contract
 
-The server contract spec (`cmdb/`) checks that:
+The server contract spec (`server/`) checks that:
 
 - every schema is a valid draft 2020-12 schema
 - every `valid/` example validates against its schema, and every `invalid/` example fails it
@@ -175,7 +175,7 @@ Both CI workflows run when anything under `docs/api/` changes.
    2. Increase `AGENT_SCHEMA_VERSION` in `agent/src/main.rs`.
    3. Make the server accept both versions, selecting the schema by the `schema_version` in the body. Add a migration note to the PR describing how a v1 payload is read.
    4. Add a line to the change log below.
-3. Run `bin/ci` in `cmdb/` and `cargo test` in `agent/`.
+3. Run `bin/ci` in `server/` and `cargo test` in `agent/`.
 
 ### Change log
 

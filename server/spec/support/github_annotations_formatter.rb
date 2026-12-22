@@ -30,7 +30,7 @@ class GithubAnnotationsFormatter
     example = notification.example
     file, line = example.location.delete_prefix("./").split(":")
     message = [ example.full_description, notification.message_lines.join("\n"), "#{seed}. Rerun: #{rerun(example)}" ].join("\n\n")
-    emit(message, title: "RSpec: #{example.full_description}", file: "cmdb/#{file}", line:)
+    emit(message, title: "RSpec: #{example.full_description}", file: "server/#{file}", line:)
   end
 
   # RSpec hands errors outside examples to formatters only as messages that start like this.
@@ -41,7 +41,7 @@ class GithubAnnotationsFormatter
     return @unannotated_errors += 1 unless budget_left?
 
     file = text[/\AAn error occurred while loading \.\/(\S+?)\.?$/, 1]
-    emit("#{text}\n\n#{seed}.", title: "RSpec: error outside examples", file: file && "cmdb/#{file}", outside: true)
+    emit("#{text}\n\n#{seed}.", title: "RSpec: error outside examples", file: file && "server/#{file}", outside: true)
   end
 
   def dump_summary(summary)

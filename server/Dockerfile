@@ -2,10 +2,10 @@
 # check=error=true
 
 # This Dockerfile is designed for production, not development. .github/workflows/cd.yml builds and runs it on the
-# server (docs/operations/install-server.md). Build it from cmdb/ with the agent API schemas from docs/api and the
+# server (docs/operations/install-server.md). Build it from server/ with the agent API schemas from docs/api and the
 # agent's compiled-in certificate authorities from agent/trust and its release public keys from agent/release-keys passed
 # in as named build contexts (read at runtime; P1-API-AUTH, ADR 0024, #181):
-# docker build --build-context api=../docs/api --build-context trust=../agent/trust --build-context release-keys=../agent/release-keys -t cmdb .
+# docker build --build-context api=../docs/api --build-context trust=../agent/trust --build-context release-keys=../agent/release-keys -t fleet-security .
 
 # For a containerized dev environment, see Dev Containers: https://guides.rubyonrails.org/getting_started_with_devcontainer.html
 

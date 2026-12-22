@@ -45,7 +45,7 @@
 #   need a row here (its version, 1:1.7+1, cannot be turned back either) or #271's Built-Using.
 #
 # bpftool and usbip (#465), checked against every binary Debian's buildds made of linux 6.12.96-1 for trixie on amd64,
-# arm64 and all (cmdb/spec/fixtures/debian/kernel/archive-binaries.tsv): they are the only two whose version is not
+# arm64 and all (server/spec/fixtures/debian/kernel/archive-binaries.tsv): they are the only two whose version is not
 # linux's, but their own with linux's after it (7.5.0+6.12.96-1 and 2.0+6.12.96-1). At 7.5.0+… bpftool sorts above every
 # linux 6.12 fix: a fixed advisory never opened on it, and a fix published later resolved its open finding as fixed with
 # nothing changed on the host. At 2.0+… usbip sorts below every fix, so no upgrade ever cleared its findings.
@@ -57,12 +57,12 @@
 # RematchSignedSources did for these rows).
 #
 # Ubuntu 26.04 LTS (UB-MATCH, ADR 0036 section 3), checked against UB-SPIKE's listing of every amd64 binary of linux,
-# linux-signed and linux-meta in 26.04's archive (cmdb/spec/fixtures/ubuntu/kernel/archive-binaries.tsv, 2026-12-08):
+# linux-signed and linux-meta in 26.04's archive (server/spec/fixtures/ubuntu/kernel/archive-binaries.tsv, 2026-12-08):
 # - linux-signed builds two binaries per kernel ABI, the signed images linux-image-<abi>-generic and
 #   linux-image-uc-<abi>-generic, each at its kernel's own version (7.0.0-22.22 and 7.0.0-48.48 from linux 7.0.0-22.22
 #   and 7.0.0-48.48; all 52 of the listing's linux-signed rows, 26 per image, with duplicates across pockets), so version
 #   rule binary holds, as for Debian. Ubuntu's advisories name the kernel as linux (UBUNTU-CVE-2015-7837 in
-#   cmdb/spec/fixtures/ubuntu/osv), never linux-signed.
+#   server/spec/fixtures/ubuntu/osv), never linux-signed.
 # - linux-meta is not a signed template: its metapackages carry no kernel code (ADR 0036 section 6) and keep their own
 #   source. linux itself builds the unsigned image, the modules, headers and tools under its own name.
 # - No other row is needed (review of #461; UB-SPIKE's archive of 2026-12-08). Unlike Debian's, Ubuntu's advisories name

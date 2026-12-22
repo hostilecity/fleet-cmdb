@@ -8,7 +8,7 @@ Rails.application.configure do
   # server without internet access imports the file with bin/rails advisories:triage_import instead).
   triage.tracker_url = ENV.fetch("FLEET_DEBIAN_TRACKER_URL", "https://security-tracker.debian.org/tracker/data/json").presence unless triage.key?(:tracker_url)
 
-  # The largest document downloaded or imported, in MB. Measured on 2026-11-07 at 84.2 MiB (cmdb/README.md).
+  # The largest document downloaded or imported, in MB. Measured on 2026-11-07 at 84.2 MiB (server/README.md).
   triage.max_download_bytes ||= begin
     value = ENV["FLEET_DEBIAN_TRACKER_MAX_DOWNLOAD_MB"].presence || "512"
     megabytes = Integer(value, 10, exception: false)

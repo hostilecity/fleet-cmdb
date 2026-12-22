@@ -19,9 +19,9 @@
   milestone: 0
   labels: ["area:server", "area:ops"]
   covers: [NFR-4]
-  goal: "Every pull request touching `cmdb/` runs the server checks in GitHub Actions."
+  goal: "Every pull request touching `server/` runs the server checks in GitHub Actions."
   done:
-    - "A PR touching `cmdb/` runs rubocop, brakeman, bundler-audit, and RSpec against PostgreSQL and reports status."
+    - "A PR touching `server/` runs rubocop, brakeman, bundler-audit, and RSpec against PostgreSQL and reports status."
     - "A deliberately failing spec fails the check, and branch protection on `main` requires it once it is green."
   blocked_by: []
 

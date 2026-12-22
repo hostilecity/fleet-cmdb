@@ -57,7 +57,7 @@ RSpec.describe "Task catalog file (docs/api/tasks)" do
   # catalog, it must be this file, and nothing in the repository may hold a second copy that could drift.
   it "is the only catalog in the repository, and the only one the agent compiles in" do
     repo = Rails.root.join("..").expand_path
-    copies = repo.glob("{docs,agent/src,agent/tests,agent/build.rs,cmdb/app,cmdb/lib,cmdb/config,ops}/**/*catalog*.{json,yml,yaml,toml}")
+    copies = repo.glob("{docs,agent/src,agent/tests,agent/build.rs,server/app,server/lib,server/config,ops}/**/*catalog*.{json,yml,yaml,toml}")
     expect(copies.map { |path| path.relative_path_from(repo).to_s }.reject { |path| path.start_with?("docs/api/tasks/") }).to eq([])
     embedded = repo.glob("agent/{src,tests}/**/*.rs").push(repo.join("agent/build.rs")).select(&:file?).flat_map do |source|
       source.read.scan(/include_(?:str|bytes)!\(\s*"([^"]*task-catalog[^"]*)"/).flatten.map { |path| source.dirname.join(path).expand_path }

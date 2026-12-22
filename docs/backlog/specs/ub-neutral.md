@@ -17,7 +17,7 @@ The words follow the approved mockups (UB-MOCKUP), which list each changed text;
 | Configuration tab with no rules (`host_configs/show.html.erb`) | "Import the starter rules with `... FILE=config/rules/debian-13.yml`" | names the file for the host's distribution and release, or both files when the host is not in the profile |
 | Privacy page (`pages/privacy.html.erb`) | "from OSV and the Debian Security Tracker" | every outside source the server is configured to fetch, Canonical's included (UB-OSV and UB-TRIAGE-SOURCE add theirs; this issue makes the list come from one place) |
 | `docs/operations/install-server.md` step 5 | loads `debian-13.yml` | loads both starter files |
-| `README.md`, `cmdb/README.md`, `docs/operations/README.md` | "Debian 13" as the fleet | the fleet profile (DEC-01, DEC-36) |
+| `README.md`, `server/README.md`, `docs/operations/README.md` | "Debian 13" as the fleet | the fleet profile (DEC-01, DEC-36) |
 | `docs/api/schemas/v1/inventory.request.schema.json` and `onboarding.request.schema.json` descriptions | "for example `debian`"; `reboot_required` "Debian's `/run/reboot-required`" | name both systems; the file is the same on Ubuntu |
 
 ## UB-S35: Places other issues change (for the record)

@@ -474,10 +474,10 @@ Settings and their defaults: [docs/operations/configuration.md](../docs/operatio
 
 ### Docker image
 
-The image needs the agent API schemas, the rule file schema, the task catalog, and the agent's compiled-in certificate authorities and release public keys too, so build it from `cmdb/` with `docs/api`, `agent/trust`, and `agent/release-keys` as named build contexts (`.github/workflows/cd.yml` does this):
+The image needs the agent API schemas, the rule file schema, the task catalog, and the agent's compiled-in certificate authorities and release public keys too, so build it from `server/` with `docs/api`, `agent/trust`, and `agent/release-keys` as named build contexts (`.github/workflows/cd.yml` does this):
 
 ```sh
-docker build --build-context api=../docs/api --build-context trust=../agent/trust --build-context release-keys=../agent/release-keys -t cmdb .
+docker build --build-context api=../docs/api --build-context trust=../agent/trust --build-context release-keys=../agent/release-keys -t fleet-security .
 ```
 
 It runs Puma directly (`puma -C config/puma.rb`: plain HTTP on 3000 inside the container, HTTPS on 3443 with the server's certificate, ADR 0024), without Thruster: `HostSeparation` trusts forwarded headers only from the proxy that connected, and behind Thruster every request would come from loopback. Deploying it: [docs/operations/install-server.md](../docs/operations/install-server.md).

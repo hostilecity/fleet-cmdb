@@ -6,7 +6,7 @@ From the review of #410 (DEB-CIS-WORDING), "Out of scope, for a possible follow-
 
 ## DEB-S02: The rules
 
-In `cmdb/config/rules/debian-13.yml` (DEC-10: our own words, "CIS-aligned"):
+In `server/config/rules/debian-13.yml` (DEC-10: our own words, "CIS-aligned"):
 
 - **`ftp-server-not-in-use`**: the title says "No FTP server is running", but the rule reads `vsftpd.service` only. The title names that unit, and the remediation says that another FTP server (for example ProFTPD or Pure-FTPd) is not seen.
 - **`cups-not-in-use`**: the title says "No print server is running", but the rule reads `cups.service` only (the remediation already mentions `cups.socket`). The title names the unit, and the remediation says what the rule does not see.

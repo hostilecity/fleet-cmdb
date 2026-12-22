@@ -157,7 +157,7 @@ end
 RSpec.describe "CIS wording across the repository (DEC-10)" do
   CLAIM = /\bCIS[- ]complian(t|ce)\b|\bcomplian(t|ce) (with|to) (the )?CIS\b/i
   root = Rails.root.join("..")
-  globs = %w[docs/**/*.md docs/**/*.html cmdb/app/**/*.{rb,erb} cmdb/config/rules/**/*.yml cmdb/README.md README.md]
+  globs = %w[docs/**/*.md docs/**/*.html server/app/**/*.{rb,erb} server/config/rules/**/*.yml server/README.md README.md]
 
   it "never claims CIS compliance" do
     offenders = globs.flat_map { |glob| Dir.glob(root.join(glob).to_s) }.uniq.flat_map do |name|

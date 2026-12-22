@@ -102,7 +102,7 @@ module HostVulnerabilitiesHelper
   # upgrade and the update task (apply_package_updates, DEC-16: Upgrade-Allow-New=false) never install; apt upgrade
   # does, as a dependency of the flavour metapackage, and apt full-upgrade also may remove packages. It fixes nothing
   # until the host boots it, and the old package keeps its findings until it is removed. Which packages these are is
-  # the host's family's applicability table (cmdb/config/triage_applicability.yml; UB-KERNEL #384, review of #394):
+  # the host's family's applicability table (server/config/triage_applicability.yml; UB-KERNEL #384, review of #394):
   # its kernel images, and its companions (Ubuntu's linux-modules-<release>), worded for a modules package (approved
   # mockup ubuntu/app-vulns.html#fix). Never a flavour metapackage (linux-image-amd64, linux-image-cloud-amd64): once
   # it carries findings (#272), apt upgrade clears them, so "remove this old image" would be wrong advice (review of

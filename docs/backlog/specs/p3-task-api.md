@@ -50,7 +50,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ### P3-S03
 
-- `AgentTasks` (`cmdb/app/services/agent_tasks.rb`) and `Api::V1::TasksController`. Every task request locks the host row (`AgentHostLock`) in one transaction, so one host's polls, starts, and results never interleave. The claim also locks the task `FOR UPDATE SKIP LOCKED`. The concurrency spec runs 8 parallel polls and sees one claim.
+- `AgentTasks` (`server/app/services/agent_tasks.rb`) and `Api::V1::TasksController`. Every task request locks the host row (`AgentHostLock`) in one transaction, so one host's polls, starts, and results never interleave. The claim also locks the task `FOR UPDATE SKIP LOCKED`. The concurrency spec runs 8 parallel polls and sees one claim.
 - **One task at a time per host:** a running task makes the poll return `null`. A claimed, unstarted task is returned again with a fresh lease (5 minutes, `AgentTasks::CLAIM_LEASE`), but not after its `expires_at`: then it goes back to the queue and expires at once, and the poll moves on (P3-S05, #31).
 - **Expiry uses the database clock:** the claim query checks `expires_at > clock_timestamp()` in the statement that locks the row (threat model L1).
 - **Claim-time revalidation** is `Task#refusal_reason` (catalog and server policy) on every delivery and again at start. A task that fails is `refused` with its reason and the **system** as actor (the server decided, not the agent), and the poll tries the next, at most 25 per poll. The host's reported capabilities are not checked again: the agent refuses locally, which is how AC-3.1 is observed.

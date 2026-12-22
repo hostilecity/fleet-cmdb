@@ -4,7 +4,7 @@ module DebianTriage
   # Reads the Debian Security Tracker's JSON document (P2-S16) one source package at a time, in bounded memory.
   #
   # The document is one object, { "<source package>" => { "<CVE id>" => { ..., "releases" => { ... } } } },
-  # 84.2 MiB when measured (cmdb/README.md). Parsing it whole with JSON.parse holds every entry as Ruby objects
+  # 84.2 MiB when measured (server/README.md). Parsing it whole with JSON.parse holds every entry as Ruby objects
   # at once, so this reader scans the top level itself, a chunk at a time, and parses each package's value on its
   # own: memory is bounded by the largest package, not the document. The scan only matches braces and brackets
   # outside strings; each value is still parsed by JSON.parse, so it validates the JSON it yields.

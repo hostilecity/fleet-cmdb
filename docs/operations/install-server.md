@@ -140,7 +140,7 @@ In **Cloudflare Zero Trust > Networks > Tunnels**, open the tunnel whose connect
 - service **HTTPS**, URL **`fleet-vm.example.com:443`**;
 - under **Additional application settings > TLS**, leave **No TLS Verify** off and **Origin Server Name** empty (it is then the URL's hostname), and leave **HTTP Host Header** empty, so the app sees the dashboard hostname.
 
-**Never publish the internal hostname as a public hostname, or an `/api` path.** The app refuses `/api/v1` on the dashboard hostname anyway (`cmdb/lib/middleware/host_separation.rb`).
+**Never publish the internal hostname as a public hostname, or an `/api` path.** The app refuses `/api/v1` on the dashboard hostname anyway (`server/lib/middleware/host_separation.rb`).
 
 In **Zero Trust > Access > Applications**, add a **Self-hosted** application for `fleet.example.com`, with an **Allow** policy for your operators' email addresses. Operators then pass Access and also sign in with Google as an allowlisted operator (step 5).
 
@@ -232,7 +232,7 @@ Once the guard is installed, `cmdb` cannot change an audit table, and the superu
 
   On PostgreSQL 16, leave out `-c event_triggers=off`. It drops exactly what the guard's own check flags, using the check the step installed (`fleet_audit_guard.untrusted_code()`), so it and the step always agree. A parent's default is dropped on the parent, which drops its copies on every partition, and the app's own default for that column (`occurred_at`, `changeset`, `id`) is set again. It evaluates nothing, prints each change, and with nothing to drop says so and changes nothing. It refuses before the guard is installed, when `cmdb` drops such objects itself.
 - **A column type or the partition key:** neither can be changed while the guard is installed, so it was changed while the guard was off: treat it as an incident. `cmdb` never acts while the guard is off.
-  - **An extra column** (one not in the app's schema, `cmdb/db/schema.rb`) whose type is `cmdb`'s: the superuser drops it, in one session connected as above, then runs the step again. Dropping a column evaluates nothing. Paste the column's name exactly as the step or `/health` printed it (quoted). On PostgreSQL 17 and later the pinned session already has the guard's event triggers off; on 16, pause them for that transaction:
+  - **An extra column** (one not in the app's schema, `server/db/schema.rb`) whose type is `cmdb`'s: the superuser drops it, in one session connected as above, then runs the step again. Dropping a column evaluates nothing. Paste the column's name exactly as the step or `/health` printed it (quoted). On PostgreSQL 17 and later the pinned session already has the guard's event triggers off; on 16, pause them for that transaction:
 
     ```sql
     BEGIN;

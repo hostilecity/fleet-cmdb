@@ -2,8 +2,8 @@ require "rails_helper"
 
 RSpec.describe GithubAnnotation do
   it "builds an error command with file, line, and title" do
-    expect(described_class.error("boom", title: "RSpec: it works", file: "cmdb/spec/x_spec.rb", line: "12"))
-      .to eq("::error file=cmdb/spec/x_spec.rb,line=12,title=RSpec%3A it works::boom")
+    expect(described_class.error("boom", title: "RSpec: it works", file: "server/spec/x_spec.rb", line: "12"))
+      .to eq("::error file=server/spec/x_spec.rb,line=12,title=RSpec%3A it works::boom")
   end
 
   it "leaves out properties it was not given" do

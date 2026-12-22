@@ -24,7 +24,7 @@ RSpec.describe "Distribution-neutral wording" do
   # The files that name Debian 13 other than as the allow-list expects.
   unexpected = ->(found, allowed) { found.reject { |path, n| allowed.dig(path, 0) == n } }
 
-  # path (from cmdb/) => [times it names Debian 13, why]
+  # path (from server/) => [times it names Debian 13, why]
   allowed = {
     "app/views/agent_installs/show.html.erb" => [ 1, "names both distributions the agent supports (\"Needs Debian 13 or Ubuntu 26.04 LTS\", UB-AGENT-INSTALL)" ],
     "app/helpers/agent_releases_helper.rb" => [ 1, "a comment naming both distributions whose archives carry the install commands' packages" ],

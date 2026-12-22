@@ -55,7 +55,7 @@ docs/
   mockups/
   decisions/      # architecture decision records, one per DEC-nn
   api/            # agent API spec, JSON Schemas, example payloads
-cmdb/             # Rails server and dashboard
+server/             # Rails server and dashboard
 agent/            # Rust agent
 ```
 

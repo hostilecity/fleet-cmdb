@@ -29,7 +29,7 @@ RSpec.describe GithubAnnotationsFormatter do
 
   it "annotates a failing example at its location, with the error, the seed, and how to rerun it" do
     formatter.example_failed(failed)
-    expect(lines.sole).to start_with("::error file=cmdb/spec/requests/hosts_spec.rb,line=12,title=RSpec%3A Hosts lists every fleet column::")
+    expect(lines.sole).to start_with("::error file=server/spec/requests/hosts_spec.rb,line=12,title=RSpec%3A Hosts lists every fleet column::")
     expect(decode(lines.sole)).to eq("Hosts lists every fleet column\n\nFailure/Error: expect(x).to eq(1)\n\n  expected: 1\n       got: 2\n\n" \
                                      "seed 4242. Rerun: bundle exec rspec ./spec/requests/hosts_spec.rb:12 --seed 4242")
   end
@@ -67,7 +67,7 @@ RSpec.describe GithubAnnotationsFormatter do
 
   it "annotates a spec file that fails to load, at that file" do
     formatter.message(message("\nAn error occurred while loading ./spec/requests/hosts_spec.rb.\nFailure/Error: HOSTILE\n\nNameError:\n  uninitialized constant HOSTILE"))
-    expect(lines.sole).to start_with("::error file=cmdb/spec/requests/hosts_spec.rb,title=RSpec%3A error outside examples::")
+    expect(lines.sole).to start_with("::error file=server/spec/requests/hosts_spec.rb,title=RSpec%3A error outside examples::")
     expect(decode(lines.sole)).to end_with("uninitialized constant HOSTILE\n\nseed 4242.")
   end
 
@@ -123,10 +123,10 @@ RSpec.describe GithubAnnotationsFormatter do
       examples.each { |e| formatter.example_failed(failed(e)) }
       formatter.message(message("An error occurred while loading ./spec/requests/hosts_spec.rb.\nNameError"))
       expect(records.size).to eq(examples.size + 1)
-      expect(records.first).to eq("annotation" => "::error file=cmdb/spec/requests/hosts_spec.rb,line=1,title=RSpec%3A Hosts lists every fleet column::" \
+      expect(records.first).to eq("annotation" => "::error file=server/spec/requests/hosts_spec.rb,line=1,title=RSpec%3A Hosts lists every fleet column::" \
                                                   "Hosts lists every fleet column%0A%0AFailure/Error: expect(x).to eq(1)%0A%0A  expected: 1%0A       got: 2%0A%0A" \
                                                   "seed 4242. Rerun: bundle exec rspec ./spec/requests/hosts_spec.rb:1 --seed 4242", "outside" => false)
-      expect(records.last).to include("annotation" => start_with("::error file=cmdb/spec/requests/hosts_spec.rb,title=RSpec%3A error outside examples::"), "outside" => true)
+      expect(records.last).to include("annotation" => start_with("::error file=server/spec/requests/hosts_spec.rb,title=RSpec%3A error outside examples::"), "outside" => true)
     end
 
     it "records the summary's counts and rerun commands instead of a summary annotation, even for a passing run" do

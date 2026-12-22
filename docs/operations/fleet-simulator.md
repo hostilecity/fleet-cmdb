@@ -1,6 +1,6 @@
 # Fleet simulator and load check
 
-`cmdb/bin/simulate-fleet` (P1-O04) runs fake hosts against a local server through the real agent API: they enroll, send heartbeats and inventory reports on the agent's intervals, and can misbehave on purpose. It serves three purposes:
+`server/bin/simulate-fleet` (P1-O04) runs fake hosts against a local server through the real agent API: they enroll, send heartbeats and inventory reports on the agent's intervals, and can misbehave on purpose. It serves three purposes:
 
 - **Development seed data:** a fleet of `sim-NNN` hosts (tag `simulator`) that stay online while it runs and go stale and offline when it stops.
 - **The NFR-3 load check:** 50 hosts for one simulated hour, with accumulated snapshots, checked against the targets.
@@ -10,7 +10,7 @@ It is development and test tooling only. It refuses to run in production, and th
 
 ## Running it
 
-Start the development server with higher enrollment limits, then run the simulator from `cmdb/`:
+Start the development server with higher enrollment limits, then run the simulator from `server/`:
 
 ```sh
 FLEET_ENROLL_RATE_LIMIT_PER_MINUTE=100 FLEET_ONBOARDING_RATE_LIMIT_PER_MINUTE=100 bin/dev

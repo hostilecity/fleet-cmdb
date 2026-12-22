@@ -3,7 +3,7 @@ Rails.application.configure do
   api = config.x.agent_api
 
   # The JSON Schemas in docs/api are read at runtime, so the repository's docs/api/schemas must be present.
-  # The Docker image copies them in from a named build context (see cmdb/README.md, "Docker image").
+  # The Docker image copies them in from a named build context (see server/README.md, "Docker image").
   api.schemas_dir ||= Pathname(ENV.fetch("FLEET_API_SCHEMAS_DIR") { Rails.root.join("../docs/api/schemas").to_s }).expand_path
 
   # Agents older than this get 426 agent_version_unsupported (FR-S.2, DEC-08).

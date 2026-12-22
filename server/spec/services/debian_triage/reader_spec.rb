@@ -2,7 +2,7 @@ require "rails_helper"
 
 # Reading the Debian Security Tracker's one JSON document a source package at a time (P2-S16): bounded memory and
 # nesting, and the same result as parsing the whole document. Peak memory at the real file's size is measured by
-# script/measure_debian_triage.rb (cmdb/README.md), not here.
+# script/measure_debian_triage.rb (server/README.md), not here.
 RSpec.describe DebianTriage::Reader do
   def read(document, **) = described_class.new(document.is_a?(Pathname) ? document : tracker_file(document), **).to_a
 

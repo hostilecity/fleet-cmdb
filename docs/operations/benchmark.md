@@ -1,12 +1,12 @@
 # Scale benchmark
 
-`cmdb/bin/benchmark` measures what the server costs per agent request, per job run, and per dashboard page view, on a database seeded with a fleet far larger than the homelab. It answers "what breaks first, and when" with numbers that can be re-run after a change. The fleet simulator (`bin/simulate-fleet`, [fleet-simulator.md](fleet-simulator.md)) remains the NFR-3 acceptance check; the benchmark is for scale work.
+`server/bin/benchmark` measures what the server costs per agent request, per job run, and per dashboard page view, on a database seeded with a fleet far larger than the homelab. It answers "what breaks first, and when" with numbers that can be re-run after a change. The fleet simulator (`bin/simulate-fleet`, [fleet-simulator.md](fleet-simulator.md)) remains the NFR-3 acceptance check; the benchmark is for scale work.
 
 It is development and test tooling only: every command refuses to run in production, and the application never loads it (`script/benchmark/` is outside autoloading).
 
 ## Procedure
 
-Use a database of its own, so a seed never touches development data. From `cmdb/`:
+Use a database of its own, so a seed never touches development data. From `server/`:
 
 ```sh
 export DATABASE_URL=postgres:///cmdb_bench QUEUE_DATABASE_URL=postgres:///cmdb_bench_queue \

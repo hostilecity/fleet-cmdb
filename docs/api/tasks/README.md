@@ -2,10 +2,10 @@
 
 The task types an operator may run on a VM (FR-3.1, P3-S01). The server can only ever send a task type id from this catalog and parameters that validate against that type's closed schema; it never sends a command line, shell string, script, or executable name (AC-3.2).
 
-- **[`task-catalog.json`](task-catalog.json)** is the one definition. The server reads it at boot (`cmdb/lib/task_catalog.rb`) and the agent compiles it into its binary (P3-A01), so the two cannot drift; CI checks that both read this file. Neither side builds a task type from anything else.
+- **[`task-catalog.json`](task-catalog.json)** is the one definition. The server reads it at boot (`server/lib/task_catalog.rb`) and the agent compiles it into its binary (P3-A01), so the two cannot drift; CI checks that both read this file. Neither side builds a task type from anything else.
 - **[`task-catalog.schema.json`](task-catalog.schema.json)** is the structural half of the catalog lint (JSON Schema draft 2020-12).
 - **[`protected-services.json`](protected-services.json)** lists service names that `restart_service` must always refuse, and similar ones it must not (DEC-15). The server's and the agent's tests both read it, so their protected lists agree.
-- **[`examples/`](examples/)** holds catalogs the lint must accept (`valid/`) and reject (`invalid/`, named for why). `cmdb/spec/contract/task_catalog_contract_spec.rb` checks every one.
+- **[`examples/`](examples/)** holds catalogs the lint must accept (`valid/`) and reject (`invalid/`, named for why). `server/spec/contract/task_catalog_contract_spec.rb` checks every one.
 
 The file is JSON so that both sides read it with the parsers they already have (`serde_json` in the agent, `JSON` in the server), with no YAML parser in the agent. It must be UTF-8 and must not repeat a key.
 
@@ -45,7 +45,7 @@ The server validates a task's parameters against its entry when the task is crea
 A task type is never a dashboard-only or server-only change (FR-3.1). It needs a catalog change, a new agent release, and a server release, in this order:
 
 1. **Decide it.** A new type, or a change to what one runs, needs an owner decision (an ADR, as DEC-15 and DEC-16 are) that says exactly what it runs, what it may change, its privilege, whether it is interruptible, and its timeout.
-2. **Edit `task-catalog.json`.** Add the entry with `since` set to the new `catalog_version`, one more than before. Never remove, rename, or retype an existing type or parameter, and never widen a pattern or enum in place: add a new type instead, so an agent built against the older catalog never receives a parameter it would read differently. Run the lint: `NO_COVERAGE=1 bundle exec rspec spec/contract/task_catalog_contract_spec.rb` in `cmdb/`.
+2. **Edit `task-catalog.json`.** Add the entry with `since` set to the new `catalog_version`, one more than before. Never remove, rename, or retype an existing type or parameter, and never widen a pattern or enum in place: add a new type instead, so an agent built against the older catalog never receives a parameter it would read differently. Run the lint: `NO_COVERAGE=1 bundle exec rspec spec/contract/task_catalog_contract_spec.rb` in `server/`.
 3. **Implement it in the agent** (P3-A03): a fixed implementation with typed parameters, no shell, a fixed argument vector, a clean environment, and the privilege the entry declares; then add it to the privilege table (P3-A05). Release the agent (`docs/releases.md`).
 4. **Release the server** with the same file. The server offers the type only to hosts whose agent reports it as supported and enabled, so older agents are never sent it.
 5. **Tick the task item in the pull request checklist** (`.github/pull_request_template.md`).

@@ -6,7 +6,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## UB-S04: Tables
 
-- `Ecosystems` (`cmdb/app/models/ecosystems.rb`):
+- `Ecosystems` (`server/app/models/ecosystems.rb`):
   - `TABLE` gains `["ubuntu", "26.04"] => "Ubuntu:26.04:LTS"`.
   - `MANAGERS` gains `dpkg` for it and for `Ubuntu:Pro:26.04:LTS`.
   - `NAMES` gains "Ubuntu 26.04 LTS (resolute)".
@@ -33,7 +33,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 ## UB-S04a: Names and the version order (plan once-over, 2026-12-07)
 
 - `Ecosystems.display_name` gives a profile key its distribution's name: `Ubuntu:26.04:LTS` and every `Ubuntu:26.04:LTS+pro…` key read "Ubuntu 26.04 LTS" (UB-PRO adds "(Pro)" where a page needs to tell them apart). As built, they read "Ubuntu 26.04 LTS (resolute)", the `NAMES` row, as `Debian:13` reads "Debian 13 (trixie)": that is the Data sources and freshness label (`data-sources.html`, `words.html`). The fleet views' codename-free label ("Ubuntu 26.04 LTS", "Debian 13", as `fleet.html` shows) is a separate helper that UB-DASH adds (review of #420). Pages never show a raw profile key where they show a distribution today; the raw key stays in `mono` text only where an operator needs it to type a command.
-- **The dpkg corpus.** `cmdb/spec/fixtures/dpkg/compare-versions.tsv` gains UB-SPIKE's Ubuntu version strings (`ubuntu` revisions, `~26.04.1` updates, `+esm` and `~esm` builds, the signed kernel's). `server-ci.yml`'s "dpkg corpus on Debian 13" job gains a leg in an `ubuntu:26.04` container (as built, a two-row matrix: "dpkg corpus on Debian 13" and "dpkg corpus on Ubuntu 26.04 LTS"; the pairs moved there from `fixtures/ubuntu/dpkg/`, which is removed) that checks the whole corpus against that system's `dpkg --compare-versions`, so `PackageVersions::Dpkg` is proven against both systems' dpkg. The legs are standard hosted runners on a public repository, so they use none of the account's minutes.
+- **The dpkg corpus.** `server/spec/fixtures/dpkg/compare-versions.tsv` gains UB-SPIKE's Ubuntu version strings (`ubuntu` revisions, `~26.04.1` updates, `+esm` and `~esm` builds, the signed kernel's). `server-ci.yml`'s "dpkg corpus on Debian 13" job gains a leg in an `ubuntu:26.04` container (as built, a two-row matrix: "dpkg corpus on Debian 13" and "dpkg corpus on Ubuntu 26.04 LTS"; the pairs moved there from `fixtures/ubuntu/dpkg/`, which is removed) that checks the whole corpus against that system's `dpkg --compare-versions`, so `PackageVersions::Dpkg` is proven against both systems' dpkg. The legs are standard hosted runners on a public repository, so they use none of the account's minutes.
 
 ## UB-S05: Host context
 

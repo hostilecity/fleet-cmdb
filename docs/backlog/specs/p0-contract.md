@@ -18,5 +18,5 @@ NFR-5 requires that a payload accepted in Phase 1 stays readable in later phases
 ## Acceptance criteria
 
 - [ ] Adding a field to a schema without a matching example fails a test
-- [ ] Both `cmdb/` and `agent/` test suites read from `docs/api/` rather than keeping their own copies
+- [ ] Both `server/` and `agent/` test suites read from `docs/api/` rather than keeping their own copies
 - [ ] Examples contain no real hostnames, addresses, or credentials

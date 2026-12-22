@@ -95,7 +95,7 @@ The keys in the repository today, to compare by hand (a key ID is chosen when th
 | current | `7E51EF010B459985` | `RWSFmUULAe9RfnlQTNeEW6nsdcGfhgNJPuipo3oDnhdS+7UrsuOUg1WL` |
 | next | `E23D49AE6F91A17B` | `RWR7oZFvrkk94qBZYEVnm1cgefAWGIpPGSGyzROt/C6FqaiaBCXIMEEU` |
 
-The same table is in [install-agent.md](operations/install-agent.md#install-one-vm-approved-in-the-dashboard). Server CI fails if either differs from the files (`cmdb/spec/services/releases/repository_keys_spec.rb`), so a rotation updates them in the same pull request.
+The same table is in [install-agent.md](operations/install-agent.md#install-one-vm-approved-in-the-dashboard). Server CI fails if either differs from the files (`server/spec/services/releases/repository_keys_spec.rb`), so a rotation updates them in the same pull request.
 
 Each `.pub` file is either exactly the two lines minisign writes, or only `#` comment lines, meaning no key. The agent accepts only Ed25519 keys here, and the two keys must have different key IDs; the server applies the same rules to its own two keys and does not start otherwise. Until the owner generates the first key the files hold no key: then the agent accepts no release, the release workflow refuses to run, and Agent CI still passes (its dry run uses a throwaway key).
 
