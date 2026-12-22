@@ -1,0 +1,116 @@
+# ssh.service
+LoadState=loaded
+ActiveState=active
+UnitFileState=disabled
+# cron.service
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled
+# unattended-upgrades.service
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled
+# ufw.service
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled
+# firewalld.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# nftables.service
+LoadState=loaded
+ActiveState=inactive
+UnitFileState=disabled
+# auditd.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# rsyslog.service
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled
+# systemd-journald.service
+LoadState=loaded
+ActiveState=active
+UnitFileState=static
+# chrony.service
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled
+# systemd-timesyncd.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# apparmor.service
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled
+# telnet.socket
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# rsh.socket
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# avahi-daemon.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# cups.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# nfs-server.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# rpcbind.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# smbd.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# snmpd.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# vsftpd.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# isc-dhcp-server.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# apache2.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# nginx.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# ssh.socket
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled
+# netfilter-persistent.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# iptables.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+# apt-daily.timer
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled
+# apt-daily-upgrade.timer
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled

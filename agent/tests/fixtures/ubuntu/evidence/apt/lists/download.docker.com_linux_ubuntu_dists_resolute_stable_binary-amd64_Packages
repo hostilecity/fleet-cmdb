@@ -1,0 +1,27 @@
+Package: docker-compose-plugin
+Architecture: amd64
+Version: 5.8.1-1~ubuntu.26.04~resolute
+Section: admin
+Filename: dists/resolute/pool/stable/amd64/docker-compose-plugin_5.8.1-1~ubuntu.26.04~resolute_amd64.deb
+SHA256: c15670304afafe04c69459d8f1be629fbc398607d53fe8db4938af663ebf3210
+
+Package: docker-compose-plugin
+Architecture: amd64
+Version: 5.0.2-1~ubuntu.26.04~resolute
+Section: admin
+Filename: dists/resolute/pool/stable/amd64/docker-compose-plugin_5.0.2-1~ubuntu.26.04~resolute_amd64.deb
+SHA256: 07a9740e0df2a1921481dea037240f0f15da6a66281d2e91bd058ec97ddc88af
+
+Package: cagent
+Architecture: amd64
+Version: 1.23.3-1~ubuntu.26.04~resolute
+Section: admin
+Filename: dists/resolute/pool/stable/amd64/cagent_1.23.3-1~ubuntu.26.04~resolute_amd64.deb
+SHA256: aa92044180b4a0149cceadf857db6b18e98a04ce1040ac134537fb938c256fe5
+
+Package: containerd.io
+Architecture: amd64
+Version: 2.2.2-1~ubuntu.26.04~resolute
+Section: devel
+Filename: dists/resolute/pool/stable/amd64/containerd.io_2.2.2-1~ubuntu.26.04~resolute_amd64.deb
+SHA256: 13a2b9ae30a1e128da57159031a5b64cd352160fff7a9b300feaac0a27e9167d

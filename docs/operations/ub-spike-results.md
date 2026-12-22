@@ -1,4 +1,4 @@
-# UB-SPIKE results: Ubuntu 26.04 LTS feeds and fixtures (2026-12-08)
+# UB-SPIKE results: Ubuntu 26.04 LTS feeds and fixtures (2026-12-08, VM half 2026-12-22)
 
 Results for [UB-SPIKE](../backlog/specs/ub-spike.md) (#379, [ADR 0036](../decisions/0036-ubuntu-2604-lts.md)).
 
@@ -8,7 +8,8 @@ Results for [UB-SPIKE](../backlog/specs/ub-spike.md) (#379, [ADR 0036](../decisi
 
 - **measured**: valid as is;
 - **container only**: measured, but on a minimal container image, so confirm it on a server VM;
-- **needs a VM**: not measured.
+- **cloud image**: measured on a VM booted from Ubuntu's stock server cloud image (2026-12-22, [below](#the-vm-half-measured-on-ubuntus-cloud-image-2026-12-22)). That is **not** op-works' hardened image, nor an install from the server ISO;
+- **open**: not measured, and why.
 
 ## Licence (measured)
 
@@ -61,39 +62,62 @@ Canonical's OSV and VEX data are **CC BY-SA 4.0**. The `README.md` of [canonical
 | `cmdb/spec/fixtures/ubuntu/vex/` | The CVE documents for those records (`CVE-2016-9843`, `-2011-2896`, `-2015-7837`, `-2014-1686`, `-2022-50999`, `-2026-5704` for USN-8477-1, `-2023-44270` for USN-9386-1), the two USN documents, and one per status for 26.04: needed (`CVE-2011-3727`), deferred (`CVE-2011-3699`), needs-triage (`CVE-2014-125087`), DNE (`CVE-2014-4722`), ignored with a reason (`CVE-2015-1283`), binary-only not-affected (`CVE-2015-1350`), and being worked on (`CVE-2026-90174`). Trimmed to 26.04 plus `noble`, and to `source` and `amd64` | measured |
 | `cmdb/spec/fixtures/ubuntu/kernel/archive-binaries.tsv` | All 884 amd64 binaries of `linux`, `linux-signed` and `linux-meta` in 26.04's `resolute`, `-updates` and `-security` indexes | measured (archive indexes) |
 | `cmdb/spec/fixtures/dpkg/compare-versions.tsv`, its Ubuntu section (UB-PROFILE moved the pairs there from `fixtures/ubuntu/dpkg/`) | 104 pairs. 95 ordered by 26.04's dpkg 1.23.7ubuntu1: `ubuntu` revisions, `ubuntu0.26.04.N`, `~26.04.1`, epochs, 15 `~esm` and `+esm` pairs (standard fix against ESM fix), and some signed-kernel pairs. 9 more from the kernel listing complete the signed kernel's 14 versions in order (`7.0.0-14.14` to `7.0.0-48.48`) and show that `bpftool`'s `7.7.0+7.0.0-48.48` sorts above its source's `7.0.0-48.48`; those were ordered by dpkg 1.22.6 in the build environment (same algorithm), and UB-PROFILE's 26.04 CI leg re-checks every line | measured (9 lines: build environment's dpkg) |
-| `agent/tests/fixtures/ubuntu/` | `os-release`, a `dpkg-query` listing, the stock apt sources (deb822 and one-line), `login.defs`, `common-password` ([README](../../agent/tests/fixtures/ubuntu/README.md)) | container only |
+| `agent/tests/fixtures/ubuntu/` | From the container: `os-release`, a `dpkg-query` listing, the stock apt sources (deb822 and one-line), `login.defs`, `common-password`. From the cloud image: the config facts' sources, the evidence sources, and a server's `dpkg-query` listing with two kernels ([README](../../agent/tests/fixtures/ubuntu/README.md)) | container only, and cloud image, file by file in the README |
 
 ## UB-S03: Confirmations
 
 | Confirmation | Result | Status |
 |---|---|---|
 | Binaries built from `linux`, `linux-signed`, `linux-meta` | Signed images `linux-image-<abi>-generic` **and `linux-image-uc-<abi>-generic`** come from `linux-signed`, at the kernel's own version (`7.0.0-48.48` from both: version rule `binary` holds). From `linux`: `linux-image-unsigned-<abi>-generic`, `linux-modules-<abi>-generic`, `linux-lib-rust-<abi>-generic`, `linux-headers-<abi>[-generic]`, `linux-tools-<abi>[-generic]`, `linux-cloud-tools-<abi>[-generic]`, `linux-buildinfo-<abi>-generic`, `linux-tools-common`, `linux-tools-host`, `linux-cloud-tools-common`, `linux-libc-dev`, `linux-doc`, `linux-source-7.0.0`, `linux-perf`, `linux-bpf-dev`, and `bpftool`, whose version `7.7.0+7.0.0-48.48` is not the source's. **There is no `linux-modules-extra-*`** for 26.04 amd64 in any component. `linux-meta` holds the `generic`, `virtual`, `lowlatency`, `oem-24.04*`, `-hwe-24.04`, `-hwe-26.04` and `-edge` metapackages. 14 kernel ABIs are in the archive (7.0.0-14 to 7.0.0-48) | measured |
-| Kernel metapackage op-works installs | Not gathered: it is in op-works' Packer build | needs op-works |
-| Companions of the running kernel; installed kernel listing; `uname -r` | The container ran the Debian host's kernel, so it has no installed kernel package | needs a VM |
-| SSH from a socket unit | No systemd and no openssh in the image | needs a VM |
-| `/run/reboot-required` after kernel, libc and dbus upgrades | Static check only: the `libc6` and `libpam0g` maintainer scripts name `reboot-required`, there is no update-notifier hook, and the flag is absent | container only (static); behaviour needs a VM |
-| Pro client's public status and private paths | `ubuntu-pro-client` is **not installed** on the minimal image: no `/var/lib/ubuntu-advantage/status.json` and no `private/` directory | container only; the server image needs a VM |
+| Kernel metapackage op-works installs | Not gathered: it is in op-works' Packer build. The cloud image installs `linux-virtual` (with `linux-image-virtual`, `linux-headers-virtual` and `linux-headers-generic`) | open: needs op-works |
+| Companions of the running kernel; installed kernel listing; `uname -r` | The modules are in `linux-modules-<release>` (6,901 `.ko` files) **and in two packages of another source, `linux-main-signed`**: `linux-main-modules-zfs-<release>` (2 files) and `linux-main-modules-v4l2loopback-<release>` (1). All loaded modules came from `linux-modules-<release>`. No advisory reaches the two other packages (next row) | cloud image |
+| Advisories for `linux-main-signed` | **None.** `linux-main-` occurs nowhere in the OSV archive (78,885 records) or the VEX archive (87,673 documents). For 26.04, `zfs-linux` has 2 OSV records (`USN-8705-1`, `UBUNTU-CVE-2026-79619`) and `v4l2loopback` 1 (`UBUNTU-CVE-2022-2652`); they list the user-space and DKMS packages, not `linux-main-modules-*`. So a flaw in these kernel modules opens no finding: [#494](https://github.com/hostilecity/fleet-cmdb/issues/494) | measured, full pass over the 2026-12-08 archives |
+| SSH from a socket unit | **Yes.** `ssh.socket` is enabled and active, `ssh.service` is `disabled` and runs only once somebody connects | cloud image |
+| `/run/reboot-required` after kernel, libc and dbus upgrades | **All three write it**, from a root shell. **From the update task's unit, libc6 does not** (below) | cloud image |
+| Pro client's public status and private paths | `ubuntu-pro-client` is installed. `/var/lib/ubuntu-advantage/status.json` (0644) is there from the first boot, with `attached: false`. `private/` does not exist while detached. The minimal container image has no client | cloud image, detached only |
 | `curl` and `minisign` | `curl` in **main** (8.18.0-1ubuntu2.8). `minisign` only in **universe** (0.12-1build1) | measured (archive indexes) |
-| needrestart, Livepatch, snapd, unattended-upgrades, sudo-rs, ufw, sshd | None installed on the minimal image (needrestart's effective mode `absent`) | container only; the server image's modes need a VM |
-| apt sources | The stock image enables `resolute-backports` and `multiverse` (deb822 `ubuntu.sources`; the one-line `sources.list` holds only comments). Under B3 that is `apt_sources_outside_baseline` until op-works rewrites them | container only |
-| Phased updates | The index has `Phased-Update-Percentage` on 10 packages (`gst-plugins-base1.0` at 20%). apt does not apply phasing in a container | index measured; apt's behaviour needs a VM |
+| needrestart, Livepatch, snapd, unattended-upgrades, sudo-rs, ufw, sshd | needrestart in `ubuntu_auto`; no Livepatch client; snapd installed with no snap; unattended-upgrades on; `sudo` is sudo-rs; ufw installed and off; sshd by socket. On the minimal container image none of them is installed | cloud image |
+| apt sources | The stock image enables `resolute-backports` and `multiverse`, the server cloud image as well as the container (deb822 `ubuntu.sources`; the one-line `sources.list` holds only comments). Under B3 that is `apt_sources_outside_baseline` until op-works rewrites them | cloud image |
+| Phased updates | On 2026-12-08 the index had `Phased-Update-Percentage` on 10 packages. On 2026-12-22 it had none, so the capture shows no phasing block. The block's real text is already in the agent's tests, from UB-TASKS' VM leg (#436) | measured (#436) |
 
-## What still needs a real VM
+## The VM half: measured on Ubuntu's cloud image (2026-12-22)
 
-On a stock Ubuntu 26.04 server VM (amd64, systemd). The collector (`--with-test-packages` where a change is needed) captures most of these; the items marked **by hand** it cannot:
+**How.** `script/ub-spike/vm-capture.sh` ran on a GitHub-hosted runner ([run](https://github.com/hostilecity/fleet-cmdb/actions/runs/50934930351)). It booted Ubuntu's server cloud image `release-20261129`, the one `agent-vm.yml` pins, after checking its signed checksums. In the VM it ran `collect.sh --with-test-packages` without the feeds (measured above), then the by-hand steps of `vm-steps.sh`. The sanitised output came back through the job log, with matching SHA-256 sums, and the leak check found nothing.
 
-- [ ] `dpkg-query` listing of a server install, with every package of `linux`, `linux-signed` and `linux-meta` installed, and `uname -r`
-- [ ] the running kernel's companions as installed (`linux-modules-<abi>-generic`; whether anything else carries modules)
-- [ ] the kernel metapackage op-works' Packer build installs (`linux-generic` or `linux-virtual`), from op-works
-- [ ] whether SSH starts from `ssh.socket`; `sshd -T`; `systemctl show` and `is-enabled` for `ssh.service` and `ssh.socket`
-- [ ] `ufw` state files and `nft list ruleset` with ufw on
-- [ ] `/etc/sudoers` permissions under `sudo-rs`
-- [ ] `apt-config dump` with unattended-upgrades on and off
-- [ ] `/etc/passwd`, `/etc/group` and `pwquality.conf` of a server install
-- [ ] needrestart's stock files and the effective mode (`ubuntu_auto` expected); the other mode fixtures are then made **by hand** from those files
-- [ ] the Pro client's public status file detached, and its `private/` path
-- [ ] **by hand, on a test machine with a test token** (never a real fleet token; the collector uses none), the public `status.json` attached: (a) with both `esm-infra` and `esm-apps` enabled, (b) with only one of them, (c) with no ESM service enabled. Amendment 1 needs all three for `pro.services` and `pro_services_incomplete`
-- [ ] Livepatch state; the snap list, empty and not
-- [ ] a captured `apt-get upgrade` with a phased package, and the simulation for the same state
-- [ ] whether a kernel, libc or dbus upgrade writes `/run/reboot-required`
-- [ ] the server image's stock apt sources (whether they also enable `-backports` and `multiverse`), and a vendor repository's index file (Docker or PGDG)
+**What it is not.** A cloud image is Ubuntu's own build: `ubuntu-server` 1.570.4, 674 packages, the `virtual` kernel flavour, cloud-init, and `PasswordAuthentication no` from cloud-init's and the image's own `sshd_config.d` files. op-works' hardened image purges snapd, sets needrestart to list, rewrites the apt sources and has its own partitions and kernel metapackage. Nothing here says what that image has.
+
+### What it showed
+
+| Item | Result |
+|---|---|
+| **`sshd -T` with `ssh.socket`** | **It fails until somebody has connected.** With `ssh.service` stopped, as after a boot with no SSH login, `/run/sshd` does not exist (it is the service's `RuntimeDirectory=`), and `sshd -T` exits 255 with `Missing privilege separation directory: /run/sshd`. So all 20 `sshd.*` facts would be unreadable on such a host. `sshd -G` answers in every state, with output byte for byte the same as `sshd -T`'s. UB-FACTS fixes the reader |
+| SSH units | By socket: `ssh.socket` active and enabled, `ssh.service` disabled (active after a login, inactive before). By service, after switching: `ssh.service` active and enabled, `ssh.socket` inactive and disabled. `ssh.service` never read `indirect` |
+| **Reboot flag** | `apt-get upgrade` (120 packages): written, `.pkgs` names `libc6` and `dbus` (twice). `apt-get full-upgrade` to 7.0.0-48, the flag removed first: written, `.pkgs` names `linux-image-7.0.0-48-generic` and `linux-base` (`linux-base` was not upgraded: update-notifier's kernel hook signs with that name). After the reboot: absent, running 7.0.0-48 |
+| **The flag and libc6 in the update task's unit** | `libc6`'s maintainer script writes the flag only when `ischroot` says no. In a transient unit with `PrivateTmp=yes` or `ProtectKernelLogs=yes`, which the task's unit has, `ischroot` says yes. Reinstalling `libc6` wrote the flag from a root shell and **did not** from a `PrivateTmp=yes` unit. It is the cause of #436's observation that `libc6` did not add itself, and the same effect as phasing's (ADR 0036, Amendment 2). `dbus` does not check, so it writes the flag in both. What the task reports after a libc6 upgrade is [#487](https://github.com/hostilecity/fleet-cmdb/issues/487) |
+| needrestart, one configuration at a time | A service with a replaced library, then a package reinstalled so that the hook runs. Stock (`ubuntu_auto`): restarted. `l` in `conf.d`: left alone. `a` in `needrestart.conf` with `l` in `conf.d`: left alone, so `conf.d` wins. `a`: restarted. `i`, or the hook without `-m u` (upstream's `i`): left alone, since apt ran without a terminal. Purged: no configuration and no hook. ADR 0036 section 8's reading order gives the right mode in each |
+| Kernel, by needrestart | `NEEDRESTART-KSTA` 1 before the kernel upgrade, 3 (a newer kernel is installed) after it, 1 after the reboot |
+| ufw | Off: `ufw.service` is **active and enabled**, and only `ENABLED=no` in `ufw.conf` says it is off; `nft list ruleset` is empty. On: the unit reads the same, `ENABLED=yes`, and the ruleset is iptables-nft's with `policy drop` on `INPUT`. `nftables.service` is loaded and disabled, and `/usr/sbin/iptables` is installed |
+| Automatic updates | `unattended-upgrades` 2.12ubuntu9; both apt timers active and enabled; `APT::Periodic::Unattended-Upgrade "1"`. With `20auto-upgrades` set to `"0"`, `apt-config dump` shows `"0"` |
+| Login and password policy | `login.defs` and `common-password` are identical to the container's. **`login.defs` sets no `UMASK`.** `libpam-pwquality` is not installed: no `pwquality.conf` and no `pam_pwquality` line |
+| `/etc/sudoers` | `0440 root:root`, with sudo-rs 0.2.13 as `/usr/bin/sudo` (`/usr/lib/cargo/bin/sudo`, through update-alternatives); classic sudo is installed as `sudo.ws` |
+| Pro, detached | `status.json` has a top-level `expires` (null) and `services`, each with `name` and `available` and, while detached, no status. `u.pro.status.is_attached.v1` has `contract_status` and `contract_remaining_days` |
+| Snaps | snapd 2.78 is installed with **no snap**. `hello-world` brings `core` and `snapd` |
+| Vendor repositories | Docker and PGDG both publish for `resolute`. Docker's versions end in `~ubuntu.26.04~resolute`, PGDG's in `.pgdg26.04+N` |
+
+### The capture workflow is kept
+
+`.github/workflows/ub-spike-capture.yml` stays, started by hand only (`workflow_dispatch`). It costs one GitHub-hosted job of about six minutes when somebody runs it and nothing otherwise, reads the image pin from `agent-vm.yml` so there is no second one, and gives the same capture for the next point release. The next LTS needs its own pin and `collect.sh`'s `--not-2604-ok`.
+
+Two defects of `collect.sh`, found by this first run on a VM and fixed with tests: on a host with no DNS search domain (`search .`) it treated the root domain as an identifier and refused its own output; and it took apt's `@CHANGEPATH@` for a password in a URL.
+
+## What is still open
+
+Each needs the owner. Nothing here can be had from a stock cloud image without a token.
+
+- [ ] **Pro attached with both `esm-infra` and `esm-apps`**: the public `status.json`, on a test machine with a test token (never a fleet token; no script here takes one)
+- [ ] **Pro attached with only one** of the two
+- [ ] **Pro attached with neither**
+- [ ] **An expired contract**: whether `status.json`'s `expires` is set, and what `services` then says (ADR 0036, Amendment 1, "Expired contracts")
+- [ ] **op-works' hardened image**: the kernel metapackage it installs (B2), snapd purged (B7), needrestart's `l` drop-in (B6), its apt sources (B3), its partitions, and `sshd -T` and `ufw` as it sets them. `sudo sh collect.sh` on a VM built from it answers all but the partitions (`lsblk -f` and `/etc/fstab`)
+
+Livepatch attached is not asked for: it is outside the baseline (Amendment 1). An install from the server ISO is not measured either; op-works builds its own image, so nothing waits for it.

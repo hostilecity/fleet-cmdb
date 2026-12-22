@@ -2,6 +2,16 @@
 
 `collect.sh` gathers what [UB-SPIKE](../../docs/backlog/specs/ub-spike.md) (#379) needs and the build environment cannot reach: Canonical's OSV and VEX archives, and the state of a stock Ubuntu 26.04 LTS server VM (owner decision 12 of [ADR 0036](../../docs/decisions/0036-ubuntu-2604-lts.md)). It writes one tarball, `ub-spike-<date>-<time>.tar.gz`, with `summary.md` at its top: the UB-S01 table filled in, the fixtures it found, and the UB-S03 confirmations.
 
+## On Ubuntu's own cloud image, without a VM of yours
+
+`.github/workflows/ub-spike-capture.yml` (Actions > Ubuntu capture > Run workflow) runs it for you: `vm-capture.sh` boots the cloud image `agent-vm.yml` pins on a GitHub-hosted runner, runs `collect.sh --with-test-packages` without the feeds, then `vm-steps.sh`, which does the by-hand steps below that need no secret (needrestart's modes, SSH by socket and by service, a real upgrade with a kernel and a reboot). **`vm-steps.sh` is for a throwaway VM only: it does not undo what it does.** The sanitised result is an artifact and is also printed to the job log as base64, with its SHA-256:
+
+```sh
+sed -n 's/^.*UBS64 //p' job.log | base64 -d > ub-spike-vm.tar.xz
+```
+
+Run `collect.sh` yourself, as below, for what a stock cloud image cannot show: a VM built by op-works.
+
 ## Before you run it
 
 - A **fresh Ubuntu 26.04 LTS server VM** (amd64), installed as op-works or the server installer leaves it. A throwaway VM is best.
@@ -101,7 +111,7 @@ Last of all, after `summary.md` is written, a leak check searches every file for
 ## What it cannot gather (do these by hand)
 
 - **The kernel metapackage op-works' Packer build installs** (`linux-generic` or `linux-virtual`, for B2): it is in op-works' Packer template, not on this VM. If the VM was built by op-works, `confirm/kernel-companions.txt` lists the metapackages it has.
-- **Whether a kernel, libc or dbus upgrade writes `/var/run/reboot-required`** (ADR 0036 decided-here 7): the script records the flag's current state and which maintainer scripts and kernel hooks write it, but does not upgrade. To check: on the VM, `sudo apt-get full-upgrade`, then `ls -l /run/reboot-required*` and `cat /run/reboot-required.pkgs`, and note which packages are named.
+- **Whether a kernel, libc or dbus upgrade writes `/var/run/reboot-required`** (`vm-steps.sh` does this on a throwaway VM) (ADR 0036 decided-here 7): the script records the flag's current state and which maintainer scripts and kernel hooks write it, but does not upgrade. To check: on the VM, `sudo apt-get full-upgrade`, then `ls -l /run/reboot-required*` and `cat /run/reboot-required.pkgs`, and note which packages are named.
 - **A real `apt-get upgrade`'s full output** with a phased package: the script captures the plan (`--assume-no`) and the simulation, which hold the phasing block. A real run's tail (dpkg's progress) needs a real upgrade: `sudo apt-get -q -y upgrade` after `--with-test-packages`, if wanted.
 - **Pro's status file with Pro attached**: needs a test machine and a test token, which this script never uses: no token belongs in a script, an image or fleet-cmdb (ADR 0036, Amendment 1 and U4). Since Amendment 1 three captures are needed: both `esm-infra` and `esm-apps` enabled, only one of them, and no ESM service.
 - **The import of the real OSV archive on `main`'s importer** (UB-S01's last row): done in the PR, from the archive you copy back with `--keep-downloads`. The build environment cannot download it.
@@ -115,4 +125,5 @@ In the build environment, in a Docker container made from an Ubuntu 26.04 (`reso
 - **Default run.** It was seeded with a hostname, `/etc/hosts` IPv4 and IPv6 entries, a DNS domain, a UID 1000 user with a GECOS name, apt proxies (one with a password, one IPv6), proxies in `/etc/environment` and `uaclient.conf`, a machine-id, an sshd `ListenAddress`, and apt list files named after a local mirror and an IP. None of them survived. It was also given an OSV record with a path-traversal `id` and a VEX member named `../../escape.json`; both were written inside the output folder.
 - **`--with-test-packages`.** The installed packages and versions were identical before and after, both after a normal run and after the run was killed while dpkg was unpacking: the cleanup ran `dpkg --configure -a`, removed the half-installed package and purged the rest. Packages that another apt process installed while the step ran were left installed and listed.
 - **ufw** was tested in a container with its own network namespace: after a normal run, and after an interrupt right after `ufw enable`, ufw was inactive and its rules matched the start (a rule that existed before was kept). A planned package with only its conffiles left at the start went back to that state.
-- **Not tested.** The Docker and PGDG repositories are blocked from the build environment, so the vendor branch has only failed over cleanly; snapd does not run in the container; and apt does not apply phasing in a container, so the phasing block was not seen. The kill test used SIGTERM to the whole process group, because a background job in a non-interactive shell ignores SIGINT; the trap handles INT, TERM and HUP the same way.
+- **On a VM (2026-12-22).** The capture workflow ran the whole of it on Ubuntu's cloud image, the Docker repository, the snaps and ufw included, and the packages were the same before and after. No update was being phased that day, so the phasing branch found nothing to install.
+- The kill test used SIGTERM to the whole process group, because a background job in a non-interactive shell ignores SIGINT; the trap handles INT, TERM and HUP the same way.
