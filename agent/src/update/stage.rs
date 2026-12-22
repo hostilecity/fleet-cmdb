@@ -641,6 +641,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_manifest_over_4_kib_is_refused_even_when_signed() {
+        // More of the signature is read than of the manifest (#450); the two limits must not be swapped.
+        let f = Fixture::new();
+        let bin = binary(1000);
+        let d = publish(&f.fetch, &f.key, "0.2.0", &bin, 3);
+        let mut manifest = manifest(&bin, "0.2.0");
+        manifest.resize(4096, b' ');
+        f.fetch.put(&d.manifest_url, &manifest);
+        f.fetch.put(&d.signature_url, &f.key.sign(&manifest));
+        f.stage(&d, PLENTY, Ok(())).unwrap();
+        manifest.push(b' ');
+        f.fetch.put(&d.manifest_url, &manifest);
+        f.fetch.put(&d.signature_url, &f.key.sign(&manifest));
+        assert_eq!(
+            refused(&f, &d),
+            "the manifest: the file is larger than the 4096 bytes allowed"
+        );
+    }
+
+    #[test]
     fn a_post_quantum_signature_is_refused_by_name_not_by_its_size() {
         let f = Fixture::new();
         let d = publish(&f.fetch, &f.key, "1.2.3", BINARY, 3);

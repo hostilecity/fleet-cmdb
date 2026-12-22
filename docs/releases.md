@@ -97,7 +97,7 @@ The keys in the repository today, to compare by hand (a key ID is chosen when th
 
 The same table is in [install-agent.md](operations/install-agent.md#install-one-vm-approved-in-the-dashboard). Server CI fails if either differs from the files (`cmdb/spec/services/releases/repository_keys_spec.rb`), so a rotation updates them in the same pull request.
 
-Each `.pub` file is either exactly the two lines minisign writes, or only `#` comment lines, meaning no key. The agent accepts only Ed25519 keys here, and the two keys must have different key IDs. Until the owner generates the first key the files hold no key: then the agent accepts no release, the release workflow refuses to run, and Agent CI still passes (its dry run uses a throwaway key).
+Each `.pub` file is either exactly the two lines minisign writes, or only `#` comment lines, meaning no key. The agent accepts only Ed25519 keys here, and the two keys must have different key IDs; the server applies the same rules to its own two keys and does not start otherwise. Until the owner generates the first key the files hold no key: then the agent accepts no release, the release workflow refuses to run, and Agent CI still passes (its dry run uses a throwaway key).
 
 A private key is never committed, never printed in CI, and never used in tests: the tests and the CI dry run generate throwaway keys and discard them. The next private key is not stored in GitHub at all until a rotation makes it current, so a compromise of GitHub cannot reach it.
 

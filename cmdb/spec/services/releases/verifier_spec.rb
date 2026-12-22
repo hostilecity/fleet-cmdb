@@ -175,7 +175,7 @@ RSpec.describe Releases::Verifier do
   end
 
   describe "the configured keys (Releases.keys, the agent's rules)" do
-    it "is empty without keys, and refuses a next key alone, the same key twice, or a malformed key" do
+    it "is empty without keys, and refuses a next key alone, the same key twice, two keys with one id, or a malformed key" do
       trust_release_keys(current: nil)
       expect(Releases.keys).to eq([])
       trust_release_keys(current: "# no key yet\n\n")
@@ -184,6 +184,8 @@ RSpec.describe Releases::Verifier do
       expect { Releases.keys }.to raise_error(Releases::KeyError, /without FLEET_RELEASE_KEY_CURRENT/)
       trust_release_keys(current: release_key, next_key: release_key.public_line)
       expect { Releases.keys }.to raise_error(Releases::KeyError, /are the same key/)
+      trust_release_keys(current: release_key, next_key: TestReleaseKey.new(key_id: release_key.key_id))
+      expect { Releases.keys }.to raise_error(Releases::KeyError, /have the same key id/)
       [ "not base64", Base64.strict_encode64("Ed" + "x" * 30), Base64.strict_encode64("XX" + "x" * 40),
         "a\nb\nc", "comment without the prefix\n#{release_key.public_line}" ].each do |text|
         trust_release_keys(current: text)
