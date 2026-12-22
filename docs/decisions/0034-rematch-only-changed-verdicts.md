@@ -25,6 +25,7 @@ Build note 4 chose every chunk with a changed source because of a race. A host's
    - **At its split,** a run supersedes the runs it covers, and splits with the lowest of their bounds. If one of them has no bound, it splits with none, under build note 4's rule, which covers both. So a failed re-match without a bound is superseded as before, and Data sources clears.
    - **Once split,** its hosts are fixed. A fan-out that runs again (a resume, a retry, or a second fan-out) supersedes only covered runs whose bound is at or above its own. A covered run whose row became visible after the split, with a lower bound, is left to run (review of #332).
 5. **Re-matches of how packages are matched** (`vulnerabilities:rematch`, `vulnerabilities:rematch_backports`, #270's migration) have no bound and keep build note 4's rule. A change of code or configuration draws no number before reports start using it.
+   - **Exception, for a migration only** (#465, `20261221465001`): a re-match that a migration queues may have a bound when the bound is drawn before any process matches the new way. The deploy removes the old containers, and the new one migrates before it serves or runs a job, so every chunk the change moves gets a larger number. The condition does not hold for a re-match started on a running server (`vulnerabilities:rematch`), nor where old and new processes run side by side: those keep having no bound.
 
 ## Why no host is missed
 

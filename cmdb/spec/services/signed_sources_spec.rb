@@ -34,7 +34,18 @@ RSpec.describe SignedSources do
         expect(resolve(name, source, version)).to eq(source: "linux", version: source_version, problem: nil), name
       end
       expect(resolve("bpftool", "linux", "7.7.0+7.3.4-1~bpo13+1")[:version]).to eq("7.3.4-1~bpo13+1") # from backports
-      expect(resolve("usbip", "linux", "6.12.96-1")).to include(version: nil, problem: /cannot be read from it/) # never compared at a guess
+      expect(resolve("usbip", "linux", "6.12.96-1")).to eq(source: "linux", version: nil, # never compared at a guess
+                                                                problem: "the linux version built into usbip 6.12.96-1 cannot be read from it (usbip: <its own version>+<linux version>)")
+    end
+
+    it "gives a page the version matching compared, from the source a finding was matched as (#465)" do
+      compared = ->(name, source, version, ecosystem = "Debian:13") { described_class.compared_version(ecosystem, name, source, version) }
+      expect(compared.("bpftool", "linux", "7.5.0+6.12.96-1")).to eq("6.12.96-1")
+      expect(compared.("shim-signed", "shim", "1.47+15.8-1")).to eq("15.8-1")
+      expect(compared.("shim-signed", "shim-signed", "1.47+15.8-1")).to eq("1.47+15.8-1") # an advisory naming shim-signed itself
+      expect(compared.("linux-image-amd64", "linux", "6.12.48-1")).to eq("6.12.48-1")
+      expect(compared.("usbip", "linux", "2.0")).to be_nil
+      expect(compared.("usbip", "linux", "2.0+7.0.0-1", "Ubuntu:26.04:LTS")).to eq("2.0+7.0.0-1") # no row there
     end
 
     it "keeps everything else as reported: a binary the row does not cover, the packages left out, and other ecosystems" do

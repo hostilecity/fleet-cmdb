@@ -38,7 +38,16 @@ module SignedSources
     unsigned = after_signed_version(version)
     return Target.new(rule.source, unsigned, nil) if unsigned
 
-    Target.new(rule.source, nil, "the #{rule.source} version built into #{name} #{version} cannot be read from it (#{source}: <#{source} version>+<#{rule.source} version>)")
+    pattern = rule.signed == rule.source ? "#{name}: <its own version>" : "#{source}: <#{source} version>"
+    Target.new(rule.source, nil, "the #{rule.source} version built into #{name} #{version} cannot be read from it (#{pattern}+<#{rule.source} version>)")
+  end
+
+  # The version of source built into a package that a finding names under source, the one it was matched as: the version
+  # resolve compared, for pages that compare it again (nil when it cannot be read). Only rows that name their binaries read
+  # one out of the binary's version; every other package is at its own.
+  def compared_version(ecosystem, name, source, version)
+    embedded = rules(ecosystem).values.any? { |rule| rule.source == source && rule.version == "after_signed_version" && rule.binaries&.include?(name) }
+    embedded ? after_signed_version(version) : version
   end
 
   # The reported source names whose packages can match advisories for sources: sources and every signed source that

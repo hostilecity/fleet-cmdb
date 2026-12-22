@@ -342,8 +342,10 @@ module DebianTriageHelper
 
     installed = tag.span(finding.installed_version, class: "mono")
     fixed = triage_fixed_version(entry)
-    older = fixed && PackageVersions::SCHEMES.key?(Ecosystems::MANAGERS[finding.ecosystem]) &&
-            PackageVersions.for(Ecosystems::MANAGERS[finding.ecosystem]).compare(finding.installed_version, fixed) == -1
+    # As matching compares it: bpftool 7.5.0+6.12.48-1 as linux 6.12.48-1 (#465). The page shows it as dpkg reports it.
+    compared = fixed && SignedSources.compared_version(finding.ecosystem, finding.package, finding.source, finding.installed_version)
+    older = compared && PackageVersions::SCHEMES.key?(Ecosystems::MANAGERS[finding.ecosystem]) &&
+            PackageVersions.for(Ecosystems::MANAGERS[finding.ecosystem]).compare(compared, fixed) == -1
     if older
       safe_join([ "This host has ", installed, ", so the finding stays open." ])
     else

@@ -34,7 +34,10 @@ class EvaluationRun
   # every import of its source. That is rare and leaves it open, the cautious way (ADR 0034).
   #
   # A re-match because how packages are matched changed (matching_scope, backports_scope) has no bound and keeps the
-  # rule from before #273: the hosts on a set holding a chunk with a changed source. A chunk matched against the data
+  # rule from before #273: the hosts on a set holding a chunk with a changed source. One exception (ADR 0034, decision 5):
+  # RematchDebianKernelTools (#465) gives its run a bound, because it draws it while the container migrates, before any
+  # process matches with the new table. Do not copy it where a process may already be matching the new way, as when
+  # an operator starts the re-match on a running server: a chunk it changed first would be below the bound, and its hosts missed. A chunk matched against the data
   # before the import (by a report in flight while it committed) is matched again before any host uses it, by the
   # transitions' check that every chunk is current with the newest import.
   class Advisories
