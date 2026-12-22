@@ -262,7 +262,7 @@ module ExposureHelper
   # page's Advisories::Freshness statuses, read once).
   def row_qualifiers(row, sources)
     refused = Advisories::Freshness.refused_qualifier(Advisories::Freshness.for_profile(Array(sources[:advisories]), row.vuln_ecosystem))
-    [ *VulnerabilityExposure.qualifiers(signals: sources[:signals], tracker: row_tracker(row, sources)), refused ].compact
+    [ *VulnerabilityExposure.qualifiers(signals: sources[:signals], tracker: row_tracker(row, sources)), refused, (VulnerabilityExposure::KERNEL_QUALIFIER if row.kernel_not_matched) ].compact
   end
 
   # The triage status of a fleet row's own tracker and release (UB-TRACKERS; never imported when the statuses have none

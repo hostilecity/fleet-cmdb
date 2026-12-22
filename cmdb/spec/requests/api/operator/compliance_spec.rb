@@ -35,6 +35,7 @@ RSpec.describe "Operator API compliance", type: :request do
   def evaluated_host!
     cis_results!(host, rules[0] => "pass", rules[1] => "pass", rules[2] => "fail", rules[3] => "not_readable", rules[4] => "not_applicable",
                        rules[5] => "fail", rules[6] => "not_evaluated") # rules[7] has no result yet: not evaluated on the tab
+    host.agent_credentials.update_all(created_at: 1.day.ago) # its reports are this machine's
     host_config!(host)
     package_set!(host)
     vulns_evaluated!(host)
@@ -150,7 +151,8 @@ RSpec.describe "Operator API compliance", type: :request do
       empty = { "evaluated" => false, "passed" => nil, "failed" => nil, "not_readable" => nil, "not_applicable" => nil, "not_evaluated" => nil,
                 "score" => nil, "failing_rules" => nil, "evaluated_at" => nil, "config_report_received_at" => nil, "caveats" => [ { "code" => "not_evaluated", "scope" => "host" } ] }
       none = { "evaluated" => false, "fix" => nil, "attention" => nil, "low_risk" => nil, "ignorable" => nil, "not_triaged" => nil, "evaluated_at" => nil,
-               "package_report_received_at" => nil, "caveats" => [ { "code" => "not_evaluated", "scope" => "host" } ] }
+               "package_report_received_at" => nil,
+               "caveats" => [ { "code" => "not_evaluated", "scope" => "host" }, { "code" => "baseline_unknown", "scope" => "host" } ] } # no config report (UB-DEVIATIONS)
       rules
       compliance
       expect_contract
@@ -248,7 +250,7 @@ RSpec.describe "Operator API compliance", type: :request do
     it "says when the advisory, tracker, KEV, or EPSS data is stale or was never imported" do
       travel 8.days
       # The listener evidence turned more than 24 hours old too (LISTENER_FRESH).
-      expect(caveats("vulnerabilities")).to eq(%w[listener_evidence_unknown package_report_old advisory_data_stale tracker_data_stale kev_data_stale epss_data_stale])
+      expect(caveats("vulnerabilities")).to eq(%w[baseline_unknown listener_evidence_unknown package_report_old advisory_data_stale tracker_data_stale kev_data_stale epss_data_stale])
       travel_back
       SignalImport.delete_all
       expect(caveats("vulnerabilities")).to eq(%w[kev_data_stale epss_data_stale])
@@ -363,6 +365,48 @@ RSpec.describe "Operator API compliance", type: :request do
       HostPackageSet.where(host_id: host.id).delete_all
       expect(caveats("vulnerabilities")).to eq([ "package_report_old" ])
       expect(json.dig("vulnerabilities", "package_report_received_at")).to be_nil
+    end
+
+    # UB-DEVIATIONS (#388): each code of the host's baseline, in the statements the read already sent.
+    it "lists the host's baseline codes, evaluated or not, in the same statements" do
+      statements = []
+      count = lambda do
+        statements.clear
+        ActiveSupport::Notifications.subscribed(->(*, payload) { statements << payload[:sql] unless payload[:name].in?(%w[SCHEMA TRANSACTION]) }, "sql.active_record") { compliance }
+        expect_contract
+        json.dig("vulnerabilities", "caveats").map { |caveat| caveat["code"] } & BaselineEvaluation::CODES
+      end
+      expect(count.()).to eq([])
+      clean = statements.size
+      record_inventory(host, os: { "id" => "ubuntu", "version_id" => "26.04", "pretty_name" => "Ubuntu 26.04 LTS" })
+      facts = ubuntu_baseline_facts("snaps.count" => 1, "apt.sources" => [ "x.example.lan s main", "security.ubuntu.com resolute-security main" ], "apt.vendor_packages" => [ "docker-ce amd64 1 download.docker.com" ],
+                                    "pro.attached" => true, "livepatch.state" => "applied", "auto_updates.enabled" => false, "needrestart.mode" => "ubuntu_auto",
+                                    "kernel.metapackage" => [ "linux-generic-hwe-26.04" ]).except("pro.contract_expires")
+      record_config(host, facts, Time.current)
+      kernel_checked!(host, true)
+      expect(count.()).to eq(BaselineEvaluation::CODES - [ "pro_contract_expired", "security_source_missing" ])
+      expect(statements.size).to eq(clean)
+      expect(json.dig("cis", "caveats").map { |caveat| caveat["code"] } & BaselineEvaluation::CODES).to eq([])
+      record_config(host, facts.merge("pro.contract_expires" => ok_fact("2020-01-31")), Time.current)
+      expect(count.()).to eq(BaselineEvaluation::CODES - %w[pro_services_incomplete security_source_missing baseline_unknown])
+      HostVulnerabilityEvaluation.where(host:).update_all(state: "not_evaluated", reason: "no_advisory_data")
+      expect(count.()).to include("snaps_installed", "pro_contract_expired")
+      expect(json.dig("vulnerabilities", "evaluated")).to be(false)
+    end
+
+    it "gives no baseline code beside distribution_not_in_profile, and says when a report is the previous machine's" do
+      HostConfig.where(host:).update_all(facts: baseline_facts("apt.sources" => [ "x.example.lan s main" ]))
+      expect(caveats("vulnerabilities")).to eq(%w[apt_sources_outside_baseline security_source_missing])
+      # Installed again: until the new machine's inventory, its distribution is not known.
+      host.agent_credentials.update_all(created_at: 1.second.from_now)
+      expect(caveats("vulnerabilities") & [ "distribution_not_in_profile", *BaselineEvaluation::CODES ]).to eq([ "distribution_not_in_profile" ])
+      # Installed again since the config report; the inventory is the new machine's.
+      HostConfig.where(host:).update_all(received_at: 2.hours.ago)
+      host.agent_credentials.update_all(created_at: 1.hour.ago)
+      record_inventory(host)
+      expect(caveats("vulnerabilities")).to include("baseline_unknown").and(satisfy { |codes| codes.exclude?("apt_sources_outside_baseline") })
+      record_inventory(host, os: { "id" => "debian", "version_id" => "14", "pretty_name" => "x" })
+      expect(caveats("vulnerabilities") & BaselineEvaluation::CODES).to eq([])
     end
 
     it "gives every caveat its scope, and lists exactly the codes and scopes the contract allows" do

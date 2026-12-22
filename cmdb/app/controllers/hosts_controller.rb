@@ -13,7 +13,7 @@ class HostsController < ApplicationController
   REPORT_REQUEST_LIMIT = 10
 
   def index
-    @fleet = FleetList.new(params.permit(:q, :tag, :status, :distribution, :recovery, :vulns, :restarts, :terminated, :sort, :dir, :after, :before))
+    @fleet = FleetList.new(params.permit(:q, :tag, :status, :distribution, :baseline, :recovery, :vulns, :restarts, :terminated, :sort, :dir, :after, :before))
     @hosts = @fleet.hosts
     @tallies = FleetList.tallies(by_distribution: @fleet.distribution_only?) # the status strip, and the hosts per distribution (UB-DASH)
     @counts = @tallies.statuses

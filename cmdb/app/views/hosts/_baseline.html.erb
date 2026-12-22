@@ -1,0 +1,28 @@
+<%# locals: (baseline:, host:, summary:) %>
+<%# The Baseline panel of a Ubuntu host, Package sources of a Debian one (UB-DEVIATIONS #388; approved mockup
+    ubuntu/baseline-panels.html). "Matches" only when every fact was read and none deviates (ADR 0036 honesty rule 6). %>
+<section class="sheet baseline" aria-labelledby="baseline_heading" id="baseline">
+  <% if !baseline.in_profile? %>
+    <div class="panel-head"><h2 id="baseline_heading"><%= baseline_heading(baseline) %></h2></div>
+    <ul class="dev-list"><li><span class="what"><%= FleetDistributions.release_name(baseline.os["id"], baseline.os["version_id"]) %>: not in the fleet profile.</span>
+      <span class="means">No baseline applies. Findings from before the upgrade are kept and no longer re-checked, and the agent refuses update and restart tasks.</span> <span class="code">distribution_not_in_profile</span></li></ul>
+  <% elsif !baseline.reported? %>
+    <div class="panel-head"><h2 id="baseline_heading"><%= baseline_heading(baseline) %></h2></div>
+    <p class="unavailable">Not checked yet: the agent has sent no config report.</p>
+  <% else %>
+    <div class="panel-head"><h2 id="baseline_heading"><%= baseline_heading(baseline) %></h2><% unless baseline.matches? %><span class="muted">As of the config report of <%= utc(baseline.dated_at) %></span><% end %></div>
+    <% if baseline.full? %><p class="pro-state"><%= pro_state(baseline) %></p><% end %>
+    <% if baseline.matches? %><p class="matches"><span><%= baseline_matches(baseline) %></span></p><% end %>
+    <% if baseline.items.any? %>
+      <ul class="dev-list">
+        <% baseline.items.each do |item| %>
+          <% services = baseline_services(item) %>
+          <% what, means = baseline_words(item, baseline, agent_version: host.agent_version, pro_fixes: (summary.pro_fixes_of(services) if services.any?)) %>
+          <li class="<%= { note: "note-only", unknown: "unknown" }[item.kind] %>"><span class="what"><%= what %></span>
+            <% if item.facts[:entries] %><ul class="entries"><% item.facts[:entries].each do |entry| %><li><%= entry %></li><% end %></ul><% end %>
+            <% if means %><span class="means"><%= means %></span><% end %> <span class="code"><%= item.code %></span></li>
+        <% end %>
+      </ul>
+    <% end %>
+  <% end %>
+</section>

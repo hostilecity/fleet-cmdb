@@ -7,9 +7,9 @@
   <div class="notice info" role="status" id="triage_stale"><strong><%= triage_name %>'s triage is out of date, so it is not shown.</strong>
     <p>Tracker data for <span class="mono"><%= @triage_release %></span> was last imported <%= seen_ago(@triage_status.updated_at) %> (<%= utc(@triage_status.updated_at) %>). Findings, severity, and counts come from the advisory data and are not affected. <%= link_to "See the data sources", data_sources_path(anchor: triage_anchor(@triage_tracker)) %>.</p></div>
 <% end %>
-<%# A host on a Ubuntu Pro profile (UB-PRO #389; approved mockup ubuntu/reports-vulns.html#pro_state). The mockup's link to the Baseline
-    panel comes with that panel (UB-DEVIATIONS #388). %>
-<% if @pro_services.present? %><p class="muted" id="pro_state"><%= pro_state_words(@pro_services, @pro_contract_expires) %></p><% end %>
+<%# A host on a Ubuntu Pro profile (UB-PRO #389; approved mockup ubuntu/reports-vulns.html#pro_state), with a link
+    to its Baseline panel (UB-DEVIATIONS #388). Until a host whose evidence changed is matched again, the panel's own line. %>
+<% if @pro_services.present? %><p class="muted" id="pro_state"><%= @summary.pro_moving? ? pro_state(@summary.baseline) : pro_state_words(@pro_services, @pro_contract_expires) %> <%= link_to "Baseline", host_path(@host, anchor: "baseline") %></p><% end %>
 <%# Not evaluated also while the inventory names a release outside the fleet profile, before the next match says so (HostSummary). %>
 <% evaluated = @summary.vulnerabilities_evaluated? %>
 <% filtered = @severity || @query.present? || @debian || @ubuntu_chip || @pro_fix || @signal %>
@@ -47,12 +47,21 @@
     <ul id="backport_list"><% b.packages.each do |p| %><li><%= link_to "#{p.name}:#{p.architecture}", package_vulnerabilities_host_path(@host, package: p.name), class: "mono" %> <span class="mono"><%= p.version %></span></li><% end %></ul>
     <% if b.more? %><p class="muted">Showing the first <%= b.packages.size %>.</p><% end %></div>
 <% end %>
+<%# What the baseline says about these counts (UB-DEVIATIONS #388; approved mockup ubuntu/queue-vulns.html, words.html). %>
+<% if (pointers = baseline_pointers(@summary.baseline)).any? %>
+  <div class="notice" role="status" id="baseline_pointer">
+    <% pointers.each do |item| %>
+      <% what, means = baseline_words(item, @summary.baseline, agent_version: @host.agent_version) %>
+      <strong><%= what %></strong>
+      <p><%= means %><% if item.equal?(pointers.last) %> <%= baseline_link(@summary.baseline, @host) %>.<% end %></p>
+    <% end %></div>
+<% end %>
 <%# A running kernel the applicability table does not know (UB-KERNEL #384, ADR 0036 honesty rule 4; approved mockup
-    ubuntu/states.html#hwe), from the evaluation's kernel_not_matched, above the buckets. The mockup's "(from <metapackage>)"
-    and its link to the Baseline panel come with UB-DEVIATIONS (#388), which reads the kernel metapackage. %>
+    ubuntu/states.html#hwe), from the evaluation's kernel_not_matched, above the buckets. %>
 <% if evaluated && @evaluation&.kernel_not_matched %>
+  <% metapackages = @summary.baseline&.kernel_metapackages.to_a %>
   <div class="notice" role="status" id="kernel_not_matched"><strong>This host runs a kernel this server does not recognise; its kernel findings may be incomplete.</strong>
-    <p><% running = @evaluation.kernel_release %><% if running.present? %>Running <span class="mono"><%= running %></span>, which<% else %>The running kernel<% end %> no installed image of a known kernel source matches. Its kernel packages are triaged as ordinary packages, never Ignorable, and no reboot is suggested for them.</p></div>
+    <p><% running = @evaluation.kernel_release %><% if running.present? %>Running <span class="mono"><%= running %></span><% if metapackages.any? %> (from <span class="mono"><%= metapackages.join(", ") %></span>)<% end %>, which<% else %>The running kernel<% end %> no installed image of a known kernel source matches. Its kernel packages are triaged as ordinary packages, never Ignorable, and no reboot is suggested for them. <%= link_to "See the baseline", host_path(@host, anchor: "baseline") %>.</p></div>
 <% end %>
 <% if evaluated || @state_counts["all"].positive? %>
   <% link_params = { state: (@state unless @state == "open"), severity: @severity, signal: @signal, q: @query.presence, debian: @debian, triage: @ubuntu_chip, pro_fix: @pro_fix, bucket: @bucket, rule: @rule }.compact %>

@@ -19,9 +19,9 @@ module ComplianceHelpers
     CisResult.insert_all!(rows) if rows.any?
   end
 
-  # The host's current config, so the page knows a report arrived.
+  # The host's current config, so the page knows a report arrived; one that matches Debian's baseline.
   def host_config!(host, at: 1.hour.ago)
-    HostConfig.create!(host:, facts: {}, content_hash: SecureRandom.hex(32), manifest_version: 1, report_id: SecureRandom.uuid, schema_version: 1,
+    HostConfig.create!(host:, facts: baseline_facts, baseline_state: 0, content_hash: SecureRandom.hex(32), manifest_version: 1, report_id: SecureRandom.uuid, schema_version: 1,
                        collected_at: at, received_at: at)
   end
 

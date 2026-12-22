@@ -20,6 +20,10 @@ development:
   cis_rule_counts_reconcile:
     class: CisRuleCountsReconcileJob
     schedule: every day at 5:23am
+  # UB-DEVIATIONS (#388): a host whose config report is over 3 days old is not known to match its baseline.
+  baseline_age:
+    class: BaselineAgeJob
+    schedule: every hour at minute 41
   liveness_evaluation:
     class: LivenessEvaluationJob
     schedule: every minute
@@ -85,6 +89,10 @@ production:
     class: CisRuleCountsReconcileJob
     schedule: every day at 5:23am
   # FR-1.4: at least once a minute.
+  # UB-DEVIATIONS (#388): a host whose config report is over 3 days old is not known to match its baseline.
+  baseline_age:
+    class: BaselineAgeJob
+    schedule: every hour at minute 41
   liveness_evaluation:
     class: LivenessEvaluationJob
     schedule: every minute

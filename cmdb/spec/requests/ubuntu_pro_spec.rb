@@ -121,7 +121,7 @@ RSpec.describe "A host with Ubuntu Pro", :signed_in, type: :request do
     expect(page.at_css("#pro_state")).to be_nil
     pro!(%w[esm-apps esm-infra])
     tab
-    expect(words(page.at_css("#pro_state"))).to eq("Ubuntu Pro: attached, esm-infra and esm-apps. Fixes from both ESM services count as this host's fixes. Contract expiry is not checked yet.")
+    expect(words(page.at_css("#pro_state"))).to eq("Ubuntu Pro: attached, esm-infra and esm-apps. Fixes from both ESM services count as this host's fixes. Contract expiry is not checked yet. Baseline")
     actions = page.css("#fix_list tr.pkg-group").to_h { |tr| [ tr.at_css("a").text, words(tr.css("td").last) ] }
     expect(actions).to eq("node-postcss:all" => "Upgrade to #{pro_fix} (Pro)", "tar:amd64" => "Upgrade to 1.35+dfsg-4ubuntu0.1")
     expect(page.css("#fix_list tr.finding td:nth-child(3)").map { |td| words(td) }).to contain_exactly("Fixed in #{pro_fix} (Pro)", "Fixed in 1.35+dfsg-4ubuntu0.1")
@@ -132,7 +132,54 @@ RSpec.describe "A host with Ubuntu Pro", :signed_in, type: :request do
 
     pro!(%w[esm-apps], expires: "2027-01-31")
     tab
-    expect(words(page.at_css("#pro_state"))).to eq("Ubuntu Pro: attached, esm-apps only. Contract expires 2027-01-31.")
+    expect(words(page.at_css("#pro_state"))).to eq("Ubuntu Pro: attached, esm-apps only. Contract expires 2027-01-31. Baseline")
+  end
+
+  # UB-DEVIATIONS (#388): the panel's count comes from the verdicts of the profile the host is matched on.
+  it "counts in the Baseline panel the fixes that wait for the service the host lacks, and links to it" do
+    match
+    pro!(%w[esm-infra])
+    get "/hosts/#{host.id}"
+    expect(words(page.at_css("#baseline"))).to include("Ubuntu Pro: attached, esm-infra only.", "Ubuntu Pro is attached without esm-apps.", "their findings stay in Needs attention (1 now).")
+    tab
+    expect(page.at_css("#pro_state a")["href"]).to eq("/hosts/#{host.id}#baseline")
+    pro!(%w[esm-apps])
+    get "/hosts/#{host.id}"
+    expect(words(page.at_css("#baseline"))).to include("Ubuntu Pro is attached without esm-infra.", "(0 now)")
+    pro!(%w[esm-apps esm-infra], expires: 1.day.ago.to_date.iso8601)
+    get "/hosts/#{host.id}"
+    expect(words(page.at_css("#baseline"))).to include("so this host is matched as a host without Ubuntu Pro and their findings are in Needs attention (1 now).")
+  end
+
+  # Review of #499: between a lapse, or a service switched off, and the match that moves the host.
+  it "gives no number, and one Pro state on both pages, until a host whose evidence changed is matched again" do
+    both = "Ubuntu Pro: attached, esm-infra and esm-apps"
+    pages = lambda do
+      get "/hosts/#{host.id}"
+      panel = page.at_css("#baseline")
+      state, means = words(panel.at_css(".pro-state")), words(panel)[/their findings (?:are|stay) in Needs attention.*?\./]
+      tab
+      [ state, means, words(page.at_css("#pro_state"))&.delete_suffix(" Baseline") ]
+    end
+    travel_to(Time.utc(2026, 12, 20, 12))
+    match
+    pro!(%w[esm-apps esm-infra], expires: "2026-12-21")
+    expect(pages.call).to eq([ "#{both}. Contract expires 2026-12-21.", nil, "#{both}. Fixes from both ESM services count as this host's fixes. Contract expires 2026-12-21." ])
+
+    travel_to(Time.utc(2026, 12, 21, 0, 1))
+    lapsed = "#{both} listed; contract expired 2026-12-21."
+    expect(pages.call).to eq([ lapsed, "their findings are in Needs attention.", lapsed ])
+    clear_enqueued_jobs
+    ProEvidenceExpiryJob.perform_now
+    perform_enqueued_jobs(only: ProProfileMoveJob)
+    expect(pages.call).to eq([ lapsed, "their findings are in Needs attention (1 now).", nil ])
+
+    pro!(%w[esm-apps esm-infra])
+    report_pro(host, services: %w[esm-infra])
+    infra = "Ubuntu Pro: attached, esm-infra only. Contract expiry is not checked yet."
+    expect(pages.call).to eq([ infra, "their findings stay in Needs attention.", infra ])
+    perform_enqueued_jobs(only: ProProfileMoveJob)
+    expect(pages.call).to eq([ infra, "their findings stay in Needs attention (1 now).", infra ])
   end
 
   it "names the Pro fix on its own line where the host has none, on the package page" do

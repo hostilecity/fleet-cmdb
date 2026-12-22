@@ -89,7 +89,7 @@ The body must carry the host's hostname (compared after the same normalisation),
   - `id` or `version_id` is `null` when the inventory did not carry it (os-release could not be read); `in_fleet_profile` is then `false`, never `true`.
   - `in_fleet_profile: false` for any other release (`ubuntu` `26.10` or `24.04`, `debian` `14`), another distribution, or a missing value. Such a host is not evaluated for vulnerabilities. Its agent refuses the update and restart tasks once UB-TASKS is deployed (owner decision 16, 2026-12-07), which this API cannot create anyway. **Treat `false` as not accepted.** The compliance read marks such a host, and one whose `distribution` is `null`, with the host caveat `distribution_not_in_profile` on both parts.
   - `in_fleet_profile: true` says the release is in the fleet profile, not that it has been checked: a release with no CIS-aligned rules on this server (Ubuntu 26.04 until UB-CIS, #395) reads as evaluated with every rule not applicable. Gate on the compliance read's `score` as well (below).
-  - Never `pretty_name`, the kernel, the matching profile, or anything about Ubuntu Pro: a host with Ubuntu Pro attached reads `ubuntu` `26.04`, `in_fleet_profile: true`, like any 26.04 host (ADR 0036 Amendment 1, owner 2026-12-08). A Pro host missing an ESM service is the compliance read's `pro_services_incomplete` caveat once UB-DEVIATIONS serves it, not part of this field.
+  - Never `pretty_name`, the kernel, the matching profile, or anything about Ubuntu Pro: a host with Ubuntu Pro attached reads `ubuntu` `26.04`, `in_fleet_profile: true`, like any 26.04 host (ADR 0036 Amendment 1, owner 2026-12-08). A Pro host missing an ESM service has the compliance read's `pro_services_incomplete` caveat (UB-DEVIATIONS), not a field here.
   - **Present from the server release that contains UB-API** (the "Ubuntu 26.04 LTS" milestone), in every answer that carries a host and in the compliance read, and required by the v1 schemas from then on. A server from before that release leaves it out; the property was already declared, so a client that validated against the earlier schemas still validates. A client that may talk to an older server must not read a missing field as "in the fleet profile".
 
 ### Compliance (`GET /hosts/:id/compliance`)
@@ -113,6 +113,18 @@ Any host, retired included, like `GET /hosts/:id`: a read is not limited to your
 | `cis` | `config_report_pending` | host | Some results come from a config snapshot older than the host's newest: a changed config has not been evaluated in full yet |
 | `cis` | `rule_evaluation_pending` | fleet | A rule change is being evaluated on the fleet (it may have reached this host already) |
 | `cis` | `rule_evaluation_failed` | fleet | A rule change's fleet-wide evaluation failed and waits for a retry in the dashboard |
+| `vulnerabilities` | `kernel_not_matched` | host | Ubuntu: the running kernel is not one this server's kernel table knows, so kernel findings may be incomplete and none is triaged as the running kernel's (UB-KERNEL) |
+| `vulnerabilities` | `snaps_installed` | host | Ubuntu: snap packages are installed; dpkg does not list them, so they are not checked |
+| `vulnerabilities` | `apt_sources_outside_baseline` | host | An enabled apt source is outside the distribution's allow-list, on Debian and Ubuntu; packages from it are not checked, or are compared with the distribution's own versions |
+| `vulnerabilities` | `security_source_missing` | host | No enabled apt source gives the distribution's security updates (its `-security` suite, `main`), on Debian and Ubuntu, so security fixes do not install. Ubuntu Pro's own suites do not count |
+| `vulnerabilities` | `vendor_packages_untracked` | host | Packages from an allow-listed vendor repository (Docker, PostgreSQL's PGDG) are installed, on Debian and Ubuntu; no advisory data covers them. Not a deviation |
+| `vulnerabilities` | `pro_services_incomplete` | host | Ubuntu Pro is attached without `esm-infra`, `esm-apps` or both, so the missing service's fixes do not install |
+| `vulnerabilities` | `pro_contract_expired` | host | The Ubuntu Pro contract has expired (from 00:00 UTC of the day it names); given instead of `pro_services_incomplete` |
+| `vulnerabilities` | `livepatch_active` | host | Ubuntu: Livepatch is on. It is never credited: a kernel fix still asks for the reboot |
+| `vulnerabilities` | `auto_updates_off` | host | Ubuntu: automatic security updates are off |
+| `vulnerabilities` | `needrestart_not_list` | host | Ubuntu: needrestart is not in list mode, so services can restart by themselves after unattended upgrades |
+| `vulnerabilities` | `kernel_track_hwe` | host | Ubuntu: an HWE kernel metapackage is installed, not the GA kernel's |
+| `vulnerabilities` | `baseline_unknown` | host | Something the baseline needs is not known: no config report from the current machine, one over 3 days old, a fact not reported (an older agent) or not readable, or, on Ubuntu, a running kernel not checked yet on this machine. The other codes can then be missing |
 | `vulnerabilities` | `not_triaged` | host | Some open findings have no bucket yet (`not_triaged` above 0) |
 | `vulnerabilities` | `packages_not_checked` | host | The last matching run could not compare some package and advisory pairs (a version it cannot parse), so findings can be missing; the host's Vulnerabilities tab lists them |
 | `vulnerabilities` | `control_lapsed` | host | A compensating control on the host is past its last day; its findings stay in Low risk until the hourly expiry job ends it |
@@ -128,10 +140,15 @@ Any host, retired included, like `GET /hosts/:id`: a read is not limited to your
 | `vulnerabilities` | `retriage_pending` | fleet | A KEV, EPSS, Debian tracker or advisory change waits for the re-triage run, or a re-matching or re-triage run is queued or running |
 | `vulnerabilities` | `retriage_failed` | fleet | A re-matching or re-triage run failed and waits for a retry in the dashboard |
 
+**The baseline codes** (`kernel_not_matched` to `baseline_unknown` above; UB-DEVIATIONS, [#388](https://github.com/hostilecity/fleet-cmdb/issues/388), ADR 0036 section 9) compare the host with its distribution's baseline, a file on the server, by the rules of the host page's Baseline panel. They are worked out as you read, from the facts of the host's latest config report, in the statement that reads the counts, and are listed whether or not the part is evaluated. They change no count and no CIS result. A Debian host can have only `apt_sources_outside_baseline`, `security_source_missing`, `vendor_packages_untracked` and `baseline_unknown`. A host with `distribution_not_in_profile` has none, since it has no baseline. What is behind a code (the source, the package, the date) is on the host page, not in this API. Served from the release that contains UB-DEVIATIONS; an older server never lists them, which says nothing about the host.
+
 **Not covered.** These states can leave the counts behind, and no caveat says so, because the server records nothing a read could check cheaply:
 - a host's CIS re-evaluation queued after its operating system changed, until that job has run (it moves no vulnerability count; the owner decided on [#364](https://github.com/hostilecity/fleet-cmdb/issues/364), 2026-12-06, that it gets no marker);
 - a host's re-triage queued before the server was upgraded to the version with `retriage_queued`, until that job has run (seconds, normally): the marker is recorded from the upgrade on;
-- gaps in the advisory data for its backports (packages built from the next release, `~bpo`): data not imported, stale, or naming nothing for a backport's source. The host's Vulnerabilities tab shows these.
+- gaps in the advisory data for its backports (packages built from the next release, `~bpo`): data not imported, stale, or naming nothing for a backport's source. The host's Vulnerabilities tab shows these;
+- on Ubuntu, a flaw in a universe package for which Ubuntu Pro has published no fix: Ubuntu's advisory data may not name it, so a universe package with no finding is not known to have no flaw;
+- the flaws of packages from other sources: vendor repositories, snaps and software installed without apt. The caveats above say that a host has vendor packages, snaps or outside sources, never what is wrong with them. Software installed without apt gives no caveat at all;
+- a deviation newer than the host's latest config report (every 6 hours).
 
 ### State checks
 

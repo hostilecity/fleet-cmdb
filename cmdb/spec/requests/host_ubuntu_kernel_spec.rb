@@ -40,7 +40,7 @@ RSpec.describe "A Ubuntu host's kernel on the Vulnerabilities tab", :signed_in, 
     get "/hosts/#{host.id}/vulnerabilities"
     notice = page.at_css("#kernel_not_matched")
     expect(notice.text.squish).to eq("This host runs a kernel this server does not recognise; its kernel findings may be incomplete. Running 7.1.0-9-generic, which no " \
-                                "installed image of a known kernel source matches. Its kernel packages are triaged as ordinary packages, never Ignorable, and no reboot is suggested for them.")
+                                "installed image of a known kernel source matches. Its kernel packages are triaged as ordinary packages, never Ignorable, and no reboot is suggested for them. See the baseline.")
     expect(response.body.index('id="kernel_not_matched"')).to be < response.body.index('id="buckets_heading"') # above the buckets
     expect(page.at_css("#kernel_list tr.pkg-group")).to be_nil
     expect(page.css("#fix_list tr.pkg-group th a").map(&:text)).to contain_exactly("linux-image-7.0.0-22-generic:amd64", "linux-modules-7.0.0-22-generic:amd64")

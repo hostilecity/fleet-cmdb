@@ -10,7 +10,7 @@
   <td><%= link_to host.name, host_path(host) %><span class="host-line"><%= host.hostname %></span><% if host.tags.any? %><span class="state-note"><% host.tags.each do |t| %><%= link_to t, root_path(tag: t), class: "tag" %><% end %></span><% end %></td>
   <td><%= status_lamp(host) %><%= recovery_badge(host) %><%= likely_terminated_badge(host, cutoff: local_assigns[:terminated_cutoff]) %></td>
   <td class="muted"><%= seen_ago(host.last_seen_at) %></td>
-  <td><%= distribution_label(host) %></td>
+  <td><%= distribution_label(host) %><%= baseline_line(host) %></td>
   <td><%= fleet_cis_cell(host, row, rules_defined) %></td>
   <%# Their lines wrap (class wraps), so the table fits at 1,280 px whatever qualifiers they carry (review of #437). %>
   <td class="wraps"><%= fleet_exposure_cell(host, row, sources: scores[:sources], badges: scores[:badges], package_interval: scores[:package_interval]) %></td>

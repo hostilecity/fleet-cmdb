@@ -143,4 +143,14 @@ module DistributionsHelper
       end
     end
   end
+
+  # The Risk page's qualifier for hosts on a kernel this server does not know (UB-DEVIATIONS #388, approved mockup
+  # ubuntu/risk.html): "kernel findings may be incomplete on 1 Ubuntu 26.04 LTS host (kernel not recognised)".
+  def kernel_tier_qualifiers(totals)
+    totals.filter_map do |distribution, total|
+      next unless total.kernel_unknown.positive?
+
+      "#{VulnerabilityExposure::KERNEL_QUALIFIER} on #{number_with_delimiter(total.kernel_unknown)} #{distribution_group_name(distribution)} #{'host'.pluralize(total.kernel_unknown)} (kernel not recognised)"
+    end
+  end
 end

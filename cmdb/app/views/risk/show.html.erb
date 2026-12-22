@@ -64,7 +64,7 @@
       <span class="nowrap"><%= tier == 4 && totals.tier(4).positive? ? link_to(tier_label(tier), root_path(vulns: "known_exploited")) : tier_label(tier) %> <%= number_with_delimiter(totals.tier(tier)) %></span><%= " · " unless tier.zero? %>
     <% end %>
     <span class="muted">(<%= number_with_delimiter(totals.scored) %> of <%= pluralize(number_with_delimiter(totals.hosts), "active host") %> scored<% if (unscored = totals.hosts - totals.scored).positive? %>; <%= number_with_delimiter(unscored) %> not evaluated or not triaged yet, with no tier<% end %>)</span>
-    <% if (qualifiers = VulnerabilityExposure.qualifiers(signals: @signal_statuses) + tracker_tier_qualifiers(@tracker_profiles)).any? %>
+    <% if (qualifiers = VulnerabilityExposure.qualifiers(signals: @signal_statuses) + tracker_tier_qualifiers(@tracker_profiles) + kernel_tier_qualifiers(@risk.by_distribution)).any? %>
       <span class="state-note" id="tier_qualifiers">Tiers and points: <%= qualifiers.join("; ") %>. A tier is never shown lower for that.</span>
     <% end %>
   </p>

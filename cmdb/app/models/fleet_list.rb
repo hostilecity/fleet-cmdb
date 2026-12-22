@@ -1,5 +1,5 @@
 # The fleet list and its counts (FR-1.5, P1-D02). Built from query parameters so every view is linkable:
-# q (name or hostname), tag, status, distribution (UB-DASH #392), recovery (#232), vulns (VT-SCORES #262; buckets and severities
+# q (name or hostname), tag, status, distribution (UB-DASH #392), baseline (UB-DEVIATIONS #388), recovery (#232), vulns (VT-SCORES #262; buckets and severities
 # since #335), restarts (#251), terminated (#343), sort, dir, and a keyset cursor, after or
 # before (#193). Retired hosts are never
 # listed or counted. A page is 100 rows read in index order after the cursor host (KeysetPage), from each host's
@@ -88,7 +88,13 @@ class FleetList
   # badge setting, which reads "Not known" (review of #305, S6).
   FRESH_REPORT = "EXISTS (SELECT 1 FROM host_package_sets p WHERE p.host_id = summaries.host_id AND p.received_at >= ?)".freeze
 
-  COLUMNS = [ "hosts.*", *FleetCompliance::DISTRIBUTION_COLUMNS, *FleetCompliance::COLUMNS ].freeze
+  # The Baseline filter (UB-DEVIATIONS #388, approved mockup ubuntu/fleet.html): active hosts with any deviation code, "not
+  # known" included, and those outside the fleet profile; not a host whose only note is vendor_packages_untracked. The
+  # partial index host_compliance_summaries_baseline, in name order.
+  BASELINE_FILTERS = { "deviates" => "Deviates or not known" }.freeze
+  OFF_BASELINE = "#{ACTIVE} AND summaries.baseline_state > 0".freeze
+
+  COLUMNS = [ "summaries.baseline_state", "hosts.*", *FleetCompliance::DISTRIBUTION_COLUMNS, *FleetCompliance::COLUMNS ].freeze
 
   # The recovery-mode filter (#232): active hosts that have sent a heartbeat and do not report recovery mode as set up
   # (Host#recovery_mode_coverage :not_set_up, :unchecked, or :not_reported). Matches the partial index
@@ -110,13 +116,14 @@ class FleetList
   # page reads only the flagged hosts, whatever the sort. Ignored while the flag is off (the setting is 0).
   TERMINATED_FILTERS = %w[likely].freeze
 
-  attr_reader :q, :tag, :status, :distribution, :recovery, :vulns, :restarts, :terminated, :sort, :direction
+  attr_reader :q, :tag, :status, :distribution, :baseline, :recovery, :vulns, :restarts, :terminated, :sort, :direction
 
   def initialize(params = {})
     @q = params[:q].to_s.strip.first(100).presence
     @tag = params[:tag].present? ? Host.normalize_tag(params[:tag]) : nil
     @status = STATUSES.key?(params[:status]) ? params[:status] : nil
     @distribution = FleetDistributions.parse(params[:distribution])
+    @baseline = BASELINE_FILTERS.key?(params[:baseline]) ? params[:baseline] : nil
     @recovery = RECOVERY_FILTERS.key?(params[:recovery]) ? params[:recovery] : nil
     @vulns = VULN_FILTERS.key?(params[:vulns]) ? params[:vulns] : nil
     @sort = SORTS.key?(params[:sort]) || RANKED.key?(params[:sort]) ? params[:sort] : "name"
@@ -139,10 +146,11 @@ class FleetList
     summary_filters(scope)
   end
 
-  # The filters that read the summaries alone: status, distribution, vulnerabilities, likely terminated.
+  # The filters that read the summaries alone: status, distribution, baseline, vulnerabilities, likely terminated.
   def summary_filters(scope)
     scope = scope.where(summaries: { status_rank: STATUS_RANKS.fetch(status) }) if status
     scope = scope.where(FleetDistributions.condition(distribution)) if distribution
+    scope = scope.where(OFF_BASELINE) if baseline
     scope = scope.where(VULN_FILTERS.fetch(vulns).last) if vulns
     scope = scope.where(FRESH_REPORT, Time.current - Setting.vulnerability_badges[:report_max_age]) if vulns == "nothing_to_install"
     scope = scope.where(LikelyTerminated::FILTER_SQL, cutoff: @terminated_cutoff) if terminated
@@ -225,10 +233,13 @@ class FleetList
   # A bucket or severity filter: it lists a host not evaluated now for its kept findings only (#335).
   def kept_findings_filter? = BUCKET_FILTERS.key?(vulns) || SEVERITY_FILTERS.key?(vulns)
 
-  def filtered? = q.present? || tag.present? || status.present? || distribution.present? || recovery.present? || vulns.present? || restarts.present? || terminated.present?
+  def filtered? = q.present? || tag.present? || status.present? || distribution.present? || baseline.present? || recovery.present? || vulns.present? || restarts.present? || terminated.present?
 
   # Only the recovery-mode filter is set: an empty list then means every active host is covered (#232).
   def only_recovery_filter? = recovery.present? && only_filter?(:recovery)
+
+  # Only the Baseline filter is set: an empty list then means every host's baseline is known and met (#388).
+  def only_baseline_filter? = baseline.present? && only_filter?(:baseline)
 
   # Only the restart filter is set: an empty list then means no agent is in a restart loop (#251).
   def only_restart_filter? = restarts.present? && only_filter?(:restarts)
@@ -236,7 +247,7 @@ class FleetList
   # Only the "Likely terminated" filter is set: an empty list then means no host is flagged (#343).
   def only_terminated_filter? = terminated.present? && only_filter?(:terminated)
 
-  def only_filter?(name) = (%i[q tag status distribution recovery vulns restarts terminated] - [ name ]).all? { |other| public_send(other).blank? }
+  def only_filter?(name) = (%i[q tag status distribution baseline recovery vulns restarts terminated] - [ name ]).all? { |other| public_send(other).blank? }
 
   # Whether the page was asked for by a cursor (Previous or Next), so an empty page may only mean its hosts moved on.
   def cursor? = @cursor.any?
@@ -245,12 +256,12 @@ class FleetList
   # Work sort highest first only). A new sort starts at the first page.
   def sort_params(column)
     dir = RANKED.key?(column) || (sort == column && direction == "asc") ? "desc" : "asc"
-    { q:, tag:, status:, distribution:, recovery:, vulns:, restarts:, terminated:, sort: column, dir: (dir unless RANKED.key?(column)) }.compact
+    { q:, tag:, status:, distribution:, baseline:, recovery:, vulns:, restarts:, terminated:, sort: column, dir: (dir unless RANKED.key?(column)) }.compact
   end
 
   # The filters and sort, defaults left out, for the pager's links (which add a cursor) and the first page.
   def list_params
-    { q:, tag:, status:, distribution:, recovery:, vulns:, restarts:, terminated:, sort: (sort unless sort == "name"), dir: (direction unless direction == "asc" || RANKED.key?(sort)) }.compact
+    { q:, tag:, status:, distribution:, baseline:, recovery:, vulns:, restarts:, terminated:, sort: (sort unless sort == "name"), dir: (direction unless direction == "asc" || RANKED.key?(sort)) }.compact
   end
 
   def aria_sort(column)

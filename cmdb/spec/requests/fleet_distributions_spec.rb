@@ -47,10 +47,10 @@ RSpec.describe "Distributions in the fleet views", :signed_in, type: :request do
     it "shows each host's distribution by the fleet profile's name, a Pro host under its release" do
       get "/"
       expect(page.css("thead th").map { |th| words(th) }).to eq([ "Name", "Status", "Last seen", "Distribution", "CIS pass rate", "Exposure", "Work", "Agent" ])
-      expect(fleet_cells(debian)[3]).to eq([ "Debian 13" ])
-      expect(fleet_cells(ubuntu)[3]).to eq([ "Ubuntu 26.04 LTS" ])
+      expect(fleet_cells(debian)[3]).to eq([ "Debian 13", "Baseline not known" ]) # no config report (UB-DEVIATIONS)
+      expect(fleet_cells(ubuntu)[3]).to eq([ "Ubuntu 26.04 LTS", "Baseline not known" ])
       expect(page.at_css("tr#row_host_#{ubuntu.id}").text).not_to include("Pro")
-      expect(fleet_cells(fresh)[3]).to eq([ "Not reported" ])
+      expect(fleet_cells(fresh)[3]).to eq([ "Not reported", "Baseline not known" ])
       expect(page.at_css("tr#row_host_#{pending.id} td:nth-child(4) .unavailable").text).to eq("Not reported")
     end
 
@@ -487,7 +487,7 @@ RSpec.describe "Distributions in the fleet views", :signed_in, type: :request do
       expect(row.at_css("th a")).to be_nil
       expect(cell_words(row)).to eq([ "Not known yet", "1", "1", "0", "1", "0", "0", "Being copied into the summaries after the upgrade; not counted by distribution yet" ])
       get "/"
-      expect(fleet_cells(ubuntu)[3]).to eq([ "Not known yet" ])
+      expect(fleet_cells(ubuntu)[3]).to eq([ "Not known yet", "Baseline not known" ])
       expect(page.at_css("tr#row_host_#{ubuntu.id} td:nth-child(4) .unavailable")).to be_present
     end
 

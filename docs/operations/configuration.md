@@ -85,6 +85,17 @@ The KEV catalog measured 1 to 2 MB of JSON (1,748 entries in October 2026). The 
 
 The refreshes need outbound HTTPS from the server to `storage.googleapis.com` (OSV), `security-metadata.canonical.com` (Ubuntu's OSV archive and Ubuntu's triage) and `security-tracker.debian.org` (Debian triage), and for the exploitation signals to `raw.githubusercontent.com` (KEV; `www.cisa.gov` with the alternative URL) and `epss.empiricalsecurity.com` (EPSS) plus any host in `FLEET_EPSS_REDIRECT_HOSTS`. Without it, set the URLs empty and import the files by hand (`cmdb/README.md`, [health-and-jobs.md](health-and-jobs.md#exploitation-signals)).
 
+## The baseline
+
+Each host is compared with its release's baseline file, `cmdb/config/baselines/ubuntu-26.04.yml` or `debian-13.yml` (UB-DEVIATIONS, [ADR 0036](../decisions/0036-ubuntu-2604-lts.md) section 9). The files are part of the image and change by pull request; a malformed one stops the server from starting. They allow the distribution's own archive hosts: `archive.ubuntu.com`, `security.ubuntu.com` and `ports.ubuntu.com`; `deb.debian.org` and `security.debian.org`. The two settings add your mirrors, and are optional.
+
+| Setting | Default | |
+|---|---|---|
+| `FLEET_UBUNTU_APT_HOSTS` | none | Mirrors of Ubuntu's archive that Ubuntu VMs may install from, besides Ubuntu's own hosts: host names separated by commas, with `:port` when the source has one. Exact names only, so a country mirror (`us.archive.ubuntu.com`) or a caching proxy is listed by its own name. A source from any other host is listed under "Package sources outside the baseline". Anything but host names stops the server at boot |
+| `FLEET_DEBIAN_APT_HOSTS` | none | The same for mirrors of Debian's archive |
+
+A host is compared with these hosts when its page is opened, so a change shows at once there and in the operator API. The fleet list's Baseline filter follows with each host's next config report.
+
 ## Agent API and enrollment
 
 | Setting | Default | |

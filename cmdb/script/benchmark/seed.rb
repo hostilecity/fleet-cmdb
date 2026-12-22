@@ -216,8 +216,8 @@ module FleetBenchmark
     def current_state
       copy("host_inventories", "host_id", "stable, volatile, warnings, stable_hash, gen_random_uuid(), schema_version, collected_at, received_at, created_at, updated_at",
            columns: "stable, volatile, warnings, stable_hash, report_id, schema_version, collected_at, received_at, created_at, updated_at")
-      copy("host_configs", "host_id", "facts, content_hash, state_counts, manifest_version, ignored_keys, gen_random_uuid(), schema_version, collected_at, received_at, created_at, updated_at",
-           columns: "facts, content_hash, state_counts, manifest_version, ignored_keys, report_id, schema_version, collected_at, received_at, created_at, updated_at")
+      copy("host_configs", "host_id", "facts, content_hash, baseline_state, state_counts, manifest_version, ignored_keys, gen_random_uuid(), schema_version, collected_at, received_at, created_at, updated_at",
+           columns: "facts, content_hash, baseline_state, state_counts, manifest_version, ignored_keys, report_id, schema_version, collected_at, received_at, created_at, updated_at")
       copy("host_package_sets", "host_id",
            "manager, unsupported_reason, package_count, content_hash, warnings, gen_random_uuid(), schema_version, collected_at, received_at, created_at, updated_at, skipped, package_set_id",
            columns: "manager, unsupported_reason, package_count, content_hash, warnings, report_id, schema_version, collected_at, received_at, created_at, updated_at, skipped, package_set_id")

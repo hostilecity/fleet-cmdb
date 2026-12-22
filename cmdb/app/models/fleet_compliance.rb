@@ -81,7 +81,7 @@ class FleetCompliance
   # One host's compliance, as the fleet list and the Risk page show it. cis and vulns are { severity => open count };
   # buckets { bucket => open count }; scores its VulnerabilityExposure::Scores.
   Row = Data.define(:host, :cis_passed, :cis_counted, :cis, :vulns, :vulns_evaluated, :vuln_reason, :vuln_ecosystem,
-                    :config_received_at, :packages_received_at, :kept_from_at, :buckets, :scores, :reenrolled) do
+                    :config_received_at, :packages_received_at, :kept_from_at, :kernel_not_matched, :buckets, :scores, :reenrolled) do
     def cis_evaluated? = cis_counted.positive?
     def pass_rate = cis_evaluated? ? cis_passed.fdiv(cis_counted) : nil
     def cis_failed = cis.values.sum
@@ -142,7 +142,7 @@ class FleetCompliance
 
     ActiveRecord::Associations::Preloader.new(records: hosts, associations: :liveness).call # the status lamps
     details = Host.where(id: hosts.map(&:id)).joins(DETAILS)
-                  .pluck(:id, "hve.state", "hve.reason", "hve.ecosystem", "hc.received_at", "hps.received_at", KEPT_FROM_AT, Arel.sql(HostEvidence::FLEET_LIST)).to_h { |id, *rest| [ id, rest ] }
+                  .pluck(:id, "hve.state", "hve.reason", "hve.ecosystem", "hc.received_at", "hps.received_at", KEPT_FROM_AT, "hve.kernel_not_matched", Arel.sql(HostEvidence::FLEET_LIST)).to_h { |id, *rest| [ id, rest ] }
     unmatched = hosts.reject { |host| details.dig(host.id, 0) }.map(&:id)
     contexts = unmatched.empty? ? {} : HostContext.load(unmatched).index_by(&:host_id)
     hosts.to_h { |host| [ host.id, row(host, details.fetch(host.id), contexts[host.id]) ] }
@@ -159,12 +159,12 @@ class FleetCompliance
   CIS_DETAILS = "LEFT JOIN host_inventories inv ON inv.host_id = hosts.id #{REPORTS}".freeze
 
   def self.row(host, details, context)
-    vuln_state, vuln_reason, vuln_ecosystem, config_received_at, packages_received_at, kept_from_at, reenrolled = details
+    vuln_state, vuln_reason, vuln_ecosystem, config_received_at, packages_received_at, kept_from_at, kernel_not_matched, reenrolled = details
     cis = CIS_SEVERITIES.index_with { |s| host.public_send(:"cis_#{s}") }
     vulns = VULN_SEVERITIES.index_with { |s| host.public_send(:"vuln_#{s}") }
     Row.new(host:, cis_passed: host.cis_passed, cis_counted: host.cis_passed + host.cis_failed + host.cis_not_readable, cis:, vulns:,
             vulns_evaluated: host.vuln_evaluated, vuln_reason: vuln_state ? vuln_reason : context&.reason,
-            vuln_ecosystem: vuln_ecosystem || context&.ecosystem, config_received_at:, packages_received_at:, kept_from_at:,
+            vuln_ecosystem: vuln_ecosystem || context&.ecosystem, config_received_at:, packages_received_at:, kept_from_at:, kernel_not_matched:,
             buckets: BUCKETS.transform_values { |column| host.public_send(column) },
             scores: VulnerabilityExposure::Scores.from(host, packages_received_at:), reenrolled:)
   end
