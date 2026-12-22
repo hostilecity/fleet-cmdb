@@ -7,7 +7,7 @@
 //!
 //! 1. the manifest's signature verifies against one of the release public keys built into the agent
 //!    ([`embedded_keys`]: the current key and, during a rotation, the next one), in minisign's
-//!    pre-hashed mode (legacy signatures are refused);
+//!    pre-hashed mode (legacy signatures, and any algorithm but Ed25519, are refused);
 //! 2. the manifest is well formed: the expected format tag, a strict SemVer version, this agent's only
 //!    target ([`TARGET`], DEC-01), a SHA-256, and a size within [`MAX_BINARY_BYTES`]; and
 //! 3. the binary has exactly that size and SHA-256.
@@ -43,6 +43,10 @@ pub const MANIFEST_FORMAT: &str = "fleet-agent-release-manifest/1";
 /// Largest manifest or signature file read. Both are a few hundred bytes.
 const MAX_MANIFEST_BYTES: u64 = 4 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 4 * 1024;
+
+/// How much of a signature file is read. More than is ever accepted ([`MAX_SIGNATURE_BYTES`]): a
+/// post-quantum minisign signature is about 10.5 KiB, and must be read to be refused by name (#450).
+pub const MAX_SIGNATURE_READ_BYTES: u64 = 16 * 1024;
 
 /// Largest binary a manifest may describe. Release binaries are a few MiB.
 pub const MAX_BINARY_BYTES: u64 = 64 * 1024 * 1024;
@@ -82,7 +86,8 @@ pub struct ReleaseKey {
 }
 
 /// Parses one key file: `#` lines and blank lines are ignored; what is left is either nothing (no key)
-/// or exactly a minisign public key (an `untrusted comment:` line and the base64 key line).
+/// or exactly a minisign Ed25519 public key (an `untrusted comment:` line and the base64 key line).
+/// The library also reads SLH-DSA keys; one in a key file would make the agent accept that algorithm.
 fn parse_key_file(text: &str) -> Result<Option<PublicKey>, String> {
     let lines: Vec<&str> = text
         .lines()
@@ -92,15 +97,82 @@ fn parse_key_file(text: &str) -> Result<Option<PublicKey>, String> {
     match lines.as_slice() {
         [] => Ok(None),
         [comment, key] if comment.starts_with("untrusted comment:") => {
-            PublicKey::decode(&format!("{comment}\n{key}\n"))
-                .map(Some)
-                .map_err(|e| format!("not a minisign Ed25519 public key ({e})"))
+            let decoded = PublicKey::decode(&format!("{comment}\n{key}\n"))
+                .map_err(|e| format!("not a minisign Ed25519 public key ({e})"))?;
+            match Header::read(key).and_then(|header| header.unsupported_algorithm()) {
+                Some(algorithm) => Err(format!(
+                    "not a minisign Ed25519 public key (it is for {algorithm})"
+                )),
+                None => Ok(Some(decoded)),
+            }
         }
         _ => Err("expected the two lines of a minisign .pub file".into()),
     }
 }
 
+/// What a minisign key or signature line starts with: the algorithm's two letters and the key id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Header {
+    algorithm: [u8; 2],
+    key_id: [u8; 8],
+}
+
+impl Header {
+    /// Reads the first 10 bytes of a base64 line. The library does not say which algorithm or key id it
+    /// read. Used for messages and to check the key files, never to accept a signature.
+    fn read(line: &str) -> Option<Self> {
+        let mut bytes = [0u8; 10];
+        let (mut acc, mut bits, mut len) = (0u32, 0, 0);
+        for c in line.bytes() {
+            let value = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => return None,
+            };
+            acc = acc << 6 | u32::from(value);
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                bytes[len] = (acc >> bits) as u8;
+                len += 1;
+                if len == bytes.len() {
+                    let [a, b, key_id @ ..] = bytes;
+                    return Some(Self {
+                        algorithm: [a, b],
+                        key_id,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    /// The algorithm's name, unless it is Ed25519 (`Ed`, or `ED` for a pre-hashed signature).
+    fn unsupported_algorithm(self) -> Option<String> {
+        match &self.algorithm {
+            b"Ed" | b"ED" => None,
+            b"SL" => Some("SLH-DSA (post-quantum)".into()),
+            other => Some(format!("an unknown algorithm \"{}\"", other.escape_ascii())),
+        }
+    }
+}
+
+/// The key id in a key file's text, if it holds a key.
+fn key_id(text: &str) -> Option<[u8; 8]> {
+    text.lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty() && !line.starts_with('#'))
+        .and_then(Header::read)
+        .map(|header| header.key_id)
+}
+
 fn keys_from(current: &str, next: &str) -> Result<Vec<ReleaseKey>, String> {
+    // A signature names its key by id, so two keys must not share one: then at most one key can judge a
+    // signature, and trying the other after it failed can never accept it.
+    let same_id = key_id(current).is_some_and(|id| key_id(next) == Some(id));
     let current = parse_key_file(current).map_err(|e| format!("current release key: {e}"))?;
     let next = parse_key_file(next).map_err(|e| format!("next release key: {e}"))?;
     let mut keys = Vec::new();
@@ -108,6 +180,9 @@ fn keys_from(current: &str, next: &str) -> Result<Vec<ReleaseKey>, String> {
         (None, Some(_)) => return Err("a next release key without a current one".into()),
         (Some(current), Some(next)) if current == next => {
             return Err("the current and next release keys are the same key".into());
+        }
+        (Some(_), Some(_)) if same_id => {
+            return Err("the current and next release keys have the same key id".into());
         }
         (current, next) => {
             if let Some(key) = current {
@@ -160,6 +235,10 @@ pub enum Refusal {
     /// This binary has no release key (none generated yet, or a build error).
     NoKeys(String),
     MalformedSignature,
+    /// The signature file is larger than any Ed25519 signature this agent accepts.
+    OversizedSignature,
+    /// A minisign signature by an algorithm other than Ed25519, named.
+    UnsupportedAlgorithm(String),
     /// A minisign signature in the legacy, not pre-hashed, mode.
     LegacySignature,
     /// Signed by a key that is not built into this agent.
@@ -179,6 +258,14 @@ impl fmt::Display for Refusal {
         match self {
             Self::NoKeys(why) => write!(f, "this agent has no usable release key: {why}"),
             Self::MalformedSignature => f.write_str("the signature is not a minisign signature"),
+            Self::OversizedSignature => write!(
+                f,
+                "the signature file is larger than {MAX_SIGNATURE_BYTES} bytes"
+            ),
+            Self::UnsupportedAlgorithm(algorithm) => write!(
+                f,
+                "the signature uses {algorithm}; this agent accepts only Ed25519 signatures"
+            ),
             Self::LegacySignature => {
                 f.write_str("the signature uses minisign's legacy mode, which is not accepted")
             }
@@ -222,29 +309,42 @@ pub fn verify_manifest(
             "no release public key is built into this binary".into(),
         ));
     }
-    let signature = std::str::from_utf8(signature)
-        .ok()
-        .and_then(|text| Signature::decode(text).ok())
-        .ok_or(Refusal::MalformedSignature)?;
-    let mut role = None;
+    let text = std::str::from_utf8(signature).map_err(|_| Refusal::MalformedSignature)?;
+    let decoded = Signature::decode(text);
+    // Only a signature the library read as minisign's is named by its algorithm; anything else is junk.
+    // Every key is an Ed25519 key ([`parse_key_file`]), so no key could verify another algorithm.
+    if matches!(
+        decoded,
+        Ok(_) | Err(minisign_verify::Error::UnsupportedAlgorithm)
+    ) && let Some(algorithm) = text
+        .lines()
+        .nth(1)
+        .and_then(Header::read)
+        .and_then(Header::unsupported_algorithm)
+    {
+        return Err(Refusal::UnsupportedAlgorithm(algorithm));
+    }
+    if signature.len() as u64 > MAX_SIGNATURE_BYTES {
+        return Err(Refusal::OversizedSignature);
+    }
+    let decoded = decoded.map_err(|_| Refusal::MalformedSignature)?;
+    // Every key is tried. The reason given is that of the key the signature names, if it names one.
+    let mut refusal = Refusal::UnknownKey;
     for key in keys {
-        match key.key.verify(manifest, &signature, false) {
+        match key.key.verify(manifest, &decoded, false) {
             Ok(()) => {
-                role = Some(key.role);
-                break;
+                return Ok(Verified {
+                    manifest: parse_manifest(manifest)?,
+                    key: key.role,
+                });
             }
-            Err(minisign_verify::Error::UnexpectedKeyId) => continue,
-            Err(minisign_verify::Error::UnexpectedAlgorithm) => {
-                return Err(Refusal::LegacySignature);
-            }
-            Err(_) => return Err(Refusal::BadSignature),
+            Err(minisign_verify::Error::UnexpectedKeyId) => {}
+            // Both are Ed25519, so this is the legacy mode, which `false` above refuses.
+            Err(minisign_verify::Error::UnexpectedAlgorithm) => refusal = Refusal::LegacySignature,
+            Err(_) => refusal = Refusal::BadSignature,
         }
     }
-    let key = role.ok_or(Refusal::UnknownKey)?;
-    Ok(Verified {
-        manifest: parse_manifest(manifest)?,
-        key,
-    })
+    Err(refusal)
 }
 
 /// Parses and checks a manifest. Only called once its signature has verified.
@@ -417,7 +517,7 @@ fn verify_files_with(
     binary: &Path,
 ) -> Result<Verified, Failure> {
     let manifest_bytes = read_small("manifest", manifest, MAX_MANIFEST_BYTES)?;
-    let signature_bytes = read_small("signature", signature, MAX_SIGNATURE_BYTES)?;
+    let signature_bytes = read_small("signature", signature, MAX_SIGNATURE_READ_BYTES)?;
     let verified =
         verify_manifest(&manifest_bytes, &signature_bytes, keys).map_err(Failure::Refused)?;
     let cannot_read = |e: io::Error| {

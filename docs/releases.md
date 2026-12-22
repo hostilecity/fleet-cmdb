@@ -35,13 +35,13 @@ No other field is allowed. The signature covers the exact bytes of the file, so 
 
 ### The signature
 
-The manifest is signed with [minisign](https://jedisct1.github.io/minisign/): Ed25519 over the BLAKE2b-512 hash of the file (minisign's default, pre-hashed mode), plus a second Ed25519 signature over the first one and the *trusted comment*, so the comment (`fleet-agent <version> <target> release manifest`) cannot be altered either. The `.minisig` file is minisign's standard four-line format, and the public keys are minisign's standard `.pub` files. minisign's legacy, not pre-hashed, mode is refused. Why minisign rather than another format: [ADR 0021](decisions/0021-release-signature-format.md).
+The manifest is signed with [minisign](https://jedisct1.github.io/minisign/): Ed25519 over the BLAKE2b-512 hash of the file (minisign's default, pre-hashed mode), plus a second Ed25519 signature over the first one and the *trusted comment*, so the comment (`fleet-agent <version> <target> release manifest`) cannot be altered either. The `.minisig` file is minisign's standard four-line format, and the public keys are minisign's standard `.pub` files. minisign's legacy, not pre-hashed, mode is refused, and so is every algorithm but Ed25519, such as minisign 2's post-quantum SLH-DSA; the agent's refusal names the algorithm. Why minisign rather than another format: [ADR 0021](decisions/0021-release-signature-format.md).
 
 ### What an agent accepts
 
 The agent code is `agent/src/release/`; the updater (`agent/src/update/`, P1-AGENT-UPDATE) and `fleet-agent verify-release` both use it. A release is accepted only if, in this order:
 
-1. the signature verifies against one of the release public keys built into the agent (below);
+1. the signature file is at most 4 KiB, and the signature verifies against one of the release public keys built into the agent (below), each of which is tried;
 2. the manifest then parses and follows every rule in the table above;
 3. the binary has exactly the manifest's size and SHA-256.
 
@@ -97,7 +97,7 @@ The keys in the repository today, to compare by hand (a key ID is chosen when th
 
 The same table is in [install-agent.md](operations/install-agent.md#install-one-vm-approved-in-the-dashboard). Server CI fails if either differs from the files (`cmdb/spec/services/releases/repository_keys_spec.rb`), so a rotation updates them in the same pull request.
 
-Each `.pub` file is either exactly the two lines minisign writes, or only `#` comment lines, meaning no key. Until the owner generates the first key the files hold no key: then the agent accepts no release, the release workflow refuses to run, and Agent CI still passes (its dry run uses a throwaway key).
+Each `.pub` file is either exactly the two lines minisign writes, or only `#` comment lines, meaning no key. The agent accepts only Ed25519 keys here, and the two keys must have different key IDs. Until the owner generates the first key the files hold no key: then the agent accepts no release, the release workflow refuses to run, and Agent CI still passes (its dry run uses a throwaway key).
 
 A private key is never committed, never printed in CI, and never used in tests: the tests and the CI dry run generate throwaway keys and discard them. The next private key is not stored in GitHub at all until a rotation makes it current, so a compromise of GitHub cannot reach it.
 
