@@ -67,7 +67,16 @@ class FleetRisk
     [ :in_grace, "count(*) FILTER (WHERE #{SCORED} AND #{SHOWN} AND #{IN_GRACE})" ],
     [ :withheld, "count(*) FILTER (WHERE #{SCORED} AND NOT COALESCE(#{SHOWN}, false))" ]
   ].freeze
-  Totals = Data.define(*TOTALS.map(&:first)) do
+  # The oldest and newest evaluation the kept findings of the group's hosts not evaluated now are from, the first and last
+  # profile by name, and how many of those hosts have no stored time (#447), from the same statement. Not counts or sums,
+  # so not in TOTALS: a group's own, nil for the fleet. min and max, not DISTINCT, so the scan still runs in parallel.
+  KEPT_FROM = HostVulnerabilityEvaluation.kept_from_sql("evaluations")
+  KEPT = "NOT summaries.vuln_evaluated AND summaries.vuln_open > 0".freeze
+  KEPT_COLUMNS = [ *%i[at ecosystem].flat_map { |value| %w[min max].map { |edge| "#{edge}(#{KEPT_FROM[value]}) FILTER (WHERE #{KEPT})" } },
+                   "count(*) FILTER (WHERE #{KEPT} AND (#{KEPT_FROM[:at]}) IS NULL)" ].freeze
+  Kept = Data.define(:first_at, :last_at, :first_ecosystem, :last_ecosystem, :undated)
+
+  Totals = Data.define(*TOTALS.map(&:first), :kept) do
     def not_evaluated = hosts - evaluated
     def bucket(name) = public_send(name.to_sym)
     def bucket_hosts(name) = public_send(:"#{name}_hosts")
@@ -169,12 +178,14 @@ class FleetRisk
   # not ROLLUP, so the scan can run in parallel as the ungrouped sum did.
   def grouped_totals
     @grouped_totals ||= begin
-      sql = ApplicationRecord.sanitize_sql_array([ "SELECT summaries.distribution, #{TOTALS.map(&:last).join(', ')} " \
+      sql = ApplicationRecord.sanitize_sql_array([ "SELECT summaries.distribution, #{[ *TOTALS.map(&:last), *KEPT_COLUMNS ].join(', ')} " \
                                                    "FROM #{FROM} WHERE #{ACTIVE} GROUP BY summaries.distribution", binds ])
-      groups = ApplicationRecord.connection.select_rows(sql).to_h { |distribution, *values| [ distribution, values.map(&:to_i) ] }
+      rows = ApplicationRecord.connection.select_all(sql).cast_values.to_h { |distribution, *values| [ distribution, values ] }
+      groups = rows.transform_values { |values| values.first(TOTALS.size).map(&:to_i) }
+      kept = rows.transform_values { |values| Kept.new(*values.drop(TOTALS.size)) }
       all = groups.values.transpose.map(&:sum).presence || Array.new(TOTALS.size, 0)
       { all:, **groups.sort_by { |key, _| FleetCompliance.distribution_rank(key) }.to_h }
-        .transform_values { |values| Totals.new(**TOTALS.map(&:first).zip(values).to_h) }
+        .to_h { |key, values| [ key, Totals.new(**TOTALS.map(&:first).zip(values).to_h, kept: kept[key]) ] }
     end
   end
 

@@ -663,6 +663,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
     t.datetime "retriage_requested_at"
     t.boolean "kernel_not_matched"
     t.string "kernel_release", limit: 256
+    t.datetime "kept_from_at"
+    t.string "kept_from_ecosystem", limit: 64
     t.index ["host_id"], name: "index_host_vulnerability_evaluations_on_host_id", unique: true
     t.index ["package_set_id"], name: "index_host_vulnerability_evaluations_on_package_set_id"
     t.check_constraint "(state::text = 'not_evaluated'::text) = (reason IS NOT NULL)", name: "host_vulnerability_evaluations_reason_iff_not_evaluated"

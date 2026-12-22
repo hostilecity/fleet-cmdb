@@ -1,7 +1,8 @@
 <%# The heading and the bucket strip (VT-HOST-TAB #260, VT-D04; mockup host-vulns.html): the four bucket counts (findings,
     over the whole open list whatever the filters) as links to their sections, and a proportion bar with its text
     equivalent. A finding with no bucket yet (the upgrade's background re-triage has not reached the host, #277 item 15)
-    is counted as "Not triaged yet", never as 0 in every bucket. locals: host, counts, open, work, link_params, bucket. %>
+    is counted as "Not triaged yet", never as 0 in every bucket. locals: host, counts, open, work, link_params, bucket, summary.
+    A host not evaluated now (#447; approved mockup ubuntu/states.html#off-profile): each card says when its findings were last checked. %>
 <% untriaged = counts["untriaged"] %>
 <% names = VulnerabilityTriage::BUCKETS.keys %>
 <% to = ->(name) { vulnerabilities_host_path(host, link_params.except(:bucket, :rule).merge(bucket: (name unless bucket == name)).compact.merge(anchor: HostVulnerabilitiesHelper::BUCKET_IDS.fetch(name))) } %>
@@ -18,6 +19,12 @@
                 "low_risk" => "no fix; local only, needs a login or a user's action, low severity or minor, nothing known, or under a recorded control", "ignorable" => "does not apply here" } %>
     <% act = { "fix" => (kernel.any? && upgrades.positive? ? "Upgrade, then reboot" : kernel.any? ? "Reboot" : "Upgrade"),
                "attention" => "#{pluralize(work.decisions_due, 'needs', plural: 'need')} a decision", "low_risk" => "Watch", "ignorable" => "Nothing to do" } %>
+    <% if !summary.vulnerabilities_evaluated? %>
+      <% kept_at, = summary.kept_from %>
+      <% what = names.index_with(kept_at ? "as of #{kept_date(kept_at)}, not re-checked" : "from its last evaluation, not re-checked") %>
+      <% act = act.merge("fix" => counts["fix"].zero? ? "None then" : "Check by hand") %>
+      <% act = act.merge("attention" => "None then") if counts["attention"].zero? %>
+    <% end %>
     <% names.each do |name| %>
       <%= link_to to.(name), class: HostVulnerabilitiesHelper::BUCKET_CLASSES.fetch(name), "aria-current": (bucket == name ? "true" : nil) do %><%= bucket_tag(name) %><span class="count"><%= number_with_delimiter(counts[name]) %></span><span class="what"><%= what.fetch(name) %></span><span class="act"><%= act.fetch(name) %></span><% if bucket == name %><span class="visually-hidden"> (shown alone; select to show every bucket)</span><% end %><% end %>
     <% end %>

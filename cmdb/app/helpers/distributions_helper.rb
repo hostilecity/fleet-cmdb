@@ -70,7 +70,19 @@ module DistributionsHelper
     FleetDistributions::UNSYNCED => "Being copied into the summaries after the upgrade; not counted by distribution yet"
   }.freeze
   def distribution_group_reason(distribution, group)
-    safe_join([ (tag.span("Not evaluated", class: "not-eval") if group.evaluated.zero?), tag.span(GROUP_REASONS.fetch(distribution), class: "reason-line") ].compact)
+    reason = GROUP_REASONS.fetch(distribution)
+    reason = reason.sub("last evaluation", "last evaluation #{kept_group_dates(group.kept)}") if distribution == Ecosystems::DISTRIBUTION_OTHER && group.kept&.first_at
+    safe_join([ (tag.span("Not evaluated", class: "not-eval") if group.evaluated.zero?), tag.span(reason, class: "reason-line") ].compact)
+  end
+
+  # When a group's kept findings were last checked (#447; approved mockup ubuntu/risk.html): "as Ubuntu 26.04 LTS
+  # (2026-11-30)", with the first and last day when its hosts differ, no release when they were evaluated as different
+  # ones, and how many hosts have no stored date, so a date never stands for them.
+  def kept_group_dates(kept)
+    names = [ kept.first_ecosystem, kept.last_ecosystem ].uniq.map { |profile| Ecosystems.distribution_name(profile) }.uniq
+    days = [ kept.first_at, kept.last_at ].map { |time| kept_date(time) }.uniq.join(" to ")
+    undated = "; no date for #{pluralize(number_with_delimiter(kept.undated), 'host')}" if kept.undated.positive?
+    "#{"as #{names.first} " if names.one?}(#{days}#{undated})"
   end
 
   # Data sources' "Hosts using it" cell: the active hosts on a fleet release, linked to the same set on Compliance (owner

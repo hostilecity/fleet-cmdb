@@ -99,13 +99,16 @@ module ExposureHelper
 
   # A host outside the fleet profile (UB-DASH; approved mockups ubuntu/fleet.html and states.html#off-profile): "Not
   # evaluated" with the release and why, never a tier or 0 points (honesty rule 1), and the findings kept from its last
-  # evaluation, which are not re-checked (owner decision 16, ADR 0036 section 1). The date of that evaluation is not
-  # stored, so the cell says "its last evaluation" where the mockup draws a date.
+  # evaluation, which are not re-checked (owner decision 16, ADR 0036 section 1), with that evaluation's date (#447), or
+  # "its last evaluation" when the server did not store it.
   def off_profile_exposure(host, row)
-    kept = row.vulns_open.positive? ? [ "#{pluralize(number_with_delimiter(row.vulns_open), 'finding')} kept", "from its last evaluation,", "not re-checked" ] : []
+    kept = row.vulns_open.positive? ? [ "#{pluralize(number_with_delimiter(row.vulns_open), 'finding')} kept", "from #{row.kept_from_at ? kept_date(row.kept_from_at) : 'its last evaluation'},", "not re-checked" ] : []
     safe_join([ tag.span(safe_join([ "Not evaluated", tag.span(": not in the fleet profile", class: "visually-hidden") ]), class: "not-eval"),
                 tag.span("#{host_release(host)}: not in the fleet profile", class: "reason-line"), *kept.map { |line| tag.span(line, class: "rate-detail") } ])
   end
+
+  # The day kept findings were last checked, "2026-11-30" (UTC, as every time here; approved mockups ubuntu/fleet.html, #447).
+  def kept_date(time) = time.utc.to_date.iso8601
 
   # The run badge, or why it is withheld (withheld: true to say so; the fleet list leaves it out), or nil when the host
   # has no run.

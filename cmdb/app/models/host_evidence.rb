@@ -58,10 +58,14 @@ module HostEvidence
   # which they are still re-triaged while kept, and the matcher leaves both as they are for this reason. Its CIS results
   # become not evaluated through the evaluator, which records none of it in the history and keeps each one's last recorded
   # result for the new machine's to be compared with.
+  # When the host was last evaluated, and as which profile, is kept with its findings (#447): the row's old values are read on
+  # the right-hand side, so an evaluated row gives its own and one already not evaluated keeps what it has.
   def begin!(host)
+    kept = HostVulnerabilityEvaluation.kept_from_sql("host_vulnerability_evaluations").transform_values { |sql| Arel.sql(sql) }
     HostVulnerabilityEvaluation.where(host_id: host.id)
                                .update_all(state: "not_evaluated", reason: REASON, detail: DETAIL, not_evaluated: [], not_evaluated_count: 0,
-                                           kernel_not_matched: nil, kernel_release: nil, updated_at: Time.current)
+                                           kernel_not_matched: nil, kernel_release: nil, kept_from_at: kept[:at], kept_from_ecosystem: kept[:ecosystem],
+                                           updated_at: Time.current)
     CisEvaluation.evaluate!([ host.id ])
     sync_rule_counts!(host.id)
   end

@@ -264,13 +264,119 @@ RSpec.describe "Distributions in the fleet views", :signed_in, type: :request do
         expect(page.at_css("#host_summary").text).not_to include("Not triaged yet", "Not counted yet", "re-triage")
       end
       expect(words(page.at_css("#not_evaluated"))).to start_with("Not evaluated. #{reason} This is not \"no findings\". Inventory, package and config reports go on as before. " \
-                                                                 "The 2 findings below are kept from its last evaluation and are not re-checked")
+                                                                 "The 2 findings below are kept from its last evaluation as Debian 13 (#{HostVulnerabilityEvaluation.find_by!(host: debian).evaluated_at.utc.strftime('%Y-%m-%d %H:%M UTC')}) and are not re-checked")
       expect(page.at_css("#score")).to be_nil
       # After the match, the same words: the tab no longer depends on which of the two said it first.
       HostVulnerabilityEvaluation.where(host_id: debian.id).update_all(state: "not_evaluated", reason: "unmapped_distribution", detail: "ubuntu 26.10 is not in the fleet profile (DEC-01).")
       expect(paths.map { |path| capture_sql { get path }.size }).to eq(statements) # the same statements as once matching says so
       expect(words(page.at_css("#not_evaluated"))).to start_with("Not evaluated. #{reason}")
       expect(cell_words(page.at_css("#glance_exposure"))).to include(reason)
+    end
+  end
+
+  # #447 (approved mockups ubuntu/fleet.html, risk.html, states.html#off-profile): a host not evaluated now keeps the time
+  # and profile of the evaluation its findings are from, through matching's own writes.
+  describe "the date of kept findings" do
+    let(:evaluated_on) { Time.utc(2026, 11, 30, 6, 10) }
+
+    # Matched on 2026-11-30 as os, then upgraded in place to a release outside the profile and matched again, twice.
+    def upgraded_host(name, os: ubuntu_os, at: evaluated_on)
+      host = enrolled_host(name:, hostname: "#{name.parameterize}.example.lan").first
+      record_heartbeat(host)
+      record_inventory(host, os:)
+      report_packages(host, [ [ "openssl", "3.5.0-1", "openssl" ] ])
+      VulnerabilityMatcher.match!([ host.id ], now: at)
+      record_inventory(host, os: off_profile_os)
+      [ 1.day, 2.days ].each { |later| VulnerabilityMatcher.match!([ host.id ], now: at + later) }
+      host
+    end
+
+    def risk_row = words(page.css("#by_distribution tbody tr").find { |tr| tr.text.include?("Not in the fleet profile") }.at_css(".reason-line"))
+
+    before do
+      allow(VulnerabilityMatchJob).to receive(:perform_later)
+      import_advisories(osv_record(id: "UBUNTU-CVE-2026-94471", ecosystem: "Ubuntu:26.04:LTS", package: "openssl", fixed: "3.5.1-1"),
+                        osv_record(id: "DEBIAN-CVE-2026-94472", package: "openssl", fixed: "3.5.1-1"))
+    end
+
+    it "shows it on the fleet list, the Risk page and the host's tab, and clears it once the host is evaluated again" do
+      VulnerabilityFinding.where(host: sandbox).delete_all # its date was never stored (below)
+      host = upgraded_host("Upgraded")
+      expect(HostVulnerabilityEvaluation.find_by!(host:)).to have_attributes(state: "not_evaluated", evaluated_at: evaluated_on + 2.days, kept_from: [ evaluated_on, "Ubuntu:26.04:LTS" ])
+      get "/"
+      expect(fleet_cells(host)[5].last(3)).to eq([ "1 finding kept", "from 2026-11-30,", "not re-checked" ])
+      get "/risk"
+      expect(risk_row).to eq("Releases outside the fleet profile. Findings kept from each host's last evaluation as Ubuntu 26.04 LTS (2026-11-30), not re-checked")
+      get "/hosts/#{host.id}/vulnerabilities"
+      expect(words(page.at_css("#not_evaluated"))).to include("The 1 finding below is kept from its last evaluation as Ubuntu 26.04 LTS (2026-11-30 06:10 UTC) and is not re-checked")
+      expect(page.css("#bucket_strip .what").map { |n| words(n) }.uniq).to eq([ "as of 2026-11-30, not re-checked" ])
+      expect(page.css("#bucket_strip .act").map { |n| words(n) }).to eq([ "Check by hand", "None then", "Watch", "Nothing to do" ])
+
+      # The next release that is in the profile: evaluated, and nothing is kept from before.
+      record_inventory(host, os: ubuntu_os)
+      VulnerabilityMatcher.match!([ host.id ], now: evaluated_on + 3.days)
+      expect(HostVulnerabilityEvaluation.find_by!(host:)).to have_attributes(state: "evaluated", kept_from_at: nil, kept_from_ecosystem: nil)
+      get "/hosts/#{host.id}/vulnerabilities"
+      expect(page.at_css("#bucket_strip").text).not_to include("re-checked", "Check by hand")
+    end
+
+    it "gives the first and last day of several hosts, no release when they differ, and says how many have no date" do
+      upgraded_host("Upgraded")
+      upgraded_host("Upgraded too", os: { "id" => "debian", "version_id" => "13", "pretty_name" => "Debian GNU/Linux 13 (trixie)" }, at: evaluated_on + 2.days)
+      get "/risk" # sandbox was not evaluated before the date was stored
+      expect(risk_row).to eq("Releases outside the fleet profile. Findings kept from each host's last evaluation (2026-11-30 to 2026-12-02; no date for 1 host), not re-checked")
+    end
+
+    it "gives no date for a host never evaluated, or that stopped being evaluated before the date was stored" do
+      get "/"
+      expect(fleet_cells(sandbox)[5].last(3)).to eq([ "3 findings kept", "from its last evaluation,", "not re-checked" ])
+      get "/hosts/#{sandbox.id}/vulnerabilities"
+      expect(words(page.at_css("#not_evaluated"))).to include("kept from its last evaluation and are not re-checked")
+      expect(page.css("#bucket_strip .what").map { |n| words(n) }.uniq).to eq([ "from its last evaluation, not re-checked" ])
+      never = enrolled_host(name: "Never", hostname: "never.example.lan").first
+      2.times { VulnerabilityMatcher.match!([ never.id ]) }
+      expect(HostVulnerabilityEvaluation.find_by!(host: never).kept_from).to eq([ nil, nil ])
+    end
+
+    it "keeps it through a re-enrollment: its start, a match while pending, a new distribution's inventory, and a second one" do
+      host = enrolled_host(name: "Rebuilt", hostname: "rebuilt.example.lan").first
+      record_inventory(host, os: ubuntu_os)
+      report_packages(host, [ [ "openssl", "3.5.0-1", "openssl" ] ])
+      VulnerabilityMatcher.match!([ host.id ], now: evaluated_on)
+      kept = -> { HostVulnerabilityEvaluation.find_by!(host:).then { |row| [ row.state, row.reason, *row.kept_from ] } }
+      from = [ "not_evaluated", "reenrolled", evaluated_on, "Ubuntu:26.04:LTS" ]
+
+      token = Enrollment::IssueToken.call(host:, actor: Audit::SYSTEM)
+      expect(kept.call).to eq(from)
+      VulnerabilityMatcher.match!([ host.id ], now: evaluated_on + 1.day)
+      expect(kept.call).to eq(from)
+      Enrollment::Redeem.call(token:, machine_id: nil, agent_version: "0.1.0", schema_version: 1)
+      record_inventory(host.reload, os: { "id" => "debian", "version_id" => "13", "pretty_name" => "Debian GNU/Linux 13 (trixie)" })
+      VulnerabilityMatcher.match!([ host.id ], now: evaluated_on + 2.days)
+      expect(kept.call).to eq(from)
+      Enrollment::IssueToken.call(host:, actor: Audit::SYSTEM)
+      expect(kept.call).to eq(from)
+      get "/hosts/#{host.id}/vulnerabilities"
+      expect(words(page.at_css("#not_evaluated"))).to include("They were last checked as Ubuntu 26.04 LTS (2026-11-30 06:10 UTC).")
+      expect(page.css("#bucket_strip .what").map { |n| words(n) }.uniq).to eq([ "as of 2026-11-30, not re-checked" ])
+    end
+
+    it "gives the day in UTC, as every time here" do
+      host = upgraded_host("Late", at: Time.utc(2026, 11, 30, 23, 30))
+      late, early = [ "Pacific/Auckland", "America/Los_Angeles" ].map { |zone| Time.use_zone(zone) { get("/") && fleet_cells(host)[5][-2] } }
+      expect([ late, early ]).to eq([ "from 2026-11-30," ] * 2)
+      expect(ExposureHelper.instance_method(:kept_date).bind_call(Object.new, Time.utc(2026, 11, 30, 23, 30).in_time_zone("Pacific/Auckland"))).to eq("2026-11-30")
+      expect(ExposureHelper.instance_method(:kept_date).bind_call(Object.new, Time.utc(2026, 11, 30, 0, 30).in_time_zone("America/Los_Angeles"))).to eq("2026-11-30")
+    end
+
+    it "names it for a host not evaluated for another reason" do
+      host = upgraded_host("Unread")
+      record_inventory(host, os: ubuntu_os)
+      VulnerabilityMatcher.match!([ host.id ], now: evaluated_on + 3.days)
+      report_packages(host, [], manager: "unreadable", unsupported_reason: "dpkg: status database area is locked")
+      VulnerabilityMatcher.match!([ host.id ], now: evaluated_on + 4.days)
+      get "/hosts/#{host.id}/vulnerabilities"
+      expect(words(page.at_css("#not_evaluated"))).to include("They were last checked as Ubuntu 26.04 LTS (2026-12-03 06:10 UTC). They may be out of date")
     end
   end
 
