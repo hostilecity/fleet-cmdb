@@ -302,12 +302,11 @@ module CisRuleCounts
   # returns [synced, busy host ids].
   def sync_out_of_date!
     ids = connection.select_values(<<~SQL.squish).map(&:to_i)
-      SELECT h.id FROM hosts h LEFT JOIN host_inventories i ON i.host_id = h.id LEFT JOIN cis_rule_count_hosts k ON k.host_id = h.id
+      SELECT hosts.id FROM hosts #{CisPlatformCounts::JOINS} LEFT JOIN cis_rule_count_hosts k ON k.host_id = hosts.id
        WHERE k.host_id IS NULL
           OR (k.counted, k.os_id, k.os_version, k.reported) IS DISTINCT FROM
-             (h.enrollment_state <> 'retired', cis_rule_counts_os_id(i.stable), cis_rule_counts_os_version(i.stable),
-              EXISTS (SELECT 1 FROM host_configs c WHERE c.host_id = h.id))
-       ORDER BY h.id
+             (hosts.enrollment_state <> 'retired', #{CisPlatformCounts::OS_ID}, #{CisPlatformCounts::OS_VERSION}, #{CisPlatformCounts::REPORTED})
+       ORDER BY hosts.id
     SQL
     busy = []
     ids.each_slice(BACKFILL_HOSTS) do |slice|

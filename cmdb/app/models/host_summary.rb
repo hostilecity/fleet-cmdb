@@ -7,7 +7,10 @@ class HostSummary
   REPORT_TYPES = %w[config packages inventory].freeze
   # Read with the inventory's received_at, in the same statement: the host's distribution as host_compliance_counts v06
   # decides it from the inventory the host still has (host_distribution), and the os-release ID and VERSION_ID it names.
-  INVENTORY_OS = [ "host_distribution(stable #>> '{os,id}', stable #>> '{os,version_id}')", "stable #>> '{os,id}'", "stable #>> '{os,version_id}'" ]
+  INVENTORY_OS = [ "host_distribution(stable #>> '{os,id}', stable #>> '{os,version_id}')", "stable #>> '{os,id}'", "stable #>> '{os,version_id}'",
+                   # Whether the host was re-enrolled and its new machine has not sent its inventory and config report (#430).
+                   HostEvidence.superseded_sql(host_id: "host_inventories.host_id", state: "(SELECT h.enrollment_state FROM hosts h WHERE h.id = host_inventories.host_id)",
+                                               times: [ "host_inventories.received_at", "(SELECT c.received_at FROM host_configs c WHERE c.host_id = host_inventories.host_id)" ]) ]
                  .map { |sql| Arel.sql(sql) }.freeze
 
   attr_reader :cis, :package_set, :vulnerability_evaluation, :open_by_severity, :open_by_bucket, :received, :open_tasks,
@@ -24,7 +27,7 @@ class HostSummary
     by_bucket = VulnerabilityFinding.active.where(host_id: host.id).joins(:advisory).group("advisories.severity", :bucket).count
     @open_by_severity = by_bucket.group_by { |(severity, _), _| severity }.transform_values { |rows| rows.sum(&:last) }
     @open_by_bucket = by_bucket.group_by { |(_, bucket), _| VulnerabilityTriage.bucket_for(bucket) }.transform_values { |rows| rows.sum(&:last) }
-    inventory_at, @inventory_distribution, *@inventory_os = HostInventory.where(host_id: host.id).pick(:received_at, *INVENTORY_OS)
+    inventory_at, @inventory_distribution, *@inventory_os, @reenrolled = HostInventory.where(host_id: host.id).pick(:received_at, *INVENTORY_OS)
     @received = { "config" => HostConfig.where(host_id: host.id).pick(:received_at), "packages" => @package_set&.received_at,
                   "inventory" => inventory_at }
     @open_tasks = Task.open_now.where(host_id: host.id).group(:state).count
@@ -76,6 +79,9 @@ class HostSummary
   # yet (the upgrade's background re-triage has not reached the host, #277 item 15): then no count stands for them.
   def to_act_on = open_by_bucket.key?(nil) ? nil : open_by_bucket.values_at("fix", "attention").sum(&:to_i)
 
+  # Whether the host was re-enrolled and its CIS-aligned checks wait for its new machine's reports (HostEvidence).
+  def reenrolled? = @reenrolled || false
+
   # A host is evaluated for vulnerabilities only once matching has run and found it evaluable, and while its inventory
   # names a release in the fleet profile: a host whose release left it is not evaluated from that inventory's commit on,
   # as its summary counts it (host_compliance_counts v06; UB-DASH, review of #437), not from its next match.
@@ -86,15 +92,20 @@ class HostSummary
   def off_profile? = @inventory_distribution == Ecosystems::DISTRIBUTION_OTHER
 
   # "Ubuntu 26.10 is not in the fleet profile (Debian 13 and Ubuntu 26.04 LTS on x86_64), so no advisory data is matched
-  # for it." for a host off_profile? (approved mockup ubuntu/states.html#off-profile), else nil.
+  # for it." for a host off_profile? (approved mockup ubuntu/states.html#off-profile), else nil. Never while the host waits
+  # for its new machine's reports (#430): the release is then the previous machine's, or not matched yet.
   def off_profile_reason
-    return nil unless off_profile?
+    return nil if !off_profile? || waiting_for_new_machine?
 
     "#{FleetDistributions.release_name(*@inventory_os)} is not in the fleet profile (#{FleetDistributions.profile_words}), so no advisory data is matched for it."
   end
 
+  # Whether its vulnerabilities wait for its new machine's reports, as its evaluation says; a host never matched has none,
+  # and goes by what its checks wait for.
+  def waiting_for_new_machine? = vulnerability_evaluation ? vulnerability_evaluation.reason == HostEvidence::REASON : reenrolled?
+
   # Why the host is not evaluated, for its tiles: the off-profile reason, else its last matching run's, else nil.
-  def not_evaluated_reason = off_profile_reason || vulnerability_evaluation&.detail
+  def not_evaluated_reason = off_profile_reason || vulnerability_evaluation&.detail || (HostEvidence::DETAIL if waiting_for_new_machine?)
 
   # Whether the host's latest package set is not the one its last evaluation matched (review of #352, S1): a new report
   # waits for its match job, so the summary still counts the old set. From the two rows already loaded: no query.

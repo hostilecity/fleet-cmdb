@@ -104,6 +104,9 @@ RSpec.describe FleetDistributions do
     expect(state.()).to eq([ "other", false, nil, nil ])
     Host.transaction { host.lock!.supersede_enrollment_paths!(actor: Audit::SYSTEM) }
     expect(state.()).to eq([ nil, false, nil, nil ])
+    # Since #430 the re-enrollment itself marks the evaluation; put back as one started before that upgrade left it.
+    expect(HostVulnerabilityEvaluation.find_by!(host:)).to have_attributes(state: "not_evaluated", reason: "reenrolled")
+    HostVulnerabilityEvaluation.where(host:).update_all(state: "evaluated", reason: nil, detail: nil)
     findings!(host, "critical", rule: "F1") # a recount while pending
     expect(state.()).to eq([ nil, false, nil, nil ])
     token = Enrollment::IssueToken.call(host: host.reload, actor: Audit::SYSTEM)

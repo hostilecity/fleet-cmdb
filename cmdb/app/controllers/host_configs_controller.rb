@@ -62,8 +62,8 @@ class HostConfigsController < ApplicationController
 
   def load_checks
     # The rows the operator API's compliance read counts too (CisCompliance.tab_rows, OP-COMPLIANCE #348).
-    os, reported = CisCompliance.platforms([ @host.id ]).fetch(@host.id, [ nil, false ])
-    @checks = CisCompliance.tab_rows(@host.id, platform: [ os, reported ]).map do |rule, result|
+    os, * = platform = CisCompliance.platforms([ @host.id ]).fetch(@host.id, [ nil, false, false ])
+    @checks = CisCompliance.tab_rows(@host.id, platform:).map do |rule, result|
       shown = result&.result || "not_evaluated"
       Check.new(rule:, version: result&.cis_rule_version || rule.current_version, result: shown,
                 observed: result&.observed, reason: result ? result.reason : "The rule has not been evaluated on this host yet.",
@@ -146,7 +146,7 @@ class HostConfigsController < ApplicationController
     @effects = net_effects(reports, @rule_changes).slice(*changed_facts)
   end
 
-  # { fact key => [[rule key, from, to], ...] }: the results each changed fact's reports flipped, in the direction
+  # { fact key => [[rule key, from, to, whether it spans a re-enrollment], ...] }: the results each changed fact's reports flipped, in the direction
   # compared. A rule's report changes are joined only while no rule edit, enable, or disable comes between them, so
   # a result a rule change explains is never shown as a report's effect (review of #118); a stretch that ended
   # where it started is left out.
@@ -157,7 +157,7 @@ class HostConfigsController < ApplicationController
       stretches.filter_map do |run|
         from, to = run.first.from, run.last.to
         from, to = to, from if @reversed
-        [ run.last.fact, key, from, to ] unless from == to
+        [ run.last.fact, key, from, to, run.any?(&:after_reenrollment?) ] unless from == to
       end
     end.group_by(&:first).transform_values { |rows| rows.map { |row| row.drop(1) } }
   end

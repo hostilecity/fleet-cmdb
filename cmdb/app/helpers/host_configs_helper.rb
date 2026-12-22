@@ -129,8 +129,14 @@ module HostConfigsHelper
   # "Fail → Pass" as two lamps.
   def result_flip(from, to) = safe_join([ result_lamp(from), " → ", result_lamp(to) ])
 
+  # Said wherever a change of result spans a re-enrollment (#430), so a failure gone with the old machine never reads as
+  # fixed on the new one (the owner's words, 2026-12-22).
+  def reenrolled_words = safe_join([ tag.strong("Re-enrolled"), ": earlier result is from the old machine" ])
+
   # What caused a change of result, in words (CisResultHistory).
   def change_cause(entry)
+    return reenrolled_words if entry.after_reenrollment?
+
     case entry.cause
     when :first then "First result for this check"
     when :report then report_cause(entry)

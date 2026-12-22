@@ -24,6 +24,7 @@ module InventoryRecorder
     ReportRequests.satisfy!(host:, report_type: "inventory", report:, now:) # an operator's request (P2-S03)
     inventory = HostInventory.find_or_initialize_by(host_id:)
     first = inventory.new_record?
+    rebuilt = HostEvidence.first_report?(host, inventory.received_at) # a re-enrolled host's new machine (#430)
     os_before = inventory.stable&.dig("os")
     kernel_before = inventory.stable&.dig("kernel_version")
     hash = report.stable_hash
@@ -42,12 +43,15 @@ module InventoryRecorder
     end
     check_machine_id(host, credential_id, report.machine_id, now)
     HostApplicability.record_inventory!(host_id:, report:, now:) # the reboot flag (FR-2.6, #258), only when it changes
+    HostEvidence.sync_rule_counts!(host_id) if rebuilt
     # A rule's applies_to depends on the operating system, so a host whose os changes (or is first known) is
     # evaluated again (P2-S06).
-    CisEvaluationJob.after_snapshot(host_id) if os_before != report.stable["os"]
+    CisEvaluationJob.after_snapshot(host_id) if rebuilt || os_before != report.stable["os"]
     # The kernel triage rules (I1, K1, K2) read the running kernel, so a new one re-classifies the host (a first inventory
     # comes before the first package report, which matches the host anyway; VT-BUCKETS #259).
     VulnerabilityTriage::HostFacts.changed!(host_id) if !first && kernel_before != report.stable["kernel_version"]
+    # Its packages may have arrived first, and both must be the new machine's to match it (HostEvidence).
+    VulnerabilityMatchJob.after_snapshot(host_id) if rebuilt && kernel_before == report.stable["kernel_version"]
     FleetBroadcast.hosts_changed([ host_id ]) if first # the fleet row gains its operating system
     Result.new(report_id: report.report_id, duplicate: false, snapshot:)
   end

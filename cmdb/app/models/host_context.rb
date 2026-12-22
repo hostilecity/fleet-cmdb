@@ -3,6 +3,7 @@
 # a fixed number of queries.
 class HostContext
   REASONS = {
+    HostEvidence::REASON => HostEvidence::DETAIL,
     "no_inventory" => "The host has not reported its inventory, so its distribution is not known.",
     "unmapped_distribution" => "%s is not in the fleet profile (DEC-01), so no advisory data applies to it.",
     "no_package_report" => "The host has not reported its packages.",
@@ -23,19 +24,25 @@ class HostContext
 
   # One HostContext per id, in id order.
   def self.load(ids, with_data: ecosystems_with_data)
-    inventories = HostInventory.where(host_id: ids).pluck(:host_id, Arel.sql("stable -> 'os'"), Arel.sql("stable ->> 'kernel_version'"))
+    # superseded: a re-enrolled host's previous machine's reports (HostEvidence, #430), in the statement that reads the inventory.
+    inventories = HostInventory.where(host_id: ids).joins(:host).joins("LEFT JOIN host_package_sets ON host_package_sets.host_id = hosts.id")
+                               .pluck(:host_id, Arel.sql("host_inventories.stable -> 'os'"), Arel.sql("host_inventories.stable ->> 'kernel_version'"), Arel.sql(HostEvidence::VULNERABILITIES))
                                .to_h { |id, *rest| [ id, rest ] }
     sets = HostPackageSet.where(host_id: ids).pluck(:host_id, :manager, :unsupported_reason).to_h { |id, *rest| [ id, rest ] }
-    ids.map { |id| new(id, inventories.key?(id), *inventories.fetch(id, [ nil, nil ]), sets[id], with_data) }
+    ids.map do |id|
+      os, kernel_version, superseded = inventories[id]
+      new(id, inventories.key?(id), os, kernel_version, sets[id], with_data, superseded: superseded || false)
+    end
   end
 
-  def initialize(host_id, inventoried, os, kernel_version, package_set, with_data)
+  def initialize(host_id, inventoried, os, kernel_version, package_set, with_data, superseded: false)
     @host_id = host_id
     @kernel_version = kernel_version
     @ecosystem = Ecosystems.for_os(os)
     manager, unsupported_reason = package_set
     @reason, argument =
-      if !inventoried then [ "no_inventory" ]
+      if superseded then [ HostEvidence::REASON ]
+      elsif !inventoried then [ "no_inventory" ]
       elsif @ecosystem.nil? then [ "unmapped_distribution", os_name(os) ]
       elsif package_set.nil? then [ "no_package_report" ]
       elsif manager == "unsupported" then [ "unsupported_package_manager", unsupported_reason ]

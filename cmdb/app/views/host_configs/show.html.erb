@@ -117,8 +117,8 @@
             <% elsif row[:flips].empty? %>
               <span class="muted">None</span>
             <% else %>
-              <% row[:flips].group_by { |entry| [ entry.from, entry.to ] }.each_with_index do |((from, to), entries), i| %>
-                <%= tag.br if i.positive? %><%= HostConfigsHelper::RESULTS.dig(from, 0) %> &rarr; <%= HostConfigsHelper::RESULTS.dig(to, 0) %>: <%= safe_join(entries.map { |e| tag.code(e.rule_key) }, ", ") %>
+              <% row[:flips].group_by { |entry| [ entry.from, entry.to, entry.after_reenrollment? ] }.each_with_index do |((from, to, reenrolled), entries), i| %>
+                <%= tag.br if i.positive? %><%= HostConfigsHelper::RESULTS.dig(from, 0) %> &rarr; <%= HostConfigsHelper::RESULTS.dig(to, 0) %>: <%= safe_join(entries.map { |e| tag.code(e.rule_key) }, ", ") %><% if reenrolled %> <span class="state-note"><%= reenrolled_words %></span><% end %>
               <% end %>
             <% end %>
           </td>

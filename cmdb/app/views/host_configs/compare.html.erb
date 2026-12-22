@@ -26,13 +26,13 @@
     <li><strong><%= state_changes.size %></strong> <%= state_changes.size == 1 ? "fact" : "facts" %> changed state or reason</li>
     <li><strong><%= @diff.added.size %></strong> <%= @diff.added.size == 1 ? "fact" : "facts" %> added</li>
     <li><strong><%= @diff.removed.size %></strong> <%= @diff.removed.size == 1 ? "fact" : "facts" %> removed</li>
-    <li><strong><%= flips.size %></strong> <%= flips.size == 1 ? "check" : "checks" %> changed result<% if flips.any? %>: <%= flips.group_by(&:last).sort_by { |to, _| HostConfigsHelper::RESULTS.keys.index(to) }.map { |to, rows| "#{rows.size} to #{HostConfigsHelper::RESULTS.dig(to, 0)}" }.join(", ") %><% end %></li>
+    <li><strong><%= flips.size %></strong> <%= flips.size == 1 ? "check" : "checks" %> changed result<% if flips.any? %>: <%= flips.group_by { |_, _, to| to }.sort_by { |to, _| HostConfigsHelper::RESULTS.keys.index(to) }.map { |to, rows| "#{rows.size} to #{HostConfigsHelper::RESULTS.dig(to, 0)}" }.join(", ") %><% end %></li>
   </ul>
   <% effects = lambda do |key|
        rows = @effects[key]
        next tag.span("No check changed result", class: "muted") if rows.blank?
 
-       safe_join(rows.map { |rule, from, to| safe_join([ tag.code(rule), tag.span(result_flip(from, to), class: "effect") ]) }, tag.br)
+       safe_join(rows.map { |rule, from, to, reenrolled| safe_join([ tag.code(rule), tag.span(result_flip(from, to), class: "effect"), (tag.span(reenrolled_words, class: "state-note") if reenrolled) ].compact) }, tag.br)
      end %>
   <% fact_cell = lambda do |key, fact|
        next safe_join([ fact_state_lamp(fact["state"]), " ", fact_value(key, fact["value"]) ]) if fact["state"] == "ok"

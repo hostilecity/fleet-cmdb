@@ -194,6 +194,8 @@ Enrollment state transitions:
 
 A new enrollment token, or an onboarding approval as a re-enrollment, for an active or revoked host (the two rows above), or for a pending host that has enrolled before, needs the second factor (FR-S.1, #344).
 
+From a re-enrollment until the new machine's own reports have been evaluated, the host is not evaluated for CIS-aligned rules or vulnerabilities, on every page and in the operator API: its stored reports are the previous machine's. Its findings are kept, and the next evaluation resolves those that no longer apply (#430). The re-enrollment adds nothing to the history of its check results; afterwards only a check whose result differs from the previous machine's last one gets an entry, which says so.
+
 Retired is terminal in Phase 1. Liveness applies to active hosts only; pending, revoked, and retired hosts show their enrollment state instead of a liveness status. Fleet counts cover active hosts by liveness status and show pending and revoked counts separately.
 
 Retiring a host keeps its history and audit trail but removes it from the active fleet counts. Deleting a host outright is not offered in Phase 1.

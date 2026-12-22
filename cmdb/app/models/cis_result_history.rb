@@ -11,6 +11,9 @@
 #   rule_disabled the result became not evaluated because the rule was disabled
 #   reevaluated   anything else, such as a change of the host's operating system
 #
+# The first result to differ after a re-enrollment has a cause like any other, for the snapshot comparison, and is marked
+# (after_reenrollment, #430): the result before is the previous machine's, which the pages say instead of the cause.
+#
 # An operator's edit, enable, or disable is named with who did it, from the audit log. A fixed number of queries
 # whatever the number of changes.
 class CisResultHistory
@@ -19,6 +22,7 @@ class CisResultHistory
     def from = change.from_result
     def to = change.to_result
     def occurred_at = change.occurred_at
+    def after_reenrollment? = change.after_reenrollment
   end
 
   AUDITED = { Audit::Actions::RULE_EDITED => :rule_edited, Audit::Actions::RULE_ENABLED => :rule_enabled, Audit::Actions::RULE_DISABLED => :rule_disabled }.freeze
@@ -77,8 +81,8 @@ class CisResultHistory
     if change.from_result == "not_evaluated" # enabled again, or the host's first report after none
       # The reason it was not evaluated says which; a report that arrived while the rule was disabled does not make
       # the enable a report's doing (review of #118). Times decide only when the change before was pruned.
-      return :rule_enabled if change[:prev_reason] == CisEvaluation::DISABLED
-      return :report if change[:prev_reason] == CisEvaluation::NO_REPORT
+      return :rule_enabled if change[:prev_reason] == CisEvaluation::DISABLED && !change.after_reenrollment
+      return :report if change[:prev_reason].in?(CisEvaluation::NO_REPORTS)
 
       return prev_at.nil? || snapshot[:received_at] > prev_at ? :report : :rule_enabled
     end

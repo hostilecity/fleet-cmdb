@@ -4,7 +4,8 @@
 # host, every rule), and after a rule is created, edited, enabled, or disabled (every host, that rule).
 #
 # - One CisResult per host and rule that can apply to it, always naming the rule version and the snapshot used. A
-#   disabled rule is not_evaluated, as is every rule on a host that has sent no config report.
+#   disabled rule is not_evaluated, as is every rule on a host that has sent no config report, or that was re-enrolled and
+#   whose new machine has not sent its inventory and config report (HostEvidence, #430).
 # - A rule whose applies_to cannot match the host's os (a Debian host and an Ubuntu rule) gets no row and no history
 #   (UB-CIS-SKIP, ADR 0036 section 7): readers derive what it would have stored from the host's os (stored?, derived).
 #   A host whose os is unknown gets a row for every rule, since nothing says the rule cannot apply. When a rule stops
@@ -12,6 +13,10 @@
 #   to the derived result is kept only where the row held a real result (pass, fail, or not_readable).
 # - A CisResultChange is written only when the result changes (pass to fail, fail to not_readable, ...), never
 #   for the same result with another observed value, so running evaluation again writes no history.
+# - A re-enrollment writes none either (#430): the results become not_evaluated while the host waits for its new machine,
+#   each row keeping the last recorded result (before_reenrollment, with "none" for no recorded one, and "disabled" for not_evaluated because the rule was), however often it is
+#   re-enrolled. The next result is compared with that one, and a change from it says it follows a re-enrollment. A rule
+#   that stops applying meanwhile keeps its row until then; readers derive over a not_evaluated row as over no row.
 # - Hosts are evaluated in chunks, each in its own short transaction holding the chunk's host rows (FOR UPDATE in id
 #   order, as AgentHostLock takes one for every agent write), so a config report in progress is waited for, never
 #   half seen, and two runs for one host are serialised. Locking in id order means two runs never deadlock; a chunk
@@ -34,12 +39,16 @@ module CisEvaluation
 
   DISABLED = "The rule is disabled."
   NO_REPORT = "The host has not sent a config report."
+  REENROLLED = "The host was re-enrolled, and its new machine has not sent its inventory and config report yet."
+  NO_REPORTS = [ NO_REPORT, REENROLLED ].freeze # nothing from the host's current machine
   LATEST_SNAPSHOT = { received_at: :desc, id: :desc }.freeze # a host's latest config snapshot comes first
   OS = Arel.sql("stable -> 'os'") # the os-release id and version_id applies_to is matched against, from HostInventory
-  COLUMNS = %i[host_id cis_rule_id cis_rule_version_id config_snapshot_id result observed reason evaluated_at changed_at].freeze
+  COLUMNS = %i[host_id cis_rule_id cis_rule_version_id config_snapshot_id result observed reason evaluated_at changed_at before_reenrollment].freeze
   # The results a host can drop out from: a row holding one keeps a change to not_applicable in the history when its
   # rule stops applying; any other row (not_applicable, not_evaluated) goes with no history row.
   REAL_RESULTS = %w[pass fail not_readable].freeze
+  NOT_RECORDED = "none".freeze
+  RULE_DISABLED = "disabled".freeze
 
   module_function
 
@@ -113,6 +122,9 @@ module CisEvaluation
     outcome(definition, enabled:, facts: reported ? {} : nil, os:)
   end
 
+  # Why a host with no report of its current machine is not evaluated: it sent none, or it was re-enrolled since (superseded).
+  def no_report(superseded) = superseded ? REENROLLED : NO_REPORT
+
   # The next chunk's size, scaled from how long the last one held its locks so it takes about LOCK_TARGET.
   def next_chunk_size(size, seconds, cap) = (size * LOCK_TARGET / [ seconds, 0.001 ].max).floor.clamp(1, cap)
 
@@ -121,7 +133,8 @@ module CisEvaluation
   # or the version a failure is counted under.
   def evaluate_hosts(host_ids, rules, now)
     os = HostInventory.where(host_id: host_ids).pluck(:host_id, OS).to_h
-    snapshots = latest_snapshot_ids(host_ids)
+    superseded = HostEvidence.superseded_configs(host_ids) # a re-enrolled host's previous machine's reports (#430)
+    snapshots = latest_snapshot_ids(host_ids).except(*superseded)
     facts = latest_facts(host_ids.select { |id| snapshots.key?(id) && needs_facts?(rules, os[id]) }, snapshots, rules)
     existing = CisResult.where(host_id: host_ids, cis_rule_id: rules.map(&:id)).index_by { |result| [ result.host_id, result.cis_rule_id ] }
     rows = []
@@ -135,17 +148,21 @@ module CisEvaluation
       shown = false
       rules.each do |rule|
         outcome = outcome(rule.current_version, enabled: rule.enabled, facts: host_facts, os: os[host_id])
+        outcome = outcome.with(reason: no_report(superseded.include?(host_id))) if outcome.reason == NO_REPORT
         before = existing[[ host_id, rule.id ]]
-        unless stored?(rule.current_version.applies_to, os[host_id])
+        recorded = recorded_result(before) # the last result in the history
+        waiting = outcome.reason == REENROLLED # for the new machine's reports: nothing is recorded
+        after_reenrollment = kept?(before) && outcome.result != "not_evaluated" && !before.before_reenrollment.in?([ NOT_RECORDED, "not_evaluated" ])
+        unless stored?(rule.current_version.applies_to, os[host_id]) || (waiting && REAL_RESULTS.include?(recorded))
           next unless before
 
           # The rule stopped applying: its row goes, and only a real result leaves a change in the history.
           stale << before.id
-          next unless REAL_RESULTS.include?(before.result)
+          next unless REAL_RESULTS.include?(recorded)
 
           shown = true
-          changes << { host_id:, cis_rule_id: rule.id, cis_rule_version_id: rule.current_version_id, config_snapshot_id: snapshot_id, from_result: before.result,
-                       to_result: outcome.result, observed: nil, reason: outcome.reason, occurred_at: now }
+          changes << { host_id:, cis_rule_id: rule.id, cis_rule_version_id: rule.current_version_id, config_snapshot_id: snapshot_id, from_result: recorded,
+                       to_result: outcome.result, observed: nil, reason: outcome.reason, occurred_at: now, after_reenrollment: }
           next
         end
         changed = change?(before&.result, outcome.result)
@@ -153,12 +170,13 @@ module CisEvaluation
         version_id = evaluated ? rule.current_version_id : nil
         used_snapshot = evaluated ? snapshot_id : nil
         rows << { host_id:, cis_rule_id: rule.id, cis_rule_version_id: version_id, config_snapshot_id: used_snapshot, result: outcome.result,
-                  observed: outcome.observed, reason: outcome.reason, evaluated_at: now, changed_at: changed ? now : before.changed_at }
+                  observed: outcome.observed, reason: outcome.reason, evaluated_at: now, changed_at: changed ? now : before.changed_at,
+                  before_reenrollment: (keep(before) if waiting) }
         shown ||= changed || (outcome.result == "fail" && before.cis_rule_version_id != version_id)
-        next unless changed
+        next if waiting || !change?(recorded, outcome.result)
 
-        changes << { host_id:, cis_rule_id: rule.id, cis_rule_version_id: version_id, config_snapshot_id: used_snapshot, from_result: before&.result,
-                     to_result: outcome.result, observed: outcome.observed, reason: outcome.reason, occurred_at: now }
+        changes << { host_id:, cis_rule_id: rule.id, cis_rule_version_id: version_id, config_snapshot_id: used_snapshot, from_result: recorded,
+                     to_result: outcome.result, observed: outcome.observed, reason: outcome.reason, occurred_at: now, after_reenrollment: }
       end
       shown_changed << host_id if shown
     end
@@ -198,8 +216,28 @@ module CisEvaluation
     CisRules::Evaluator.call(definition, facts, os, manifest:)
   end
 
+  # Whether the row holds a result from before a re-enrollment. Only a not_evaluated one does: a value the older code left
+  # beside a newer result (after a rollback) says nothing.
+  def kept?(row) = !row.nil? && row.result == "not_evaluated" && !row.before_reenrollment.nil?
+
+  # The last result the history has for a stored row, or nil for none.
+  def recorded_result(row)
+    return row&.result unless kept?(row)
+
+    { NOT_RECORDED => nil, RULE_DISABLED => "not_evaluated" }.fetch(row.before_reenrollment, row.before_reenrollment)
+  end
+
+  # What a row of a host waiting for its new machine keeps in before_reenrollment. A rule that was disabled is told from a
+  # host that had sent no config report: once enabled, its next result is the new machine's, after one of the old.
+  def keep(row)
+    return NOT_RECORDED unless row
+    return row.before_reenrollment if kept?(row)
+
+    row.result == "not_evaluated" && row.reason == DISABLED ? RULE_DISABLED : row.result
+  end
+
   # Whether going from the stored result (nil when there is none) to this one is a change, which is recorded.
   def change?(before, after) = before != after
 
-  private_class_method :chunk_cap, :rules_per_host, :next_chunk_size, :evaluate_hosts, :needs_facts?, :latest_snapshot_ids, :latest_facts
+  private_class_method :chunk_cap, :rules_per_host, :next_chunk_size, :evaluate_hosts, :needs_facts?, :latest_snapshot_ids, :latest_facts, :kept?, :recorded_result, :keep
 end
