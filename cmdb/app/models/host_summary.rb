@@ -92,15 +92,20 @@ class HostSummary
   def off_profile? = @inventory_distribution == Ecosystems::DISTRIBUTION_OTHER
 
   # "Ubuntu 26.10 is not in the fleet profile (Debian 13 and Ubuntu 26.04 LTS on x86_64), so no advisory data is matched
-  # for it." for a host off_profile? (approved mockup ubuntu/states.html#off-profile), else nil.
+  # for it." for a host off_profile? (approved mockup ubuntu/states.html#off-profile), else nil. Never while the host waits
+  # for its new machine's reports (#430): the release is then the previous machine's, or not matched yet.
   def off_profile_reason
-    return nil unless off_profile?
+    return nil if !off_profile? || waiting_for_new_machine?
 
     "#{FleetDistributions.release_name(*@inventory_os)} is not in the fleet profile (#{FleetDistributions.profile_words}), so no advisory data is matched for it."
   end
 
+  # Whether its vulnerabilities wait for its new machine's reports, as its evaluation says; a host never matched has none,
+  # and goes by what its checks wait for.
+  def waiting_for_new_machine? = vulnerability_evaluation ? vulnerability_evaluation.reason == HostEvidence::REASON : reenrolled?
+
   # Why the host is not evaluated, for its tiles: the off-profile reason, else its last matching run's, else nil.
-  def not_evaluated_reason = off_profile_reason || vulnerability_evaluation&.detail
+  def not_evaluated_reason = off_profile_reason || vulnerability_evaluation&.detail || (HostEvidence::DETAIL if waiting_for_new_machine?)
 
   # Whether the host's latest package set is not the one its last evaluation matched (review of #352, S1): a new report
   # waits for its match job, so the summary still counts the old set. From the two rows already loaded: no query.

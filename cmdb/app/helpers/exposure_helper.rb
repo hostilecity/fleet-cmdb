@@ -77,7 +77,7 @@ module ExposureHelper
   # KEV and EPSS move findings into Needs attention, never into Fix available).
   def fleet_work_cell(host, row, badges:, package_interval:, advisories_stale:, sources:)
     return tag.span("Not tracked", class: "muted") unless row
-    return safe_join([ tag.span("Not known", class: "muted"), *[ "not in the", "fleet profile" ].map { |line| tag.span(line, class: "rate-detail") } ]) if !row.vulns_evaluated? && off_profile?(host)
+    return safe_join([ tag.span("Not known", class: "muted"), *[ "not in the", "fleet profile" ].map { |line| tag.span(line, class: "rate-detail") } ]) if !row.vulns_evaluated? && row.vuln_reason != HostEvidence::REASON && off_profile?(host)
     return tag.span("Not known", class: "not-eval") unless row.vulns_evaluated?
 
     scores = row.scores

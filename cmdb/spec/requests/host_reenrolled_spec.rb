@@ -51,12 +51,17 @@ RSpec.describe "A re-enrolled host's pages", :signed_in, type: :request do
     report.call("no")
     expect(causes.call).to eq([ [ "Fail → Pass", words ], [ "Fail", "First result for this check" ] ])
 
-    # The comparison of the two machines' snapshots says which check the changed fact flipped.
+    # So do the snapshot that flipped it, and the comparison of the two machines' snapshots, in either direction.
     from, to = ConfigSnapshot.where(host:).order(:id).ids
-    get compare_config_host_path(host, from:, to:)
-    doc = Nokogiri::HTML(response.body)
-    expect(doc.at_css("#change_sshd-permitrootlogin").text.squish).to include("ssh-root-login-off", "Fail", "Pass")
-    expect(doc.at_css("#rule_changes")).to be_nil
+    flip = -> { Nokogiri::HTML(response.body).at_css("#config_snapshot_#{to} td:nth-child(3)").text.squish }
+    expect(flip.call).to eq("Fail → Pass: ssh-root-login-off #{words}")
+    { [ from, to ] => "Fail → Pass", [ to, from ] => "Pass → Fail" }.each do |(a, b), change|
+      get compare_config_host_path(host, from: a, to: b)
+      doc = Nokogiri::HTML(response.body)
+      expect(doc.at_css("#change_sshd-permitrootlogin td:last-child").text.squish).to eq("ssh-root-login-off#{change}#{words}")
+      expect(doc.at_css("#diff_summary").text.squish).to include("1 check changed result: 1 to #{change.last(4)}")
+      expect(doc.at_css("#rule_changes")).to be_nil
+    end
 
     # The same config again, judged by a rule edited meanwhile: no new snapshot.
     reenroll.call

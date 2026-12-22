@@ -81,7 +81,7 @@ class CisResultHistory
     if change.from_result == "not_evaluated" # enabled again, or the host's first report after none
       # The reason it was not evaluated says which; a report that arrived while the rule was disabled does not make
       # the enable a report's doing (review of #118). Times decide only when the change before was pruned.
-      return :rule_enabled if change[:prev_reason] == CisEvaluation::DISABLED
+      return :rule_enabled if change[:prev_reason] == CisEvaluation::DISABLED && !change.after_reenrollment
       return :report if change[:prev_reason].in?(CisEvaluation::NO_REPORTS)
 
       return prev_at.nil? || snapshot[:received_at] > prev_at ? :report : :rule_enabled

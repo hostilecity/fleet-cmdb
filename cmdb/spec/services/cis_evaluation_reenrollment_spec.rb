@@ -95,7 +95,30 @@ RSpec.describe CisEvaluation, "across a re-enrollment" do
     CisRule.transaction { root_login.enable!(actor: Audit::SYSTEM) }
     evaluate
     report("no", 9)
-    expect(entries.drop(1)).to eq([ [ "ssh-root-login-off", "not_evaluated", "pass", false ] ])
+    expect(entries.drop(1)).to eq([ [ "ssh-root-login-off", "not_evaluated", "pass", true ] ])
+    expect(latest_cause).to eq(:report) # not the enable: the result is the new machine's
+  end
+
+  it "marks the new machine's result of a rule disabled before the re-enrollment and enabled while the host waited" do
+    CisRule.transaction { root_login.disable!(actor: Audit::SYSTEM) }
+    evaluate
+    reenroll
+    CisRule.transaction { root_login.enable!(actor: Audit::SYSTEM) }
+    evaluate
+    reenroll
+    report("no", 9)
+    expect(entries).to eq([ [ "ssh-root-login-off", "fail", "not_evaluated", false ], [ "ssh-root-login-off", "not_evaluated", "pass", true ] ])
+  end
+
+  it "leaves the enable as the cause when the rule is enabled after the new machine was evaluated" do
+    CisRule.transaction { root_login.disable!(actor: Audit::SYSTEM) }
+    evaluate
+    reenroll
+    report("no", 9)
+    CisRule.transaction { root_login.enable!(actor: Audit::SYSTEM) }
+    evaluate
+    expect(entries.last).to eq([ "ssh-root-login-off", "not_evaluated", "pass", false ])
+    expect(latest_cause).to eq(:rule_enabled)
   end
 
   it "waits for the config report before it records that a new distribution's rules do not apply, or starts others" do

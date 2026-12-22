@@ -130,4 +130,32 @@ RSpec.describe "A rebuilt host in the fleet's counts and filters", :signed_in, t
     expect_totals(active: true, cis: true, vulns: true, open: 0, failed: 0)
     expect_said(cis: true, vulns: true)
   end
+
+  # Review of #488: the old machine's release may be why it is rebuilt, and is not why it is not evaluated.
+  it "is said to be rebuilt, and counted the same, when the old machine's release is outside the fleet profile" do
+    record_inventory(vm, os: { "id" => "ubuntu", "version_id" => "26.10", "pretty_name" => "Ubuntu 26.10" })
+    evaluate
+    expect(page(host_path(vm)).at_css("#glance_exposure").text).to include("Ubuntu 26.10 is not in the fleet profile")
+
+    pages = lambda do
+      expect(page(host_path(vm)).css("#glance_exposure, #glance_work").map { |tile| tile.text.include?(HostEvidence::DETAIL) }).to eq([ true, true ])
+      notice = page(vulnerabilities_host_path(vm)).at_css("#not_evaluated").text
+      expect(notice).to include(HostEvidence::DETAIL, "reenrolled")
+      expect(notice).not_to match(/fleet profile|unmapped_distribution|new decision/)
+    end
+    token = Enrollment::IssueToken.call(host: vm, actor: Audit::SYSTEM)
+    pages.call
+    expect_totals(active: false, cis: false, vulns: false, open: 1, failed: 0)
+    Enrollment::Redeem.call(token:, machine_id: nil, agent_version: "0.1.0", schema_version: 1)
+    pages.call
+    expect_totals(active: true, cis: false, vulns: false, open: 1, failed: 0)
+    expect_said(cis: false, vulns: false)
+
+    # Its new machine's inventory names such a release too, and its packages have not come: still waiting.
+    record_inventory(vm, os: { "id" => "ubuntu", "version_id" => "26.10", "pretty_name" => "Ubuntu 26.10" })
+    evaluate
+    pages.call
+    expect_said(cis: false, vulns: false)
+    expect(page(root_path).css("#row_host_#{vm.id} td.wraps").map { |cell| cell.text.squish }).to eq([ "Not evaluated#{words}", "Not known" ])
+  end
 end

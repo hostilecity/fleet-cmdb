@@ -1,6 +1,7 @@
 # A re-enrollment writes no CIS history (#430, owner 2026-12-22): the results become not evaluated, and only a check whose
 # next result differs from the last recorded one gets an entry. That one is kept beside the result it was replaced by, not
-# read from the history, which retention prunes; "none" when nothing was recorded. The entry says it follows a
+# read from the history, which retention prunes ("none" when nothing was recorded, "disabled" when the rule
+# was). The entry says it follows a
 # re-enrollment, since nothing else in it or before it does.
 #
 # No row is rewritten: a nullable column, and a constant default. Each ALTER takes its ACCESS EXCLUSIVE lock for a moment
