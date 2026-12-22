@@ -81,7 +81,7 @@ fn every_fact_of_the_manifest_is_in_the_result_and_none_is_unsupported() {
         .filter(|(k, f)| f.state() == State::Unsupported && !ubuntu_only(k))
         .map(|(k, _)| k.as_str())
         .collect();
-    // Only a named key with no reader may be unsupported (none today: the published manifest has 89
+    // Only a named key with no reader may be unsupported (none today: the published manifest has 99
     // facts and every one has a reader).
     assert!(
         unsupported
@@ -715,7 +715,7 @@ fn the_server_manifest_reader_agrees_with_the_manifest_file() {
     // Not pinned to today's version or count: the server may add facts without touching the agent.
     assert!(manifest["manifest_version"].as_u64().unwrap() >= 1);
     let facts = manifest["facts"].as_array().unwrap();
-    assert!(facts.len() >= 89, "{}", facts.len());
+    assert!(facts.len() >= 99, "{}", facts.len());
     let find = |key: &str| facts.iter().find(|f| f["key"] == key).unwrap();
     assert_eq!(find("sshd.maxauthtries")["maximum"], json!(1000));
     assert_eq!(find("sshd.ciphers")["ordered"], json!(true));

@@ -19,7 +19,7 @@ A report's value for a fact is checked against these rules by `ConfigManifest::F
 
 ## Adding a fact
 
-1. **Edit `cmdb/config/fact_manifest.yml`.** Raise `manifest_version` by one, if this change is the first since the last release of the manifest, and give the new fact that `since`. For a file or a service, add an entry under `files` or `services` instead of a fact.
+1. **Edit `cmdb/config/fact_manifest.yml`.** Raise `manifest_version` by one, if this change is the first since the last release of the manifest, and give the new fact that `since`. A version that has been deployed gets no more facts: agents report again at once only for a higher one. `versions` in `frozen_facts.yml` counts the facts of each version, so a branch that took the same version as another fails there; the one merged second takes the next number. For a file or a service, add an entry under `files` or `services` instead of a fact.
 2. **Add its line to `cmdb/spec/fixtures/config_manifest/frozen_facts.yml`**, with the same type, `since`, and limits. Never edit an existing line there.
 3. **Write the agent's reader** ([P2-AGENT-FACTS](../backlog/specs/p2-agent-facts.md); what the agent reads today is in [agent-config-facts.md](agent-config-facts.md),; the agent's tests fail only if a reader's key leaves the manifest or changes type). Until it exists, agents report the fact as `unsupported`, which the server accepts and shows.
 4. **Add a rule** that uses the fact, if one is wanted ([P2-CIS-RULES](../backlog/specs/p2-cis-rules.md)).
@@ -27,7 +27,7 @@ A report's value for a fact is checked against these rules by `ConfigManifest::F
 
 ## What is never done
 
-A released fact is never removed, renamed, or given another type, and its limits are loosened or kept, never tightened. A report made against an older manifest version must stay valid, and a rule written against a fact must keep meaning the same thing. To change what a fact means, add a new key and leave the old one in place; the `frozen_facts.yml` specs fail otherwise. Changing the manifest type set itself (`ConfigManifest::CONSTRAINTS`) is a breaking contract change and needs a new schema version (`docs/api/README.md`, "Changing a schema").
+A released fact is never removed, renamed, or given another type, and its limits are loosened or kept, never tightened. A report made against an older manifest version must stay valid, and a rule written against a fact must keep meaning the same thing. A fact that lists which of a fixed set of names the agent found (`services.telnet_rsh_servers`) keeps that set too: an older agent's empty list would pass a rule about a name it never looked for. To change what a fact means, add a new key and leave the old one in place; the `frozen_facts.yml` specs fail otherwise. Changing the manifest type set itself (`ConfigManifest::CONSTRAINTS`) is a breaking contract change and needs a new schema version (`docs/api/README.md`, "Changing a schema").
 
 ## Safety
 

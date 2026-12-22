@@ -831,6 +831,25 @@ fn listings_run_one_at_a_time() {
 }
 
 #[test]
+fn the_configuration_reports_listing_waits_for_the_others() {
+    // #496: the telnet and rsh fact lists packages too, on the configuration report's own thread.
+    let host = SlowDpkg {
+        running: 0.into(),
+        most: 0.into(),
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| assert!(matches!(collect(&host, None), Collected::Dpkg(_))));
+            scope.spawn(|| {
+                let ctx = Ctx::new(&host, crate::facts::BUDGET);
+                assert_eq!(crate::facts::remote_login::installed(&ctx), Ok([].into()));
+            });
+        }
+    });
+    assert_eq!(host.most.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
 fn a_listing_waiting_its_turn_is_not_run_once_the_agent_stops() {
     let host = SlowDpkg {
         running: 0.into(),

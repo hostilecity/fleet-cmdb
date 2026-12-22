@@ -35,6 +35,7 @@ The agent never runs anything the manifest names. The manifest lists keys, file 
 | `snaps.count` | The file names in `/var/lib/snapd/snaps` | Ubuntu only. Snaps, not revisions. snapd's `state.json` holds credentials and is never opened. |
 | `needrestart.mode` | `/etc/needrestart/needrestart.conf`, its `conf.d`, `/etc/apt/apt.conf.d/99needrestart` | Ubuntu only. The mode that is in effect after an apt upgrade: `a`, `i` or `l` where it is set, else `ubuntu_auto` when the apt hook passes `-m u`, else `i`; `absent` without needrestart. The files are Perl: a line about the restart mode that is not a plain `$nrconf{restart} = 'l';` makes it `unreadable`. |
 | `kernel.metapackage` | The `dpkg-query` listing | Ubuntu only. The packages of source `linux-meta` that pull in a kernel (`linux-generic`, `linux-generic-hwe-26.04`). |
+| `services.telnet_rsh_servers` | The `dpkg-query` listing; `systemctl show` | Which of the packages `inetutils-telnetd`, `rsh-redone-server`, `rsh-server`, `telnetd` and `telnetd-ssl` dpkg has, in any state but removed, and which of `telnet.socket` and `rsh.socket` is active or enabled. An empty list means none of them. When either half cannot be read, or the listing is empty or has a package the agent cannot name, the fact is `unreadable`. |
 | `file:<path>` | `stat` only | `{mode, owner, group}`; `null` for a file that does not exist. `/etc/shadow`, `/etc/gshadow`, and other secret paths are never opened, and the test suite asserts it. Paths that are not canonical absolute paths are `unsupported`. |
 | `service:<unit>` | `systemctl show` | `{active, enabled}`; `null` for a unit that does not exist. Unit names are validated before use and passed after `--`. |
 
@@ -64,7 +65,7 @@ No fact is ever left out. A report that is over the server's size limit turns th
 Server side: the server stores each report as the host's configuration snapshot ([P2-S02](../backlog/specs/p2-config-reports.md)), with every fact's state and reason. Agent side, `journalctl -u fleet-agent` shows one line per report with the reason it was sent, the manifest version, the number of facts, and how many were `unreadable` or `unsupported` (for example):
 
 ```
-collected the configuration facts reason=startup manifest_version=1 facts=89 unreadable=2 unsupported=0 shrunk=0
+collected the configuration facts reason=startup manifest_version=3 facts=99 unreadable=2 unsupported=0 shrunk=0
 config report sent reason=startup attempt=1 request_id=... duplicate=false
 ```
 

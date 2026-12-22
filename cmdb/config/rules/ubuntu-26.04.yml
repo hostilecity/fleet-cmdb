@@ -7,11 +7,11 @@
 #
 # The set follows debian-13.yml rule for rule (same facts and, where the benchmark agrees, the same conditions),
 # with keys prefixed ubuntu-2604-, plus two ufw rules, since the benchmark's firewall section covers ufw only.
-# Profiles: 63 rules map to a Level 1 Server recommendation (ubuntu-2604-firewall-ufw among them) and 2 to Level 2 Server
+# Profiles: 64 rules map to a Level 1 Server recommendation (ubuntu-2604-firewall-ufw among them) and 2 to Level 2 Server
 # ones. Five have no recommendation of their own (password login, any firewall enabled, automatic updates, sudoers
 # permissions, rsh): they are our additions, kept because debian-13.yml has them, and cite the section they belong
-# to. Three more (the ufw service, DHCP and telnet rules) read less than their recommendation asks, so they cite its
-# section too. Each of these ten is marked below (docs/operations/cis-rules.md, "Ubuntu 26.04 LTS").
+# to. Two more (the ufw service and DHCP rules) read less than their recommendation asks, so they cite its
+# section too. Each of these nine is marked below (docs/operations/cis-rules.md, "Ubuntu 26.04 LTS").
 #
 # Differences from Debian 13 that these rules allow for:
 # - sudo is sudo-rs, which reads /etc/sudoers as classic sudo does, so the sudoers permission rule applies as is.
@@ -700,22 +700,22 @@ rules:
     condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
     remediation: "Run apt purge nginx unless this host is a web server; then disable this rule for it."
 
-  # Reads less than the matching recommendation asks (a unit it may not use), so the reference names its section.
   - key: ubuntu-2604-telnet-not-in-use
-    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1"
-    title: "No telnet server is started by a socket unit"
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1.16"
+    title: "No telnet server package is installed and telnet.socket is off"
     severity: critical
     applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
-    fact: "service:telnet.socket"
-    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
-    remediation: "Remove the telnet server package (for example apt purge telnetd inetutils-telnetd) and use SSH. This rule reads telnet.socket only: a telnet server started by inetd is not seen, so check dpkg -l for telnetd too."
+    fact: "services.telnet_rsh_servers"
+    condition: { not_in: ["inetutils-telnetd", "telnetd", "telnetd-ssl", "telnet.socket"] }
+    remediation: "Run apt purge inetutils-telnetd (or telnetd or telnetd-ssl, whichever is installed) and use SSH. For telnet.socket, run systemctl disable --now telnet.socket. A telnet server from anywhere else is not seen."
 
   # Ours, beyond the benchmark: no recommendation makes this check, so the reference names its section.
+  # 26.04 has no rsh server package. These two are from 22.04 and 24.04, and an upgraded host may still have one.
   - key: ubuntu-2604-rsh-not-in-use
     reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 2.1"
-    title: "No rsh server is started by a socket unit"
+    title: "No rsh server package is installed and rsh.socket is off"
     severity: critical
     applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
-    fact: "service:rsh.socket"
-    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
-    remediation: "Remove the rsh server package (rsh-server or rsh-redone-server, whichever is installed) and use SSH. This rule reads rsh.socket only: an rsh server started by inetd is not seen."
+    fact: "services.telnet_rsh_servers"
+    condition: { not_in: ["rsh-redone-server", "rsh-server", "rsh.socket"] }
+    remediation: "Run apt purge rsh-server (or rsh-redone-server, whichever is installed) and use SSH. For rsh.socket, run systemctl disable --now rsh.socket. An rsh server from anywhere else is not seen."

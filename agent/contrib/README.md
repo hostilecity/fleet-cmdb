@@ -71,7 +71,7 @@ The supervisor runs as its own transient unit (`fleet-agent-update`), outside th
 
 No `MemoryHigh=` (owner, 2026-11-18). With no swap, almost all of the agent's memory is anonymous, so above `MemoryHigh` the kernel would have almost nothing to reclaim and could only slow the agent down: a leaking agent would be slow and stale for minutes, with no restart, and its `dpkg-query` could hit its 20-second limit and send a misleading "unreadable" package report. With `MemoryMax` alone, a leak ends in a kill and a restart.
 
-**One listing at a time.** The package report and `apply_package_updates` both run `dpkg-query`. The agent runs one at a time (`ONE_LISTING_AT_A_TIME` in `src/packages.rs`, tested by `listings_run_one_at_a_time`), so the limit has to fit one listing, not two.
+**One listing at a time.** The package report, the configuration report and `apply_package_updates` all run `dpkg-query`. The agent runs one at a time (`ONE_LISTING_AT_A_TIME` in `src/packages.rs`, tested by `listings_run_one_at_a_time` and `the_configuration_reports_listing_waits_for_the_others`), so the limit has to fit one listing, not two.
 
 **What it rests on.** The owner's 72-hour soak (#99): about 7.5 MiB resident (8.2 MiB at most), 8 threads, 9 descriptors, flat. The limits count the whole cgroup: the agent, its direct children (`dpkg-query`, `systemctl`, the self-test of a staged update), and the page cache it brings in. Measured with a release build in its own memory and pids cgroups (2026-11-19, listings serialised):
 

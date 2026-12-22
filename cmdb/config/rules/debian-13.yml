@@ -661,18 +661,19 @@ rules:
 
   - key: telnet-not-in-use
     reference: "CIS Debian Linux 13 v1.0.0 2.1"
-    title: "No telnet server is started by telnet.socket"
+    title: "No telnet server package is installed and telnet.socket is off"
     severity: critical
     applies_to: [{ distribution: debian, versions: ["13"] }]
-    fact: "service:telnet.socket"
-    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
-    remediation: "Remove the telnet server package (for example apt purge inetutils-telnetd telnetd) and use SSH. This rule reads telnet.socket only: a telnet server started by inetd is not seen, so check dpkg -l for those packages too."
+    fact: "services.telnet_rsh_servers"
+    condition: { not_in: ["inetutils-telnetd", "telnetd", "telnetd-ssl", "telnet.socket"] }
+    remediation: "Run apt purge inetutils-telnetd (or telnetd or telnetd-ssl, whichever is installed) and use SSH. For telnet.socket, run systemctl disable --now telnet.socket. A telnet server from anywhere else is not seen."
 
+  # Debian 13 has no rsh server package. These two are Debian 12's, which an upgraded host may still have.
   - key: rsh-not-in-use
     reference: "CIS Debian Linux 13 v1.0.0 2.1"
-    title: "No rsh server is started by rsh.socket"
+    title: "No rsh server package is installed and rsh.socket is off"
     severity: critical
     applies_to: [{ distribution: debian, versions: ["13"] }]
-    fact: "service:rsh.socket"
-    condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
-    remediation: "Remove the rsh server package (for example apt purge rsh-server) and use SSH. This rule reads rsh.socket only: an rsh server started by inetd is not seen, so check dpkg -l for it too."
+    fact: "services.telnet_rsh_servers"
+    condition: { not_in: ["rsh-redone-server", "rsh-server", "rsh.socket"] }
+    remediation: "Run apt purge rsh-server (or rsh-redone-server, whichever is installed) and use SSH. For rsh.socket, run systemctl disable --now rsh.socket. An rsh server from anywhere else is not seen."

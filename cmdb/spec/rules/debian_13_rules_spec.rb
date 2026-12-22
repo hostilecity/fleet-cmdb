@@ -74,13 +74,11 @@ RSpec.describe "Starter rules: config/rules/debian-13.yml" do
       end
     end
 
-    it "names in the DHCP, telnet, rsh, FTP, print and SNMP titles the one unit each rule reads, and says what it does not see (DEB-CIS-WORDING, DEB-CIS-SERVICE-TITLES)" do
+    it "names in the DHCP, FTP, print and SNMP titles the one unit each rule reads, and says what it does not see (DEB-CIS-WORDING, DEB-CIS-SERVICE-TITLES)" do
       { "ftp-server-not-in-use" => [ "vsftpd.service", "another FTP server, such as ProFTPD or Pure-FTPd, is not seen" ],
         "cups-not-in-use" => [ "cups.service", "cups.socket, which starts CUPS on demand, and another print server are not seen" ],
         "snmp-not-in-use" => [ "snmpd.service", "another SNMP agent is not seen" ],
-        "dhcp-server-not-in-use" => [ "isc-dhcp-server.service", "another DHCP server" ],
-        "telnet-not-in-use" => [ "telnet.socket", "started by inetd is not seen" ],
-        "rsh-not-in-use" => [ "rsh.socket", "started by inetd is not seen" ] }.each do |key, (unit, unseen)|
+        "dhcp-server-not-in-use" => [ "isc-dhcp-server.service", "another DHCP server" ] }.each do |key, (unit, unseen)|
         rule = definitions.find { |definition| definition.key == key }
         expect(rule.fact).to eq("service:#{unit}"), key
         expect(rule.title).to include(unit)
@@ -90,23 +88,18 @@ RSpec.describe "Starter rules: config/rules/debian-13.yml" do
   end
 
   # The changes of wording made since the file was first imported: { rule key => { field => its old text } }, and what each
-  # reworded rule still checks. DEB-CIS-WORDING (#397) and DEB-CIS-SERVICE-TITLES (#411) changed nothing else.
+  # reworded rule still checks. DEB-CIS-WORDING (#397) and DEB-CIS-SERVICE-TITLES (#411) changed nothing else in them. #397 also
+  # reworded the telnet and rsh rules, which #496 then changed (telnet_rsh_rules_spec.rb).
   service = { "any" => [ { "absent" => true }, { "all" => [ { "field" => "active", "ne" => "active" }, { "field" => "enabled", "not_in" => %w[enabled enabled-runtime] } ] } ] }
   {
     "DEB-CIS-WORDING" => [
       { "ssh-x11-forwarding-off" => { "remediation" => "Set X11Forwarding no (or DisableForwarding yes) for sshd, then reload ssh." },
         "ssh-tcp-forwarding-off" => { "remediation" => "Set AllowTcpForwarding no (or DisableForwarding yes) for sshd, then reload ssh, unless the host is meant to be a jump host." },
         "dhcp-server-not-in-use" => { "title" => "No DHCP server is running",
-                                      "remediation" => "Run apt purge isc-dhcp-server unless this host serves DHCP; then disable this rule for it." },
-        "telnet-not-in-use" => { "title" => "No telnet server is running",
-                                 "remediation" => "Remove the telnet server package (for example apt purge inetutils-telnetd telnetd) and use SSH." },
-        "rsh-not-in-use" => { "title" => "No rsh server is running",
-                              "remediation" => "Remove the rsh server package (for example apt purge rsh-server) and use SSH." } },
+                                      "remediation" => "Run apt purge isc-dhcp-server unless this host serves DHCP; then disable this rule for it." } },
       { "ssh-x11-forwarding-off" => [ "sshd.x11forwarding", { "eq" => false }, "low" ],
         "ssh-tcp-forwarding-off" => [ "sshd.allowtcpforwarding", { "eq" => "no" }, "low" ],
-        "dhcp-server-not-in-use" => [ "service:isc-dhcp-server.service", service, "medium" ],
-        "telnet-not-in-use" => [ "service:telnet.socket", service, "critical" ],
-        "rsh-not-in-use" => [ "service:rsh.socket", service, "critical" ] }
+        "dhcp-server-not-in-use" => [ "service:isc-dhcp-server.service", service, "medium" ] }
     ],
     "DEB-CIS-SERVICE-TITLES" => [
       { "ftp-server-not-in-use" => { "title" => "No FTP server is running", "remediation" => "Run apt purge vsftpd and use SFTP over SSH instead." },

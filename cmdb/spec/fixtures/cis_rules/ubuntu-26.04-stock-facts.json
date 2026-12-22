@@ -552,6 +552,11 @@
     ],
     "reason": null
   },
+  "services.telnet_rsh_servers": {
+    "state": "ok",
+    "value": [],
+    "reason": null
+  },
   "snaps.count": {
     "state": "ok",
     "value": 0,
