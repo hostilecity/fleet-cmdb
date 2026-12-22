@@ -32,8 +32,10 @@ module Advisories
   # - Livepatch notices (LSN-..., decided here 4) are skipped: counted as skipped_lsn when they name a kept ecosystem, never
   #   as malformed. A refused record (malformed, or oversized: over the reader's bytes or values cap) is also counted per
   #   kept ecosystem it names (malformed_by_ecosystem), which Data sources shows as an error and the host tier as "not
-  #   fully checked" (honesty rule 9); one that names none is counted in malformed only. An archive entry that could not be read at all
-  #   (counted as unreadable too) may name any of them, so it counts against every ecosystem of the import's feed (#485).
+  #   fully checked" (honesty rule 9); one that names none is counted in malformed only. One that may
+  #   have named any of them (an archive entry that cannot be read, one cut off, empty or not text, or one over the byte cap
+  #   that names none in the bytes searched) is counted as unreadable too, against each ecosystem of the import's feed that
+  #   the server shows (#485).
   #
   # The result's changed_packages, { "Debian:13" => ["openssl"] }, names every package an added, changed,
   # or withdrawn advisory affects or affected; VulnerabilityMatchJob re-matches them once the import commits (P2-S11).
@@ -165,7 +167,6 @@ module Advisories
       started_at = Time.current
       @counts = COUNTS.index_with(0)
       @problems = []
-      @unreadable = [] # the problems of the entries that could not be read at all, among those listed
       @changed = Changed.new
       @refilled = {}
       @lost = Hash.new { |hash, ecosystem| hash[ecosystem] = Set.new }
@@ -264,14 +265,14 @@ module Advisories
     rescue Record::Malformed => e
       @counts["malformed"] += 1
       @counts["oversized"] += 1 if entry.oversized
-      @counts["unreadable"] = @counts.fetch("unreadable", 0) + 1 if entry.unreadable?
       named = entry.named || (entry.bytes ? @needles.filter_map { |ecosystem, needle| ecosystem if entry.bytes.include?(needle) } : [])
+      unreadable = named.empty? && (entry.unreadable? || e.is_a?(Record::Unparsed))
+      @counts["unreadable"] = @counts.fetch("unreadable", 0) + 1 if unreadable
       count_malformed(named, 1) if named.any?
       # ecosystems: the kept ecosystems the record names, so Data sources lists it only under its own (review of #423).
       return if @problems.size >= PROBLEM_LIMIT
 
       @problems << { "location" => entry.location, "id" => id_of(entry), "problem" => e.message }.merge(named.any? ? { "ecosystems" => named } : {})
-      @unreadable << @problems.last if entry.unreadable?
       nil
     end
 
@@ -280,14 +281,16 @@ module Advisories
       ecosystems.each { |ecosystem| by[ecosystem] = by.fetch(ecosystem, 0) + count }
     end
 
-    # The entries that could not be read at all, against every ecosystem of the feed (#485), once every record is read: only
-    # then is an upload's feed known. One whose records name no feed is counted in malformed only, and is no feed's import.
+    # The unreadable entries, against each ecosystem of the feed that hosts are matched as or that has stored advisories
+    # (#485; review of #495): a count is cleared only by a full import with data for its ecosystem, so one for a release the
+    # feed has nothing for would never go. Once every record is stored: only then is an upload's feed known. One whose
+    # records name no feed is counted in the totals only, and is no feed's import.
     def count_unreadable!
       return unless @feed && @counts["unreadable"]
 
-      ecosystems = Feeds.ecosystems(@feed)
-      count_malformed(ecosystems, @counts["unreadable"])
-      @unreadable.each { |problem| problem["ecosystems"] = ecosystems }
+      matched = Ecosystems.supported.map { |profile| Ecosystems.primary(profile) }
+      stored = AdvisoryPackage.where(ecosystem: Feeds.ecosystems(@feed)).distinct.pluck(:ecosystem)
+      count_malformed(Feeds.ecosystems(@feed) & (matched | stored), @counts["unreadable"])
     end
 
     # The members a tar.xz reader skipped (links, devices, unsafe paths, other files), when it skipped any.

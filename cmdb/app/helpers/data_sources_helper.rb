@@ -71,16 +71,22 @@ module DataSourcesHelper
     return nil unless refused.to_i.positive? && import
 
     own = import.problems.select { |p| Array(p["ecosystems"]).include?(ecosystem) } # only records naming this ecosystem (review of #423)
-    names = own.filter_map { |p| p["id"] || File.basename(p["location"].to_s, ".json").presence }.first(2)
-    more = refused - names.size
-    listed = names.any? ? " (#{[ *names, ("#{more} more" if more.positive?) ].compact.to_sentence})" : ""
-    # An entry that could not be read at all counts against every ecosystem of its feed (#485), so it is not said to name this one.
+    # Those that may name any release of the feed (#485) are counted for this one, but not said to name it.
     unreadable = import.counts["unreadable"].to_i
-    whole = "#{pluralize(number_with_delimiter(unreadable), 'record')} could not be read at all, so #{unreadable == 1 ? 'it counts' : 'they count'} for every release this feed covers. " if unreadable.positive?
+    naming = refused - unreadable
+    parts = []
+    if naming.positive?
+      names = own.filter_map { |p| p["id"] || File.basename(p["location"].to_s, ".json").presence }.first(2)
+      more = naming - names.size
+      listed = names.any? ? " (#{[ *names, ("#{more} more" if more.positive?) ].compact.to_sentence})" : ""
+      parts << "The last full #{import_feed_name(import)} import (#{utc(import.finished_at)}) refused #{pluralize(number_with_delimiter(naming), 'record')} naming " \
+               "#{ecosystem}#{listed}, as malformed or over the feed's limits."
+    else
+      parts << "The last full #{import_feed_name(import)} import was on #{utc(import.finished_at)}."
+    end
+    parts << "#{pluralize(number_with_delimiter(unreadable), 'record')} could not be read at all, so #{unreadable == 1 ? 'it' : 'they'} may be about any release this feed covers." if unreadable.positive?
     [ "#{pluralize(number_with_delimiter(refused), "#{Ecosystems.display_name(ecosystem) || ecosystem} record")} could not be read; findings may be missing.",
-      "The last full #{import_feed_name(import)} import (#{utc(import.finished_at)}) refused #{pluralize(number_with_delimiter(refused), 'record')} #{unreadable.positive? ? "that #{refused == 1 ? 'names' : 'name'} or may name" : 'naming'} " \
-      "#{ecosystem}#{listed}, as malformed or over the feed's limits. #{whole}Hosts' findings for them are missing until a full import reads them. " \
-      "The feed's limits are in docs/operations/configuration.md." ]
+      "#{parts.join(' ')} Hosts' findings for them are missing until a full import reads them. The feed's limits are in docs/operations/configuration.md." ]
   end
 
   def import_by(import) = import.operator&.display_name || "System"

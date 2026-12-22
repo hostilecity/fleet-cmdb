@@ -145,17 +145,24 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
     expect(page.at_css("#refused_ubuntu_26_04_lts")).to be_nil
   end
 
-  # #485: such an entry may name any release of its feed, so the notice does not say it names this one.
-  it "says an entry that could not be read at all counts for every release its feed covers" do
-    path = damaged_zip("DSA-9001-1.json" => "x" * 5_000, "b.json" => osv_record(id: "DSA-9002-1"))
-    Advisories::Import.new(origin: "feed", source: "all.zip", full: true, feed: "debian").call(Advisories::Reader.new(path))
-    get "/data-sources"
-    expect(page.at_css("#refused_debian_13").text.squish).to include(
-      "1 Debian 13 (trixie) record could not be read; findings may be missing.",
-      "refused 1 record that names or may name Debian:13 (DSA-9001-1), as malformed or over the feed's limits. " \
-      "1 record could not be read at all, so it counts for every release this feed covers. Hosts' findings for them are missing until a full import reads them."
-    )
-    expect(page.at_css("#refused_ubuntu_26_04_lts")).to be_nil
+  # #485, review of #495: such an entry may name any release of its feed, so the notice does not say it names this one, and
+  # a clean import clears it for every release.
+  it "says a record that could not be read at all may be about any release, beside those naming this one, until a clean import" do
+    good = osv_record(id: "DSA-9002-1")
+    bad = osv_record(id: "DSA-9003-1").merge("modified" => "yesterday")
+    import = ->(path) { Advisories::Import.new(origin: "feed", source: "all.zip", full: true, feed: "debian").call(Advisories::Reader.new(path)).import }
+    notice = -> { get("/data-sources") && page.css("[id^=refused_]").to_h { |n| [ n["id"], n.text.squish ] } }
+    at = ->(record) { record.finished_at.utc.strftime("%Y-%m-%d %H:%M UTC") }
+    whole = "1 record could not be read at all, so it may be about any release this feed covers. Hosts' findings for them are missing until a full import reads them."
+
+    alone = import.(damaged_zip("DSA-9001-1.json" => "x" * 5_000, "b.json" => good))
+    expect(notice.call.keys).to eq([ "refused_debian_13" ])
+    expect(notice.call.values.sole).to include("1 Debian 13 (trixie) record could not be read; findings may be missing.", "The last full Debian import was on #{at.(alone)}. #{whole}")
+    expect(notice.call.values.sole).not_to include("naming")
+    import.(damaged_zip("DSA-9001-1.json" => "x" * 5_000, "b.json" => good, "c.json" => bad))
+    expect(notice.call.values.sole).to include("2 Debian 13 (trixie) records could not be read", "refused 1 record naming Debian:13 (DSA-9003-1), as malformed or over the feed's limits. #{whole}")
+    import.(osv_zip("b.json" => good))
+    expect(notice.call).to eq({})
   end
 
   # Review of #423: the count is the last full import's *of the ecosystem*, and each notice names only its own records.

@@ -13,11 +13,12 @@ module Advisories
   # #129): 256 KiB a document, 200,000 documents, and 512 MiB of JSON in all.
   class Reader
     # named: for an entry refused before it was parsed (too large), the kept ecosystems whose names appear in the bytes
-    # read, so the import can count it per ecosystem (ADR 0036 honesty rule 9); oversized: refused for its size. Neither
-    # bytes nor named: it could not be read at all, so nothing says which ecosystems it names (unreadable?, #485).
+    # read, so the import can count it per ecosystem (ADR 0036 honesty rule 9), or nil when that is not known: it could not be read at all, or only its start
+    # was searched and names none (#485). oversized: refused for its size.
     Entry = Data.define(:location, :bytes, :problem, :named, :oversized) do
       def initialize(location:, bytes:, problem:, named: nil, oversized: false) = super
 
+      # Refused with nothing to say which ecosystems it names.
       def unreadable? = bytes.nil? && named.nil?
     end
 
@@ -74,9 +75,9 @@ module Advisories
       Entry.new(location:, bytes:, problem: nil)
     end
 
-    # The bytes read (one past the limit) are searched for the kept ecosystems' names, then dropped.
+    # The bytes read (one past the limit) are searched for the kept ecosystems' names, then dropped: a name after them is not seen.
     def oversized(location, bytes)
-      named = @needles.filter_map { |ecosystem, needle| ecosystem if bytes.include?(needle) }.sort
+      named = @needles.filter_map { |ecosystem, needle| ecosystem if bytes.include?(needle) }.sort.presence
       Entry.new(location:, bytes: nil, problem: "is larger than #{@limits.record_words}", named:, oversized: true)
     end
 
