@@ -26,4 +26,20 @@ RSpec.describe DebianTriageHelper, type: :helper do
     expect(helper.ubuntu_advisory_file_date(nil)).to be_nil
     expect(helper.triage_ubuntu_status_name("pending")).to eq("being worked on")
   end
+
+  it "says a finding stays open because the installed version is older than Debian's fix, by the version matching compared (#465)" do
+    finding_row = Struct.new(:package, :source, :installed_version, :ecosystem, :state) # as with_details reads it
+    why = lambda do |package, installed|
+      finding = finding_row.new(package, "linux", installed, "Debian:13", "open")
+      entry = TriageEntry.new(tracker: "debian", release: "trixie", status: "resolved", fixed_version: "6.12.88-1")
+      Nokogiri::HTML.fragment(helper.send(:triage_version_why, finding, entry)).text
+    end
+    older = "This host has %s, so the finding stays open."
+    not_older = "This host has %s; the finding stays open while the advisory data's affected range includes it."
+    # At their own versions bpftool would always be newer than linux's fix, and usbip always older.
+    expect(why.("bpftool", "7.5.0+6.12.48-1")).to eq(format(older, "7.5.0+6.12.48-1"))
+    expect(why.("usbip", "2.0+6.12.96-1")).to eq(format(not_older, "2.0+6.12.96-1"))
+    expect(why.("linux-perf", "6.12.48-1")).to eq(format(older, "6.12.48-1"))
+    expect(why.("usbip", "2.0")).to eq(format(not_older, "2.0")) # not read from it: nothing is claimed
+  end
 end

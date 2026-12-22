@@ -26,6 +26,28 @@ RSpec.describe SignedSources do
       expect(resolve("shim-signed", "shim-signed", "16.1-2")[:problem]).to be_present # no signed version before it
     end
 
+    it "compares bpftool and usbip, the only binaries of linux with a version of their own, at linux's version (#465)" do
+      rows = Rails.root.join("spec/fixtures/debian/kernel/archive-binaries.tsv").readlines.grep_v(/\A#/).map { |line| line.chomp.split("\t") }
+      expect(rows.map { |row| row[2] }.tally).to eq("amd64" => 25, "arm64" => 28, "all" => 8)
+      expect(rows.reject { |_, version, _, _, source_version| version == source_version }.map(&:first).uniq).to eq(%w[bpftool usbip])
+      rows.each do |name, version, _, source, source_version|
+        expect(resolve(name, source, version)).to eq(source: "linux", version: source_version, problem: nil), name
+      end
+      expect(resolve("bpftool", "linux", "7.7.0+7.3.4-1~bpo13+1")[:version]).to eq("7.3.4-1~bpo13+1") # from backports
+      expect(resolve("usbip", "linux", "6.12.96-1")).to eq(source: "linux", version: nil, # never compared at a guess
+                                                                problem: "the linux version built into usbip 6.12.96-1 cannot be read from it (usbip: <its own version>+<linux version>)")
+    end
+
+    it "gives a page the version matching compared, from the source a finding was matched as (#465)" do
+      compared = ->(name, source, version, ecosystem = "Debian:13") { described_class.compared_version(ecosystem, name, source, version) }
+      expect(compared.("bpftool", "linux", "7.5.0+6.12.96-1")).to eq("6.12.96-1")
+      expect(compared.("shim-signed", "shim", "1.47+15.8-1")).to eq("15.8-1")
+      expect(compared.("shim-signed", "shim-signed", "1.47+15.8-1")).to eq("1.47+15.8-1") # an advisory naming shim-signed itself
+      expect(compared.("linux-image-amd64", "linux", "6.12.48-1")).to eq("6.12.48-1")
+      expect(compared.("usbip", "linux", "2.0")).to be_nil
+      expect(compared.("usbip", "linux", "2.0+7.0.0-1", "Ubuntu:26.04:LTS")).to eq("2.0+7.0.0-1") # no row there
+    end
+
     it "keeps everything else as reported: a binary the row does not cover, the packages left out, and other ecosystems" do
       expect(resolve("shim-signed-common", "shim-signed", "1.51~1+deb13u1+16.1-2~deb13u1")).to eq(source: "shim-signed", version: "1.51~1+deb13u1+16.1-2~deb13u1", problem: nil)
       expect(resolve("grub-efi-amd64-signed", "grub-efi-amd64-signed", "1+2.12+9+deb13u2")).to eq(source: "grub-efi-amd64-signed", version: "1+2.12+9+deb13u2", problem: nil)
@@ -59,6 +81,7 @@ RSpec.describe SignedSources do
       table = described_class.load(Rails.root.join("config/signed_sources.yml"))
       expect(table.keys).to eq(%w[Debian Ubuntu])
       expect(table["Debian"]["shim-signed"]).to have_attributes(source: "shim", version: "after_signed_version", binaries: [ "shim-signed" ])
+      expect(table["Debian"]["linux"]).to have_attributes(source: "linux", version: "after_signed_version", binaries: %w[bpftool usbip])
       expect(table["Ubuntu"].values).to eq([ SignedSources::Rule.new(signed: "linux-signed", source: "linux", version: "binary", binaries: nil), # UB-MATCH
                                              SignedSources::Rule.new(signed: "linux", source: "linux", version: "after_signed_version", binaries: [ "bpftool" ]) ]) # UB-KERNEL
       expect(table).to be_frozen

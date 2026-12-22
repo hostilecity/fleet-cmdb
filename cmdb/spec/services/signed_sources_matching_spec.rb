@@ -176,4 +176,43 @@ RSpec.describe "Matching signed-template packages (#270)" do # rubocop:disable R
     expect(open_findings(host)).to eq(running[0] => [ "DEBIAN-CVE-2026-91001" ])
     expect(PackageSet.holding_sources([ "linux" ]).pluck(:id)).to eq([ HostPackageSet.find_by!(host:).package_set_id ])
   end
+
+  describe "bpftool and usbip, built by linux with a version of their own before its (#465)" do
+    let(:tools) { [ [ "bpftool", "7.5.0+6.12.48-1", "linux" ], [ "usbip", "2.0+6.12.48-1", "linux" ] ] }
+
+    def record(fixed, modified) = osv_record(id: "DEBIAN-CVE-2026-91020", package: "linux", fixed:, modified:)
+    def states(host) = %w[bpftool usbip].map { |package| finding(host, package, "DEBIAN-CVE-2026-91020").then { |f| [ f.state, f.resolution, f.fixed_version ] } }
+
+    it "keeps a finding open when its fix is published with nothing changed on the host, until the package is upgraded" do
+      host = debian_host(packages: tools)
+      import_advisories(record(nil, "2026-11-01T00:00:00Z"))
+      match(host)
+      expect(states(host)).to eq([ [ "open", nil, nil ] ] * 2)
+
+      import_advisories(record("6.12.88-1", "2026-11-02T00:00:00Z"))
+      match(host, at: now + 1.hour)
+      expect(states(host)).to eq([ [ "open", nil, "6.12.88-1" ] ] * 2)
+
+      report(host, [ [ "bpftool", "7.5.0+6.12.88-1", "linux" ], [ "usbip", "2.0+6.12.88-1", "linux" ] ])
+      match(host, at: now + 2.hours)
+      expect(states(host)).to eq([ [ "resolved", "fixed", "6.12.88-1" ] ] * 2)
+    end
+
+    it "opens an advisory published already fixed, and not one fixed before the installed kernel's version" do
+      host = debian_host(packages: tools)
+      advisories
+      match(host)
+      expect(open_findings(host)).to eq("bpftool" => %w[DEBIAN-CVE-2026-91001 DEBIAN-CVE-2026-91002], "usbip" => %w[DEBIAN-CVE-2026-91001 DEBIAN-CVE-2026-91002])
+    end
+
+    it "keeps an open finding, and lists the package as not evaluated, when linux's version cannot be read from its own" do
+      host = debian_host(packages: tools)
+      import_advisories(record("6.12.88-1", "2026-11-01T00:00:00Z"))
+      match(host)
+      report(host, [ [ "bpftool", "7.5.0", "linux" ], [ "usbip", "2.0", "linux" ] ])
+      match(host, at: now + 1.hour)
+      expect(states(host).map(&:first)).to eq(%w[open open])
+      expect(HostVulnerabilityEvaluation.find_by!(host_id: host.id).not_evaluated.map { |e| e["package"] }).to eq(%w[bpftool usbip])
+    end
+  end
 end
