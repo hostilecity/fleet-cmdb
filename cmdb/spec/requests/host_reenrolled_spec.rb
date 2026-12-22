@@ -21,14 +21,16 @@ RSpec.describe "A re-enrolled host's pages", :signed_in, type: :request do
     get vulnerabilities_host_path(host)
     expect(response.body).to include("Not evaluated now. The open findings below are from an earlier evaluation.", HostEvidence::DETAIL, "DEBIAN-CVE-2026-94001")
     doc = Nokogiri::HTML(response.body)
-    expect(doc.at_css("#glance_cis").text).to include("Not evaluated")
+    expect(doc.at_css("#glance_cis").text).to include("Not evaluated", CisEvaluation::REENROLLED)
     expect(doc.at_css("#glance_exposure").text).to include("Not evaluated", HostEvidence::DETAIL)
     get config_host_path(host, result: "all")
     expect(response.body).to include(CisEvaluation::REENROLLED)
     expect(row.call.scan("Not tracked").size).to eq(3) # pending
     Enrollment::Redeem.call(token:, machine_id: nil, agent_version: "0.1.0", schema_version: 1)
     expect(row.call.scan(/not evaluated/i).size).to eq(2) # active, its new machine not reported
-    expect(row.call).to include("Not evaluated: re-enrolled, and its new machine has not reported yet")
+    # Said to everyone, not only to a screen reader, in the CIS and the Exposure cell.
+    get root_path
+    expect(Nokogiri::HTML(response.body).css("#row_host_#{host.id} .reason-line").map(&:text)).to eq([ "Re-enrolled, and its new machine has not reported yet" ] * 2)
     # The change is in the history, as not evaluated: never as a pass.
     expect(CisResultChange.where(host:).order(:id).pluck(:from_result, :to_result)).to eq([ [ nil, "fail" ], %w[fail not_evaluated] ])
   end

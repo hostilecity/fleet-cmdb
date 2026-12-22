@@ -6,7 +6,7 @@
                     "#{cis.passed} of #{cis.counted} pass · #{cis.failed} fail · #{cis.not_readable} not readable", href: config_host_path(host, anchor: "results"), id: "glance_cis") %>
   <% else %>
     <%= glance_tile("CIS-aligned checks", tag.span("Not evaluated", class: "not-eval"),
-                    cis.total.zero? ? "No rules are defined" : "No check has a pass or fail result yet", href: config_host_path(host, anchor: "results"), id: "glance_cis") %>
+                    cis.total.zero? ? "No rules are defined" : summary.reenrolled? ? CisEvaluation::REENROLLED : "No check has a pass or fail result yet", href: config_host_path(host, anchor: "results"), id: "glance_cis") %>
   <% end %>
   <%# VT-SCORES (#262, epic decision 18): exposure and work remaining replace the open count and the Packages tile. A host not evaluated, or
       not triaged yet, says so; never a tier, 0 points, or "Nothing to install". %>

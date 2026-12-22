@@ -24,6 +24,7 @@ module ComplianceHelper
   # approved mockup ubuntu/compliance.html).
   def cis_reason_line(row, rules_defined, long: false)
     return "No rules are defined" unless rules_defined
+    return VULN_REASONS.fetch(HostEvidence::REASON) if row.reenrolled
     return "No config report yet" unless row.config_report?
     return "No rule applies to #{host_release(row.host)}#{': it is not in the fleet profile. This is not zero failures.' if long}" if off_profile?(row.host)
 
@@ -69,8 +70,9 @@ module ComplianceHelper
   def fleet_cis_cell(host, row, rules_defined)
     return tag.span("Not tracked", class: "muted") unless row
     unless row.cis_evaluated?
-      # A host outside the fleet profile says why in words (UB-DASH, approved mockup ubuntu/fleet.html); the others as before.
-      return safe_join([ tag.span("Not evaluated", class: "not-eval"), tag.span(cis_reason_line(row, rules_defined), class: "reason-line") ]) if off_profile?(row.host) && rules_defined && row.config_report?
+      # A host outside the fleet profile says why in words (UB-DASH, approved mockup ubuntu/fleet.html), and so does one
+      # being rebuilt (#430: never hidden); the others as before.
+      return safe_join([ tag.span("Not evaluated", class: "not-eval"), tag.span(cis_reason_line(row, rules_defined), class: "reason-line") ]) if rules_defined && (row.reenrolled || (off_profile?(row.host) && row.config_report?))
 
       return tag.span(safe_join([ "Not evaluated", tag.span(": #{cis_reason_line(row, rules_defined).downcase_first}", class: "visually-hidden") ]), class: "not-eval")
     end

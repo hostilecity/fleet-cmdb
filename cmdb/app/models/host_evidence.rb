@@ -28,6 +28,10 @@ module HostEvidence
   VULNERABILITIES = superseded_sql(host_id: "hosts.id", state: "hosts.enrollment_state", times: %w[host_inventories.received_at host_package_sets.received_at]).freeze
   CIS = superseded_sql(host_id: "hosts.id", state: "hosts.enrollment_state", times: %w[host_inventories.received_at host_configs.received_at]).freeze
 
+  # As CIS, for the fleet pages, which read no inventory: the config report (hc) is a previous machine's, or, while the
+  # inventory still is, the vulnerability evaluation (hve) says so, as it waits for the same inventory.
+  FLEET_PAGES = "(hve.reason = '#{REASON}' OR #{superseded_sql(host_id: 'hosts.id', state: 'hosts.enrollment_state', times: %w[hc.received_at])})".freeze
+
   # The hosts of ids whose inventory or package report is a previous machine's. One query.
   def superseded_packages(ids) = Host.where(id: ids).left_joins(:inventory)
                                               .joins("LEFT JOIN host_package_sets ON host_package_sets.host_id = hosts.id").where(VULNERABILITIES).pluck(:id).to_set

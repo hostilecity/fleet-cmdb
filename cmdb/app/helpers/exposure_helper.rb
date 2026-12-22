@@ -57,6 +57,8 @@ module ExposureHelper
   # Ubuntu 26.04 LTS", approved mockup ubuntu/risk.html).
   def fleet_exposure_cell(host, row, sources:, badges:, package_interval:, distribution: false)
     return tag.span("Not tracked", class: "muted") unless row
+    # A host being rebuilt says so to everyone (#430: never hidden), before its distribution: that is the previous machine's.
+    return safe_join([ tag.span("Not evaluated", class: "not-eval"), tag.span(vuln_reason_line(row), class: "reason-line") ]) if !row.vulns_evaluated? && row.vuln_reason == HostEvidence::REASON
     return off_profile_exposure(host, row) if !row.vulns_evaluated? && off_profile?(host)
     return tag.span(safe_join([ "Not evaluated", tag.span(": #{vuln_reason_line(row).downcase_first}", class: "visually-hidden") ]), class: "not-eval") unless row.vulns_evaluated?
 
