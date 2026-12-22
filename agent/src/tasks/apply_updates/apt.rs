@@ -191,6 +191,11 @@ impl Manager for Apt {
         package.starts_with("linux-image-")
     }
 
+    fn is_c_library(&self, package: &str) -> bool {
+        // Another architecture's too (libc6:i386): the programs of that architecture have it loaded.
+        package.split_once(':').map_or(package, |(name, _)| name) == crate::libc_watch::PACKAGE
+    }
+
     fn brings_a_kernel(&self, package: &str) -> bool {
         let name = package.split_once(':').map_or(package, |(name, _)| name);
         // Images (Debian's linux-image-amd64, Ubuntu's linux-image-virtual) and Ubuntu's kernel metapackages.

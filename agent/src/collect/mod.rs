@@ -51,7 +51,7 @@
 //! | `machine_id` | `/etc/machine-id` |
 //! | `disks` | `/proc/self/mounts` and `statvfs(3)`; see [`disk`] for which mounts count |
 //! | `network_interfaces` | `getifaddrs(3)`, `/proc/net/route`, `/proc/net/ipv6_route`; see [`network`] |
-//! | `reboot_required`, `reboot_required_packages` | `/run/reboot-required` and `/run/reboot-required.pkgs` (the flag Debian and Ubuntu packages write, FR-2.6): `true` when the flag exists, **`null`, never `false`, when it does not** (Debian's kernel packages do not reliably create it, and ADR 0036 keeps the same rule on Ubuntu) |
+//! | `reboot_required`, `reboot_required_packages` | `/run/reboot-required` and `/run/reboot-required.pkgs` (the flag Debian and Ubuntu packages write, FR-2.6), and whether libc6 was unpacked since the VM started ([`crate::libc_watch`], #487), which is then in the list too: `true` when either says so, **`null`, never `false`, when neither does** (Debian's kernel packages do not reliably create it, and ADR 0036 keeps the same rule on Ubuntu) |
 //! | `kernel_build` | `/proc/sys/kernel/version` (#163) |
 
 mod disk;
@@ -68,6 +68,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+
+use crate::libc_watch::LibcWatch;
 
 pub use sys::{FsStats, HostSystem, IfAddr, System};
 pub use system::parse_boot_id;
@@ -241,6 +243,8 @@ pub struct Collector {
     timeout: Duration,
     /// Sources with a read still running, possibly abandoned by an earlier collection.
     in_flight: Arc<Mutex<HashSet<String>>>,
+    /// Whether the C library was replaced since the VM started; `None` where nothing keeps its record.
+    libc: Option<LibcWatch>,
 }
 
 impl Default for Collector {
@@ -263,7 +267,14 @@ impl Collector {
             system,
             timeout,
             in_flight: Arc::default(),
+            libc: None,
         }
+    }
+
+    /// Also reports a reboot as required once `watch` finds the C library replaced (#487).
+    pub fn watching_libc(mut self, watch: LibcWatch) -> Self {
+        self.libc = Some(watch);
+        self
     }
 
     /// Runs every collector. Never fails: anything unreadable is `null` plus a warning.
@@ -299,6 +310,10 @@ impl Collector {
         let ipv6_route = self.read_optional(IPV6_ROUTE);
         let reboot_flag = self.read_optional(REBOOT_REQUIRED);
         let reboot_packages = self.read_optional(REBOOT_REQUIRED_PKGS);
+        let libc = self
+            .libc
+            .clone()
+            .map(|watch| self.spawn("the C library".to_owned(), move || watch.replaced()));
         let kernel_build = self.read("/proc/sys/kernel/version");
 
         let mut warnings = Warnings::default();
@@ -388,17 +403,29 @@ impl Collector {
                 .and_then(|(path, bytes)| at(&path, system::parse_kernel_build(&bytes))),
         );
         // Present: true. Missing: null, never false. Unreadable: null with a warning.
-        let reboot_required = warnings
+        let flagged = warnings
             .field(Field::RebootRequired, reboot_flag.wait(deadline, limit))
             .flatten()
             .map(|_| true);
-        let reboot_required_packages = match reboot_required {
+        let mut reboot_required_packages = match flagged {
             Some(true) => warnings
                 .field(Field::RebootRequired, reboot_packages.wait(deadline, limit))
                 .flatten()
                 .map(|bytes| system::parse_reboot_packages(&bytes)),
             _ => None,
         };
+        // The C library, whose package does not write the flag everywhere. Beside a flag that names no package it is
+        // not named either: a list with it alone would say that nothing else asked.
+        let libc_replaced = libc
+            .and_then(|libc| warnings.field(Field::RebootRequired, libc.wait(deadline, limit)))
+            .unwrap_or(false);
+        if libc_replaced && (flagged.is_none() || reboot_required_packages.is_some()) {
+            system::add_reboot_package(
+                reboot_required_packages.get_or_insert_default(),
+                crate::libc_watch::PACKAGE,
+            );
+        }
+        let reboot_required = flagged.or(libc_replaced.then_some(true));
 
         Inventory {
             hostname,

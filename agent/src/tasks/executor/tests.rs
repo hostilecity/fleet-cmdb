@@ -925,6 +925,7 @@ fn the_production_registry_implements_only_the_built_types() {
     let registry = Registry::production(
         TaskSettings::default(),
         Arc::new(crate::report::Refresh::new()),
+        crate::libc_watch::LibcWatch::new(std::path::Path::new("/nonexistent")),
     );
     let mut implemented = crate::tasks::IMPLEMENTED.to_vec();
     implemented.sort_unstable();

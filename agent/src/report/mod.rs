@@ -67,6 +67,7 @@ use crate::client::{ApiError, ApiResponse, Client, Conditional};
 use crate::collect::Collector;
 use crate::config::Config;
 use crate::facts::host::{Host, RealHost};
+use crate::libc_watch::LibcWatch;
 use crate::retry::{Backoff, RetryPolicy, Rng, SplitMix64};
 use crate::shutdown::Shutdown;
 use crate::tasks::executor::Registry;
@@ -169,12 +170,17 @@ pub fn run(
     started: Instant,
     updater: &Updater,
 ) -> bool {
+    // Looked at before anything else, so the library recorded is the one this boot started with (#487).
+    let libc = LibcWatch::new(&config.state_dir);
+    if let Err(error) = libc.replaced() {
+        tracing::warn!(%error, "cannot tell whether the C library is replaced while the VM runs");
+    }
     run_with(
         config,
         client,
         shutdown,
         started,
-        &Collector::new(),
+        &Collector::new().watching_libc(libc),
         &RealHost::new(),
         updater,
     )
@@ -460,7 +466,11 @@ fn tasks_loop(
     refresh: &Arc<Refresh>,
 ) {
     // P3-A03: the registry of implemented task types (`tasks::IMPLEMENTED`).
-    let executor = Registry::production(config.tasks.clone(), Arc::clone(refresh));
+    let executor = Registry::production(
+        config.tasks.clone(),
+        Arc::clone(refresh),
+        LibcWatch::new(&config.state_dir),
+    );
     let api = TasksApi(transport);
     let mut poller = Poller::new(
         &config.state_dir,

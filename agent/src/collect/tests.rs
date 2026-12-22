@@ -427,6 +427,70 @@ fn the_reboot_flag_is_true_or_null_never_false() {
 }
 
 #[test]
+fn a_replaced_c_library_asks_for_a_reboot_with_or_without_the_flag() {
+    use crate::libc_watch::tests::{BOOT_2, Host};
+    let host = Host::new();
+    let root = FakeRoot::new();
+    let collect = || {
+        Collector::with(
+            root.0.clone(),
+            Arc::new(FakeSystem::new()),
+            Duration::from_secs(5),
+        )
+        .watching_libc(host.watch())
+        .collect()
+    };
+    let asked = |inventory: &Inventory| {
+        contract::assert_conforms("v1", "inventory.request", &as_report(inventory));
+        (
+            inventory.reboot_required,
+            inventory.reboot_required_packages.clone(),
+        )
+    };
+    let names = |names: &[&str]| Some(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
+    assert_eq!(asked(&collect()), (None, None));
+    let _old = host.upgrade("2.43-2");
+    assert_eq!(asked(&collect()), (Some(true), names(&["libc6"])));
+
+    // Beside the flag: once, and not alone where the flag names no package.
+    root.write("/run/reboot-required", b"");
+    assert_eq!(asked(&collect()), (Some(true), None));
+    root.write("/run/reboot-required.pkgs", b"dbus\n");
+    assert_eq!(asked(&collect()), (Some(true), names(&["dbus", "libc6"])));
+    root.write("/run/reboot-required.pkgs", b"libc6\ndbus\n");
+    assert_eq!(asked(&collect()), (Some(true), names(&["libc6", "dbus"])));
+    let many: String = (0..80).map(|i| format!("pkg{i}\n")).collect();
+    root.write("/run/reboot-required.pkgs", many.as_bytes());
+    let (_, full) = asked(&collect());
+    assert_eq!(full.as_ref().map(Vec::len), Some(50));
+    assert_eq!(full.unwrap().last().map(String::as_str), Some("libc6"));
+
+    // A reboot ends both.
+    root.remove("/run/reboot-required");
+    root.remove("/run/reboot-required.pkgs");
+    host.boot(BOOT_2);
+    assert_eq!(asked(&collect()), (None, None));
+}
+
+#[test]
+fn a_c_library_that_cannot_be_checked_is_a_warning_and_leaves_the_flag() {
+    let host = crate::libc_watch::tests::Host::new();
+    host.boot("not a boot id");
+    let root = FakeRoot::new();
+    root.write("/run/reboot-required", b"");
+    let inventory = Collector::with(
+        root.0.clone(),
+        Arc::new(FakeSystem::new()),
+        Duration::from_secs(5),
+    )
+    .watching_libc(host.watch())
+    .collect();
+    assert_eq!(inventory.reboot_required, Some(true));
+    let message = warning_for(&inventory, Field::RebootRequired).expect("warning");
+    assert!(message.contains("boot_id"), "{message}");
+}
+
+#[test]
 fn an_unreadable_reboot_flag_is_null_with_a_warning() {
     let root = FakeRoot::new();
     fs::create_dir_all(root.path("/run/reboot-required")).expect("mkdir");

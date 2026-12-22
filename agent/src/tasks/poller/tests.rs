@@ -582,6 +582,7 @@ fn this_build_polls_for_refresh_reports_by_default_and_refuses_what_is_not_enabl
     let executor = super::super::executor::Registry::production(
         TaskSettings::default(),
         std::sync::Arc::new(crate::report::Refresh::new()),
+        crate::libc_watch::LibcWatch::new(std::path::Path::new("/nonexistent")),
     );
     let poller = rig.poller(&executor, None);
     assert!(poller.polls());

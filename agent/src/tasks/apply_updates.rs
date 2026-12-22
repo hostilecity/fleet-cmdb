@@ -20,8 +20,9 @@
 //!    would need a new package, and, on Ubuntu, updates still being phased in, which both the upgrade's
 //!    and the simulation's output list under their own header: `packages_phased`, UB-TASKS); step 4, `needrestart` in list mode when the VM has it, for the
 //!    services running old code and the kernel.
-//! 6. `reboot_required`: the flag file (Debian's and Ubuntu's), a kernel newer than the running one (needrestart), or
-//!    an upgraded kernel package. Then a package report is requested ([`PackageReport`]).
+//! 6. `reboot_required`: the flag file (Debian's and Ubuntu's), a kernel newer than the running one (needrestart),
+//!    an upgraded kernel package, or a C library replaced since the VM started ([`crate::libc_watch`], #487: its package
+//!    never writes the flag on Debian, and on Ubuntu not in the task's unit). Then a package report is requested ([`PackageReport`]).
 //!
 //! The agent writes `$ <program>` before each step's output, and a summary at the end.
 //!
@@ -47,6 +48,7 @@ use serde_json::{Map, Value, json};
 use super::executor::{Exit, Finish, Job, Program, Run, Stop, TaskImpl};
 use super::ledger::Outcome;
 use super::settings::TaskSettings;
+use crate::libc_watch::LibcWatch;
 use crate::shutdown::Shutdown;
 
 /// The catalog type id.
@@ -102,6 +104,8 @@ pub trait Manager: Send + Sync {
     fn reboot_flag(&self) -> &'static str;
     /// Whether upgrading `package` (a name, maybe with `:arch`) needs a reboot to take effect.
     fn is_kernel(&self, package: &str) -> bool;
+    /// Whether `package` holds the C library, which every running program has loaded.
+    fn is_c_library(&self, package: &str) -> bool;
     /// Whether `package`, held back, is how a new kernel arrives (a kernel image or a kernel metapackage). Such an
     /// upgrade always needs a new package, which DEC-16 never installs.
     fn brings_a_kernel(&self, package: &str) -> bool;
@@ -125,6 +129,8 @@ pub trait System: Send + Sync {
     fn exists(&self, path: &str) -> bool;
     /// Whether another process holds a lock on `path` (an `fcntl` record lock, as apt and dpkg take).
     fn locked(&self, path: &str) -> bool;
+    /// Whether the C library is another file than when the VM started.
+    fn libc_replaced(&self) -> bool;
 }
 
 /// Asks the agent's package report loop for a report now (P2-A04), as the server's on-demand request
@@ -134,7 +140,9 @@ pub trait PackageReport: Send + Sync {
 }
 
 /// The real host.
-pub struct RealSystem;
+pub struct RealSystem {
+    pub libc: LibcWatch,
+}
 
 impl System for RealSystem {
     fn installed(&self, stop: &Shutdown) -> Result<BTreeMap<String, String>, String> {
@@ -161,6 +169,13 @@ impl System for RealSystem {
             return false;
         };
         lock_held(&file)
+    }
+
+    fn libc_replaced(&self) -> bool {
+        self.libc.replaced().unwrap_or_else(|error| {
+            tracing::warn!(%error, "cannot tell whether the C library was replaced");
+            false
+        })
     }
 }
 
@@ -191,12 +206,17 @@ impl ApplyUpdates {
     /// apt on the real host, waiting [`LOCK_WAIT`] for the locks. Only the VM test's fault build
     /// (`--cfg fleet_vm_fault`, never a release) can wait less, so its lock scenario need not wait
     /// out five minutes (`lock_wait` in src/vm_fault.rs, #288).
-    pub fn production(reports: Arc<dyn PackageReport>) -> Self {
+    pub fn production(reports: Arc<dyn PackageReport>, libc: LibcWatch) -> Self {
         #[cfg(fleet_vm_fault)]
         let lock_wait = crate::vm_fault::lock_wait(LOCK_WAIT);
         #[cfg(not(fleet_vm_fault))]
         let lock_wait = LOCK_WAIT;
-        Self::new(Arc::new(apt::Apt), Arc::new(RealSystem), reports, lock_wait)
+        Self::new(
+            Arc::new(apt::Apt),
+            Arc::new(RealSystem { libc }),
+            reports,
+            lock_wait,
+        )
     }
 
     pub fn new(
@@ -290,7 +310,7 @@ impl TaskImpl for ApplyUpdates {
         }
         // The upgrade ended with 0 (a later step exists only after a successful upgrade). What the job
         // would have listed afterwards is not known; the package report that follows shows the versions.
-        let reboot = self.system.exists(self.manager.reboot_flag());
+        let reboot = self.system.exists(self.manager.reboot_flag()) || self.system.libc_replaced();
         notes.push(format!(
             "the upgrade finished while the agent was restarting; the upgraded and held back packages and the services using old code were not listed, and the package report that follows shows the new versions; reboot required: {}",
             if reboot { "yes" } else { "not flagged" }
@@ -471,7 +491,13 @@ impl Job for UpdateJob {
             .flatten()
             .any(|name| self.manager.is_kernel(name));
         let kernel_pending = check.as_ref().and_then(|c| c.kernel_pending) == Some(true);
-        let reboot = flag || kernel_upgraded || kernel_pending;
+        // The list too: it needs no record of what the VM started with.
+        let libc_replaced = self.system.libc_replaced()
+            || upgraded
+                .iter()
+                .flatten()
+                .any(|name| self.manager.is_c_library(name));
+        let reboot = flag || kernel_upgraded || kernel_pending || libc_replaced;
 
         let mut details = Map::new();
         details.insert("reboot_required".into(), json!(reboot));
@@ -544,6 +570,12 @@ impl Job for UpdateJob {
         }
         if kernel_pending {
             why.push("a newer kernel is installed than the one running".to_owned());
+        }
+        if libc_replaced {
+            why.push(format!(
+                "{} was upgraded since the VM started, and running programs still use the old library",
+                crate::libc_watch::PACKAGE
+            ));
         }
         if reboot {
             run.note(&format!(

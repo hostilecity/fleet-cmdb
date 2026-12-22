@@ -254,14 +254,14 @@
       }
     },
     "reboot_required": {
-      "description": "Stable. `true` when `/run/reboot-required` exists, the same file on Debian and Ubuntu (a package asked for a reboot); `null` when it does not exist or cannot be read (with a `warnings` entry then). Never `false`: Debian's kernel packages have not reliably created the file (Debian bug #1010699), so its absence does not mean no reboot is needed (FR-2.6, VT-A01). Optional; absent is the same as `null`.",
+      "description": "Stable. `true` when `/run/reboot-required` exists, the same file on Debian and Ubuntu (a package asked for a reboot), or when the agent found the C library replaced since the VM started (`libc6`, whose package does not write the file on Debian, nor on Ubuntu when the update task upgrades it; #487); `null` when neither is so or it cannot be read (with a `warnings` entry then). Never `false`: Debian's kernel packages have not reliably created the file (Debian bug #1010699), so its absence does not mean no reboot is needed (FR-2.6, VT-A01). Optional; absent is the same as `null`.",
       "enum": [
         true,
         null
       ]
     },
     "reboot_required_packages": {
-      "description": "Stable. The binary package names in `/run/reboot-required.pkgs` that asked for the reboot, each once, at most 50 (the rest are left out); `null` unless `reboot_required` is `true`, or when that file is missing or unreadable. Optional.",
+      "description": "Stable. The binary package names in `/run/reboot-required.pkgs` that asked for the reboot, and `libc6` when the agent found it replaced (#487), each once, at most 50 (the rest are left out); `null` unless `reboot_required` is `true`, or when the flag exists and that file is missing or unreadable. Optional.",
       "type": [
         "array",
         "null"

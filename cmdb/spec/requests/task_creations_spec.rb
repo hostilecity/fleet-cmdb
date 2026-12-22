@@ -328,7 +328,7 @@ RSpec.describe "Creating a task", type: :request do
       expect(code).to start_with("/usr/bin/apt-get -q --error-on=any -o DPkg::Lock::Timeout=300 update")
       # UB-TASKS: the exact vectors, the hook suspended on the upgrade, and the whole fixed environment.
       expect(code).to include("-o APT::Get::Upgrade-Allow-New=false --no-remove upgrade", "-o APT::Get::Never-Include-Phased-Updates=true", "(with NEEDRESTART_SUSPEND=1: needrestart's apt hook does not run)",
-                              "/usr/sbin/needrestart -b -r l", "NEEDRESTART_MODE=l, APT_LISTCHANGES_FRONTEND=none, UCF_FORCE_CONFFOLD=1")
+                              "/usr/sbin/needrestart -b -r l", "NEEDRESTART_MODE=l, APT_LISTCHANGES_FRONTEND=none, UCF_FORCE_CONFFOLD=1", "or libc6 upgraded since the VM started.")
       expect(page.css(".runs ol").text).to include("configured Debian or Ubuntu sources", "listed as phased until Ubuntu releases it to every machine",
                                                    "Debian 13 or Ubuntu 26.04 LTS on x86_64")
       expect(page.css(".runs .never").text).to include("It does not reboot", "change the Debian or Ubuntu release")
