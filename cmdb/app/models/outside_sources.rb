@@ -8,6 +8,10 @@
 # words, with the host it is downloaded from after them ("Canonical's Ubuntu security data at
 # security-metadata.canonical.com").
 module OutsideSources
+  # Whether errors are reported to Sentry (ADR 0035): the condition config/initializers/sentry.rb sets it up on. The privacy
+  # page names it then (#433).
+  def self.error_reports? = ENV["SENTRY_DSN"].present?
+
   # [what the privacy page calls it, the setting that turns it on, how it names the host it downloads from: not at all
   # (nil), "<who> for <name>" (:for), or "<name> at <host>" (:at)] in the order the page names them.
   SECURITY_INFORMATION = [

@@ -1,7 +1,7 @@
 # Error reporting to Sentry (ADR 0035): on only when SENTRY_DSN is set, so never in development, test or CI.
 # Errors only (no tracing, profiling or logs), without personal data: send_default_pii stays off, so Sentry gets no
-# IP address, cookies, query string, request body or user details; request headers go with credential and address
-# headers filtered. Unhandled request and job errors are caught by sentry-rails; errors the app handles
+# IP address, cookies, query string, request body or user details; of the request, ErrorReportScrub keeps the browser's
+# User-Agent and Accept-Language, and the paths of the page and the one before it without anything typed. Unhandled request and job errors are caught by sentry-rails; errors the app handles
 # itself are sent with Rails.error.report. ErrorReportLimit caps each kind of error at 10 an hour and 30 a day per
 # process.
 #
@@ -17,10 +17,12 @@ if ENV["SENTRY_DSN"].present?
     config.include_local_variables = false
     config.data_collection.frame_context_lines = nil # no source lines either: file, line and method only
     config.traces_sample_rate = nil
+    config.auto_session_tracking = false # no counts of requests either: something is sent only when something fails (#433)
     config.rails.register_error_subscriber = true
     config.before_send = lambda do |event, hint|
       event = ErrorReportLimit.filter(event, hint)
       event&.exception&.values&.each { |value| value.value = "(message withheld)" }
+      event = ErrorReportScrub.filter(event) # the request: only what the privacy page names (#433)
       # Rails.error.report's context goes out as given: filter it like the log, in case a later call adds a secret.
       context = event&.contexts&.dig("rails.error")
       if context.is_a?(Hash)
