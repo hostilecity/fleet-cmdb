@@ -365,6 +365,11 @@ RSpec.describe "Tasks pages", type: :request do
       later.fail!(actor: host, reason: "nonzero_exit", exit_status: 1, report: report("reboot_required" => true))
       unreported = run(create_task(host, type: "apply_package_updates"))
       unreported.time_out!(actor: Audit::SYSTEM)
+      unknown = run(create_task(host, type: "apply_package_updates")) # the agent could not tell (#487): never a no
+      unknown.succeed!(actor: host, exit_status: 0, report: report("reboot_required" => nil))
+      get "/tasks/#{unknown.id}"
+      expect(page.css("dt").find { |term| term.text == "Reboot required" }.next_element.text).to eq("Not known")
+      expect(page.text).not_to include("reboot_required: true")
       done = later
       running = run(create_task(host))
       create_task(host)
@@ -376,7 +381,7 @@ RSpec.describe "Tasks pages", type: :request do
       expect(page.css("#now p.intro").size).to eq(2)
       expect(page.at_css("#now").text).to include("##{running.id}", "The agent runs one task at a time.")
       expect(page.at_css("#reboot_required").text).to include("##{done.id}")
-      expect(rows("#host_task_history").size).to eq(5)
+      expect(rows("#host_task_history").size).to eq(6)
       expect(page.at_css("#run_task")["href"]).to eq("/tasks/new?target%5Bhost_ids%5D%5B%5D=#{host.id}")
       expect(page.at_css("a[href^='/tasks?host=']")["href"]).to eq("/tasks?host=#{host.hostname}")
     end

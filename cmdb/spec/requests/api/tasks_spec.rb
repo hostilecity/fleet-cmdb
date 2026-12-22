@@ -322,6 +322,9 @@ RSpec.describe "Task API", type: :request do
       task = running_task(type: "apply_package_updates")
       report(task, result_payload(details: { "reboot_required" => true, "services_needing_restart" => %w[cron.service], "unit_active" => nil, "shell" => "sh" }))
       expect(task.reload.result_details).to eq("reboot_required" => true, "services_needing_restart" => %w[cron.service])
+      unknown = running_task(type: "apply_package_updates") # the agent could not tell (#487)
+      report(unknown, result_payload(report_id: "00000000-0000-4000-8000-000000000003", details: { "reboot_required" => nil, "packages_upgraded" => 1 }))
+      expect(unknown.reload.result_details).to eq("reboot_required" => nil, "packages_upgraded" => 1)
       report(running_task, result_payload(report_id: "00000000-0000-4000-8000-000000000002", details: nil))
       expect(host.tasks.order(:id).last.result_details).to be_nil
     end

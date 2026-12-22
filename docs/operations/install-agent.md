@@ -136,6 +136,16 @@ From that release on, no unit whose name starts with `sshd-` can be in a VM's `a
 
 **If a VM was updated first,** its **Tasks** tab shows no type enabled, `fleet-agent check-config` fails with `is never restarted remotely (it is part of the SSH server, DEC-15); remove it`, and the agent logs the same at start. Step 2 fixes it. Do it before running the installer with `--reenroll`, or with a `--ca-file` that changes the config: either one replaces the invalid `[tasks]` section with an empty one, and you would have to write its lists again.
 
+### After the first release that reports a replaced libc6 (#487)
+
+From that release on, a host says that a reboot is required once its libc6 is replaced, until it is rebooted. The agent compares with the library it found when it first ran in the current boot. **So a VM whose libc6 was upgraded earlier in that boot shows nothing** until its next libc6 upgrade or reboot. That includes the boot in which the agent is updated to that release, or installed.
+
+**After the rollout, reboot each such VM once.** To see whether a VM is one of them, run this on it. It prints `reboot` when libc6 was unpacked after the VM started:
+
+```sh
+[ "$(stat -c %Z /usr/lib/x86_64-linux-gnu/libc.so.6)" -gt "$(date -d "$(uptime -s)" +%s)" ] && echo reboot
+```
+
 ### Remotely, in a rollout
 
 Agents update themselves only to a newer release signed by the release key, verified on the VM, with automatic rollback if the new version does not confirm within 5 minutes ([ADR 0018](../decisions/0018-signed-agent-updates.md)). A rollout offers a release in stages: canary hosts first, then a percentage of the rest, then all; any failure or rollback halts it.

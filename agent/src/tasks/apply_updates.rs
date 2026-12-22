@@ -129,8 +129,25 @@ pub trait System: Send + Sync {
     fn exists(&self, path: &str) -> bool;
     /// Whether another process holds a lock on `path` (an `fcntl` record lock, as apt and dpkg take).
     fn locked(&self, path: &str) -> bool;
-    /// Whether the C library is another file than when the VM started.
-    fn libc_replaced(&self) -> bool;
+    /// Whether the C library is another file than when the VM started, or why that is not known.
+    fn libc_replaced(&self) -> Result<bool, String>;
+}
+
+/// Whether a reboot is required: `None` when nothing else asks for one and the C library's answer is not known. Never
+/// "no" then.
+fn reboot_required(asked: bool, libc: &Result<bool, String>) -> Option<bool> {
+    match libc {
+        _ if asked => Some(true),
+        Ok(replaced) => Some(*replaced),
+        Err(_) => None,
+    }
+}
+
+fn libc_unknown(error: &str) -> String {
+    format!(
+        "whether {} was replaced since the VM started is not known: {error}",
+        crate::libc_watch::PACKAGE
+    )
 }
 
 /// Asks the agent's package report loop for a report now (P2-A04), as the server's on-demand request
@@ -171,11 +188,8 @@ impl System for RealSystem {
         lock_held(&file)
     }
 
-    fn libc_replaced(&self) -> bool {
-        self.libc.replaced().unwrap_or_else(|error| {
-            tracing::warn!(%error, "cannot tell whether the C library was replaced");
-            false
-        })
+    fn libc_replaced(&self) -> Result<bool, String> {
+        self.libc.replaced()
     }
 }
 
@@ -310,11 +324,19 @@ impl TaskImpl for ApplyUpdates {
         }
         // The upgrade ended with 0 (a later step exists only after a successful upgrade). What the job
         // would have listed afterwards is not known; the package report that follows shows the versions.
-        let reboot = self.system.exists(self.manager.reboot_flag()) || self.system.libc_replaced();
+        let libc = self.system.libc_replaced();
+        let reboot = reboot_required(self.system.exists(self.manager.reboot_flag()), &libc);
         notes.push(format!(
             "the upgrade finished while the agent was restarting; the upgraded and held back packages and the services using old code were not listed, and the package report that follows shows the new versions; reboot required: {}",
-            if reboot { "yes" } else { "not flagged" }
+            match reboot {
+                Some(true) => "yes",
+                Some(false) => "not flagged",
+                None => "not known",
+            }
         ));
+        if let Err(error) = &libc {
+            notes.push(libc_unknown(error));
+        }
         let mut details = Map::new();
         details.insert("reboot_required".into(), json!(reboot));
         Some(Finish {
@@ -492,12 +514,16 @@ impl Job for UpdateJob {
             .any(|name| self.manager.is_kernel(name));
         let kernel_pending = check.as_ref().and_then(|c| c.kernel_pending) == Some(true);
         // The list too: it needs no record of what the VM started with.
-        let libc_replaced = self.system.libc_replaced()
-            || upgraded
-                .iter()
-                .flatten()
-                .any(|name| self.manager.is_c_library(name));
-        let reboot = flag || kernel_upgraded || kernel_pending || libc_replaced;
+        let libc = if upgraded
+            .iter()
+            .flatten()
+            .any(|name| self.manager.is_c_library(name))
+        {
+            Ok(true)
+        } else {
+            self.system.libc_replaced()
+        };
+        let reboot = reboot_required(flag || kernel_upgraded || kernel_pending, &libc);
 
         let mut details = Map::new();
         details.insert("reboot_required".into(), json!(reboot));
@@ -571,19 +597,22 @@ impl Job for UpdateJob {
         if kernel_pending {
             why.push("a newer kernel is installed than the one running".to_owned());
         }
-        if libc_replaced {
+        if libc == Ok(true) {
             why.push(format!(
-                "{} was upgraded since the VM started, and running programs still use the old library",
+                "{} was replaced since the VM started and running programs still use the old one",
                 crate::libc_watch::PACKAGE
             ));
         }
-        if reboot {
-            run.note(&format!(
+        match reboot {
+            Some(true) => run.note(&format!(
                 "reboot required ({}); the task never reboots",
                 why.join(", ")
-            ));
-        } else {
-            run.note("no reboot required");
+            )),
+            Some(false) => run.note("no reboot required"),
+            None => {}
+        }
+        if let Err(error) = &libc {
+            run.note(&libc_unknown(error));
         }
         match &check {
             Some(check) if check.services.is_empty() => run.note("no service runs old code"),

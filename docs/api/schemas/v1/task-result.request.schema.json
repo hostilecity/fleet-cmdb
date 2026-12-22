@@ -90,7 +90,7 @@
       ],
       "properties": {
         "reboot_required": {
-          "description": "apply_package_updates: the VM needs a reboot to finish the updates (DEC-16). The agent never reboots.",
+          "description": "apply_package_updates: the VM needs a reboot to finish the updates (DEC-16); null when the agent could not tell (#487). The agent never reboots.",
           "type": [
             "boolean",
             "null"

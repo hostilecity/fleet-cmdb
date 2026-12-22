@@ -1,5 +1,6 @@
-//! Whether the C library was replaced since the VM started (#487). Every running program, init included, then goes
-//! on with the old one until a reboot.
+//! Whether the C library was replaced since the VM started (#487). The programs running then go on with the old one
+//! until they are restarted, which for all of them means a reboot. (Init may have moved on: outside a chroot `libc6`'s
+//! script has systemd run itself again. In the task's unit it does not.)
 //!
 //! The packages do not say so reliably. Ubuntu's `libc6` writes `/run/reboot-required`, but not when `ischroot` says that
 //! it runs in a chroot, which it says in every unit with a mount namespace of its own, the update task's among them.
@@ -7,7 +8,8 @@
 //! after a boot, and compares. dpkg always unpacks a new file, whoever runs it: the task, unattended-upgrades or a shell.
 //!
 //! The boot id ends it: after a reboot the file there is then is recorded anew. No clock is compared, so a VM that was
-//! suspended, or whose clock was set, changes nothing. What happened in this boot before the agent first ran is not known.
+//! suspended, or whose clock was set, changes nothing. What happened in this boot before the agent first ran is not known,
+//! and not reported as known. A damaged record leaves that open for the rest of the boot, and every look says so.
 
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -18,6 +20,9 @@ use serde::{Deserialize, Serialize};
 /// The record in the state directory: the boot, and the library as it was then.
 pub const RECORD_NAME: &str = "libc-at-boot.json";
 const MAX_RECORD_BYTES: u64 = 4096;
+
+/// The error while a damaged record leaves the question open.
+const DAMAGED: &str = "libc-at-boot.json was damaged, so whether libc6 was replaced earlier in this boot is not known";
 
 /// The package that owns the library on Debian and Ubuntu.
 pub const PACKAGE: &str = "libc6";
@@ -39,6 +44,16 @@ struct Identity {
 struct Record {
     boot_id: String,
     library: Identity,
+    /// The record before this one was damaged, so the library may have been replaced before this one was made.
+    #[serde(default)]
+    earlier_unknown: bool,
+}
+
+/// What the state directory holds.
+enum Kept {
+    Nothing,
+    Damaged(String),
+    Record(Record),
 }
 
 /// Watches this host's C library.
@@ -62,7 +77,8 @@ impl LibcWatch {
     }
 
     /// Whether the library is another file than when the agent first ran in this boot; records it when this is that
-    /// first run. A host without the library (no glibc) has nothing to say.
+    /// first run. An error when that is not known: something cannot be read or written, or the record was damaged in this
+    /// boot and the library has not been replaced since. A host without the library (no glibc) has nothing to say.
     pub fn replaced(&self) -> Result<bool, String> {
         let path = self.root.join(LIBRARY);
         let library = match std::fs::metadata(&path) {
@@ -80,29 +96,47 @@ impl LibcWatch {
             .map_err(|e| e.to_string())
             .and_then(|bytes| crate::collect::parse_boot_id(&bytes))
             .map_err(|e| format!("/{BOOT_ID}: {e}"))?;
-        if let Some(record) = self.record()
-            && record.boot_id == boot_id
-        {
-            return Ok(record.library != library);
-        }
-        let bytes = serde_json::to_vec(&Record { boot_id, library }).map_err(|e| e.to_string())?;
+        let earlier_unknown = match self.kept() {
+            Kept::Record(record) if record.boot_id == boot_id => {
+                return match record.library != library {
+                    true => Ok(true),
+                    false if record.earlier_unknown => Err(DAMAGED.to_owned()),
+                    false => Ok(false),
+                };
+            }
+            Kept::Record(_) | Kept::Nothing => false,
+            Kept::Damaged(error) => {
+                tracing::warn!(record = RECORD_NAME, %error, "the record of the C library this boot started with is damaged; starting again from the one there is");
+                true
+            }
+        };
+        let record = Record {
+            boot_id,
+            library,
+            earlier_unknown,
+        };
+        let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
         crate::state::write_record(&self.state_dir, RECORD_NAME, &bytes).map_err(|e| {
             format!(
                 "{RECORD_NAME}: {}",
                 crate::state::describe_write_error(&self.state_dir, &e)
             )
         })?;
+        if earlier_unknown {
+            return Err(DAMAGED.to_owned());
+        }
         Ok(false)
     }
 
-    /// The record, or `None` when there is none or it cannot be read: then this run starts a new one.
-    fn record(&self) -> Option<Record> {
-        let bytes = crate::state::read_record(&self.state_dir, RECORD_NAME, MAX_RECORD_BYTES)
-            .map_err(|e| tracing::warn!(record = RECORD_NAME, error = %e, "cannot read which C library this boot started with; starting again from the one there is"))
-            .ok()??;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| tracing::warn!(record = RECORD_NAME, error = %e, "cannot read which C library this boot started with; starting again from the one there is"))
-            .ok()
+    fn kept(&self) -> Kept {
+        match crate::state::read_record(&self.state_dir, RECORD_NAME, MAX_RECORD_BYTES) {
+            Ok(None) => Kept::Nothing,
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(record) => Kept::Record(record),
+                Err(error) => Kept::Damaged(error.to_string()),
+            },
+            Err(error) => Kept::Damaged(error.to_string()),
+        }
     }
 }
 
@@ -177,7 +211,18 @@ pub mod tests {
     fn the_same_version_unpacked_again_is_another_file() {
         let host = Host::new();
         assert_eq!(host.watch().replaced(), Ok(false));
+        // As dpkg leaves it: the package's own time and size, so only the inode differs.
+        let path = host.root().join(LIBRARY);
+        let was = fs::metadata(&path).unwrap();
         let _old = host.upgrade("2.43-1");
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(was.modified().unwrap()).unwrap();
+        let now = fs::metadata(&path).unwrap();
+        assert_eq!(
+            (now.size(), now.mtime(), now.mtime_nsec()),
+            (was.size(), was.mtime(), was.mtime_nsec())
+        );
+        assert_ne!(now.ino(), was.ino());
         assert_eq!(host.watch().replaced(), Ok(true));
     }
 
@@ -190,12 +235,37 @@ pub mod tests {
     }
 
     #[test]
-    fn a_damaged_record_starts_again_and_what_cannot_be_read_or_written_is_an_error() {
+    fn a_damaged_record_leaves_it_open_until_a_replacement_or_a_reboot() {
         let host = Host::new();
-        fs::write(host.state().join(RECORD_NAME), "{").unwrap();
         assert_eq!(host.watch().replaced(), Ok(false));
         let _old = host.upgrade("2.43-2");
         assert_eq!(host.watch().replaced(), Ok(true));
+        fs::write(host.state().join(RECORD_NAME), "{").unwrap();
+        // Never back to "no": also not at the second look, whose record is whole.
+        assert_eq!(host.watch().replaced(), Err(DAMAGED.to_owned()));
+        assert_eq!(host.watch().replaced(), Err(DAMAGED.to_owned()));
+        let _older = host.upgrade("2.43-3");
+        assert_eq!(host.watch().replaced(), Ok(true));
+        host.boot(BOOT_2);
+        assert_eq!(host.watch().replaced(), Ok(false));
+    }
+
+    #[test]
+    fn a_record_without_the_later_field_is_read() {
+        let host = Host::new();
+        assert_eq!(host.watch().replaced(), Ok(false));
+        let path = host.state().join(RECORD_NAME);
+        let record = fs::read_to_string(&path).unwrap();
+        let older = record.replace(",\"earlier_unknown\":false", "");
+        assert_ne!(older, record);
+        fs::write(&path, older).unwrap();
+        assert_eq!(host.watch().replaced(), Ok(false));
+    }
+
+    #[test]
+    fn what_cannot_be_read_or_written_is_an_error() {
+        let host = Host::new();
+        assert_eq!(host.watch().replaced(), Ok(false));
 
         // A record that is not a file: neither read nor replaced.
         fs::remove_file(host.state().join(RECORD_NAME)).unwrap();

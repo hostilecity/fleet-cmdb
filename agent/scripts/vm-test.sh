@@ -2036,7 +2036,7 @@ libc_upgrade_needs_reboot() {
     echo "inventory: $(jq -c '{reboot_required, reboot_required_packages}' "$stub/inventory.json")"
     [ "$flag" = absent ] || fail "/run/reboot-required was written: this no longer tests what the agent finds itself"
     task_result | jq -e '.details.reboot_required == true' > /dev/null || fail "the task does not say that a reboot is required (flag file: $flag)"
-    output_has 'libc6 was upgraded since the VM started, and running programs still use the old library'
+    output_has 'libc6 was replaced since the VM started and running programs still use the old one'
     jq -e '.reboot_required == true and (.reboot_required_packages | index("libc6"))' "$stub/inventory.json" > /dev/null || fail "the inventory does not say that libc6 needs a reboot"
     reboot_vm soft
     fresh_reports

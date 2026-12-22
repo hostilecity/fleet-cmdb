@@ -610,8 +610,8 @@ mod tests {
             fn locked(&self, _: &str) -> bool {
                 false
             }
-            fn libc_replaced(&self) -> bool {
-                false
+            fn libc_replaced(&self) -> Result<bool, String> {
+                Ok(false)
             }
         }
         for other in [
