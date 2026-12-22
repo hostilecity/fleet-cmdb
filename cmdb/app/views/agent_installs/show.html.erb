@@ -5,13 +5,15 @@
   <div class="sheet empty" id="no_release"><p><strong>No release to install yet.</strong></p><p>Import a signed release on the <%= link_to "Agents", agents_path %> page first. This page then shows the exact commands for it.</p></div>
 <% else %>
   <div class="page-head"><div><h1>Install an agent</h1><p>Release <strong class="mono" id="release_version"><%= @release.version %></strong><%= " (a pre-release)" if @release.prerelease? %>, signature verified. Needs Debian 13 or Ubuntu 26.04 LTS on x86_64 with systemd, root, and HTTPS access to <span class="mono"><%= agent_host %></span> and to GitHub (<span class="mono">raw.githubusercontent.com</span>).</p></div></div>
-  <nav class="tabs" aria-label="Install method"><a href="#one" aria-selected="true">One VM, approved here</a><a href="#unattended" aria-selected="false">Unattended</a></nav>
+  <nav class="tabs" aria-label="Install method"><a href="#one">One VM, approved here</a><a href="#unattended">Unattended</a></nav>
   <% if @keys_unlike_repository.any? %>
     <div class="notice error" role="alert" id="release_key_warning"><strong>This server's release <%= "key".pluralize(@keys_unlike_repository.size) %> <%= @keys_unlike_repository.map { |role| "FLEET_RELEASE_KEY_#{role.upcase}" }.to_sentence %> <%= @keys_unlike_repository.one? ? "differs" : "differ" %> from the repository's.</strong>
       <p>The check on the VM uses the public key in the repository (<span class="mono">agent/release-keys/</span>), not this server's. A release this server accepts only with its own key fails that check, and so does not install. Set the keys as in <span class="mono">docs/releases.md</span> ("Release keys"), then deploy. If you did not change them, treat this server as compromised.</p></div>
   <% end %>
   <section id="one" class="sheet">
     <p id="compare_with_guide">This page comes from the server, and what you copy from it can differ from what it shows. So open the install guide on GitHub yourself, not from a link here: <span class="mono">docs/operations/install-agent.md</span> in <span class="mono">github.com/hostilecity/fleet-cmdb</span>. Paste one step at a time and, before you press Enter, check what you pasted in the terminal against the guide. Only the server's address and the version may differ.</p>
+    <%# The heading the steps' h3s belong under (#421): the method's name is on the link above, so it is for screen readers. %>
+    <h2 class="visually-hidden">One VM, approved here</h2>
     <ol class="steps">
       <li><h3>Install the tools</h3><p>On the VM, as a user who can use sudo:</p>
         <div class="token" id="tools_command"><%= install_tools_command %></div>
