@@ -296,6 +296,19 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
     end
   end
 
+  # #421: axe-core's aria-allowed-attr and heading-order. The method links go to sections that are both on the page, so
+  # they are plain links: neither is a selected tab.
+  it "links to its two sections as plain links, and never skips a heading level" do
+    import_release(signed_release(version: "1.2.0"), operator:)
+    get "/agents/install"
+    links = page.css("nav.tabs a")
+    expect(links.map { |a| [ a["href"], a.attribute_nodes.map(&:name) ] }).to eq([ [ "#one", [ "href" ] ], [ "#unattended", [ "href" ] ] ])
+    expect(links.map { |a| page.at_css("section#{a["href"]} > h2") }).to all(be_present)
+    levels = page.css("h1, h2, h3, h4").map { |h| h.name[1].to_i }
+    expect(levels.first).to eq(1)
+    expect(levels.each_cons(2).select { |a, b| b > a + 1 }).to eq([])
+  end
+
   it "warns when this server's keys differ from the repository's, naming each" do
     trust_release_keys(current: release_key, next_key: next_release_key)
     publish_repository_keys(current: release_key, next_key: TestReleaseKey.new)
