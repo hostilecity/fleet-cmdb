@@ -1212,14 +1212,62 @@ in_use_reported() {
     printf '%s' "loopback, network, reboot null/true, scan unit only with ptrace, loaded by listeners, stale library" > "$tmp/last-result"
 }
 
+# --- The SSH settings, read under the agent's own unit (#491) ------------------------------------------
+
+# However the scenario ends: /etc/default/ssh and ssh.service as they were, and no manifest for the other scenarios.
+ssh_facts_cleanup() {
+    rm -f "$stub/config-manifest.json"
+    vm 'if [ -e /root/vm-test-default-ssh ]; then mv /root/vm-test-default-ssh /etc/default/ssh; fi
+        rm -f /etc/systemd/system/ssh.service.d/vm-test.conf /tmp/vm-test-ssh.env /root/vm-test-ssh.env; systemctl daemon-reload' || true
+}
+
+# ssh_facts_are WHAT REASON: a new config report has all 20 sshd.* facts, each read (no REASON) or unreadable with REASON.
+ssh_facts_are() {
+    local report=$stub/config.json seen
+    rm -f "$report"
+    fresh_reports
+    wait_until "a config report ($1)" 120 config_since
+    seen=$(jq -c '[.facts | to_entries[] | select(.key | startswith("sshd.")) | {state: .value.state, reason: .value.reason}] | group_by(.) | map(.[0] + {facts: length})' "$report")
+    echo "SSH facts, $1: $seen"
+    [ "$seen" = "$(jq -nc --arg reason "$2" '[(if $reason == "" then {state: "ok", reason: null} else {state: "unreadable", reason: $reason} end) + {facts: 20}]')" ] \
+        || fail "the SSH facts ($1) are $seen, expected 20 $([ -z "$2" ] && echo "read" || echo "unreadable: $2")"
+}
+
+# Part of 310: the stock image's SSH settings are read under the unit's sandbox, and are sshd's own; an option outside
+# sshd_config makes them unreadable, also from a file the sandbox hides (/tmp) and from one it does not (/root).
+# sshd itself is not restarted, so the options never apply.
+ssh_facts_in_the_sandbox() {
+    trap ssh_facts_cleanup EXIT
+    python3 "$here/test-config-manifest.py" "$here/../../cmdb/config" "$VENDOR_REPO" vendor stable main > "$stub/config-manifest.json"
+    ssh_facts_are "stock" ""
+    local setting got want
+    for setting in passwordauthentication usepam x11forwarding; do
+        got=$(jq -r --arg key "sshd.$setting" '.facts[$key].value' "$stub/config.json")
+        want=$(vm "/usr/sbin/sshd -T" | awk -v name="$setting" '$1 == name { print ($2 == "yes") ? "true" : "false" }')
+        [ "$got" = "$want" ] || fail "sshd.$setting is $got in the config report, but sshd -T says $want"
+    done
+    vm "cp -p /etc/default/ssh /root/vm-test-default-ssh; echo 'SSHD_OPTS=-o PermitRootLogin=yes' >> /etc/default/ssh"
+    ssh_facts_are "SSHD_OPTS" "sshd is started with options from SSHD_OPTS in /etc/default/ssh, which this agent does not apply; move them to sshd_config"
+    vm 'sed -i "s/^SSHD_OPTS=.*/SSHD_OPTS=-p 2222/" /etc/default/ssh'
+    ssh_facts_are "another port" ""
+    vm "mkdir -p /etc/systemd/system/ssh.service.d; echo 'SSHD_OPTS=-o PermitRootLogin=yes' | tee /tmp/vm-test-ssh.env > /root/vm-test-ssh.env
+        printf '[Service]\nEnvironmentFile=-/root/vm-test-ssh.env\n' > /etc/systemd/system/ssh.service.d/vm-test.conf; systemctl daemon-reload"
+    ssh_facts_are "a file in /root" "sshd is started with options from SSHD_OPTS in /root/vm-test-ssh.env, which this agent does not apply; move them to sshd_config"
+    vm "sed -i 's|-/root/|-/tmp/|' /etc/systemd/system/ssh.service.d/vm-test.conf; systemctl daemon-reload"
+    ssh_facts_are "a file in /tmp" "/tmp/vm-test-ssh.env may be hidden from this agent, so sshd's options are not known"
+    ssh_facts_cleanup
+    trap - EXIT
+}
+
 # --- The host as reported, the sandbox, AppArmor (UB-AGENT-INSTALL) -------------------------------
 
 # 310: the inventory report against the VM's own tools: the hostname hostnamectl shows, the system os-release
 # names (the one this leg boots), the kernel, the CPUs and the machine id, the memory /proc/meminfo shows, and
 # each reported disk's filesystem and size as findmnt shows them (util-linux, the same on both systems), the
-# root filesystem included.
+# root filesystem included. The SSH facts of the config report too (above).
 inventory_matches_host() {
     reset
+    ssh_facts_in_the_sandbox
     fresh_reports
     wait_until "an inventory report" 120 inventory_since_now
     local inv want got mounts mount

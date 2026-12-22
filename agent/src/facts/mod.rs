@@ -26,7 +26,7 @@
 //!
 //! | Facts | Reader | Source |
 //! |---|---|---|
-//! | `sshd.*` (20) | [`sshd`] | `sshd -T` |
+//! | `sshd.*` (20) | [`sshd`] | `sshd -T`; `systemctl show` of the SSH units and their environment files, for options outside its configuration |
 //! | `login_defs.*` (5) | [`policy`] | `/etc/login.defs` |
 //! | `useradd.inactive` | [`policy`] | `/etc/default/useradd` |
 //! | `pwquality.*` (8) | [`policy`] | `pwquality.conf`, `pwquality.conf.d/*.conf`, the `pam_pwquality.so` line of `/etc/pam.d/common-password` |
@@ -77,6 +77,7 @@ pub mod pro;
 pub mod remote_login;
 pub mod software;
 pub mod sshd;
+mod sshd_options;
 pub mod systemd;
 pub mod updates;
 pub mod users;
