@@ -24,8 +24,8 @@ use serde_json::{Value, json};
 use super::host::Command;
 use super::{Ctx, Outcome};
 
-const PROGRAMS: &[&str] = &["/usr/bin/systemctl", "/bin/systemctl"];
-const TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const PROGRAMS: &[&str] = &["/usr/bin/systemctl", "/bin/systemctl"];
+pub(super) const TIMEOUT: Duration = Duration::from_secs(10);
 /// Units asked about in one `systemctl show`, so the command line stays short.
 const CHUNK: usize = 40;
 /// Most output kept from a service listing: far above 1000 units' worth.

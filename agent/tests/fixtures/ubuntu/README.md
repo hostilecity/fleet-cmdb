@@ -14,6 +14,7 @@ Captured by `script/ub-spike/`, with hostnames, addresses and user names scrubbe
 | `facts/sshd-T.stock` | `sshd -T`. `sshd -G` printed the same bytes, with `ssh.service` running and not. `PasswordAuthentication no` comes from the image's cloud-init configuration | cloud image |
 | `facts/sshd-T.idle-stderr` | What `sshd -T` says, exiting 255, while `ssh.socket` waits for a first connection | cloud image |
 | `facts/ssh-units.socket`, `.socket-idle`, `.service` | `systemctl show` of the SSH units, started by the socket (after and before a login) and by the service. The `#` lines are ours and name the unit | cloud image |
+| `facts/ssh-units.command`, `facts/default-ssh` | `systemctl show` of the units that start sshd, with the arguments of `sshd_options`, and `/etc/default/ssh` (#491) | systemd 259 in an `ubuntu:26.04` container, 2026-12-22 |
 | `facts/systemctl-show` | `systemctl show` of every unit in the config fact manifest and the others the readers ask about, one block a unit, each under a `#` line of ours | cloud image |
 | `facts/systemctl-running`, `facts/systemctl-enabled` | The two service listings, with the agent's arguments | cloud image |
 | `facts/stat` | Path, octal mode, uid and gid of every file in the manifest and of the programs the readers look for. `absent` where there is none | cloud image |

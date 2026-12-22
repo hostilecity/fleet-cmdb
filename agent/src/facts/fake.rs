@@ -71,7 +71,10 @@ pub struct FakeHost {
     denied: HashSet<String>,
     broken: HashMap<String, io::ErrorKind>,
     dirs: HashMap<String, Vec<String>>,
+    links: HashMap<String, String>,
     units: HashMap<String, Unit>,
+    /// What `systemctl show` says of the units that start sshd, for `sshd_options`.
+    ssh_command: String,
     /// Command output by `"<program> <first argument>"`, for example `"sshd -T"`.
     outputs: HashMap<String, Result<Vec<u8>, RunError>>,
     /// Commands that fail, by the same key: the exit status and everything printed to standard error.
@@ -165,6 +168,9 @@ impl FakeHost {
         }
         host.outputs
             .insert("sshd -T".into(), Ok(fixture("sshd-T.stock")));
+        host.files
+            .insert("/etc/default/ssh".into(), fixture("default-ssh"));
+        host.ssh_command = String::from_utf8(fixture("ssh-units.command")).unwrap();
         host.outputs.insert(
             "apt-config dump".into(),
             Ok(fixture("apt-config-dump.auto")),
@@ -194,6 +200,7 @@ impl FakeHost {
             ("/etc/login.defs", "facts/login.defs"),
             ("/etc/passwd", "facts/passwd"),
             ("/etc/group", "facts/group"),
+            ("/etc/default/ssh", "facts/default-ssh"),
             ("/etc/default/useradd", "facts/default-useradd"),
             ("/etc/pam.d/common-password", "facts/common-password"),
             ("/etc/ufw/ufw.conf", "facts/ufw.conf.off"),
@@ -234,6 +241,7 @@ impl FakeHost {
                 );
             }
         }
+        host.ssh_command = String::from_utf8(ubuntu_fixture("facts/ssh-units.command")).unwrap();
         host.units.extend(ubuntu_units("facts/systemctl-show"));
         for (key, name) in [
             ("sshd -T", "facts/sshd-T.stock"),
@@ -339,6 +347,19 @@ impl FakeHost {
         self
     }
 
+    /// `path` is a symlink. Reading does not follow it.
+    pub fn with_link(mut self, path: &str, target: &str) -> Self {
+        self.links.insert(path.into(), target.into());
+        self
+    }
+
+    /// `systemctl show` says `to` instead of `from` of the units that start sshd.
+    pub fn with_ssh_command(mut self, from: &str, to: &str) -> Self {
+        assert!(self.ssh_command.contains(from), "{from}");
+        self.ssh_command = self.ssh_command.replace(from, to);
+        self
+    }
+
     /// Everything the readers asked for, in order: `stat PATH`, `read PATH`, `list DIR`, `run LINE`.
     pub fn log(&self) -> Vec<String> {
         self.log.lock().unwrap().clone()
@@ -349,6 +370,9 @@ impl FakeHost {
     }
 
     fn systemctl_show(&self, args: &[String]) -> Vec<u8> {
+        if args.iter().any(|a| a.contains("EnvironmentFiles")) {
+            return self.ssh_command.clone().into_bytes();
+        }
         let names: &[String] = match args.iter().position(|a| a == "--") {
             Some(at) => &args[at + 1..],
             None => &[],
@@ -426,6 +450,24 @@ impl Host for FakeHost {
         Ok(names.clone())
     }
 
+    fn link(&self, path: &Path) -> io::Result<std::path::PathBuf> {
+        let path = path.to_string_lossy().into_owned();
+        if self.denied.contains(&path) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if let Some(target) = self.links.get(&path) {
+            return Ok(target.into());
+        }
+        let below = format!("{path}/");
+        let there = |name: &String| *name == path || name.starts_with(&below);
+        let kind = if self.files.keys().chain(self.stats.keys()).any(there) {
+            io::ErrorKind::InvalidInput
+        } else {
+            io::ErrorKind::NotFound
+        };
+        Err(kind.into())
+    }
+
     fn run(&self, command: &Command) -> Result<Vec<u8>, RunError> {
         self.record(format!("run {}", command.line()));
         let program = command.programs.first().copied().unwrap_or("");
@@ -442,6 +484,9 @@ impl Host for FakeHost {
         }
         match (base, command.args.first().map(String::as_str)) {
             ("systemctl", Some("show")) => Ok(self.systemctl_show(&command.args)),
+            ("systemctl", Some("show-environment")) => {
+                Ok(b"LANG=C.UTF-8\nPATH=/usr/bin\n".to_vec())
+            }
             _ => Err(RunError::NotInstalled(command.programs.join(" or "))),
         }
     }

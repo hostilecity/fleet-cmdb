@@ -28,6 +28,12 @@
 //! applied. Only the keywords in [`FACTS`] are taken from the output; nothing else sshd prints (host
 //! key paths, `AuthorizedKeysFile`, and so on) is kept.
 //!
+//! # Options outside the configuration files (#491)
+//!
+//! What either command prints is what the files say. An option sshd is started with overrides them, so the
+//! facts are reported only when [`sshd_options::check`] finds none that matters, and are `unreadable` with its
+//! reason otherwise.
+//!
 //! Parsing ([`parse`], [`convert`]) is separate from reading ([`read`]), and is a pure function over
 //! the command's output.
 
@@ -37,10 +43,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::manifest::FactType;
-use super::{Ctx, Outcome};
+use super::{Ctx, Outcome, sshd_options};
 use crate::facts::host::{Command, RunError};
 
-const PROGRAMS: &[&str] = &["/usr/sbin/sshd", "/sbin/sshd"];
+pub(super) const PROGRAMS: &[&str] = &["/usr/sbin/sshd", "/sbin/sshd"];
 const WHAT: &str = "sshd -T";
 /// Prints the configuration without `-T`'s checks of the host (OpenSSH 9.3 and later).
 const WITHOUT_CHECKS: &str = "sshd -G";
@@ -101,17 +107,23 @@ pub fn keys() -> impl Iterator<Item = (&'static str, FactType)> {
 /// Runs `sshd -T` (or `sshd -G`, see the module documentation) and converts the output; every key is
 /// `unreadable` if it cannot.
 pub fn read(ctx: &Ctx) -> HashMap<&'static str, Outcome> {
-    match run(ctx, "-T") {
-        Ok(output) => convert(&output),
+    let (what, output) = match run(ctx, "-T") {
+        Ok(output) => (WHAT, output),
         Err(error) if no_run_directory(&error) => match run(ctx, "-G") {
-            Ok(output) => convert_from(WITHOUT_CHECKS, &output),
-            Err(second) => unreadable(&format!(
-                "{}; {}",
-                error.reason(WHAT),
-                second.reason(WITHOUT_CHECKS)
-            )),
+            Ok(output) => (WITHOUT_CHECKS, output),
+            Err(second) => {
+                return unreadable(&format!(
+                    "{}; {}",
+                    error.reason(WHAT),
+                    second.reason(WITHOUT_CHECKS)
+                ));
+            }
         },
-        Err(error) => unreadable(&error.reason(WHAT)),
+        Err(error) => return unreadable(&error.reason(WHAT)),
+    };
+    match sshd_options::check(ctx) {
+        Ok(()) => convert_from(what, &output),
+        Err(reason) => unreadable(&reason),
     }
 }
 
@@ -136,6 +148,7 @@ fn unreadable(reason: &str) -> HashMap<&'static str, Outcome> {
 }
 
 /// Converts the output of `sshd -T` into the facts of [`FACTS`].
+#[cfg(test)]
 pub fn convert(output: &[u8]) -> HashMap<&'static str, Outcome> {
     convert_from(WHAT, output)
 }
