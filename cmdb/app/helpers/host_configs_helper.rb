@@ -131,6 +131,8 @@ module HostConfigsHelper
 
   # What caused a change of result, in words (CisResultHistory).
   def change_cause(entry)
+    return safe_join([ tag.strong("Re-enrolled"), ": earlier result is from the old machine" ]) if entry.after_reenrollment?
+
     case entry.cause
     when :first then "First result for this check"
     when :report then report_cause(entry)

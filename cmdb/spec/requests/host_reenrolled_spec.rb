@@ -31,7 +31,38 @@ RSpec.describe "A re-enrolled host's pages", :signed_in, type: :request do
     # Said to everyone, not only to a screen reader, in the CIS and the Exposure cell.
     get root_path
     expect(Nokogiri::HTML(response.body).css("#row_host_#{host.id} .reason-line").map(&:text)).to eq([ "Re-enrolled, and its new machine has not reported yet" ] * 2)
-    # The change is in the history, as not evaluated: never as a pass.
-    expect(CisResultChange.where(host:).order(:id).pluck(:from_result, :to_result)).to eq([ [ nil, "fail" ], %w[fail not_evaluated] ])
+    # The re-enrollment itself is no entry in the history (spec/services/cis_evaluation_reenrollment_spec.rb).
+    expect(CisResultChange.where(host:).pluck(:from_result, :to_result)).to eq([ [ nil, "fail" ] ])
+  end
+
+  it "say of a result that differs on the new machine that the one before is the previous machine's, never that a report changed it" do
+    rule, = define_cis_rules(cis_rule_hash)
+    host = debian_host
+    report = lambda do |value|
+      record_inventory(host)
+      record_config(host, "sshd.permitrootlogin" => ok_fact(value))
+      CisEvaluation.evaluate!([ host.id ])
+    end
+    reenroll = -> { Enrollment::Redeem.call(token: Enrollment::IssueToken.call(host:, actor: Audit::SYSTEM), machine_id: nil, agent_version: "0.1.0", schema_version: 1) }
+    causes = -> { get(config_host_path(host)) && Nokogiri::HTML(response.body).css("#result_changes tbody tr").map { |row| row.css("td").drop(2).map { |td| td.text.squish } } }
+    words = "Re-enrolled: earlier result is from the old machine"
+    report.call("yes")
+    reenroll.call
+    report.call("no")
+    expect(causes.call).to eq([ [ "Fail → Pass", words ], [ "Fail", "First result for this check" ] ])
+
+    # The comparison of the two machines' snapshots says which check the changed fact flipped.
+    from, to = ConfigSnapshot.where(host:).order(:id).ids
+    get compare_config_host_path(host, from:, to:)
+    doc = Nokogiri::HTML(response.body)
+    expect(doc.at_css("#change_sshd-permitrootlogin").text.squish).to include("ssh-root-login-off", "Fail", "Pass")
+    expect(doc.at_css("#rule_changes")).to be_nil
+
+    # The same config again, judged by a rule edited meanwhile: no new snapshot.
+    reenroll.call
+    CisRule.transaction { rule.revise!(CisRules::Definition.from_h(cis_rule_hash(condition: { "eq" => "yes" })), actor: Audit::SYSTEM) }
+    report.call("no")
+    expect(ConfigSnapshot.where(host:).count).to eq(2)
+    expect(causes.call.first).to eq([ "Pass → Fail", words ])
   end
 end

@@ -130,16 +130,4 @@ RSpec.describe "A rebuilt host in the fleet's counts and filters", :signed_in, t
     expect_totals(active: true, cis: true, vulns: true, open: 0, failed: 0)
     expect_said(cis: true, vulns: true)
   end
-
-  # Review of the history's growth: one entry per rule at the first re-enrollment, none at the next ones without a report.
-  it "adds no further history entry when it is re-enrolled again before a report" do
-    entries = -> { CisResultChange.where(host: vm).order(:id).pluck(:from_result, :to_result) }
-    before = entries.call.size
-    3.times do
-      token = Enrollment::IssueToken.call(host: vm, actor: Audit::SYSTEM)
-      Enrollment::Redeem.call(token:, machine_id: nil, agent_version: "0.1.0", schema_version: 1)
-      evaluate
-    end
-    expect(entries.call.drop(before)).to eq([ %w[fail not_evaluated] ])
-  end
 end

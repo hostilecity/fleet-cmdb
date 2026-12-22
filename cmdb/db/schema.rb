@@ -254,6 +254,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
     t.jsonb "observed"
     t.string "reason", limit: 512
     t.datetime "occurred_at", null: false
+    t.boolean "after_reenrollment", default: false, null: false
     t.index ["cis_rule_id", "occurred_at"], name: "index_cis_result_changes_on_cis_rule_id_and_occurred_at"
     t.index ["config_snapshot_id"], name: "index_cis_result_changes_on_config_snapshot_id"
     t.index ["host_id", "occurred_at"], name: "index_cis_result_changes_on_host_id_and_occurred_at"
@@ -273,6 +274,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
     t.string "reason", limit: 512
     t.datetime "evaluated_at", null: false
     t.datetime "changed_at", null: false
+    t.string "before_reenrollment", limit: 16
     t.index ["cis_rule_id"], name: "index_cis_results_failing_without_version", where: "(((result)::text = 'fail'::text) AND (cis_rule_version_id IS NULL))"
     t.index ["cis_rule_id"], name: "index_cis_results_on_cis_rule_id"
     t.index ["config_snapshot_id"], name: "index_cis_results_on_config_snapshot_id"

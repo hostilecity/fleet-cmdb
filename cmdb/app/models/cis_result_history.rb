@@ -11,6 +11,9 @@
 #   rule_disabled the result became not evaluated because the rule was disabled
 #   reevaluated   anything else, such as a change of the host's operating system
 #
+# The first result to differ after a re-enrollment has a cause like any other, for the snapshot comparison, and is marked
+# (after_reenrollment, #430): the result before is the previous machine's, which the pages say instead of the cause.
+#
 # An operator's edit, enable, or disable is named with who did it, from the audit log. A fixed number of queries
 # whatever the number of changes.
 class CisResultHistory
@@ -19,6 +22,7 @@ class CisResultHistory
     def from = change.from_result
     def to = change.to_result
     def occurred_at = change.occurred_at
+    def after_reenrollment? = change.after_reenrollment
   end
 
   AUDITED = { Audit::Actions::RULE_EDITED => :rule_edited, Audit::Actions::RULE_ENABLED => :rule_enabled, Audit::Actions::RULE_DISABLED => :rule_disabled }.freeze

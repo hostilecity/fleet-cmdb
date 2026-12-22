@@ -166,12 +166,4 @@ RSpec.describe "A re-enrolled host's compliance", type: :request do
     evaluate
     expect(states).to eq([ [ true, 1 ], [ true, 1 ] ])
   end
-
-  it "says in the history that the new machine's report changed a result, also when its content is unchanged" do
-    reenroll
-    redeem
-    travel 1.minute
-    perform_enqueued_jobs { record_inventory(host) && record_config(host, "sshd.permitrootlogin" => ok_fact("yes")) }
-    expect(CisResultHistory.new(host.id).latest(5).first).to have_attributes(cause: :report)
-  end
 end

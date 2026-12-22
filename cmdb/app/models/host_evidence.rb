@@ -55,8 +55,9 @@ module HostEvidence
 
   # Marks a host not evaluated as its re-enrollment starts, under its row lock. A host never matched has no evaluation row
   # and reads as not evaluated already. The evaluation keeps the ecosystem and set its findings were last moved from, by
-  # which they are still re-triaged while kept, and the matcher leaves both as they are for this reason. Its CIS results become not evaluated through the evaluator, which records
-  # each change in the history.
+  # which they are still re-triaged while kept, and the matcher leaves both as they are for this reason. Its CIS results
+  # become not evaluated through the evaluator, which records none of it in the history and keeps each one's last recorded
+  # result for the new machine's to be compared with.
   def begin!(host)
     HostVulnerabilityEvaluation.where(host_id: host.id)
                                .update_all(state: "not_evaluated", reason: REASON, detail: DETAIL, not_evaluated: [], not_evaluated_count: 0,
