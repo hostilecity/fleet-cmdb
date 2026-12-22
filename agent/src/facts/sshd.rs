@@ -14,8 +14,13 @@
 //! connection, so on a host nobody has logged in to since it booted, `sshd -T` fails with
 //! [`NO_RUN_DIRECTORY`]. For that failure alone the reader runs `sshd -G`, which prints the same
 //! configuration, from the same program, without that check (on 26.04 the two outputs are the same
-//! byte for byte, UB-SPIKE). After any other failure nothing else is run: an sshd that cannot start
+//! byte for byte, UB-SPIKE). `sshd -T` looks for the directory after it has checked the configuration and
+//! the host keys, and stops there, so that message is its last line, whatever warnings came before; the
+//! whole line has to match. After any other failure nothing else is run: an sshd that cannot start
 //! for another reason (no host key, a bad setting) has no effective settings to report.
+//!
+//! This is not particular to Ubuntu: where `ssh.service` is stopped, on Debian too, its directory is gone,
+//! and the facts are then what sshd would start with, not what a running sshd uses.
 //!
 //! The command is exactly `sshd -T`, or `sshd -G`: a fixed program path (`/usr/sbin/sshd`, `/sbin/sshd`), the
 //! single fixed argument, no `-f`, no `-C`, no shell, ten seconds and 1 MiB at most. Without `-C`
@@ -39,8 +44,8 @@ const PROGRAMS: &[&str] = &["/usr/sbin/sshd", "/sbin/sshd"];
 const WHAT: &str = "sshd -T";
 /// Prints the configuration without `-T`'s checks of the host (OpenSSH 9.3 and later).
 const WITHOUT_CHECKS: &str = "sshd -G";
-/// How `sshd -T` says that `/run/sshd` is missing: `ssh.service` is not running.
-const NO_RUN_DIRECTORY: &str = "Missing privilege separation directory";
+/// How `sshd -T` says that `/run/sshd` is missing, in full: `ssh.service` is not running.
+const NO_RUN_DIRECTORY: &str = "Missing privilege separation directory: /run/sshd";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_OUTPUT: usize = 1024 * 1024;
 
@@ -114,11 +119,13 @@ fn run(ctx: &Ctx, arg: &str) -> Result<Vec<u8>, RunError> {
     let mut command = Command::new(PROGRAMS, &[arg]);
     command.timeout = TIMEOUT;
     command.max_output = MAX_OUTPUT;
+    // sshd prints its warnings (a deprecated option, a host key it cannot load) before what stopped it.
+    command.fails_with_last_line = true;
     ctx.run(command)
 }
 
 fn no_run_directory(error: &RunError) -> bool {
-    matches!(error, RunError::Failed { stderr, .. } if stderr.starts_with(NO_RUN_DIRECTORY))
+    matches!(error, RunError::Failed { stderr, .. } if stderr == NO_RUN_DIRECTORY)
 }
 
 fn unreadable(reason: &str) -> HashMap<&'static str, Outcome> {

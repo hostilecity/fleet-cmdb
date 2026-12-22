@@ -44,5 +44,8 @@ RSpec.describe "Ubuntu 26.04 LTS rules on a stock server" do
     expect(facts.dig("service:ufw.service", "value")).to eq("active" => "active", "enabled" => "enabled")
     expect(facts.dig("firewall.enabled", "value")).to be(false)
     expect(results.values_at("ufw-service", "firewall-enabled").map(&:result)).to eq(%w[pass fail])
+    # So it claims no more than it reads: the section, not the recommendation it does not meet.
+    rule = definitions.find { |definition| definition.key == "ubuntu-2604-ufw-service" }
+    expect(rule).to have_attributes(reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 4.1", title: end_with("(this does not show that ufw is on)"))
   end
 end

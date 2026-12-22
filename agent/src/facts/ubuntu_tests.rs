@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::fake::{FakeHost, server_manifest_parsed, ubuntu_fixture};
-use super::host::RunError;
 use super::*;
 
 fn facts_of(host: &FakeHost) -> BTreeMap<String, Fact> {
@@ -27,16 +26,9 @@ fn unreadable(facts: &BTreeMap<String, Fact>, key: &str) -> String {
 
 /// The host between a boot and the first SSH login: `ssh.socket` listens, `ssh.service` has not run.
 fn idle_socket_host() -> FakeHost {
-    let stderr = String::from_utf8(ubuntu_fixture("facts/sshd-T.idle-stderr")).unwrap();
     FakeHost::ubuntu2604()
         .with_ubuntu_units("facts/ssh-units.socket-idle")
-        .with_output(
-            "sshd -T",
-            Err(RunError::Failed {
-                status: "exit status 255".into(),
-                stderr: stderr.trim().into(),
-            }),
-        )
+        .failing("sshd -T", 255, &ubuntu_fixture("facts/sshd-T.idle-stderr"))
         // UB-SPIKE: `sshd -G` printed the same bytes as `sshd -T` in every state.
         .with_output("sshd -G", Ok(ubuntu_fixture("facts/sshd-T.stock")))
 }
@@ -111,36 +103,71 @@ fn sshd_is_read_before_anyone_has_connected_to_the_socket() {
 }
 
 #[test]
+fn warnings_before_the_missing_run_directory_do_not_hide_it() {
+    // The review of #483 ran both with 26.04's sshd: `-T` succeeds once /run/sshd exists.
+    for warning in [
+        "/etc/ssh/sshd_config.d/20.conf line 1: Deprecated option UsePrivilegeSeparation\r\n",
+        "Unable to load host key: /etc/ssh/ssh_host_missing_key\r\n",
+    ] {
+        let stderr = format!("{warning}Missing privilege separation directory: /run/sshd\r\n");
+        let host = idle_socket_host().failing("sshd -T", 255, stderr.as_bytes());
+        let facts = facts_of(&host);
+        assert_eq!(ok(&facts, "sshd.maxauthtries"), json!(6), "{warning}");
+        assert_eq!(
+            sshd_runs(&host),
+            ["run /usr/sbin/sshd -T", "run /usr/sbin/sshd -G"]
+        );
+    }
+}
+
+#[test]
 fn sshd_g_is_run_for_the_missing_run_directory_only() {
-    // Any other failure means an sshd that would not start, so its settings are not reported as effective.
+    // Any other failure means an sshd that would not start, so its settings are not reported as effective. The
+    // first two are the nearest to the message that counts, and after the first `sshd -G` would succeed.
     for stderr in [
+        "/run/sshd must be owned by root and not group or world-writable.",
+        "Privilege separation user sshd does not exist",
+        "Missing privilege separation directory: /run/sshd-other",
+        "Missing privilege separation directory: /run/sshd\nsshd: no hostkeys available -- exiting.",
         "sshd: no hostkeys available -- exiting.",
         "/etc/ssh/sshd_config: line 3: Bad configuration option: Nope",
         "",
     ] {
-        let host = idle_socket_host().with_output(
-            "sshd -T",
-            Err(RunError::Failed {
-                status: "exit status 1".into(),
-                stderr: stderr.into(),
-            }),
-        );
+        let host = idle_socket_host().failing("sshd -T", 255, stderr.as_bytes());
         let facts = facts_of(&host);
-        assert!(unreadable(&facts, "sshd.usepam").starts_with("sshd -T failed (exit status 1)"));
+        let last = stderr.lines().next_back().unwrap_or_default();
+        let reason = unreadable(&facts, "sshd.usepam");
+        assert!(reason.starts_with("sshd -T failed (exit status 255)"));
+        assert!(reason.ends_with(last), "{reason}");
         assert_eq!(sshd_runs(&host), ["run /usr/sbin/sshd -T"], "{stderr}");
     }
 }
 
 #[test]
+fn a_debian_host_with_ssh_stopped_reports_what_sshd_would_start_with() {
+    // Not only ssh.socket: on Debian 13 too /run/sshd goes when ssh.service stops (review of #483). The settings are
+    // reported, and the service's own state says that no sshd is running with them.
+    let running = facts_of(&FakeHost::debian13());
+    let stopped = FakeHost::debian13()
+        .with_unit("ssh.service", "loaded", "inactive", "enabled")
+        .failing(
+            "sshd -T",
+            255,
+            b"Missing privilege separation directory: /run/sshd\r\n",
+        )
+        .with_output("sshd -G", Ok(super::fake::fixture("sshd-T.stock")));
+    let facts = facts_of(&stopped);
+    assert_eq!(sshd_facts(&facts), sshd_facts(&running));
+    assert_eq!(
+        ok(&facts, "service:ssh.service"),
+        json!({"active": "inactive", "enabled": "enabled"})
+    );
+}
+
+#[test]
 fn both_reasons_are_given_when_sshd_g_fails_too() {
     // For example an OpenSSH older than 9.3, which has no -G.
-    let host = idle_socket_host().with_output(
-        "sshd -G",
-        Err(RunError::Failed {
-            status: "exit status 1".into(),
-            stderr: "sshd: illegal option -- G".into(),
-        }),
-    );
+    let host = idle_socket_host().failing("sshd -G", 1, b"sshd: illegal option -- G\n");
     let facts = facts_of(&host);
     assert_eq!(
         unreadable(&facts, "sshd.usepam"),

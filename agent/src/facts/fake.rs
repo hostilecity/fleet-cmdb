@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 use serde_json::{Map, Value, json};
 
-use super::host::{Command, Host, RunError, Stat};
+use super::host::{Command, Host, RunError, Stat, failure_line};
 
 const FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -74,6 +74,8 @@ pub struct FakeHost {
     units: HashMap<String, Unit>,
     /// Command output by `"<program> <first argument>"`, for example `"sshd -T"`.
     outputs: HashMap<String, Result<Vec<u8>, RunError>>,
+    /// Commands that fail, by the same key: the exit status and everything printed to standard error.
+    failures: HashMap<String, (i32, Vec<u8>)>,
     log: Mutex<Vec<String>>,
 }
 
@@ -271,6 +273,13 @@ impl FakeHost {
         self
     }
 
+    /// The command fails with `code` after printing `stderr`, which goes through what the real host makes
+    /// of it ([`failure_line`]).
+    pub fn failing(mut self, key: &str, code: i32, stderr: &[u8]) -> Self {
+        self.failures.insert(key.into(), (code, stderr.to_vec()));
+        self
+    }
+
     pub fn without_output(mut self, key: &str) -> Self {
         self.outputs.remove(key);
         self
@@ -368,6 +377,12 @@ impl Host for FakeHost {
         let program = command.programs.first().copied().unwrap_or("");
         let base = program.rsplit('/').next().unwrap_or(program);
         let key = format!("{base} {}", command.args.first().map_or("", String::as_str));
+        if let Some((code, stderr)) = self.failures.get(&key) {
+            return Err(RunError::Failed {
+                status: format!("exit status {code}"),
+                stderr: failure_line(command, stderr),
+            });
+        }
         if let Some(output) = self.outputs.get(&key) {
             return output.clone();
         }

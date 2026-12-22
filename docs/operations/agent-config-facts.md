@@ -33,6 +33,8 @@ The agent never runs anything the manifest names. The manifest lists keys, file 
 
 **SSH started by a socket.** Ubuntu 26.04 enables `ssh.socket`, and `ssh.service` starts on the first connection. Until then `/run/sshd` does not exist, and `sshd -T` stops with "Missing privilege separation directory". After that failure, and no other, the agent runs `sshd -G`, which prints the same settings without the check, so a host nobody has logged in to since it booted still reports them. Any other `sshd -T` failure (no host key, a bad line in the configuration) leaves the facts `unreadable`: that sshd would not start.
 
+**SSH stopped.** The same happens on a Debian or Ubuntu host whose `ssh.service` is stopped: `/run/sshd` goes with the service, and the `sshd.*` facts are then the settings sshd **would start with**, not those of a running server. `service:ssh.service` says whether it is running (with `ssh.socket`, "inactive" only means that nobody has connected yet).
+
 ## The three states
 
 - `ok`: the agent read the value, and it satisfies the manifest's type and limits.

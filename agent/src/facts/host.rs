@@ -71,6 +71,9 @@ pub struct Command {
     pub timeout: Duration,
     /// Most bytes of standard output kept; more kills the program.
     pub max_output: usize,
+    /// A failure reports the last line of standard error, not the first: for a program that prints
+    /// warnings first and ends with what stopped it (`sshd`).
+    pub fails_with_last_line: bool,
 }
 
 impl Command {
@@ -80,6 +83,7 @@ impl Command {
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             timeout: Duration::from_secs(10),
             max_output: 4 * 1024 * 1024,
+            fails_with_last_line: false,
         }
     }
 
@@ -107,7 +111,7 @@ pub enum RunError {
     OutOfTime,
     /// The agent is stopping, so the command was not started.
     Stopping,
-    /// Exited with a failure status; `stderr` is its first line, made safe to log.
+    /// Exited with a failure status; `stderr` is one line of it ([`failure_line`]), made safe to log.
     Failed {
         status: String,
         stderr: String,
@@ -468,6 +472,8 @@ fn walk_directories(root: &Path, max: usize) -> io::Result<Vec<(u64, String)>> {
 
 /// How much of a program's standard error is kept, only to quote its first line.
 const MAX_STDERR: usize = 4096;
+/// The same, for a command that fails with its last line: more warnings than this hide the reason.
+const MAX_STDERR_TO_LAST_LINE: usize = 64 * 1024;
 /// How long to wait for an output pipe to close after the program has exited.
 const PIPE_GRACE: Duration = Duration::from_secs(2);
 
@@ -494,10 +500,15 @@ fn run(command: &Command) -> Result<Vec<u8>, RunError> {
             _ => RunError::Io(crate::logging::sanitize(&e.to_string(), 200)),
         })?;
     let exceeded = Arc::new(AtomicBool::new(false));
+    let max_stderr = if command.fails_with_last_line {
+        MAX_STDERR_TO_LAST_LINE
+    } else {
+        MAX_STDERR
+    };
     let pipes = child.stdout.take().zip(child.stderr.take());
     let drained = pipes.map(|(out, err)| {
         let stdout = drain(out, command.max_output, Some(Arc::clone(&exceeded)))?;
-        let stderr = drain(err, MAX_STDERR, None)?;
+        let stderr = drain(err, max_stderr, None)?;
         Ok::<_, io::Error>((stdout, stderr))
     });
     let (stdout, stderr) = match drained.transpose() {
@@ -551,18 +562,26 @@ fn run(command: &Command) -> Result<Vec<u8>, RunError> {
             (None, Some(signal)) => format!("terminated by signal {signal}"),
             _ => "failed".to_owned(),
         };
-        let first_line = String::from_utf8_lossy(&err)
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .map(|l| crate::logging::sanitize(l, 200))
-            .unwrap_or_default();
         return Err(RunError::Failed {
             status: status_text,
-            stderr: first_line,
+            stderr: failure_line(command, &err),
         });
     }
     Ok(out)
+}
+
+/// The line of a failed command's standard error that says why: the first that is not empty, or the
+/// last where the command asks for it, made safe to log.
+pub fn failure_line(command: &Command, stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let line = if command.fails_with_last_line {
+        lines.next_back()
+    } else {
+        lines.next()
+    };
+    line.map(|l| crate::logging::sanitize(l, 200))
+        .unwrap_or_default()
 }
 
 type Drained = mpsc::Receiver<Vec<u8>>;
@@ -779,6 +798,30 @@ mod tests {
         assert_eq!(
             error.reason("sshd -T"),
             "sshd -T failed (exit status 3): boom: bad thing"
+        );
+    }
+
+    #[test]
+    fn a_command_can_fail_with_its_last_stderr_line() {
+        let stderr_of = |script: &str| {
+            let mut command = sh(script);
+            command.fails_with_last_line = true;
+            match RealHost::new().run(&command).unwrap_err() {
+                RunError::Failed { stderr, .. } => stderr,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            stderr_of("echo 'a warning' >&2; printf 'what stopped it\\r\\n\\n' >&2; exit 255"),
+            "what stopped it"
+        );
+        assert_eq!(stderr_of("exit 1"), "");
+        // More warnings than a first line needs do not hide it.
+        assert_eq!(
+            stderr_of(
+                "i=0; while [ $i -lt 300 ]; do echo \"warning $i: a deprecated option\" >&2; i=$((i+1)); done; echo end >&2; exit 1"
+            ),
+            "end"
         );
     }
 
