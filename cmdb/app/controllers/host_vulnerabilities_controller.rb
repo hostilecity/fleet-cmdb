@@ -95,7 +95,7 @@ class HostVulnerabilitiesController < ApplicationController
       # The host's decisions (VT-OVERRIDES #261): the decision column, O1's reasons, and the decisions due. One query.
       @decisions = HostDecisions.new(@host.id)
       @sections = HostTriageSections.new(scope.where(state: %w[open reopened]), host_id: @host.id, bucket: untriaged_only ? "untriaged" : @bucket, rule: @rule, cursors:,
-                                                                                untriaged: @bucket_counts["untriaged"], decisions: @decisions)
+                                                                                untriaged: @bucket_counts["untriaged"], decisions: @decisions, ecosystem: @words_profile)
       @work = HostVulnerabilityWork.new(@host.id, decisions: @decisions)
       @listeners = @listening ? @listening.coverage : VulnerabilityTriage::HostFacts.listener_coverage(@host.id)
       # Why the host has its points (VT-SCORES #262), for a scored host only: a host not evaluated, or not triaged

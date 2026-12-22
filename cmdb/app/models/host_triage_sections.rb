@@ -2,7 +2,8 @@
 # each one page, loaded in a fixed number of statements whatever the host's finding count:
 #
 # - Fix available: the kernel's rows (K1, K2) first, since their action differs, then the package rows (F1, F2), each
-#   HostFindingGroups (#253's rows and order) with its own cursor.
+#   HostFindingGroups (#253's rows and order) with its own cursor. Where the host's family has kernel companions
+#   (Ubuntu's modules packages), a kernel release's packages are one row (HostKernelGroups, #464).
 # - Needs attention: one row per advisory (HostAdvisoryGroups).
 # - Low risk and Ignorable: one row per rule (HostTriageRules); rule: one rule of theirs whose package rows are shown.
 # - Not triaged yet: the open findings with no bucket (a host the upgrade's background re-triage has not reached,
@@ -13,7 +14,7 @@
 # keep, a relation of host_id's findings joined to advisories: the plain table, or with details when a filter reads one
 # (VulnerabilityFinding.with_host_details; the sections add the details to the rows they load, #302). bucket: the one section to show (?bucket=),
 # or nil for all. cursors: { section => [after, before] } as parameters. untriaged: how many open findings have no
-# bucket. decisions: the host's HostDecisions (VT-OVERRIDES #261), for the decision column and O1's reasons.
+# bucket. ecosystem: the profile its findings were matched on, or nil. decisions: the host's HostDecisions (VT-OVERRIDES #261), for the decision column and O1's reasons.
 class HostTriageSections
   BUCKETS = %w[fix attention low_risk ignorable untriaged].freeze
   KERNEL_RULES = %w[K1 K2].freeze
@@ -33,14 +34,15 @@ class HostTriageSections
   # The rule of a ?rule= parameter when it is one of Low risk's or Ignorable's, else nil.
   def self.rule_param(value) = VulnerabilityTriage::RULES.key?(value) && RULE_BUCKETS.include?(VulnerabilityTriage::RULES[value]) ? value : nil
 
-  def initialize(scope, host_id:, bucket: nil, rule: nil, cursors: {}, untriaged: 0, decisions: nil, now: Time.current)
+  def initialize(scope, host_id:, bucket: nil, rule: nil, cursors: {}, untriaged: 0, decisions: nil, ecosystem: nil, now: Time.current)
     @host_id = host_id
     @decisions = decisions
     @bucket = bucket
     @rule = rule && shown?(VulnerabilityTriage::RULES.fetch(rule)) ? rule : nil
     @cursors = cursors
     if shown?("fix")
-      @kernel = groups(scope.where(bucket_rule: ids(KERNEL_RULES)), "kernel")
+      table = ecosystem && VulnerabilityTriage::Applicability.for(ecosystem)
+      @kernel = groups(scope.where(bucket_rule: ids(KERNEL_RULES)), "kernel", companions: (table if table&.companions&.any?))
       @packages = groups(scope.where(bucket_rule: ids(PACKAGE_RULES)), "fix")
     end
     @attention = advisory_groups(scope.where(bucket: VulnerabilityTriage::BUCKETS.fetch("attention"))) if shown?("attention")
@@ -69,8 +71,9 @@ class HostTriageSections
 
   # Every finding on the page, and every finding a Fix available package row loads: its "Upgrade to" is the highest
   # fix of all its findings, which F2's needs their inputs for (re-check of #281, N3), so a row past NESTED_MAX loads
-  # its witnesses too (HostFindingGroups, #318): one finding of each fixed version, and every one with none.
-  def findings = (Array(packages&.groups).flat_map(&:loaded) + drawn).uniq
+  # its witnesses too (HostFindingGroups, #318): one finding of each fixed version, and every one with none. And a
+  # merged kernel row's witnesses, for its steps (HostKernelGroups; another kernel row has none).
+  def findings = (Array(packages&.groups).flat_map(&:loaded) + Array(kernel&.groups).flat_map(&:witnesses) + drawn).uniq
 
   # The findings drawn on the page: what Debian's triage lines are read for (FindingTriage, review of #321, N3).
   def drawn
@@ -84,10 +87,12 @@ class HostTriageSections
 
   def cursor(section) = @cursors.fetch(section, [])
 
-  def groups(scope, section)
-    after, before = cursor(section)
-    HostFindingGroups.new(scope, host_id: @host_id, rank: :offenders, after: HostFindingGroups.cursor(after, :offenders), before: HostFindingGroups.cursor(before, :offenders),
-                                 witnesses: section == "fix")
+  # companions: the applicability table whose kernel releases are the rows, or nil for a row per package.
+  def groups(scope, section, companions: nil)
+    after, before = cursor(section).map { |value| HostFindingGroups.cursor(value, :offenders) }
+    return HostKernelGroups.new(scope, table: companions, host_id: @host_id, after:, before:) if companions
+
+    HostFindingGroups.new(scope, host_id: @host_id, rank: :offenders, after:, before:, witnesses: section == "fix")
   end
 
   def advisory_groups(scope)

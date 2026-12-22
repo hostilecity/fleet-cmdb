@@ -261,8 +261,9 @@ module HostVulnerabilitiesHelper
   # host), it reads "When triaged: <the rule's summary> Re-triage pending: ...", in the past, so it never states the
   # old rule's evidence as today's fact (reviews of #281, B1 and N5). On a host that is not evaluated now, whose inputs
   # cannot be read, the rule's summary with its KEV and EPSS qualifiers (VT-M1). pro_counted: the page draws the Pro-only
-  # fix line above it (pro_fix_note).
-  def triage_reason(finding, sections, signals, pro_counted: false)
+  # fix line above it (pro_fix_note). companion_note: false leaves out that a modules package takes the image's fix and
+  # reboot, on a row that shows it does not (kernel_verdicts).
+  def triage_reason(finding, sections, signals, pro_counted: false, companion_note: true)
     rule = VulnerabilityTriage.rule_for(finding.bucket_rule)
     return tag.span("Not triaged yet.", class: "reason") unless rule
 
@@ -273,6 +274,7 @@ module HostVulnerabilitiesHelper
     elsif inputs && VulnerabilityTriage.classify(inputs).rule == rule
       # "No EPSS score yet" only once EPSS data exists; before, the "none has been imported" qualifier says it.
       details = { kev_dates: sections.kev_dates, epss_scores: (sections.epss_scores unless epss.nil? || epss.never?) }.compact
+      inputs = inputs.with(image: inputs.image.with(companion: false)) if !companion_note && inputs.image
       VulnerabilityTriage::Reasons.sentence(rule, inputs, kev:, epss:, details:)
     elsif inputs
       "When triaged: #{VulnerabilityTriage::Reasons.summary(rule, finding_ecosystem(finding))} #{RETRIAGE_PENDING}"
@@ -467,17 +469,70 @@ module HostVulnerabilitiesHelper
   # (K2). The update task does neither (DEC-16). The image to reboot into is named only while today's data still gives
   # K1; once it no longer does (the host rebooted, or the newer image was purged, and its re-triage has not run), the
   # row says "the newer kernel" with the pending note, never a kernel that is running or gone (re-check of #281, S1).
+  # A merged row names it from its first K1 finding, which need not be its worst (review of #507).
   def kernel_action(group, sections)
-    shown = group.shown
+    shown = group.shown + group.witnesses # a merged row's witnesses: a step only findings past the drawn ones need
     rules = shown.map { |f| VulnerabilityTriage.rule_for(f.bucket_rule) }
     stale = shown.any? { |f| (inputs = sections.inputs[f.id]) && VulnerabilityTriage.classify(inputs).rule != VulnerabilityTriage.rule_for(f.bucket_rule) }
-    inputs = shown.filter_map { |f| sections.inputs[f.id] }.first
+    named = group.merged? ? shown.select { |f| VulnerabilityTriage.rule_for(f.bucket_rule) == "K1" } : shown
+    inputs = named.filter_map { |f| sections.inputs[f.id] }.first
     target = kernel_target(inputs) if !stale && inputs && VulnerabilityTriage.classify(inputs).rule == "K1"
     reboot = target ? safe_join([ tag.strong("Reboot"), " into ", tag.span(target, class: "mono"), " (installed)" ]) : safe_join([ tag.strong("Reboot"), " into the newer kernel" ])
     install = safe_join([ tag.strong("Install the new kernel package"), " (", tag.code("apt full-upgrade"), "), then reboot" ])
     parts = [ (reboot if rules.include?("K1")), (install if rules.include?("K2")) ].compact
     parts << tag.span(RETRIAGE_PENDING, class: "state-note") if stale
     safe_join(parts, tag.br)
+  end
+
+  # What a kernel row is, before its version: the running kernel's image (or images), its modules package, or both
+  # (#464, approved mockup ubuntu/app-vulns.html#fix).
+  def kernel_row_words(group)
+    return "the running kernel" if group.companions.empty?
+
+    group.merged? && group.packages != group.companions.sort ? "the running kernel and its modules" : "the running kernel's modules"
+  end
+
+  # "84 findings, one work item" beside a merged kernel row's advisories: an item for each step it needs (K1, K2), as
+  # Work remaining counts them.
+  def kernel_row_counts(group)
+    steps = group.loaded.map(&:bucket_rule).uniq.size
+    "#{pluralize(group.finding_total, 'finding')}, #{steps == 1 ? 'one work item' : "#{steps} work items"}"
+  end
+
+  # One nested row of a merged kernel row: the finding it draws, the packages it names (nil when it speaks for every
+  # package of the row), whether it also speaks for an image, and every finding it speaks for.
+  KernelVerdict = Data.define(:finding, :packages, :image, :findings)
+
+  # The nested rows of a kernel row (#464). One per advisory while its packages' findings say the same, which draws the
+  # modules package's, whose reason speaks for both. Where they differ (another rule, fix, version, or state, or data
+  # that changed for one), a row each, naming its packages, the one with more left to do first (K2, then K1); an
+  # advisory on only some of the packages names them. A row of one package has one per finding.
+  def kernel_verdicts(group, sections)
+    return group.shown.map { |finding| KernelVerdict.new(finding:, packages: nil, image: true, findings: [ finding ]) } unless group.merged?
+
+    group.shown.group_by(&:advisory_id).values.flat_map do |findings|
+      same = findings.group_by { |finding| kernel_verdict_key(finding, sections.inputs[finding.id]) }.values
+      same.sort_by { |list| [ -list.first.bucket_rule, list.first.package ] }.map do |list|
+        companions, images = list.partition { |finding| group.companions.include?(finding.package) }
+        packages = list.map(&:package)
+        KernelVerdict.new(finding: (companions + images).first, packages: (packages unless packages.size == group.packages.size), image: images.any?, findings: list)
+      end
+    end
+  end
+
+  # "Reopened <time>" on a nested row; where its packages' findings were reopened at different times, one for each,
+  # naming them (review of #507).
+  def reopened_notes(verdict, group)
+    times = verdict.findings.select { |finding| finding.state == "reopened" }.group_by { |finding| utc(finding.reopened_at) }
+    safe_join(times.map do |time, findings|
+      names = tag.span(findings.map { |finding| group.key(finding.package) }.join(", "), class: "mono") if times.many?
+      tag.span(safe_join([ "Reopened #{time}", names ].compact, ": "), class: "state-note")
+    end)
+  end
+
+  # Everything a nested row says of a finding besides its advisory, and when it was reopened (reopened_notes).
+  def kernel_verdict_key(finding, inputs)
+    [ finding.bucket_rule, finding.state, finding.fixed_version, finding.from_fixed_version, finding.installed_version, finding.kept, inputs && VulnerabilityTriage.classify(inputs).rule ]
   end
 
   # The image K1 reboots into: the newest installed image of the running image's flavour, or nil.
@@ -552,6 +607,16 @@ module HostVulnerabilitiesHelper
     params = { package: group.package, arch: group.architecture, state:, section: (section unless state == "resolved"), rule: (rule if section == "rule"),
                **link_params.slice(*filters), after: HostPackageFindings.cursor_of(group.shown.last), from: "tab" }
     package_vulnerabilities_host_path(host, params.compact)
+  end
+
+  # The "N more" links of a merged kernel row (#464), one per package: its package page with the tab's filters, from its
+  # first finding. Not from after the last one drawn: the row's order is its advisories', which a package's own can
+  # differ from (each package's findings have their own first seen), so a cursor could skip a finding never drawn.
+  def kernel_more_links(host, group, link_params:)
+    safe_join(group.packages.map do |package|
+      params = { package:, arch: group.architecture, state: "open", section: "kernel", **link_params.slice(:severity, :signal, :q, :debian, :triage, :pro_fix) }
+      link_to group.key(package), package_vulnerabilities_host_path(host, params), class: "mono"
+    end, ", ")
   end
 
   # "open and reopened, severity high, rule L2 (Low risk)": the package page's filters in words, the text search

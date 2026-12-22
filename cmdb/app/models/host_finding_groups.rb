@@ -44,7 +44,9 @@ class HostFindingGroups
     def shown = findings.first(drawn_max)
     def more = [ total - drawn_max, 0 ].max
     def installed_version = findings.first.installed_version
-    def key = "#{package}:#{architecture}"
+    def key(name = package) = "#{name}:#{architecture}"
+    def merged? = false # one package; HostKernelGroups' rows can hold several
+    def companions = [] # its packages that are a kernel image's companions; HostKernelGroups knows them
     # Every finding loaded: the ones drawn first, then the witnesses.
     def loaded = findings + witnesses
   end
@@ -148,13 +150,17 @@ class HostFindingGroups
   # with the totals over every group, in one query: the groups are aggregated once (a CTE), the totals taken over all
   # of them with a window, and the page read past the cursor's key by a row comparison.
   def read(cursor, backwards)
-    aggregated = @scope.except(:order, :preload, :includes).reselect(*aggregates).group("vulnerability_findings.package", "vulnerability_findings.architecture")
-    totalled = VulnerabilityFinding.unscoped.from("g").select(Arel.sql("g.*"), Arel.sql(TOTALS))
+    aggregated = @scope.except(:order, :preload, :includes).reselect(*aggregates).group(*row_columns.map { |column| Arel.sql(column) })
+    totalled = VulnerabilityFinding.unscoped.from("g").select(Arel.sql("g.*"), Arel.sql(totals))
     query = VulnerabilityFinding.unscoped.with(g: aggregated, r: totalled).from("r g").select(Arel.sql("g.*"))
     query = query.where("(#{KEYS.fetch(rank)}) #{backwards ? '<' : '>'} #{CURSOR_KEYS.fetch(rank)}", *cursor) if cursor
     order = KEYS.fetch(rank).split(", ").map { |key| backwards ? Arel.sql(key).desc : Arel.sql(key) }
     VulnerabilityFinding.connection.select_all(query.order(*order).limit(@per_page + 1).arel, "HostFindingGroups").to_a
   end
+
+  # What a row is, and the totals over every row (HostKernelGroups has its own).
+  def row_columns = [ "vulnerability_findings.package", "vulnerability_findings.architecture" ]
+  def totals = TOTALS
 
   def aggregates
     Advisory::SEVERITIES.map { |severity| Arel.sql(VulnerabilityFinding.sanitize_sql([ "count(*) FILTER (WHERE advisories.severity = ?) AS #{severity}", severity ])) } +
