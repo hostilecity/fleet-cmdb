@@ -338,6 +338,37 @@ RSpec.describe "Distributions in the fleet views", :signed_in, type: :request do
       expect(HostVulnerabilityEvaluation.find_by!(host: never).kept_from).to eq([ nil, nil ])
     end
 
+    it "keeps it through a re-enrollment: its start, a match while pending, a new distribution's inventory, and a second one" do
+      host = enrolled_host(name: "Rebuilt", hostname: "rebuilt.example.lan").first
+      record_inventory(host, os: ubuntu_os)
+      report_packages(host, [ [ "openssl", "3.5.0-1", "openssl" ] ])
+      VulnerabilityMatcher.match!([ host.id ], now: evaluated_on)
+      kept = -> { HostVulnerabilityEvaluation.find_by!(host:).then { |row| [ row.state, row.reason, *row.kept_from ] } }
+      from = [ "not_evaluated", "reenrolled", evaluated_on, "Ubuntu:26.04:LTS" ]
+
+      token = Enrollment::IssueToken.call(host:, actor: Audit::SYSTEM)
+      expect(kept.call).to eq(from)
+      VulnerabilityMatcher.match!([ host.id ], now: evaluated_on + 1.day)
+      expect(kept.call).to eq(from)
+      Enrollment::Redeem.call(token:, machine_id: nil, agent_version: "0.1.0", schema_version: 1)
+      record_inventory(host.reload, os: { "id" => "debian", "version_id" => "13", "pretty_name" => "Debian GNU/Linux 13 (trixie)" })
+      VulnerabilityMatcher.match!([ host.id ], now: evaluated_on + 2.days)
+      expect(kept.call).to eq(from)
+      Enrollment::IssueToken.call(host:, actor: Audit::SYSTEM)
+      expect(kept.call).to eq(from)
+      get "/hosts/#{host.id}/vulnerabilities"
+      expect(words(page.at_css("#not_evaluated"))).to include("They were last checked as Ubuntu 26.04 LTS (2026-11-30 06:10 UTC).")
+      expect(page.css("#bucket_strip .what").map { |n| words(n) }.uniq).to eq([ "as of 2026-11-30, not re-checked" ])
+    end
+
+    it "gives the day in UTC, as every time here" do
+      host = upgraded_host("Late", at: Time.utc(2026, 11, 30, 23, 30))
+      late, early = [ "Pacific/Auckland", "America/Los_Angeles" ].map { |zone| Time.use_zone(zone) { get("/") && fleet_cells(host)[5][-2] } }
+      expect([ late, early ]).to eq([ "from 2026-11-30," ] * 2)
+      expect(ExposureHelper.instance_method(:kept_date).bind_call(Object.new, Time.utc(2026, 11, 30, 23, 30).in_time_zone("Pacific/Auckland"))).to eq("2026-11-30")
+      expect(ExposureHelper.instance_method(:kept_date).bind_call(Object.new, Time.utc(2026, 11, 30, 0, 30).in_time_zone("America/Los_Angeles"))).to eq("2026-11-30")
+    end
+
     it "names it for a host not evaluated for another reason" do
       host = upgraded_host("Unread")
       record_inventory(host, os: ubuntu_os)
