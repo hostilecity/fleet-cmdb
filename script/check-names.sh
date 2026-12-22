@@ -24,8 +24,6 @@ scan() { # scan ROOT: prints every refused name in the files git knows, and fail
         |docs/backlog/_original-requirements\.md$|server/db/migrate/
         |script/check-names\.sh$|docs/decisions/0038-|docs/decisions/README\.md$|docs/operations/upgrades\.md$
         |\.gitignore$)}x; # ignores an old cmdb/ left in a clone
-      # The agent says it in its units and messages until an agent release changes them; its README does not.
-      $agent = qr{^agent/(?!README\.md$)};
       $gap = qr{(?:[\s\x{A0}]|&nbsp;|&\#160;|&\#xa0;|%20)}i;
       $wrap = qr{\n[ \t]*(?:\#+|//[/!]?|\*|--|>)?}; # a new line, with its comment mark
       $end = qr{(?![\w-])};
@@ -49,7 +47,7 @@ scan() { # scan ROOT: prints every refused name in the files git knows, and fail
         $bad = 1;
       }
     }
-    refuse("the product is called Fleet Security (#500)", $product) unless $file =~ $agent;
+    refuse("the product is called Fleet Security (#500)", $product);
     refuse("the server is in server/ (#500)", $folder);
     END { $? ||= 1 if $bad }
   '
@@ -78,8 +76,7 @@ self_test() {
   for text in 'fleet-cmdb' 'docker exec fleet-cmdb bin/rails' '~/.config/fleet-cmdb/backup.env' 'hostilecity/fleet-cmdb/issues' \
     '/var/backups/fleet-cmdb' '_fleet_cmdb_session' 'the role `cmdb` owns cmdb_production' 'cmdb/cmdb_production' 'ALTER ROLE cmdb CREATEDB' \
     '/cmdb_production' 'the fleet\ncmdb_production' 'psql -U cmdb -d cmdb_production'; do check accepted "$text"; done
-  check accepted 'Description=Fleet CMDB agent' agent/src/a.service
-  check refused 'the Fleet CMDB agent' agent/README.md
+  check refused 'Description=Fleet CMDB agent' agent/src/a.service
   check refused '../cmdb/config' agent/src/a.rs
   check accepted 'Fleet CMDB, cmdb/app' docs/decisions/0036-a.md
   [ "$failed" -eq 0 ] && echo "self-test: every form is refused or accepted as it should be"

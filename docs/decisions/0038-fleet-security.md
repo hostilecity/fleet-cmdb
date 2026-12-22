@@ -35,4 +35,4 @@ History keeps its words: ADRs before this one, the Phase 3 security review, the 
 ## Consequences
 
 - `script/check-names.sh`, run by Server CI on every pull request, refuses "Fleet CMDB" and `cmdb/` outside those records.
-- The agent's units and installer messages say "Fleet CMDB" until an agent release changes them.
+- The agent's units and installer messages say "Fleet CMDB" up to release 0.2.0, and "Fleet Security" after it. An update writes the new units.

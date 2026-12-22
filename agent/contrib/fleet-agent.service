@@ -11,7 +11,7 @@
 # fleet-agent-recovery.service (ADR 0030).
 
 [Unit]
-Description=Fleet CMDB agent
+Description=Fleet Security agent
 Wants=network-online.target
 After=network-online.target
 # Four starts within five minutes is a crash loop: the service stops being restarted and fails, which

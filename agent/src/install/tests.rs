@@ -1,5 +1,5 @@
 //! End-to-end tests of `install` and `uninstall` against a fake root directory, a recording systemd,
-//! a clock that does not wait, and a local TLS server that answers like the Fleet CMDB agent API.
+//! a clock that does not wait, and a local TLS server that answers like the Fleet Security agent API.
 //! They run without root: the installer's ownership checks use the test's own uid.
 
 use std::cell::Cell;
@@ -1996,7 +1996,7 @@ fn preflight_not_the_agent_api() {
     assert_preflight(
         &outcome,
         &[
-            "not as the Fleet CMDB agent API (HTTP 404)",
+            "not as the Fleet Security agent API (HTTP 404)",
             "not the dashboard address",
         ],
     );
@@ -2503,7 +2503,7 @@ fn every_failure_has_a_distinct_documented_exit_code() {
 
 // --- Against a real server (manual) ---------------------------------------------------------------
 
-/// Installs into a fake root against a running Fleet CMDB server, with the real clock. Run with
+/// Installs into a fake root against a running Fleet Security server, with the real clock. Run with
 /// `FLEET_E2E_SERVER=https://localhost:3457 FLEET_E2E_CA=/path/ca.pem cargo test real_server -- --ignored --nocapture`,
 /// and approve the request in the dashboard (or with `Onboarding::Approve` in `bin/rails runner`). With
 /// `FLEET_E2E_TOKEN` set, enrolls with that one-time token instead.

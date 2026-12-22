@@ -1,4 +1,4 @@
-//! `fleet-agent`: reports host facts to the Fleet CMDB server.
+//! `fleet-agent`: reports host facts to the Fleet Security server.
 //!
 //! Commands: `run` (the default), `check-config`, `--version`, and `--help` (P1-A01); `install` and
 //! `uninstall` (P1-A10, in [`install`]); `verify-release` (P1-PACKAGING, in [`release`]); `self-test`,

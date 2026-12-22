@@ -10,7 +10,7 @@
 # limit on purpose (#182): a rollback must never be the step a limit stops.
 
 [Unit]
-Description=Fleet CMDB agent update rollback
+Description=Fleet Security agent update rollback
 
 [Service]
 Type=oneshot
