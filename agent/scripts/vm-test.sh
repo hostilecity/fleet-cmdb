@@ -1302,13 +1302,19 @@ config_report_before_login() {
         apt-get -q update > /dev/null && apt-get -q install -y --no-install-recommends fvt-vendor fvt-other > /dev/null"
     # A first start after the boot (no inventory record), so the startup splay (#200) does not hold the report back.
     vm "systemctl stop fleet-agent && rm -f $STATE/inventory.json"
-    local before report=$stub/config.json facts not_read expected
+    local before report=$stub/config.json facts not_read expected collected first_login
     before=$(boot_id)
     since=$(date +%s.%N)
     rm -f "$report"
     vm 'systemctl reboot' > /dev/null 2>&1 || true
     wait_until "the config report after the boot, with nobody logged in" 300 config_since
     wait_until "SSH" 300 booted_since "$before"
+    # Nobody logged in between the boot and the report: the first login of this boot is the check above.
+    collected=$(jq -r .collected_at "$report")
+    first_login=$(vm "journalctl -b -o short-iso-precise --utc -t sshd -t sshd-session | grep -m 1 Accepted | cut -d' ' -f1")
+    echo "report collected at $collected; first login of this boot at $first_login; ssh.service in this boot:"
+    vm 'journalctl -b -o short-iso --no-pager -u ssh.service -u ssh.socket | head -n 12'
+    [ -n "$first_login" ] && [[ "${collected%%.*}" < "${first_login%%.*}" ]] || fail "somebody logged in ($first_login) before the report was collected ($collected)"
     facts='.facts | to_entries'
     [ "$(jq -r '.facts | keys[]' "$report" | sort)" = "$(jq -r '.facts[].key' "$stub/config-manifest.json" | sort)" ] \
         || fail "the report does not have exactly the manifest's facts"
@@ -1317,9 +1323,8 @@ config_report_before_login() {
     echo "the baseline's evidence:"
     jq -c "$facts | map(select(.key | test(\"^(apt|pro|livepatch|snaps|needrestart|kernel)[.]\")))[] | [.key, .value.value]" "$report"
     not_read=$(jq -r "$facts | map(select(.value.state != \"ok\" and .value.reason != \"not applicable to this host's operating system\") | .key) | join(\" \")" "$report")
-    # What the stock images do not state: no UMASK in Ubuntu's login.defs, and no libpam-pwquality.
-    expected="pwquality.dcredit pwquality.lcredit pwquality.maxrepeat pwquality.minclass pwquality.minlen pwquality.ocredit pwquality.retry pwquality.ucredit"
-    [ "$distro" != ubuntu-26.04 ] || expected="login_defs.umask $expected"
+    # What the stock images do not state: login.defs has no UMASK line, and libpam-pwquality is not installed.
+    expected="login_defs.umask pwquality.dcredit pwquality.lcredit pwquality.maxrepeat pwquality.minclass pwquality.minlen pwquality.ocredit pwquality.retry pwquality.ucredit"
     [ "$not_read" = "$expected" ] || fail "the facts that were not read are '$not_read', expected '$expected'"
     value() { jq -c --arg key "$1" '.facts[$key].value' "$report"; }
     is() { [ "$(value "$1")" = "$2" ] || fail "$1 is $(value "$1"), expected $2 ($3)"; }
@@ -1328,7 +1333,6 @@ config_report_before_login() {
         jq -e --arg entry "$entry" '.facts["apt.sources"].value | index($entry)' "$report" > /dev/null || fail "apt.sources lacks '$entry': $(value apt.sources)"
     done
     if [ "$distro" = ubuntu-26.04 ]; then
-        is service:ssh.service '{"active":"inactive","enabled":"disabled"}' "nobody has connected since the boot"
         is sshd.usepam true "read before the first login"
         is pro.attached false "the stock image"
         is pro.services '[]' "the stock image"
@@ -1336,6 +1340,15 @@ config_report_before_login() {
         is livepatch.state '"absent"' "the stock image"
         is snaps.count "$(vm 'snap list 2> /dev/null | tail -n +2 | wc -l')" "snap list"
         is needrestart.mode '"ubuntu_auto"' "the stock image"
+        # With ssh.socket waiting and ssh.service not running there is no /run/sshd, and only sshd -G answers (UB-FACTS). In
+        # one session, since a new one would start the service: it outlives the stop (KillMode=process).
+        rm -f "$report"
+        since=$(date +%s.%N)
+        vm "systemctl stop fleet-agent ssh.service && test ! -e /run/sshd && rm -f $STATE/inventory.json && systemctl reset-failed fleet-agent && systemctl start fleet-agent
+            for i in \$(seq 60); do sleep 1; journalctl -u fleet-agent --since -\${i}s -o cat | grep -q 'config report sent' && break; done"
+        config_since || fail "no config report with ssh.service stopped"
+        is service:ssh.service '{"active":"inactive","enabled":"disabled"}' "ssh.service was stopped"
+        is sshd.usepam true "sshd -G, under the agent's unit"
         is kernel.metapackage '["linux-virtual"]' "$(vm "dpkg-query -W 'linux-virtual*' 'linux-generic*'" 2>&1 | tr '\n' ' ')"
     else
         [ "$(jq '[.facts[] | select(.reason == "not applicable to this host'"'"'s operating system" and .state == "unsupported")] | length' "$report")" = 7 ] \
