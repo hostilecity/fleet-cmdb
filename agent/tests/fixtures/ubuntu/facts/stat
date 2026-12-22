@@ -1,0 +1,26 @@
+/etc/passwd 644 0 0
+/etc/passwd- 644 0 0
+/etc/group 644 0 0
+/etc/group- 644 0 0
+/etc/shadow 640 0 42
+/etc/shadow- 640 0 42
+/etc/gshadow 640 0 42
+/etc/gshadow- 640 0 42
+/etc/ssh/sshd_config 644 0 0
+/etc/sudoers 440 0 0
+/etc/login.defs 644 0 0
+/etc/fstab 644 0 0
+/etc/crontab 644 0 0
+/etc/cron.d 755 0 0
+/etc/cron.hourly 755 0 0
+/etc/cron.daily 755 0 0
+/etc/cron.weekly 755 0 0
+/etc/cron.monthly 755 0 0
+/etc/issue 644 0 0
+/etc/issue.net 644 0 0
+/etc/motd absent
+/boot/grub/grub.cfg 600 0 0
+/usr/bin/unattended-upgrade 755 0 0
+/usr/sbin/iptables 755 0 0
+# /usr/sbin/iptables is a symlink to /etc/alternatives/iptables
+/etc/ufw/ufw.conf 644 0 0

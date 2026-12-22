@@ -1,0 +1,146 @@
+{
+  "_doc": "Content provided in json response is currently considered Experimental and may change",
+  "_schema_version": "0.1",
+  "account": {
+    "created_at": "",
+    "external_account_ids": [],
+    "id": "",
+    "name": ""
+  },
+  "attached": false,
+  "config": {
+    "contract_url": "<redacted>",
+    "data_dir": "/var/lib/ubuntu-advantage",
+    "log_file": "/var/log/ubuntu-advantage.log",
+    "log_level": "debug",
+    "security_url": "https://ubuntu.com/security",
+    "ua_config": {
+      "apt_http_proxy": null,
+      "apt_https_proxy": null,
+      "apt_news": true,
+      "apt_news_url": "https://motd.ubuntu.com/aptnews.json",
+      "global_apt_http_proxy": null,
+      "global_apt_https_proxy": null,
+      "http_proxy": null,
+      "https_proxy": null,
+      "lxd_guest_attach": "off",
+      "metering_timer": 14400,
+      "poll_for_pro_license": null,
+      "polling_error_retry_delay": null,
+      "ua_apt_http_proxy": null,
+      "ua_apt_https_proxy": null,
+      "update_messaging_timer": 21600,
+      "vulnerability_data_url_prefix": "https://security-metadata.canonical.com/oval/"
+    }
+  },
+  "config_path": "/etc/ubuntu-advantage/uaclient.conf",
+  "contract": {
+    "created_at": "",
+    "id": "",
+    "name": "",
+    "products": [],
+    "tech_support_level": "<redacted>"
+  },
+  "effective": null,
+  "execution_details": "No Ubuntu Pro operations are running",
+  "execution_status": "inactive",
+  "expires": null,
+  "features": {},
+  "machine_id": null,
+  "notices": [],
+  "origin": null,
+  "services": [
+    {
+      "available": "yes",
+      "description": "Scalable Android in the cloud",
+      "description_override": null,
+      "name": "anbox-cloud"
+    },
+    {
+      "available": "no",
+      "description": "Common Criteria EAL2 Provisioning Packages",
+      "description_override": null,
+      "name": "cc-eal"
+    },
+    {
+      "available": "yes",
+      "description": "Expanded Security Maintenance for Applications",
+      "description_override": null,
+      "name": "esm-apps"
+    },
+    {
+      "available": "no",
+      "description": "Expanded Security Maintenance for Applications on Legacy Instances",
+      "description_override": null,
+      "name": "esm-apps-legacy"
+    },
+    {
+      "available": "yes",
+      "description": "Expanded Security Maintenance for Infrastructure",
+      "description_override": null,
+      "name": "esm-infra"
+    },
+    {
+      "available": "no",
+      "description": "Expanded Security Maintenance for Infrastructure on Legacy Instances",
+      "description_override": null,
+      "name": "esm-infra-legacy"
+    },
+    {
+      "available": "no",
+      "description": "NIST-certified FIPS crypto packages",
+      "description_override": null,
+      "name": "fips"
+    },
+    {
+      "available": "no",
+      "description": "Preview of FIPS crypto packages undergoing certification with NIST",
+      "description_override": null,
+      "name": "fips-preview"
+    },
+    {
+      "available": "no",
+      "description": "FIPS compliant crypto packages with stable security updates",
+      "description_override": null,
+      "name": "fips-updates"
+    },
+    {
+      "available": "yes",
+      "description": "Management and administration tool for Ubuntu",
+      "description_override": null,
+      "name": "landscape"
+    },
+    {
+      "available": "yes",
+      "description": "Canonical Livepatch service",
+      "description_override": null,
+      "name": "livepatch"
+    },
+    {
+      "available": "no",
+      "description": "Ubuntu kernel with PREEMPT_RT patches integrated",
+      "description_override": null,
+      "name": "realtime-kernel"
+    },
+    {
+      "available": "no",
+      "description": "Security Updates for the Robot Operating System",
+      "description_override": null,
+      "name": "ros"
+    },
+    {
+      "available": "no",
+      "description": "All Updates for the Robot Operating System",
+      "description_override": null,
+      "name": "ros-updates"
+    },
+    {
+      "available": "no",
+      "description": "Security compliance and audit tools",
+      "description_override": null,
+      "name": "usg"
+    }
+  ],
+  "simulated": false,
+  "version": "38ubuntu0~26.04"
+}

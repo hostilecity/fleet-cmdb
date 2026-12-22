@@ -1,0 +1,27 @@
+Package: postgresql-18
+Version: 18.7-1.pgdg26.04+2
+Architecture: amd64
+Section: database
+Filename: pool/main/p/postgresql-18/postgresql-18_18.7-1.pgdg26.04+2_amd64.deb
+SHA256: 451bedec479a246ee5c3a79b96390156cebf661847b55b811ddfe185f1d2e9c1
+
+Package: postgresql-18
+Version: 18.6-1.pgdg26.04+2
+Architecture: amd64
+Section: database
+Filename: pool/main/p/postgresql-18/postgresql-18_18.6-1.pgdg26.04+2_amd64.deb
+SHA256: f1545574e76209082717a177436478b299510c61f1ed3df015671dc552eba2f5
+
+Package: apgdiff
+Version: 2.7.0-1.pgdg26.04+1
+Architecture: all
+Section: database
+Filename: pool/main/a/apgdiff/apgdiff_2.7.0-1.pgdg26.04+1_all.deb
+SHA256: 78b7b7bdb154f5c7447fdf69d5d377a1713e12fb4f84728355c431cc1e3bba61
+
+Package: barman
+Version: 3.21.0-1.pgdg26.04+1
+Architecture: all
+Section: database
+Filename: pool/main/b/barman/barman_3.21.0-1.pgdg26.04+1_all.deb
+SHA256: 0ca0026f7f50f3e4b72ca8cca11633e1b1702381b4a64405bc7031a96fbd8787

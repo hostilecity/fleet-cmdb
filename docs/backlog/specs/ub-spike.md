@@ -8,7 +8,7 @@ The build environment that wrote ADR 0036 could not reach `storage.googleapis.co
 
 ## UB-S01: Measurements
 
-Filled in by the UB-SPIKE PR (2026-12-08); methods, fixtures and what still needs a VM are in [ub-spike-results.md](../../operations/ub-spike-results.md).
+Filled in by the UB-SPIKE PR (2026-12-08); methods, fixtures, the VM half (measured on Ubuntu's stock cloud image, 2026-12-22) and what is still open are in [ub-spike-results.md](../../operations/ub-spike-results.md).
 
 | What | Why it matters | Result |
 |---|---|---|
@@ -59,6 +59,6 @@ There is no code. `LANG=C.UTF-8 ruby import.rb check` passes, and the fixtures a
 
 ## Open questions
 
-None. **Where it runs** is decided ([owner decision 12](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07): from the fleet-cmdb server or a homelab VM, once OPNsense allows `security-metadata.canonical.com` (decision 4). The build environment cannot reach that host.
+The Pro-attached captures and op-works' own image, listed under "What is still open" in the [results](../../operations/ub-spike-results.md#what-is-still-open), wait for the owner. **Where it runs** is decided ([owner decision 12](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07): from the fleet-cmdb server or a homelab VM, once OPNsense allows `security-metadata.canonical.com` (decision 4). The build environment cannot reach that host.
 
 ADR 0036 defaults this issue informs (decided by the owner 2026-12-07): decided here 1 (whether VEX gives a reason for `ignored`), 4 (the share of `LSN` records), 7 (whether 26.04 writes the reboot flag), and 10 (no gate: the spike starts at once).
