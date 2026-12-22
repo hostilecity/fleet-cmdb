@@ -580,21 +580,21 @@ rules:
 
   - key: cups-not-in-use
     reference: "CIS Debian Linux 13 v1.0.0 2.1.11"
-    title: "No print server is running"
+    title: "The CUPS print server (cups.service) is not running"
     severity: medium
     applies_to: [{ distribution: debian, versions: ["13"] }]
     fact: "service:cups.service"
     condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
-    remediation: "Run apt purge cups, or systemctl disable --now cups.service cups.socket."
+    remediation: "Run apt purge cups, or systemctl disable --now cups.service cups.socket. This rule reads cups.service only: cups.socket, which starts CUPS on demand, and another print server are not seen."
 
   - key: snmp-not-in-use
     reference: "CIS Debian Linux 13 v1.0.0 2.1.15"
-    title: "No SNMP agent is running"
+    title: "The Net-SNMP agent (snmpd.service) is not running"
     severity: medium
     applies_to: [{ distribution: debian, versions: ["13"] }]
     fact: "service:snmpd.service"
     condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
-    remediation: "Run apt purge snmpd unless the host is monitored over SNMP; then keep it and disable this rule."
+    remediation: "Run apt purge snmpd unless the host is monitored over SNMP; then keep it and disable this rule. This rule reads snmpd.service only: another SNMP agent is not seen."
 
   - key: dhcp-server-not-in-use
     reference: "CIS Debian Linux 13 v1.0.0 2.1"
@@ -634,12 +634,12 @@ rules:
 
   - key: ftp-server-not-in-use
     reference: "CIS Debian Linux 13 v1.0.0 2.1"
-    title: "No FTP server is running"
+    title: "The vsftpd FTP server (vsftpd.service) is not running"
     severity: high
     applies_to: [{ distribution: debian, versions: ["13"] }]
     fact: "service:vsftpd.service"
     condition: { any: [{ absent: true }, { all: [{ field: "active", ne: "active" }, { field: "enabled", not_in: ["enabled", "enabled-runtime"] }] }] }
-    remediation: "Run apt purge vsftpd and use SFTP over SSH instead."
+    remediation: "Run apt purge vsftpd and use SFTP over SSH instead. This rule reads vsftpd.service only: another FTP server, such as ProFTPD or Pure-FTPd, is not seen."
 
   - key: apache-not-in-use
     reference: "CIS Debian Linux 13 v1.0.0 2.1"
