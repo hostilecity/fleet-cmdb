@@ -11,6 +11,9 @@ module Advisories
   # never the record: it cannot cost the fleet's own ecosystems their data.
   class Record
     class Malformed < StandardError; end
+    # Malformed before it could be parsed (cut off, empty, or not text): what it does not name in the bytes there are, it
+    # may have named (#485).
+    class Unparsed < Malformed; end
 
     # A Livepatch notice (LSN-..., ADR 0036 decided here 4): never imported, and never counted as malformed, since its
     # entries name kernel sources with a module pattern rather than a fix any package installs. kept: whether it names
@@ -58,7 +61,7 @@ module Advisories
     # ecosystem some profile reads by default.
     def self.parse(bytes, ecosystems: Ecosystems.imported)
       text = bytes.dup.force_encoding(Encoding::UTF_8)
-      raise Malformed, "is not valid UTF-8" unless text.valid_encoding?
+      raise Unparsed, "is not valid UTF-8" unless text.valid_encoding?
 
       data = JSON.parse(text)
       raise Malformed, "is not a JSON object" unless data.is_a?(Hash)
@@ -66,7 +69,7 @@ module Advisories
 
       new(data, ecosystems:)
     rescue JSON::ParserError
-      raise Malformed, "is not valid JSON"
+      raise Unparsed, "is not valid JSON"
     end
 
     # Whether a parsed document has an affected entry for one of the ecosystems, read leniently.

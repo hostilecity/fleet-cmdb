@@ -46,17 +46,20 @@ module Advisories
     # one query. So a full import with nothing for an ecosystem (an empty archive, a few records uploaded with FULL=1)
     # leaves its count as it was (review of #423). A "not modified" refresh is not an import of anything; it never
     # follows one that refused records anyway, since the refresh then downloads in full.
-    def refused_counts
+    def refused_counts = refused_imports.transform_values { |by| by.transform_values(&:first) }
+
+    # The same with the import each count came from: { feed => { ecosystem => [refused records, import id] } }.
+    def refused_imports
       ecosystems = Feeds::KEYS.flat_map { |key| Feeds.ecosystems(key) }
       sql = AdvisoryImport.sanitize_sql_array([ <<~SQL.squish, ecosystems ])
-        SELECT DISTINCT ON (e.ecosystem) e.ecosystem, (i.counts -> 'malformed_by_ecosystem' ->> e.ecosystem)::integer
+        SELECT DISTINCT ON (e.ecosystem) e.ecosystem, (i.counts -> 'malformed_by_ecosystem' ->> e.ecosystem)::integer, i.id
         FROM advisory_imports i CROSS JOIN unnest(ARRAY[?]::varchar[]) AS e(ecosystem)
         WHERE i.state = 'succeeded' AND i.full AND i.feed IS NOT NULL AND NOT jsonb_exists(i.counts, 'not_modified')
           AND (e.ecosystem = ANY (i.ecosystems) OR jsonb_exists(i.counts -> 'malformed_by_ecosystem', e.ecosystem))
         ORDER BY e.ecosystem, i.finished_at DESC, i.id DESC
       SQL
-      AdvisoryImport.connection.select_rows(sql).each_with_object({}) do |(ecosystem, refused), all|
-        (all[Feeds.feed_of(ecosystem)] ||= {})[ecosystem] = refused if refused.to_i.positive?
+      AdvisoryImport.connection.select_rows(sql).each_with_object({}) do |(ecosystem, refused, id), all|
+        (all[Feeds.feed_of(ecosystem)] ||= {})[ecosystem] = [ refused, id ] if refused.to_i.positive?
       end
     end
 

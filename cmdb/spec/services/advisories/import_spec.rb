@@ -229,4 +229,72 @@ RSpec.describe Advisories::Import do
     ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { import_advisories(osv_record(id: "DSA-1-1")) }
     expect(sql.first(3).join).to include("pg_advisory_xact_lock")
   end
+
+  # #485: nothing says which ecosystems such an entry names, so it may be any of the feed's.
+  describe "an archive entry that may name any release" do
+    let(:good) { osv_record(id: "DEBIAN-CVE-2026-94851", package: "openssl", fixed: "3.5.1-1") }
+    let(:forky) { osv_record(id: "DEBIAN-CVE-2026-94853", package: "openssl", fixed: "3.6.0-1", ecosystem: "Debian:14") }
+    let(:clean) { osv_zip("a.json" => good) }
+
+    def import_zip(path, **options) = Advisories::Import.new(origin: options.key?(:feed) ? "feed" : "file", source: "all.zip", full: true, **options).call(Advisories::Reader.new(path)).import
+
+    def refused = Advisories::Freshness.refused_counts
+
+    it "counts against the feed's release that hosts are matched as, no other feed's, skips the sweep, and clears at a clean import" do
+      import_zip(osv_zip("a.json" => good, "gone.json" => osv_record(id: "DEBIAN-CVE-2026-94852", package: "curl")), feed: "debian")
+      %i[damaged_zip understated_zip].each do |broken|
+        import = import_zip(send(broken, { "a.json" => "x" * 5_000, "b.json" => good }), feed: "debian")
+        expect(import.counts).to include("malformed" => 1, "unreadable" => 1, "oversized" => 0, "absent" => 0, "malformed_by_ecosystem" => { "Debian:13" => 1 })
+        expect(import.problems).to eq([ { "location" => "a.json", "id" => nil, "problem" => "could not be read from the archive" } ])
+        expect(refused).to eq("debian" => { "Debian:13" => 1 })
+      end
+      import_zip(clean, feed: "debian", allowed_withdrawals: { "Debian:13" => 1 })
+      expect(refused).to eq({}) # Debian 14 and 15, for which the feed has nothing, included (review of #495)
+    end
+
+    it "counts against a later release too once it has advisories, and clears both at the next clean import" do
+      import_zip(damaged_zip("a.json" => "x" * 5_000, "b.json" => good, "c.json" => forky), feed: "debian")
+      expect(refused).to eq("debian" => { "Debian:13" => 1, "Debian:14" => 1 })
+      import_zip(osv_zip("b.json" => good, "c.json" => forky), feed: "debian")
+      expect(refused).to eq({})
+    end
+
+    it "counts one that is empty, cut off, not text, or names its release past the bytes searched; not one read whole that names none" do
+      cut = JSON.generate(good)[0, 40]
+      late = JSON.generate({ "id" => "DEBIAN-CVE-2026-94854", "details" => "x" * Advisories::Reader::MAX_RECORD_BYTES }.merge(good.except("id")))
+      { "" => 0, cut => 0, "\xFF\xFE\x00".b => 0, late => 1 }.each do |bytes, oversized|
+        import = import_zip(osv_zip("a.json" => bytes, "b.json" => good), feed: "debian")
+        expect(import.counts).to include("malformed" => 1, "unreadable" => 1, "oversized" => oversized, "malformed_by_ecosystem" => { "Debian:13" => 1 }), bytes[0, 60]
+      end
+      other = import_zip(osv_zip("a.json" => { "id" => "no id", "affected" => [ { "package" => { "ecosystem" => "Debian:12", "name" => "tar" } } ] }, "b.json" => good), feed: "debian")
+      expect(other.counts).to include("malformed" => 1)
+      expect(other.counts.keys).not_to include("unreadable", "malformed_by_ecosystem")
+      named = import_zip(osv_zip("a.json" => JSON.generate(good)[0..-3], "b.json" => good), feed: "debian") # cut off after its release
+      expect(named.counts).to include("malformed_by_ecosystem" => { "Debian:13" => 1 }, "unreadable" => 1)
+      expect(named.counts).not_to include("unreadable_by_ecosystem") # no other release is shown
+    end
+
+    # Second review of #495: it may have gone on to name the others.
+    it "counts one cut off after naming a release for that one, and as one that may name each other" do
+      import_zip(osv_zip("b.json" => good, "c.json" => forky), feed: "debian")
+      cut = JSON.generate(forky)[0..-3]
+      large = JSON.generate(forky.merge("details" => "x" * Advisories::Reader::MAX_RECORD_BYTES))
+      { cut => 0, large => 1 }.each do |bytes, oversized|
+        import = import_zip(osv_zip("a.json" => bytes, "b.json" => good, "c.json" => forky), feed: "debian")
+        expect(import.counts).to include("malformed" => 1, "unreadable" => 1, "oversized" => oversized, "malformed_by_ecosystem" => { "Debian:14" => 1, "Debian:13" => 1 },
+                                         "unreadable_by_ecosystem" => { "Debian:13" => 1 })
+        expect(refused).to eq("debian" => { "Debian:13" => 1, "Debian:14" => 1 })
+      end
+      import_zip(osv_zip("b.json" => good, "c.json" => forky), feed: "debian")
+      expect(refused).to eq({})
+    end
+
+    it "counts against the feed an upload turns out to be of, and in the totals alone when no record names one" do
+      expect(import_zip(damaged_zip("a.json" => "x" * 5_000, "b.json" => good))).to have_attributes(feed: "debian", counts: include("malformed_by_ecosystem" => { "Debian:13" => 1 }))
+      import = import_zip(damaged_zip("a.json" => "x" * 5_000))
+      expect(import.feed).to be_nil
+      expect(import.counts).to include("malformed" => 1, "unreadable" => 1)
+      expect(import.counts).not_to include("malformed_by_ecosystem")
+    end
+  end
 end

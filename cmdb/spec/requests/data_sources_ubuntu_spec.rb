@@ -145,6 +145,50 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
     expect(page.at_css("#refused_ubuntu_26_04_lts")).to be_nil
   end
 
+  # #485, review of #495: such an entry may name any release of its feed, so the notice does not say it names this one, and
+  # a clean import clears it for every release.
+  it "says a record that could not be read may be about any release, beside those naming this one, until a clean import" do
+    good = osv_record(id: "DSA-9002-1")
+    bad = osv_record(id: "DSA-9003-1").merge("modified" => "yesterday")
+    import = ->(path) { Advisories::Import.new(origin: "feed", source: "all.zip", full: true, feed: "debian").call(Advisories::Reader.new(path)).import }
+    notice = -> { get("/data-sources") && page.css("[id^=refused_]").to_h { |n| [ n["id"], n.text.squish ] } }
+    at = ->(record) { record.finished_at.utc.strftime("%Y-%m-%d %H:%M UTC") }
+    whole = "1 record could not be read, and may be about any release this feed covers. Hosts' findings for them are missing until a full import reads them."
+
+    alone = import.(damaged_zip("DSA-9001-1.json" => "x" * 5_000, "b.json" => good))
+    expect(notice.call.keys).to eq([ "refused_debian_13" ])
+    expect(notice.call.values.sole).to include("1 Debian 13 (trixie) record could not be read; findings may be missing.", "The last full Debian import was on #{at.(alone)}. #{whole}")
+    expect(notice.call.values.sole).not_to include("naming")
+    import.(damaged_zip("DSA-9001-1.json" => "x" * 5_000, "b.json" => good, "c.json" => bad))
+    expect(notice.call.values.sole).to include("2 Debian 13 (trixie) records could not be read", "refused 1 record naming Debian:13 (DSA-9003-1), as malformed or over the feed's limits. #{whole}")
+    import.(damaged_zip("DSA-9001-1.json" => "x" * 5_000, "b.json" => good, "c.json" => ""))
+    expect(notice.call.values.sole).to include("2 records could not be read, and may be about any release this feed covers.")
+    import.(osv_zip("b.json" => good))
+    expect(notice.call).to eq({})
+  end
+
+  # Third review of #495: the import a count came from may have had no record for the release, or be the other feed's.
+  it "names an earlier import a count came from by its time alone, which is true whatever it held" do
+    good = osv_record(id: "DSA-9002-1")
+    forky = osv_record(id: "DEBIAN-CVE-2026-94853", ecosystem: "Debian:14")
+    import = lambda do |entries, at, **feed|
+      record = Advisories::Import.new(origin: feed.any? ? "feed" : "file", source: "all.zip", full: true, allowed_withdrawals: { "Debian:14" => 1 }, **feed).call(Advisories::Reader.new(osv_zip(entries))).import
+      record.update_columns(finished_at: at)
+      record.finished_at.utc.strftime("%Y-%m-%d %H:%M UTC")
+    end
+    notice = -> { get("/data-sources") && page.css("[id^=refused_]").to_h { |n| [ n["id"], n.at_css("p").text.squish ] } }
+
+    import.({ "b.json" => good, "c.json" => forky }, 4.days.ago, feed: "debian")
+    empty = import.({ "a.json" => "", "b.json" => good }, 3.days.ago, feed: "debian") # nothing for Debian 14, which has stored advisories
+    import.({ "b.json" => good }, 2.days.ago, feed: "debian")
+    expect(notice.call.keys).to eq([ "refused_debian_14" ])
+    expect(notice.call["refused_debian_14"]).to start_with("This count is from the full Debian import on #{empty}. 1 record could not be read, and may be about any release this feed covers.")
+
+    cut = JSON.generate(osv_record(id: "USN-9001-1", ecosystem: "Ubuntu:26.04:LTS"))[0..-3]
+    upload = import.({ "a.json" => cut, "b.json" => good }, 1.day.ago)
+    expect(notice.call["refused_ubuntu_26_04_lts"]).to start_with("The full Debian import on #{upload} refused 1 record naming Ubuntu:26.04:LTS (")
+  end
+
   # Review of #423: the count is the last full import's *of the ecosystem*, and each notice names only its own records.
   it "keeps an ecosystem's refused count until a full import of that ecosystem, and names each ecosystem's own records", withdrawal_guard: { share: 1.0, min_records: 0 } do
     stub_const("Advisories::TarXzReader::UBUNTU_OSV", Advisories::TarXzReader::UBUNTU_OSV.with(record_bytes: 16.kilobytes))
@@ -156,9 +200,15 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
     expect(page.at_css("#refused_ubuntu_pro_26_04_lts").text).to include("(USN-9386-1)")
     expect(page.at_css("#refused_ubuntu_pro_26_04_lts").text).not_to include("UBUNTU-CVE-2015-7837")
 
-    # A full import with no Pro record at all leaves Pro's count; one with Pro's data clears it.
+    first = AdvisoryImport.order(:id).last.tap { |import| import.update_columns(finished_at: 1.day.ago) }
+
+    # A full import with no Pro record at all leaves Pro's count, and the notice is still the earlier one's (review of
+    # #495); one with Pro's data clears it.
     import_ubuntu(fixtures("USN-8477-1", "UBUNTU-CVE-2016-9843"))
     expect(Advisories::Freshness.refused_counts).to eq("ubuntu" => { "Ubuntu:Pro:26.04:LTS" => 1 })
+    get "/data-sources"
+    expect(page.at_css("#refused_ubuntu_pro_26_04_lts").text)
+      .to include("The full Ubuntu import on #{first.finished_at.utc.strftime('%Y-%m-%d %H:%M UTC')} refused 1 record naming Ubuntu:Pro:26.04:LTS (USN-9386-1)")
     empty = Advisories::Import.new(origin: "feed", source: "s", full: true, feed: "ubuntu").call(Advisories::Feeds.reader(Advisories::Feeds.for("ubuntu"), tar_xz_file))
     expect(empty.import.ecosystems).to eq([])
     expect(Advisories::Freshness.refused_counts).to eq("ubuntu" => { "Ubuntu:Pro:26.04:LTS" => 1 })
