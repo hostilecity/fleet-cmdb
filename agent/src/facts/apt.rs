@@ -119,7 +119,24 @@ pub(super) fn parse(path: &str, text: &str) -> Result<Vec<Entry>, String> {
     } else {
         one_line(text)
     };
-    entries.map_err(|line| format!("{path} line {line} could not be parsed"))
+    entries.map_err(|(line, problem)| match problem {
+        Problem::Malformed => format!("{path} line {line} could not be parsed"),
+        Problem::Comment => format!(
+            "{path} line {line}: a comment after the source has an @, which this agent cannot tell from part of a password; put the comment on a line of its own"
+        ),
+        Problem::SeveralUris => format!(
+            "{path} line {line}: this stanza has several URIs and an @, which this agent cannot tell from a password with a space in it; give each URI a stanza of its own"
+        ),
+    })
+}
+
+/// Why a line, or the stanza that starts there, gives no entry. The last two are sources apt reads and this
+/// agent refuses to guess about, so their reasons say what to change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Problem {
+    Malformed,
+    Comment,
+    SeveralUris,
 }
 
 /// The file names apt reads in a parts directory: letters, digits, `_`, `-` and `.`, not hidden.
@@ -140,8 +157,8 @@ fn read_text(ctx: &Ctx, path: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// `deb [options] URI SUITE [COMPONENT...]`. An error is the number of the line that is not that.
-fn one_line(text: &str) -> Result<Vec<Entry>, usize> {
+/// `deb [options] URI SUITE [COMPONENT...]`. An error names the line that is not that.
+fn one_line(text: &str) -> Result<Vec<Entry>, (usize, Problem)> {
     let mut entries = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let (line, comment) = line.split_once('#').unwrap_or((line, ""));
@@ -149,11 +166,11 @@ fn one_line(text: &str) -> Result<Vec<Entry>, usize> {
         if line.is_empty() {
             continue;
         }
+        let entry = one_line_entry(line).ok_or((index + 1, Problem::Malformed))?;
         // Not a comment but the rest of a URI whose password holds a `#`, perhaps.
         if apt_uri::has_at(comment) {
-            return Err(index + 1);
+            return Err((index + 1, Problem::Comment));
         }
-        let entry = one_line_entry(line).ok_or(index + 1)?;
         entries.extend(entry);
     }
     Ok(entries)
@@ -182,7 +199,7 @@ fn one_line_entry(line: &str) -> Option<Option<Entry>> {
 }
 
 /// Stanzas of `Field: value` lines, a value going on in lines that start with a blank.
-fn deb822(text: &str) -> Result<Vec<Entry>, usize> {
+fn deb822(text: &str) -> Result<Vec<Entry>, (usize, Problem)> {
     let mut entries = Vec::new();
     let mut fields: HashMap<String, String> = HashMap::new();
     let mut first = 1;
@@ -194,19 +211,23 @@ fn deb822(text: &str) -> Result<Vec<Entry>, usize> {
         if line.trim().is_empty() {
             if !fields.is_empty() {
                 if fields.iter().any(|(name, value)| astray(name, value)) {
-                    return Err(first);
+                    return Err((first, Problem::Malformed));
                 }
-                entries.extend(stanza(&std::mem::take(&mut fields)).ok_or(first)?);
+                entries.extend(stanza(&std::mem::take(&mut fields)).map_err(|p| (first, p))?);
             }
             continue;
         }
         if line.starts_with([' ', '\t']) {
-            let value = fields.get_mut(&last).ok_or(index + 1)?;
+            let value = fields
+                .get_mut(&last)
+                .ok_or((index + 1, Problem::Malformed))?;
             value.push(' ');
             value.push_str(line.trim());
             continue;
         }
-        let (name, value) = line.split_once(':').ok_or(index + 1)?;
+        let (name, value) = line
+            .split_once(':')
+            .ok_or((index + 1, Problem::Malformed))?;
         if fields.is_empty() {
             first = index + 1;
         }
@@ -251,7 +272,7 @@ fn astray(name: &str, value: &str) -> bool {
         && (apt_uri::has_at(name) || apt_uri::has_at(value))
 }
 
-fn stanza(fields: &HashMap<String, String>) -> Option<Vec<Entry>> {
+fn stanza(fields: &HashMap<String, String>) -> Result<Vec<Entry>, Problem> {
     let words = |name: &str| -> Vec<&str> {
         fields
             .get(name)
@@ -259,30 +280,33 @@ fn stanza(fields: &HashMap<String, String>) -> Option<Vec<Entry>> {
             .unwrap_or_default()
     };
     if words("enabled").first().is_some_and(|v| is_no(v)) {
-        return Some(Vec::new());
+        return Ok(Vec::new());
     }
     let (types, uris, suites) = (words("types"), words("uris"), words("suites"));
     if types.is_empty() || uris.is_empty() || suites.is_empty() {
-        return None;
+        return Err(Problem::Malformed);
     }
     if types.iter().any(|t| !matches!(*t, "deb" | "deb-src")) {
-        return None;
+        return Err(Problem::Malformed);
     }
     if !types.contains(&"deb") {
-        return Some(Vec::new());
-    }
-    // Several URIs, or one whose password holds a blank: only a person can tell.
-    if uris.len() > 1 && uris.iter().any(|uri| apt_uri::has_at(uri)) {
-        return None;
+        return Ok(Vec::new());
     }
     let components: Vec<String> = words("components")
         .iter()
         .map(|c| (*c).to_owned())
         .collect();
-    uris.iter()
+    let entries = uris
+        .iter()
         .flat_map(|uri| suites.iter().map(move |suite| (uri, suite)))
         .map(|(uri, suite)| entry(uri, suite, components.clone()))
-        .collect()
+        .collect::<Option<_>>()
+        .ok_or(Problem::Malformed)?;
+    // Several URIs, or one whose password holds a blank: only a person can tell.
+    if uris.len() > 1 && uris.iter().any(|uri| apt_uri::has_at(uri)) {
+        return Err(Problem::SeveralUris);
+    }
+    Ok(entries)
 }
 
 /// The words apt reads as "no" (`StringToBool`).

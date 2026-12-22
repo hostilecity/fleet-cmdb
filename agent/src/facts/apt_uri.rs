@@ -81,7 +81,7 @@ fn user_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:%".contains(&b)
 }
 
-/// `HOST[:PORT]` in lower case, where the host is a host name (RFC 1123), an IPv4 address or `[IPv6]`.
+/// `HOST[:PORT]` in lower case, where the host is a host name, an IPv4 address or `[IPv6]`.
 fn server(text: &str) -> Option<String> {
     let (host, port) = match text.strip_prefix('[') {
         Some(rest) => {
@@ -107,6 +107,7 @@ fn server(text: &str) -> Option<String> {
     Some(format!("{host}{port}").to_ascii_lowercase())
 }
 
+/// RFC 1123's names, and the `_` that names on a private network can have.
 fn host_name(text: &str) -> bool {
     text.len() <= 253
         && text.split('.').all(|label| {
@@ -115,7 +116,7 @@ fn host_name(text: &str) -> bool {
                 && !label.ends_with('-')
                 && label
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         })
 }
 

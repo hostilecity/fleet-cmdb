@@ -21,7 +21,7 @@ module AgentApi
     STATES = %w[ok unreadable unsupported missing].freeze
     OBJECT_FIELDS = { "file_attributes" => %w[mode owner group], "service_state" => %w[active enabled] }.freeze
     MAX_IGNORED = 100
-    NOT_A_HOST = { "state" => "unreadable", "value" => nil, "reason" => "The agent named a source whose host is not a host name, so the server kept none of it." }.freeze
+    NOT_ACCEPTED = { "state" => "unreadable", "value" => nil, "reason" => "The agent named a package source in a form the server does not accept, so the server kept none of this fact." }.freeze
 
     attr_reader :report_id, :schema_version, :collected_at, :manifest_version, :facts, :ignored_keys, :ignored_fields
 
@@ -67,7 +67,7 @@ module AgentApi
       value = shape(fact, sent["value"], "#{pointer}/value")
       errors = fact.value_errors(value)
       errors << "contains a NUL character" if errors.empty? && nul?(value)
-      return NOT_A_HOST if errors.empty? && !AptPlaces.valid?(fact.key, value)
+      return NOT_ACCEPTED if errors.empty? && !AptPlaces.valid?(fact.key, value)
 
       problems.concat(errors.map { |error| { "pointer" => "#{pointer}/value", "problem" => "#{error} (#{fact.key} is #{fact.type})" } })
       { "state" => "ok", "value" => errors.empty? ? fact.normalize(value) : value, "reason" => nil } # an invalid list may not sort

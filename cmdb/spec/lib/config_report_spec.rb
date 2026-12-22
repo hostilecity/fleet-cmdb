@@ -144,7 +144,7 @@ RSpec.describe AgentApi::ConfigReport do
     def kept?(key, entry) = report({ key => ok([ entry ]) }).facts[key]["state"] == "ok"
 
     it "keeps entries whose host is a host name, an address or a method" do
-      [ "mirror.example.lan s main", "mirror.example.lan:3142 s/updates main non-free-firmware", "192.0.2.7 ./", "[2001:db8::7]:8080 s main", "mirror+http:mirror.example.lan s main",
+      [ "mirror.example.lan s main", "apt_cache s main", "mirror.example.lan:3142 s/updates main non-free-firmware", "192.0.2.7 ./", "[2001:db8::7]:8080 s main", "mirror+http:mirror.example.lan s main",
         "file: ./", "s3: s main", "cdrom: s main" ].each { |entry| expect(kept?("apt.sources", entry)).to be(true), entry }
       expect(kept?("apt.vendor_packages", "docker-ce amd64 5:29.1.3-1~ubuntu.26.04~resolute download.docker.com")).to be(true)
       expect(report({ "apt.sources" => ok([]) }).facts["apt.sources"]["value"]).to eq([])
@@ -152,9 +152,9 @@ RSpec.describe AgentApi::ConfigReport do
 
     it "keeps nothing of a fact with an entry that is not one, and says so without quoting it" do
       [ "s3:akiaexample:[abc s main", "zquser:zqse s main", "zquser@mirror.example.lan s main", "zqkey: s main", "mirror.example.lan:99999 s main", "[zqkey] s main", "[1.2.3.4] s main", "[12:34:56] s main", "-zq.example.lan s main",
-        "zq_key s main", "mirror.example.lan zqkey@mirror.example.lan/x s", "mirror.example.lan", "mirror.example.lan  main", "", "mirror.example.lan s main\nzqkey", "file:/zqkey s main" ].each do |entry|
+        "mirror.example.lan zqkey@mirror.example.lan/x s", "mirror.example.lan", "mirror.example.lan  main", "", "mirror.example.lan s main\nzqkey", "file:/zqkey s main" ].each do |entry|
         read = report({ "apt.sources" => ok([ "mirror.example.lan s main", entry ]) }).facts["apt.sources"]
-        expect(read).to eq("state" => "unreadable", "value" => nil, "reason" => "The agent named a source whose host is not a host name, so the server kept none of it."), entry
+        expect(read).to eq("state" => "unreadable", "value" => nil, "reason" => "The agent named a package source in a form the server does not accept, so the server kept none of this fact."), entry
       end
       [ "docker-ce amd64 1 zquser:zqse", "docker-ce amd64 1", "docker-ce amd64 1 s3:", "docker-ce amd64 zq@key download.docker.com" ].each { |entry| expect(kept?("apt.vendor_packages", entry)).to be(false), entry }
     end

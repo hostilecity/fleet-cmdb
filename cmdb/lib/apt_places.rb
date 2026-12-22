@@ -6,7 +6,7 @@ require "ipaddr"
 module AptPlaces
   HOSTED = %w[mirror mirror+http mirror+https mirror+ftp tor tor+http tor+https tor+mirror tor+mirror+http tor+mirror+https].freeze
   UNNAMED = %w[file copy cdrom mirror+file mirror+copy rsh ssh s3 gs ar+http ar+https].freeze
-  LABEL = /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/
+  LABEL = /[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?/ # with the "_" that names on a private network can have
   SERVER = /\A(?:(?<name>#{LABEL}(?:\.#{LABEL})*)|\[(?<address>[0-9a-f:.]{2,45})\])(?::(?<port>\d{1,5}))?\z/
   WORD = %r{\A[A-Za-z0-9._~+/:$()-]+\z}
 

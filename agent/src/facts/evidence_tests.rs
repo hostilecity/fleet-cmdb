@@ -291,16 +291,59 @@ fn a_password_in_a_source_is_never_reported() {
         let host = with_source(name, text);
         match expected {
             Some(line) => assert_eq!(sources_of(&host), [line], "{text}"),
-            None => assert!(
-                unreadable(&host, "apt.sources").ends_with("could not be parsed"),
-                "{text}"
-            ),
+            None => {
+                unreadable(&host, "apt.sources");
+            }
         }
         let said = said(&host);
         for part in ["cret", "zuser", "akia", "abc", "31337"] {
             assert!(!said.contains(part), "{text}: {part}");
         }
     }
+}
+
+/// Sources apt reads and this agent will not guess about: the reason says what to change, and quotes nothing.
+#[test]
+fn a_source_that_might_hold_a_password_says_what_to_change() {
+    let comment = "a comment after the source has an @, which this agent cannot tell from part of a password; put the comment on a line of its own";
+    let several = "this stanza has several URIs and an @, which this agent cannot tell from a password with a space in it; give each URI a stanza of its own";
+    let stanza = "Suites: s\nComponents: main\n";
+    for (name, text, reason) in [
+        (
+            "a.list",
+            "\ndeb http://a.example.lan s main # ask admin@example.lan\n".to_owned(),
+            format!("line 2: {comment}"),
+        ),
+        (
+            "a.sources",
+            format!(
+                "# mirrors\nTypes: deb\nURIs: https://zuser:s3cret@a.example.lan https://b.example.lan\n{stanza}"
+            ),
+            format!("line 2: {several}"),
+        ),
+        // Not sources apt reads either.
+        (
+            "a.list",
+            "deb http://a.example.lan s # admin@example.lan\n".to_owned(),
+            "line 1 could not be parsed".to_owned(),
+        ),
+        (
+            "a.sources",
+            format!("Types: deb\nURIs: https://zuser:s3 cret@a.example.lan\n{stanza}"),
+            "line 1 could not be parsed".to_owned(),
+        ),
+    ] {
+        assert_eq!(
+            unreadable(&with_source(name, &text), "apt.sources"),
+            format!("/etc/apt/sources.list.d/{name} {reason}"),
+            "{text}"
+        );
+    }
+    let own_line = "# ask admin@example.lan\ndeb http://a.example.lan s main\n";
+    assert_eq!(
+        sources_of(&with_source("a.list", own_line)),
+        ["a.example.lan s main"]
+    );
 }
 
 /// Every malformed URI this can build from credentials with a special character in them, in both forms of
@@ -445,6 +488,7 @@ fn a_source_is_named_only_when_its_uri_says_one_place() {
         ("http://Mirror.example.lan/debian/", "mirror.example.lan"),
         ("https://mirror.example.lan:3142", "mirror.example.lan:3142"),
         ("http://192.0.2.7/x", "192.0.2.7"),
+        ("http://apt_cache/x", "apt_cache"),
         ("http://[2001:db8::7]/x", "[2001:db8::7]"),
         (
             "mirror://mirror.example.lan/list",
@@ -461,7 +505,6 @@ fn a_source_is_named_only_when_its_uri_says_one_place() {
         "http:mirror.example.lan",
         "http://-a.example.lan",
         "http://a..example.lan",
-        "http://a_b.example.lan",
         "http://a.example.lan:",
         "http://a.example.lan:99999",
         "http://a.example.lan:+80",
