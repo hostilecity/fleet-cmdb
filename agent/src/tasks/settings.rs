@@ -479,6 +479,25 @@ mod tests {
     }
 
     #[test]
+    fn a_listed_sshd_unit_turns_every_task_off_until_it_is_removed() {
+        // ADR 0015 and docs/operations/install-agent.md warn about this before an update (#452).
+        let config = |services: &str| {
+            settings(&format!(
+                "[tasks]\nenabled = [\"refresh_reports\", \"restart_service\"]\nallowed_services = [{services}]\n"
+            ))
+        };
+        let before = config("\"nginx.service\", \"sshd-exporter.service\"");
+        assert!(before.enabled().is_empty() && !before.is_enabled("refresh_reports"));
+        let why = before.problem().unwrap();
+        assert!(
+            why.contains("entry 2 is never restarted remotely") && why.contains("remove it"),
+            "{why}"
+        );
+        let after = config("\"nginx.service\"");
+        assert!(after.problem().is_none() && after.is_enabled("refresh_reports"));
+    }
+
+    #[test]
     fn protected_services_are_refused_even_when_listed() {
         // DEC-15: the agent's own unit, SSH, systemd, networking, and D-Bus.
         for unit in [
