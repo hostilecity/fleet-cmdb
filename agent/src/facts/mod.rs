@@ -38,6 +38,7 @@
 //! | `pro.*` (3) | [`pro`] | `/var/lib/ubuntu-advantage/status.json` |
 //! | `needrestart.mode` | [`needrestart`] | `/etc/needrestart/`, `/etc/apt/apt.conf.d/99needrestart` |
 //! | `snaps.count`, `livepatch.state`, `kernel.metapackage` | [`software`] | the names in `/var/lib/snapd/snaps`; `systemctl show`, `/sys/kernel/livepatch`; `dpkg-query` |
+//! | `services.telnet_rsh_servers` | [`remote_login`] | `dpkg-query`; `systemctl show` of `telnet.socket` and `rsh.socket` |
 //! | `file:<path>` | [`files`] | `stat(2)` |
 //! | `service:<unit>` | [`systemd`] | `systemctl show` |
 //!
@@ -73,6 +74,7 @@ pub mod manifest;
 pub mod needrestart;
 pub mod policy;
 pub mod pro;
+pub mod remote_login;
 pub mod software;
 pub mod sshd;
 pub mod systemd;
@@ -91,7 +93,7 @@ use serde_json::Value;
 pub use host::Host;
 use host::{Command, RunError, Stat};
 
-use crate::packages::{self, Collected, Package};
+use crate::packages::{self, Collected, Listing, Package};
 use crate::shutdown::Shutdown;
 use crate::tasks::fleet_profile::OS_RELEASE;
 use manifest::{FactType, Manifest, ManifestFact};
@@ -216,7 +218,7 @@ pub struct Ctx<'a> {
     /// What more than one reader uses, read once, when first asked for.
     distribution: OnceCell<Result<String, String>>,
     apt_sources: OnceCell<Result<Vec<apt::Entry>, String>>,
-    packages: OnceCell<Result<Vec<Package>, String>>,
+    packages: OnceCell<Result<Listing, String>>,
 }
 
 impl<'a> Ctx<'a> {
@@ -256,10 +258,15 @@ impl<'a> Ctx<'a> {
     }
 
     /// The installed packages, as the package report lists them.
-    pub fn packages(&self) -> &Result<Vec<Package>, String> {
+    pub fn packages(&self) -> Result<&[Package], &String> {
+        self.listing().as_ref().map(|l| l.packages.as_slice())
+    }
+
+    /// The whole dpkg listing, with what it skipped.
+    pub fn listing(&self) -> &Result<Listing, String> {
         self.packages
             .get_or_init(|| match packages::collect_with(self, self.stop) {
-                Collected::Dpkg(listing) => Ok(listing.packages),
+                Collected::Dpkg(listing) => Ok(listing),
                 Collected::Unsupported(reason) | Collected::Unreadable(reason) => Err(reason),
                 Collected::Stopping => Err("not read: the agent is stopping".into()),
             })
@@ -405,9 +412,10 @@ enum Source {
     Snaps,
     Livepatch,
     Kernel,
+    RemoteLogin,
 }
 
-const SOURCES: [Source; 15] = [
+const SOURCES: [Source; 16] = [
     Source::Sshd,
     Source::LoginDefs,
     Source::Useradd,
@@ -423,6 +431,7 @@ const SOURCES: [Source; 15] = [
     Source::Snaps,
     Source::Livepatch,
     Source::Kernel,
+    Source::RemoteLogin,
 ];
 
 impl Source {
@@ -444,6 +453,7 @@ impl Source {
             Self::Snaps => software::SNAP_KEYS.to_vec(),
             Self::Livepatch => software::LIVEPATCH_KEYS.to_vec(),
             Self::Kernel => software::KERNEL_KEYS.to_vec(),
+            Self::RemoteLogin => remote_login::KEYS.to_vec(),
         }
     }
 
@@ -466,6 +476,7 @@ impl Source {
             Self::Snaps => software::read_snaps(ctx),
             Self::Livepatch => software::read_livepatch(ctx),
             Self::Kernel => software::read_kernel(ctx),
+            Self::RemoteLogin => remote_login::read(ctx),
         }
     }
 }

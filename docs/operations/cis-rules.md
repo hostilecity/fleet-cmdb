@@ -47,11 +47,34 @@ Or, in the dashboard, open **Rules**, then **Import rules file**: the file is ch
 
 Every rule in the file omits `enabled`, so new rules start enabled and a re-import never re-enables a rule you disabled. Importing re-evaluates every host's latest config snapshot; no agent is contacted (P2-S06).
 
-The DHCP, telnet and rsh rules each read one systemd unit, and their titles name it: the DHCP rule reads `isc-dhcp-server.service` (another DHCP server, such as Kea or dnsmasq, is not seen), and the telnet and rsh rules read `telnet.socket` and `rsh.socket` (a server started by inetd is not seen). The two SSH forwarding rules read `X11Forwarding` and `AllowTcpForwarding` as `sshd -T` reports them. `DisableForwarding yes` also stops forwarding, but `sshd -T` still reports those two settings, so set them as well. These five rules' titles and remediations were made precise in DEB-CIS-WORDING (#397): importing the updated file gives each of them a new version and re-evaluates only them.
+The DHCP rule reads one systemd unit, `isc-dhcp-server.service`, and its title names it (another DHCP server, such as Kea or dnsmasq, is not seen). The two SSH forwarding rules read `X11Forwarding` and `AllowTcpForwarding` as `sshd -T` reports them. `DisableForwarding yes` also stops forwarding, but `sshd -T` still reports those two settings, so set them as well. These rules' titles and remediations were made precise in DEB-CIS-WORDING (#397): importing the updated file gives each of them a new version and re-evaluates only them.
 
 The FTP, print and SNMP rules likewise read one unit each, `vsftpd.service`, `cups.service` and `snmpd.service`, and since DEB-CIS-SERVICE-TITLES (#411) their titles name it and their remediations say what is not seen (another FTP or print server or SNMP agent, and `cups.socket`). Importing the updated file gives those three rules a new version and re-evaluates only them.
 
-**On Debian 13, as far as could be read, the telnet and rsh rules cannot fail for a server from Debian's own packages** (#411, read on 2026-12-21; this rests on the packages' dependencies, since Debian's file lists could not be reached). Both telnet servers, `inetutils-telnetd` and `telnetd-ssl`, depend on an inetd super-server, which starts them, not on `telnet.socket`; Debian removed `rsh-server` from testing in February 2024, before Debian 13, and `rsh-redone-server` depends on an inetd too. So a pass from these two rules means only that no such socket unit is set up: look for `telnetd`, `inetutils-telnetd`, `telnetd-ssl`, `rsh-server` and `rsh-redone-server` with `dpkg -l`. The Ubuntu 26.04 rules read the same two units; whether its packages use them was not checked.
+### Telnet and rsh servers
+
+The telnet and rsh rules of both files read `services.telnet_rsh_servers`: which of five server packages dpkg has on the host, and whether `telnet.socket` or `rsh.socket` is active or enabled (#496). Until then they read the two units only, which no package of either system has, so they passed on a host that ran such a server under an inetd.
+
+| Package | Debian 13 | Ubuntu 26.04 LTS |
+|---|---|---|
+| `inetutils-telnetd` | in 13 | in 26.04 (universe) |
+| `telnetd` | in 13, a transitional package for the one above | the same |
+| `telnetd-ssl` | in 13 | in 26.04 (universe) |
+| `rsh-server` | not in 13; in 12 | not in 26.04; in 22.04 |
+| `rsh-redone-server` | not in 13; in 12 | not in 26.04; in 22.04 and 24.04 |
+
+**What this rests on.** Each distribution's own indexes, read on 2026-12-22: `Packages` (names, `Provides: telnet-server` and `rsh-server`) and `Contents` (every path that ends in `telnetd`, `rshd`, `rlogind` or `rexecd`, and every telnet, rsh or rlogin unit). Debian's were read by apt and apt-file in the `debian:13` (13.8) and `debian:12` images on a CI runner, with security and updates; Ubuntu's from archive.ubuntu.com, with updates and security. The rsh rules name packages of earlier releases because an upgraded host can still have one.
+
+The two units still count because somebody can have made one for a server from elsewhere, and the rules caught that before.
+
+**Not seen:** a server from anywhere else that no such unit starts, and `mactelnet-server` (in both systems), which serves MikroTik's MAC-Telnet, another protocol. Nor is `busybox-static`, whose one program includes a telnet server among its tools on both systems (`busybox` itself does not): having it does not mean that anything runs it.
+
+**To apply the new rules:**
+
+1. Deploy the server, then update the agents. An agent from before this fact reports it as `unsupported`.
+2. Import both files again (`bin/rails rules:import`, or **Rules**, **Import rules file**). Until then the old versions stay in force and keep passing.
+
+The import gives these rules a new version under the same keys, so a disabled rule stays disabled and history is kept. The hosts are evaluated again at once. A host whose last report does not have the fact goes from pass to **not readable**, which lowers its pass rate, until its updated agent reports (at startup, then every 6 hours). Then the rule passes or fails.
 
 Some rules depend on what a host is for. A web server runs Apache or nginx, and a file server runs NFS or Samba. On such hosts, disable the rule rather than editing it to pass. (Disabling one rule for some hosts only is not supported yet; disabling is fleet-wide.)
 
@@ -71,7 +94,7 @@ Two areas have no rule yet, because a rule inspects one fact and these need two:
 - **Forwarding.** The benchmark asks for `DisableForwarding yes`, which the manifest does not report. The X11 and TCP forwarding rules read `X11Forwarding` and `AllowTcpForwarding`, which `sshd -T` reports as set even when `DisableForwarding` is on, so the remediation says to set both.
 - **sudo-rs**, the default `sudo`, reads `/etc/sudoers` as classic sudo does, so the sudoers permission rule applies as it is.
 - **SSH socket activation.** `ssh.service` can read `disabled` while `ssh.socket` starts SSH. No rule reads an SSH unit's state; the `sshd.*` facts are sshd's effective settings, the same either way, before the first connection too (UB-FACTS).
-- **Wording that names a unit.** The DHCP, telnet, and rsh rules say exactly what they read (the ISC server's unit, `telnet.socket`, `rsh.socket`), because a Kea server or a server started by inetd is not seen. The DHCP and telnet rules therefore cite section 2.1, not the recommendations for Kea and telnetd, whose checks they do not make.
+- **Wording that names a unit.** The DHCP rule says exactly what it reads (the ISC server's unit), because a Kea server is not seen. It therefore cites section 2.1, not the recommendation for Kea, whose check it does not make. The telnet rule cited 2.1 for the same reason until it read packages (#496); it now cites 2.1.16. It is stricter than that recommendation, which lets the package stay where another one needs it.
 - **Password complexity.** `ubuntu-2604-password-complexity` requires `minclass` 4, as the Debian set does. The benchmark leaves the number of character classes to site policy, so this rule is stricter than it.
 
 **On a stock server** (Ubuntu's cloud image, measured by UB-SPIKE and checked in `spec/rules/ubuntu_2604_stock_host_spec.rb`), 45 rules pass, 20 fail and 8 are not readable. Two results need reading with care:
@@ -79,11 +102,11 @@ Two areas have no rule yet, because a rule inspects one fact and these need two:
 - `ubuntu-2604-ufw-service` **passes while ufw is off**: 26.04 enables `ufw.service` whether or not ufw is. `ubuntu-2604-firewall-enabled` reads ufw's own setting and fails on the same host, so keep both on. The rule's title says so, and it counts as partial (below).
 - `ubuntu-2604-default-umask` and the seven `pwquality` rules are **not readable** until the image sets `UMASK` in `/etc/login.defs` and installs and configures `libpam-pwquality`: the stock system states neither.
 
-**Profile.** 63 of the 73 rules map to a Level 1 Server recommendation, `ubuntu-2604-firewall-ufw` among them. The other ten are marked with a comment in the file:
+**Profile.** 64 of the 73 rules map to a Level 1 Server recommendation, `ubuntu-2604-firewall-ufw` among them. The other nine are marked with a comment in the file:
 
 - **Level 2 Server:** `ubuntu-2604-auditd-running` and `ubuntu-2604-password-min-age`.
 - **Ours, beyond the benchmark:** `ubuntu-2604-ssh-password-login-off`, `ubuntu-2604-firewall-enabled`, `ubuntu-2604-automatic-updates`, `ubuntu-2604-sudoers-access`, and `ubuntu-2604-rsh-not-in-use`. No recommendation makes these checks, so each cites the section it belongs to (5.1, 4, 1.2.2, 5.2, 2.1). They are our requirements, not CIS's.
-- **Partial:** `ubuntu-2604-ufw-service`, which cites 4.1, and `ubuntu-2604-dhcp-server-not-in-use` and `ubuntu-2604-telnet-not-in-use`, which cite 2.1 (above).
+- **Partial:** `ubuntu-2604-ufw-service`, which cites 4.1, and `ubuntu-2604-dhcp-server-not-in-use`, which cites 2.1 (above).
 
 The Level 2 and our own rules are kept because `debian-13.yml` has the same rules. Disable them for a set limited to the benchmark's Level 1 Server recommendations.
 

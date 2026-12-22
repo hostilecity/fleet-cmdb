@@ -86,6 +86,11 @@ RSpec.describe ConfigManifest do
       expect(missing).to eq([])
     end
 
+    it "adds no fact to a version that is already released (frozen_facts.yml, versions)" do
+      versions = YAML.safe_load_file(Rails.root.join("spec/fixtures/config_manifest/frozen_facts.yml")).fetch("versions")
+      expect(manifest.facts.map(&:since).tally).to eq(versions)
+    end
+
     it "keeps every released limit or loosens it" do
       tighter = frozen.flat_map do |old|
         now = manifest.fact(old["key"])

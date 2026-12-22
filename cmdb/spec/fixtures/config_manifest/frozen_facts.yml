@@ -2,6 +2,11 @@
 # removed, renamed, retyped, or given a different `since`, and its limits may be loosened but never tightened, and a list never changes between ordered and not,
 # because a report made against an older manifest version must stay valid (docs/operations/config-facts.md).
 # When you add a fact, add its line here in the same change. Never edit an existing line.
+#
+# versions: how many facts each manifest version added. The number for a version that has been deployed never changes: a
+# fact added after it takes the next version, or hosts are not asked at once to report it. Two branches that each add
+# facts merge without a git conflict in the manifest, so this is what fails when both took the same version.
+versions: { 1: 89, 2: 9, 3: 1 }
 facts:
   - { key: "auto_updates.enabled", type: boolean, since: 1 }
   - { key: "auto_updates.installed", type: boolean, since: 1 }
@@ -101,3 +106,4 @@ facts:
   - { key: "pro.contract_expires", type: string, since: 2, max_length: 16 }
   - { key: "pro.services", type: string_list, since: 2, max_items: 32, item_max_length: 32, ordered: false }
   - { key: "snaps.count", type: integer, since: 2, minimum: 0, maximum: 10000 }
+  - { key: "services.telnet_rsh_servers", type: string_list, since: 3, max_items: 16, item_max_length: 64, ordered: false }

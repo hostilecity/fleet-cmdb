@@ -11,7 +11,7 @@
 # `applies_to` names the distributions a fact is for (os-release IDs), and is left out for every one. `repositories: baseline`
 # publishes the vendor repositories of config/baselines/ with the fact (UB-AGENT-EVIDENCE).
 # `example` is a valid value, used by the specs and the docs; it is not published.
-manifest_version: 2
+manifest_version: 3
 
 facts:
   - key: sshd.permitrootlogin
@@ -263,6 +263,15 @@ facts:
     description: "systemd service units that are enabled to start at boot."
     max_items: 1000
     example: ["cron.service", "ssh.service"]
+  # An empty list says that the agent found none of the names it looks for, so the names are fixed for this key
+  # (docs/operations/config-facts.md): another server needs a new key.
+  - key: services.telnet_rsh_servers
+    type: string_list
+    since: 3
+    description: "Installed telnet and rsh servers, and active or enabled telnet.socket and rsh.socket."
+    max_items: 16
+    item_max_length: 64
+    example: []
   - key: users.accounts
     type: string_list
     since: 1

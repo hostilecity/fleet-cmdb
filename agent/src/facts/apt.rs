@@ -385,7 +385,7 @@ fn installed_packages(
     installed: &mut Option<Arc<Packages>>,
 ) -> Result<Arc<Packages>, String> {
     if installed.is_none() {
-        let packages = ctx.packages().as_ref().map_err(Clone::clone)?;
+        let packages = ctx.packages().map_err(Clone::clone)?;
         *installed = Some(Arc::new(
             packages
                 .iter()

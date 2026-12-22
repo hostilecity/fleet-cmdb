@@ -501,12 +501,22 @@ nginx-not-in-use:
     active: active
     enabled: enabled
 telnet-not-in-use:
-  pass:
-  fail:
-    active: active
-    enabled: enabled
+  pass: []
+  also_pass:
+    - [rsh-server, rsh.socket]
+  fail: [inetutils-telnetd, telnetd]
+  also_fail:
+    - [inetutils-telnetd]
+    - [telnetd]
+    - [telnetd-ssl]
+    - [telnet.socket]
+    - [rsh-server, telnetd-ssl]
 rsh-not-in-use:
-  pass:
-  fail:
-    active: inactive
-    enabled: enabled
+  pass: []
+  also_pass:
+    - [inetutils-telnetd, telnetd, telnet.socket]
+  fail: [rsh-redone-server]
+  also_fail:
+    - [rsh-server]
+    - [rsh.socket]
+    - [rsh-redone-server, telnetd]

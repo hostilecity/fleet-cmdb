@@ -57,8 +57,8 @@
 //!
 //! # Memory
 //!
-//! Only one listing runs at a time in the agent ([`ONE_LISTING_AT_A_TIME`], #182): the package report
-//! and `apply_package_updates` wait for each other, so the unit's `MemoryMax=` has to fit one `dpkg-query`.
+//! Only one listing runs at a time in the agent ([`ONE_LISTING_AT_A_TIME`], #182): the package report,
+//! the configuration report and `apply_package_updates` wait for each other, so the unit's `MemoryMax=` has to fit one `dpkg-query`.
 //! The command's output is held once (at most [`MAX_OUTPUT`]) and parsed line by line in place into
 //! [`Package`]s; the output is dropped before the report is encoded, and the report is serialized
 //! straight into the gzip encoder ([`crate::report`]), so the JSON is never held whole. Measured peak
@@ -135,6 +135,8 @@ pub struct Listing {
     pub not_configured: usize,
     /// Lines left out because the package is removed (`config-files`).
     pub removed: usize,
+    /// Lines that may be about a package on the host whose name could not be read: a warning says so.
+    pub unnamed: usize,
 }
 
 /// What [`collect`] found.
@@ -270,6 +272,7 @@ pub fn parse(output: &[u8]) -> Listing {
             problems.push(format!(
                 "line {number} of the dpkg-query output is not UTF-8; skipped"
             ));
+            listing.unnamed += 1;
             continue;
         };
         let fields: Vec<&str> = text.split('\t').collect();
@@ -279,6 +282,7 @@ pub fn parse(output: &[u8]) -> Listing {
                 fields.len(),
                 quote(text)
             ));
+            listing.unnamed += 1;
             continue;
         };
         match status {
@@ -291,6 +295,7 @@ pub fn parse(output: &[u8]) -> Listing {
                     skips.add(name, status);
                 } else {
                     problems.push(bad_name(name));
+                    listing.unnamed += 1;
                 }
                 continue;
             }
@@ -307,12 +312,15 @@ pub fn parse(output: &[u8]) -> Listing {
                 ));
                 if valid_name(name) {
                     skips.add(name, "dpkg status not known to this agent");
+                } else {
+                    listing.unnamed += 1;
                 }
                 continue;
             }
         }
         if !valid_name(name) {
             problems.push(bad_name(name));
+            listing.unnamed += 1;
             continue;
         }
         if !valid_architecture(architecture) {
