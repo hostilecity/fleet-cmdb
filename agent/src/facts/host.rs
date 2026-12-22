@@ -662,6 +662,45 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     #[test]
+    fn a_read_that_is_stuck_is_not_started_again_until_it_ends() {
+        // A path on a dead mount holds one thread, not one more for each report (the unit's TasksMax=).
+        let path = Path::new("/stuck");
+        let host = RealHost::new();
+        let (started, has_started) = mpsc::channel();
+        let (end, ended) = mpsc::channel::<()>();
+        let first = {
+            let host = host.clone();
+            thread::spawn(move || {
+                host.bounded(Op::Read, path, move |_| {
+                    started.send(()).unwrap();
+                    let _ = ended.recv();
+                    Ok(1)
+                })
+            })
+        };
+        has_started.recv().unwrap();
+
+        // A clone shares the record. Nothing waits here for the stuck call.
+        let (ran, has_run) = mpsc::channel();
+        let second = host.clone().bounded(Op::Read, path, move |_| {
+            ran.send(()).unwrap();
+            Ok(2)
+        });
+        // Before the asserts, so that a failure leaves no thread behind.
+        let other_path = host.bounded(Op::Read, Path::new("/other"), |_| Ok(3));
+        drop(end);
+        let first = first.join().unwrap();
+
+        let error = second.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(error.to_string().starts_with("still blocked"), "{error}");
+        assert!(has_run.recv().is_err(), "the second call ran");
+        assert_eq!(other_path.unwrap(), 3);
+        assert_eq!(first.unwrap(), 1);
+        assert_eq!(host.bounded(Op::Read, path, |_| Ok(4)).unwrap(), 4);
+    }
+
+    #[test]
     fn a_path_can_be_read_again_as_soon_as_it_was_read() {
         // #491: two SSH units name the same environment file, and the second read came while the first was
         // still marked as going on.

@@ -296,7 +296,7 @@ fn check_variable(ctx: &Ctx, unit: &Unit, id: &str, name: &str) -> Result<(), St
     let of_unit = format!("the environment of {id}");
     let unknown = |place: &str| {
         Err(format!(
-            "what {name} holds in {place} is not known, so sshd's options are not known"
+            "{name} in {place} cannot be read, so sshd's options are not known"
         ))
     };
     match in_environment(unit.all("Environment").iter().copied(), name) {
@@ -806,7 +806,7 @@ mod tests {
         }
         let unknown = |place: &str| {
             Err(format!(
-                "what SSHD_OPTS holds in {place} is not known, so sshd's options are not known"
+                "SSHD_OPTS in {place} cannot be read, so sshd's options are not known"
             ))
         };
         for odd in [
