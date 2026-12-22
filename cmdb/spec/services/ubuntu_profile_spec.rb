@@ -192,6 +192,9 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
       doc.xpath("//text()").map { |node| UBUNTU_PHRASES.reduce(node.text.squish) { |text, phrase| text.sub(phrase, "").sub(phrase.strip, "") } }.reject(&:empty?)
     end
 
+    # The table rows that do not speak of Ubuntu, as HTML: a class or link that changes in one is not in the text.
+    def debian_rows(html) = Nokogiri::HTML(html).css("tr").reject { |row| row.text.include?("Ubuntu") }.map(&:to_html)
+
     def scenario
       hosts = [ debian_host(name: "Debian A", hostname: "vm-01.example.lan", packages: [ [ "openssl", "3.5.0-1", "openssl" ], [ "linux-image-6.12.48+deb13-amd64", "6.12.48-1", "linux-signed-amd64" ],
                                                           [ "linux-image-7.0.9+bpo-amd64", "7.0.9-1~bpo13+1", "linux-signed-amd64" ] ]),
@@ -241,9 +244,11 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
         same = %i[imported pages freshness sources]
         expect(after.except(*same)).to eq(before.except(*same))
         # The pages, since then compared for what is Debian's (#431): the two Debian hosts' tabs whole, and all the
-        # text of the four fleet pages but what debian_text names as Ubuntu's. The last page is the Ubuntu 24.04 host's.
+        # text of the four fleet pages but what debian_text names as Ubuntu's, with their other table rows as HTML. The last page is the Ubuntu 24.04 host's.
         expect(after[:pages][DEBIAN_TABS]).to eq(before[:pages][DEBIAN_TABS])
         after[:pages].first(4).zip(before[:pages]).each { |with, without| expect(debian_text(with)).to eq(debian_text(without)) }
+        expect(after[:pages].map { |html| debian_rows(html) }).to eq(before[:pages].map { |html| debian_rows(html) })
+        expect(before[:pages].first(4).map { |html| debian_rows(html) }).to all(be_present)
         expect(before[:pages].first(4).map { |html| debian_text(html).size }).to all(be > 40) # the pages' text, not what is left of it
         expect(after[:imported]).to eq(BEFORE[:imported] + %w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS])
         expect(after[:freshness]).to eq(before[:freshness] + [ [ "Ubuntu:26.04:LTS", false, true ] ])
