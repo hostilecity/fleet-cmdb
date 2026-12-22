@@ -41,6 +41,10 @@ class HostVulnerabilitiesController < ApplicationController
   SQL
   QUERY_MAX = 100
   UBUNTU_CHIP = "deferred_or_ignored".freeze
+  PRO_FIX = "only".freeze
+  # The findings the Pro-only fix line counts (host_compliance_counts' pro_fix_count): flagged and in Needs attention, so
+  # the filter lists exactly them whatever other bucket a host rule moved a flagged finding to (review of #467).
+  PRO_FIX_WHERE = { pro_fix: true, bucket: VulnerabilityTriage::BUCKETS.fetch("attention") }.freeze
 
   reads_from_replica only: %i[show package] # a caught-up replica when one is configured (#198)
   before_action :load_host_tab
@@ -66,6 +70,9 @@ class HostVulnerabilitiesController < ApplicationController
     @debian = params[:debian] == "no_dsa" && @state == "open" ? "no_dsa" : nil
     # Ubuntu's chip, on Ubuntu hosts only (UB-TRIAGE-SOURCE; approved mockup ubuntu/app-vulns.html): deferred or ignored.
     @ubuntu_chip = params[:triage] == UBUNTU_CHIP && @state == "open" ? UBUNTU_CHIP : nil
+    # The Pro-only fix line's "Show them" (UB-TRIAGE-RULES #386; approved mockup ubuntu/app-vulns.html#pro_fix_count): the
+    # open findings whose only fix is in Ubuntu Pro this host cannot install (the finding's pro_fix flag).
+    @pro_fix = params[:pro_fix] == PRO_FIX && @state == "open" ? PRO_FIX : nil
     # VT-FIXABLE's ?fix=available is gone (#301): the bucket strip is the tab's only "Fix available", and an old link's
     # parameter is ignored like any other unknown one.
     load_triage_context
@@ -80,6 +87,7 @@ class HostVulnerabilitiesController < ApplicationController
       end
       scope = FindingTriage.no_dsa(scope, release: @triage_release, status: @triage_status) if @debian
       scope = ubuntu_chip(scope) if @ubuntu_chip
+      scope = scope.where(PRO_FIX_WHERE) if @pro_fix
       scope = with_signal(scope) if @signal
       cursors = HostTriageSections::CURSORS.to_h { |section| [ section, [ params[:"#{section}_after"], params[:"#{section}_before"] ] ] }
       # With no open finding triaged yet, only the not-triaged section is drawn: no bucket reads 0 for them (#277 item 15).
@@ -196,6 +204,15 @@ class HostVulnerabilitiesController < ApplicationController
     # The run badge is withheld while the advisory data for the host's release is stale (VT-M5 rule 2).
     @advisories_stale = Advisories::Freshness.stale_for?(statuses, profile)
     @package_set = HostPackageSet.find_by(host_id: @host.id)
+    @words_profile = words_profile
+  end
+
+  # The profile the page's words follow (distribution, Pro-only fix line, controls, kernel notes): the evaluation's, or,
+  # when it has none (a host that moved to a release outside the fleet profile and was matched again), the one its open
+  # findings were matched on, which they keep, so a Ubuntu host's findings never read Debian's words (review of #467).
+  # nil when neither tells. The first open finding in the host's unique index, read only then.
+  def words_profile
+    @evaluation&.ecosystem || VulnerabilityFinding.active.where(host_id: @host.id).order(:advisory_id).limit(1).pick(:last_ecosystem) || @context&.ecosystem
   end
 
   # The host's findings for the tab and the package page (#302): the plain table, so that counts, groups, and sorts
@@ -258,13 +275,14 @@ class HostVulnerabilitiesController < ApplicationController
     @signal = SIGNALS.include?(params[:signal]) ? params[:signal] : nil
     @debian = params[:debian] == "no_dsa" && @state == "open" ? "no_dsa" : nil
     @ubuntu_chip = params[:triage] == UBUNTU_CHIP && @state == "open" ? UBUNTU_CHIP : nil
+    @pro_fix = params[:pro_fix] == PRO_FIX && @state == "open" ? PRO_FIX : nil
     @arch = params[:arch].to_s if @architectures.include?(params[:arch].to_s) # one of the package's own, never echoed otherwise
     @rule = HostTriageSections.rule_param(params[:rule])
     section = params[:section].to_s
     @section = section if @state == "open" && HostTriageSections::PACKAGE_SECTIONS.include?(section) && (section != "rule" || @rule)
     @rule = nil unless @section == "rule"
     @filters = { state: (@state unless @state == "all"), severity: @severity, signal: @signal, q: @query.presence, debian: @debian,
-                 triage: @ubuntu_chip, section: @section, rule: @rule, arch: @arch }.compact
+                 triage: @ubuntu_chip, pro_fix: @pro_fix, section: @section, rule: @rule, arch: @arch }.compact
   end
 
   # The package page's findings: the tab's filters in the tab's order, then the architecture.
@@ -272,6 +290,7 @@ class HostVulnerabilitiesController < ApplicationController
     scope = filtered(findings)
     scope = FindingTriage.no_dsa(scope, release: @triage_release, status: @triage_status) if @debian
     scope = ubuntu_chip(scope) if @ubuntu_chip
+    scope = scope.where(PRO_FIX_WHERE) if @pro_fix
     scope = with_signal(scope) if @signal
     scope = HostTriageSections.section_scope(scope, @section, @rule) if @section
     @arch ? scope.where(architecture: @arch) : scope

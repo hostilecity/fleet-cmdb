@@ -3,8 +3,12 @@
     count; a filter says how many of them it keeps. keep-open stops a live refresh from closing one the operator
     opened. locals: host, sections, counts, link_params, open, filtered, signals, triage, triage_status, triage_os,
     listeners (VulnerabilityTriage::HostFacts.listener_coverage), due_elsewhere (decisions due whose advisory has no
-    finding in Needs attention), ecosystem (the host's profile, for the kernel fix note). %>
+    finding in Needs attention), ecosystem (the profile the words follow, words_profile: the distribution's
+    name, the controls and the kernel fix note), pro_counted (the Pro-only
+    fix line is drawn above). %>
 <% common = { host:, sections:, signals:, triage:, triage_status:, triage_os:, link_params:, open: } %>
+<% ecosystem = local_assigns[:ecosystem] %>
+<% distribution = Ecosystems.family(ecosystem) || "Debian" %>
 <% kept = ->(n, total) { filtered && n != total ? " (#{number_with_delimiter(n)} match the filters)" : "" } %>
 <div data-controller="keep-open" data-action="turbo:before-morph-attribute->keep-open#protect" id="bucket_sections">
 <% if sections.shown?("fix") %>
@@ -23,7 +27,7 @@
         <% if sections.packages.package_count.positive? %>
           <%= render "host_vulnerabilities/bucket_groups", **common, groups: sections.packages, id: "fix_list", caption: "Fix available, by package", action: :upgrade, cursor: "fix", pager_label: "Fix available pages", anchor: "fix" %>
         <% end %>
-        <p class="state-note">The kernel comes first because its action differs: a kernel update is a new package, which the update task does not install, and it fixes nothing until the host boots it. A row's fix comes from the advisory data (F1), or from Debian's tracker when the advisory data has not caught up (F2). Whether the host's mirror has the fix yet is not known.</p>
+        <p class="state-note">The kernel comes first because its action differs: a kernel update is a new package, which the update task does not install, and it fixes nothing until the host boots it. A row's fix comes from the advisory data (F1), or from <%= distribution == "Ubuntu" ? "Ubuntu's triage" : "Debian's tracker" %> when the advisory data has not caught up (F2). Whether the host's mirror has the fix yet is not known.</p>
       <% end %>
     </div>
   </details>
@@ -46,7 +50,7 @@
                 <% if triage %><%= triage_lines(first, triage[first], page: :tab, status: triage_status, os: triage_os) %><% end %></td>
               <td><%= severity_tag(group.advisory.severity) %></td>
               <td><%= advisory_signals(group, sections) %></td>
-              <td><%= safe_join(group.findings.map { |f| triage_reason(f, sections, signals) }.uniq(&:to_s)) %></td>
+              <td><%= safe_join(group.findings.map { |f| triage_reason(f, sections, signals, pro_counted:) }.uniq(&:to_s)) %></td>
               <td class="decision"><%= decision_cell(host, group.advisory, sections.decisions) %></td></tr>
           <% end %>
           </tbody></table></div>
@@ -57,12 +61,12 @@
             <% if attention.next %><%= link_to "Next", vulnerabilities_host_path(host, link_params.merge(attention_after: attention.next, anchor: "attn")), rel: "next" %><% else %><span class="off" aria-disabled="true">Next</span><% end %>
           </nav>
         <% end %>
-        <% rules = attention.groups.flat_map(&:findings).map { |f| VulnerabilityTriage.rule_for(f.bucket_rule) }.uniq %>
-        <% controls = VulnerabilityTriage::Controls.for_rules(rules) %>
+        <% pairs = attention.groups.flat_map(&:findings).flat_map { |f| triage_control_pairs(f, sections) }.uniq %>
+        <% controls = VulnerabilityTriage::Controls.for_findings(pairs, distribution:) %>
         <% if controls.any? %>
           <div class="controls" aria-labelledby="controls_heading" id="controls">
             <h3 id="controls_heading">Suggested compensating controls</h3>
-            <ul><% controls.each do |control| %><li><%= control.text %> <span class="rule-id mono">(<%= (control.rules & rules).join(", ") %>)</span></li><% end %></ul>
+            <ul><% controls.each do |control| %><li><%= control.text %> <span class="rule-id mono">(<%= control.rules.join(", ") %>)</span></li><% end %></ul>
             <p class="src">Suggestions come from a short table in this server's code, never from a third party. They are advice: nothing is changed on the host.</p>
           </div>
         <% end %>
@@ -94,7 +98,7 @@
   <% chosen = sections.rule && VulnerabilityTriage::RULES[sections.rule] == name %>
   <% anchor = HostVulnerabilitiesHelper::BUCKET_IDS.fetch(name) %>
   <details class="bucket" id="<%= anchor %>"<%= " open" if chosen || sections.bucket == name %>>
-    <summary><h2><%= bucket_tag(name) %></h2><span class="muted"><%= pluralize(number_with_delimiter(counts[name]), "finding") %><%= kept.(rows.sum(&:count), counts[name]) %> · <%= name == "low_risk" ? "no fix for this release; local only, needs a login or a user's action, low severity or minor, no exploitation signal or exposure is known, or under a recorded control" : "Debian or this host's own state says it does not apply here" %></span></summary>
+    <summary><h2><%= bucket_tag(name) %></h2><span class="muted"><%= pluralize(number_with_delimiter(counts[name]), "finding") %><%= kept.(rows.sum(&:count), counts[name]) %> · <%= name == "low_risk" ? "no fix for this release; local only, needs a login or a user's action, low severity or minor, no exploitation signal or exposure is known, or under a recorded control" : "#{distribution} or this host's own state says it does not apply here" %></span></summary>
     <div class="inner">
       <% if rows.empty? %>
         <p class="muted" id="<%= anchor %>_none"><%= filtered ? "No findings in #{bucket_name(name)} match." : "Nothing here." %></p>
@@ -102,7 +106,7 @@
         <div class="table-wrap"><table id="<%= anchor %>_rules"><caption class="visually-hidden"><%= bucket_name(name) %>, by reason</caption>
           <thead><tr><th scope="col">Reason</th><th scope="col" class="num">Findings</th><th scope="col">Largest package</th><% if name == "ignorable" %><th scope="col">What you can do</th><% end %></tr></thead><tbody>
           <% rows.each do |row| %>
-            <tr<%= ' aria-current="true"'.html_safe if sections.rule == row.rule %>><td><%= link_to rule_summary(row.rule, signals), vulnerabilities_host_path(host, link_params.except(:rule).merge(rule: (row.rule unless sections.rule == row.rule)).compact.merge(anchor:)) %></td>
+            <tr<%= ' aria-current="true"'.html_safe if sections.rule == row.rule %>><td><%= link_to rule_summary(row.rule, signals, ecosystem), vulnerabilities_host_path(host, link_params.except(:rule).merge(rule: (row.rule unless sections.rule == row.rule)).compact.merge(anchor:)) %></td>
               <td class="num"><%= number_with_delimiter(row.count) %><% if row.kev.positive? %> <span class="sig kev"><%= number_with_delimiter(row.kev) %> known exploited</span><% end %></td><td class="mono"><%= row.package %> (<%= number_with_delimiter(row.package_count) %>)</td>
               <% if name == "ignorable" %><td><%= HostVulnerabilitiesHelper::IGNORABLE_NEXT.fetch(row.rule, "Nothing.") %></td><% end %></tr>
           <% end %>

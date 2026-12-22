@@ -3,7 +3,11 @@
 # themselves (VT-OVERRIDES). Checked when the server starts (VulnerabilityTriage::Controls.load). The host tab
 # (VT-HOST-TAB) shows the texts for the kinds present.
 #
-# Each kind names the rules it is shown for and, for N4, the attack vector it describes.
+# Each kind names the rules it is shown for and, for N4, the attack vector it describes. A kind may be for one
+# distribution only (distribution: Debian or Ubuntu), and for some kinds of finding only (kinds: end_of_life, ignored,
+# pro_only, pro_service, pro_other; VulnerabilityTriage.n3_kind), so a Ubuntu host never reads Debian's advice
+# (UB-TRIAGE-RULES #386). A Pro fix the host cannot install has its control on N1 and N2 too, beside theirs (owner,
+# 2026-12-21). pro_text: the text when every finding it is shown for has such a fix.
 known_exploited:
   rules: [N1]
   text: >-
@@ -11,14 +15,55 @@ known_exploited:
     the service if nothing needs it, restrict it to the hosts that must use it with a firewall rule, and watch its logs.
 likely_exploited:
   rules: [N2]
+  distribution: Debian
   text: >-
     Exploitation is likely soon. Restrict network access to the package's service to the hosts that need it, or stop it
     if nothing does, and check again when Debian publishes a fix.
+likely_exploited_ubuntu:
+  rules: [N2]
+  distribution: Ubuntu
+  text: >-
+    Exploitation is likely soon. Restrict network access to the package's service to the hosts that need it, or stop it
+    if nothing does, and check again when Ubuntu publishes a fix.
+  pro_text: >-
+    Exploitation is likely soon. Restrict network access to the package's service to the hosts that need it, or stop it
+    if nothing does.
 unsupported:
   rules: [N3]
+  distribution: Debian
   text: >-
     Debian no longer fixes this package in this release. Plan to remove or replace it; meanwhile keep it off untrusted
     networks and away from untrusted input.
+# Ubuntu's N3 (approved mockup ubuntu/app-vulns.html, words table "Suggested controls"): VEX's "ignored", and each kind
+# of Ubuntu Pro fix the host cannot install (ADR 0036 owner decision 6, Amendment 1).
+ubuntu_will_not_fix:
+  rules: [N3]
+  distribution: Ubuntu
+  kinds: [ignored]
+  text: >-
+    Ubuntu will not fix this package in this release. Plan to replace or remove it; until then keep it away from
+    untrusted files, networks and input.
+pro_only:
+  rules: [N1, N2, N3]
+  distribution: Ubuntu
+  kinds: [pro_only]
+  text: >-
+    Its fix is only in Ubuntu Pro. Attach Ubuntu Pro with esm-infra and esm-apps (op-works' baseline allows it), or
+    remove the package, or keep it away from untrusted input.
+pro_service:
+  rules: [N1, N2, N3]
+  distribution: Ubuntu
+  kinds: [pro_service]
+  text: >-
+    Its fix is in an ESM service this host does not have enabled. Enable that service (the op-works baseline enables both
+    esm-infra and esm-apps), or remove the package, or keep it away from untrusted input.
+pro_other:
+  rules: [N1, N2, N3]
+  distribution: Ubuntu
+  kinds: [pro_other]
+  text: >-
+    Its only fix is published outside the ESM services this fleet allows, so this host cannot install it. Plan to replace
+    or remove the package; until then keep it away from untrusted input.
 network_service:
   rules: [N4]
   vector: network
