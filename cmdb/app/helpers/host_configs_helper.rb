@@ -69,7 +69,7 @@ module HostConfigsHelper
     tag.span(text, class: "val")
   end
 
-  # "Debian 13", "Ubuntu 26.10": the host's release in a sentence.
+  # "Ubuntu 26.10": the host's release in a sentence.
   def os_release_name(os)
     profile = Ecosystems.for_os(os)
     profile ? Ecosystems.distribution_name(profile) : FleetDistributions.release_name(os["id"], os["version_id"])

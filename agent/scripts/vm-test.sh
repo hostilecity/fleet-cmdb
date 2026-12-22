@@ -1284,8 +1284,8 @@ config_cleanup() {
 
 config_since() { event_exists "[.[] | select(.kind == \"config\" and .status == 200 and .at > $since)] | length > 0"; }
 
-# 313: the agent's config report under its own unit, sent after a boot nobody has logged in to. On Ubuntu ssh.socket
-# then waits and sshd has never run (UB-FACTS), so nothing here may connect until the report is in. Every fact of the
+# 313: the agent's config report under its own unit, sent after a boot nobody has logged in to, so nothing here may log
+# in until the report is in; then, on Ubuntu, once more with ssh.socket waiting and sshd not running (UB-FACTS). Every fact of the
 # server's own manifest is there; the baseline's evidence is read, or not applicable on Debian; and of two local
 # repositories only the one the manifest allows makes its package a vendor package.
 config_report_before_login() {
@@ -1309,12 +1309,13 @@ config_report_before_login() {
     vm 'systemctl reboot' > /dev/null 2>&1 || true
     wait_until "the config report after the boot, with nobody logged in" 300 config_since
     wait_until "SSH" 300 booted_since "$before"
-    # Nobody logged in between the boot and the report: the first login of this boot is the check above.
+    # Nobody logged in between the boot and the report: the first login of this boot is the check above. Both times are
+    # UTC with a fraction, since the two can fall in one second.
     collected=$(jq -r .collected_at "$report")
     first_login=$(vm "journalctl -b -o short-iso-precise --utc -t sshd -t sshd-session | grep -m 1 Accepted | cut -d' ' -f1")
     echo "report collected at $collected; first login of this boot at $first_login; ssh.service in this boot:"
     vm 'journalctl -b -o short-iso --no-pager -u ssh.service -u ssh.socket | head -n 12'
-    if [ -z "$first_login" ] || [[ ! "${collected%%.*}" < "${first_login%%.*}" ]]; then
+    if [ -z "$first_login" ] || [[ ! "${collected%Z}" < "${first_login%+*}" ]]; then
         fail "somebody logged in ($first_login) before the report was collected ($collected)"
     fi
     facts='.facts | to_entries'
