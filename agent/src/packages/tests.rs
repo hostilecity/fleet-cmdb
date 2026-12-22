@@ -162,6 +162,7 @@ fn reference_listing(admindir: Option<&Path>) -> (BTreeSet<String>, BTreeSet<Str
         args,
         timeout: TIMEOUT,
         max_output: MAX_OUTPUT,
+        fails_with_last_line: false,
     };
     let output = String::from_utf8(RealHost::new().run(&command).unwrap()).unwrap();
     let (mut installed, mut interrupted) = (BTreeSet::new(), BTreeSet::new());

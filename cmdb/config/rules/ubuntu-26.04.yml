@@ -7,11 +7,11 @@
 #
 # The set follows debian-13.yml rule for rule (same facts and, where the benchmark agrees, the same conditions),
 # with keys prefixed ubuntu-2604-, plus two ufw rules, since the benchmark's firewall section covers ufw only.
-# Profiles: 64 rules map to a Level 1 Server recommendation (the two ufw rules among them) and 2 to Level 2 Server
+# Profiles: 63 rules map to a Level 1 Server recommendation (ubuntu-2604-firewall-ufw among them) and 2 to Level 2 Server
 # ones. Five have no recommendation of their own (password login, any firewall enabled, automatic updates, sudoers
 # permissions, rsh): they are our additions, kept because debian-13.yml has them, and cite the section they belong
-# to. Two more (the DHCP and telnet rules) read less than their recommendation asks, so they cite its section too.
-# Each of these nine is marked below (docs/operations/cis-rules.md, "Ubuntu 26.04 LTS").
+# to. Three more (the ufw service, DHCP and telnet rules) read less than their recommendation asks, so they cite its
+# section too. Each of these ten is marked below (docs/operations/cis-rules.md, "Ubuntu 26.04 LTS").
 #
 # Differences from Debian 13 that these rules allow for:
 # - sudo is sudo-rs, which reads /etc/sudoers as classic sudo does, so the sudoers permission rule applies as is.
@@ -370,9 +370,11 @@ rules:
     condition: { eq: "ufw" }
     remediation: "Install ufw (apt install ufw), allow SSH (ufw allow OpenSSH), and run ufw enable. The agent reports the first firewall that is installed and enabled, so an enabled nftables or firewalld service shows instead of ufw: disable it, or disable this rule if that firewall is your choice."
 
+  # Reads less than the matching recommendation asks (26.04 runs this unit with ufw off too), so the reference names its
+  # section. ubuntu-2604-firewall-ufw and ubuntu-2604-firewall-enabled passing together show that ufw is on.
   - key: ubuntu-2604-ufw-service
-    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 4.1.2"
-    title: "The ufw service is enabled and running"
+    reference: "CIS Ubuntu Linux 26.04 LTS v1.0.0 4.1"
+    title: "The ufw.service unit is enabled and running (this does not show that ufw is on)"
     severity: medium
     applies_to: [{ distribution: ubuntu, versions: ["26.04"] }]
     fact: "service:ufw.service"

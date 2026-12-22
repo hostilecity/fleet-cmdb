@@ -62,19 +62,24 @@ Two areas have no rule yet, because a rule inspects one fact and these need two:
 
 `ubuntu-26.04.yml` has a rule for each Debian rule, on the same fact, with the section the Ubuntu benchmark gives it (UB-CIS, UB-S19). Where the two benchmarks agree, the condition is the same. What differs:
 
-- **ufw.** The Ubuntu benchmark's firewall section covers ufw only, so two more rules check that the firewall the agent finds is ufw (`firewall.backend`) and that `ufw.service` is enabled and running. `firewall-enabled` still passes for any enabled firewall. A host that uses nftables on purpose fails the two ufw rules: disable them.
+- **ufw.** The Ubuntu benchmark's firewall section covers ufw only, so two more rules check that the firewall the agent finds is ufw (`firewall.backend`) and that `ufw.service` is enabled and running. Ubuntu runs that unit with ufw off too, so `ubuntu-2604-ufw-service` reads less than the recommendation for the service asks and cites section 4.1. ufw is on when `ubuntu-2604-firewall-ufw` and `ubuntu-2604-firewall-enabled` both pass. `firewall-enabled` still passes for any enabled firewall. A host that uses nftables on purpose fails the two ufw rules: disable them.
 - **MACs.** The benchmark also counts `umac-128-etm@openssh.com` as weak, so the MAC rule lists it, and a host on OpenSSH's stock MAC list fails until `MACs` is set.
 - **Forwarding.** The benchmark asks for `DisableForwarding yes`, which the manifest does not report. The X11 and TCP forwarding rules read `X11Forwarding` and `AllowTcpForwarding`, which `sshd -T` reports as set even when `DisableForwarding` is on, so the remediation says to set both.
 - **sudo-rs**, the default `sudo`, reads `/etc/sudoers` as classic sudo does, so the sudoers permission rule applies as it is.
-- **SSH socket activation.** `ssh.service` can read `disabled` while `ssh.socket` starts SSH. No rule reads an SSH unit's state; the `sshd.*` facts are sshd's effective settings, the same either way.
+- **SSH socket activation.** `ssh.service` can read `disabled` while `ssh.socket` starts SSH. No rule reads an SSH unit's state; the `sshd.*` facts are sshd's effective settings, the same either way, before the first connection too (UB-FACTS).
 - **Wording that names a unit.** The DHCP, telnet, and rsh rules say exactly what they read (the ISC server's unit, `telnet.socket`, `rsh.socket`), because a Kea server or a server started by inetd is not seen. The DHCP and telnet rules therefore cite section 2.1, not the recommendations for Kea and telnetd, whose checks they do not make.
 - **Password complexity.** `ubuntu-2604-password-complexity` requires `minclass` 4, as the Debian set does. The benchmark leaves the number of character classes to site policy, so this rule is stricter than it.
 
-**Profile.** 64 of the 73 rules map to a Level 1 Server recommendation, the two ufw rules among them. The other nine are marked with a comment in the file:
+**On a stock server** (Ubuntu's cloud image, measured by UB-SPIKE and checked in `spec/rules/ubuntu_2604_stock_host_spec.rb`), 45 rules pass, 20 fail and 8 are not readable. Two results need reading with care:
+
+- `ubuntu-2604-ufw-service` **passes while ufw is off**: 26.04 enables `ufw.service` whether or not ufw is. `ubuntu-2604-firewall-enabled` reads ufw's own setting and fails on the same host, so keep both on. The rule's title says so, and it counts as partial (below).
+- `ubuntu-2604-default-umask` and the seven `pwquality` rules are **not readable** until the image sets `UMASK` in `/etc/login.defs` and installs and configures `libpam-pwquality`: the stock system states neither.
+
+**Profile.** 63 of the 73 rules map to a Level 1 Server recommendation, `ubuntu-2604-firewall-ufw` among them. The other ten are marked with a comment in the file:
 
 - **Level 2 Server:** `ubuntu-2604-auditd-running` and `ubuntu-2604-password-min-age`.
 - **Ours, beyond the benchmark:** `ubuntu-2604-ssh-password-login-off`, `ubuntu-2604-firewall-enabled`, `ubuntu-2604-automatic-updates`, `ubuntu-2604-sudoers-access`, and `ubuntu-2604-rsh-not-in-use`. No recommendation makes these checks, so each cites the section it belongs to (5.1, 4, 1.2.2, 5.2, 2.1). They are our requirements, not CIS's.
-- **Partial:** `ubuntu-2604-dhcp-server-not-in-use` and `ubuntu-2604-telnet-not-in-use`, which cite 2.1 (above).
+- **Partial:** `ubuntu-2604-ufw-service`, which cites 4.1, and `ubuntu-2604-dhcp-server-not-in-use` and `ubuntu-2604-telnet-not-in-use`, which cite 2.1 (above).
 
 The Level 2 and our own rules are kept because `debian-13.yml` has the same rules. Disable them for a set limited to the benchmark's Level 1 Server recommendations.
 

@@ -1,5 +1,6 @@
 //! A fake [`Host`] for tests: files, directories, `stat` results, and command output served from
-//! memory (mostly the Debian 13 fixtures in `tests/fixtures/facts/debian13/`), with a log of everything
+//! memory (the Debian 13 fixtures in `tests/fixtures/facts/debian13/`, or the Ubuntu 26.04 LTS ones in
+//! `tests/fixtures/ubuntu/`), with a log of everything
 //! the readers asked for. The log is how tests show that a reader only `stat`ed a sensitive file and
 //! only ran its own fixed commands.
 
@@ -12,7 +13,7 @@ use std::sync::Mutex;
 
 use serde_json::{Map, Value, json};
 
-use super::host::{Command, Host, RunError, Stat};
+use super::host::{Command, Host, RunError, Stat, failure_line};
 
 const FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -21,6 +22,34 @@ const FIXTURES: &str = concat!(
 
 pub fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!("{FIXTURES}{name}")).unwrap_or_else(|e| panic!("fixture {name}: {e}"))
+}
+
+/// A file of `tests/fixtures/ubuntu/`, captured from Ubuntu 26.04 LTS (UB-SPIKE; its README says how).
+pub fn ubuntu_fixture(name: &str) -> Vec<u8> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ubuntu/");
+    std::fs::read(format!("{path}{name}")).unwrap_or_else(|e| panic!("fixture {name}: {e}"))
+}
+
+/// The units of a captured `systemctl show` fixture: one block each, under a line `# NAME ...`.
+pub fn ubuntu_units(name: &str) -> Vec<(String, Unit)> {
+    let text = String::from_utf8(ubuntu_fixture(name)).unwrap();
+    let mut units: Vec<(String, Unit)> = Vec::new();
+    for line in text.lines() {
+        if let Some(heading) = line.strip_prefix("# ") {
+            let unit = heading.split(' ').next().unwrap();
+            units.push((unit.to_owned(), Unit::default()));
+            continue;
+        }
+        let (field, value) = line.split_once('=').expect("a Name=value line");
+        let (_, unit) = units.last_mut().expect("a # line first");
+        match field {
+            "LoadState" => unit.0 = value.to_owned(),
+            "ActiveState" => unit.1 = value.to_owned(),
+            "UnitFileState" => unit.2 = value.to_owned(),
+            other => panic!("{name}: unexpected field {other}"),
+        }
+    }
+    units
 }
 
 /// A file of `tests/fixtures/packages/debian13/` (P2-AGENT-PACKAGES).
@@ -45,6 +74,8 @@ pub struct FakeHost {
     units: HashMap<String, Unit>,
     /// Command output by `"<program> <first argument>"`, for example `"sshd -T"`.
     outputs: HashMap<String, Result<Vec<u8>, RunError>>,
+    /// Commands that fail, by the same key: the exit status and everything printed to standard error.
+    failures: HashMap<String, (i32, Vec<u8>)>,
     log: Mutex<Vec<String>>,
 }
 
@@ -141,6 +172,62 @@ impl FakeHost {
         host
     }
 
+    /// A stock Ubuntu 26.04 LTS server, every value captured from Ubuntu's own cloud image (UB-SPIKE; not
+    /// op-works' hardened image): SSH started by `ssh.socket` with somebody logged in, ufw installed and
+    /// off, `unattended-upgrades` on, no pwquality, sudo-rs, and the trimmed dpkg listing of a server
+    /// that has a newer kernel installed than it runs.
+    pub fn ubuntu2604() -> Self {
+        let mut host = Self::default();
+        for (path, name) in [
+            ("/etc/login.defs", "facts/login.defs"),
+            ("/etc/passwd", "facts/passwd"),
+            ("/etc/group", "facts/group"),
+            ("/etc/default/useradd", "facts/default-useradd"),
+            ("/etc/pam.d/common-password", "facts/common-password"),
+            ("/etc/ufw/ufw.conf", "facts/ufw.conf.off"),
+            ("/etc/os-release", "collect/etc/os-release"),
+        ] {
+            host.files.insert(path.into(), ubuntu_fixture(name));
+        }
+        for line in String::from_utf8(ubuntu_fixture("facts/stat"))
+            .unwrap()
+            .lines()
+        {
+            // "PATH MODE UID GID", "PATH absent", or a "# ..." note.
+            let fields: Vec<&str> = line.split(' ').collect();
+            if let [path, mode, uid, gid] = fields[..] {
+                let stat = Stat {
+                    mode: u32::from_str_radix(mode, 8).unwrap(),
+                    uid: uid.parse().unwrap(),
+                    gid: gid.parse().unwrap(),
+                };
+                host.stats.insert(path.into(), stat);
+            } else {
+                assert!(
+                    line.starts_with("# ") || fields[1..] == ["absent"],
+                    "{line}"
+                );
+            }
+        }
+        host.units.extend(ubuntu_units("facts/systemctl-show"));
+        for (key, name) in [
+            ("sshd -T", "facts/sshd-T.stock"),
+            ("apt-config dump", "facts/apt-config-dump.auto"),
+            ("systemctl list-units", "facts/systemctl-running"),
+            ("systemctl list-unit-files", "facts/systemctl-enabled"),
+            ("dpkg-query --show", "packages/dpkg-query-show.server"),
+        ] {
+            host.outputs.insert(key.into(), Ok(ubuntu_fixture(name)));
+        }
+        host
+    }
+
+    /// The units of a captured fixture (`ubuntu_units`) in place of the ones the host has.
+    pub fn with_ubuntu_units(mut self, name: &str) -> Self {
+        self.units.extend(ubuntu_units(name));
+        self
+    }
+
     pub fn with_file(mut self, path: &str, contents: &[u8]) -> Self {
         self.files.insert(path.into(), contents.to_vec());
         self
@@ -183,6 +270,13 @@ impl FakeHost {
 
     pub fn with_output(mut self, key: &str, output: Result<Vec<u8>, RunError>) -> Self {
         self.outputs.insert(key.into(), output);
+        self
+    }
+
+    /// The command fails with `code` after printing `stderr`, which goes through what the real host makes
+    /// of it ([`failure_line`]).
+    pub fn failing(mut self, key: &str, code: i32, stderr: &[u8]) -> Self {
+        self.failures.insert(key.into(), (code, stderr.to_vec()));
         self
     }
 
@@ -283,6 +377,12 @@ impl Host for FakeHost {
         let program = command.programs.first().copied().unwrap_or("");
         let base = program.rsplit('/').next().unwrap_or(program);
         let key = format!("{base} {}", command.args.first().map_or("", String::as_str));
+        if let Some((code, stderr)) = self.failures.get(&key) {
+            return Err(RunError::Failed {
+                status: format!("exit status {code}"),
+                stderr: failure_line(command, stderr),
+            });
+        }
         if let Some(output) = self.outputs.get(&key) {
             return output.clone();
         }
