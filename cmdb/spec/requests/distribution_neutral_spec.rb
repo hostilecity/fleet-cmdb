@@ -166,7 +166,7 @@ RSpec.describe "Distribution-neutral words (UB-NEUTRAL)", type: :request do
       expect(page.at_css("article.privacy").text.squish)
         .to include("The server downloads public security information (from OSV, the Debian Security Tracker, Canonical's Ubuntu security data at " \
                     "security-metadata.canonical.com, GitHub for CISA's Known Exploited Vulnerabilities catalog, and Empirical Security for FIRST's EPSS scores) and agent updates (from GitHub). Nothing about you is sent to them.")
-      expect(page.at_css("article.privacy .muted").text).to eq("Last updated 14 December 2026")
+      expect(page.at_css("article.privacy .muted").text).to eq("Last updated 21 December 2026")
     end
 
     it "names the host it downloads Ubuntu's data, KEV and EPSS from, as configured" do

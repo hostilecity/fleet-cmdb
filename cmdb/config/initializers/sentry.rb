@@ -21,6 +21,10 @@ if ENV["SENTRY_DSN"].present?
     config.before_send = lambda do |event, hint|
       event = ErrorReportLimit.filter(event, hint)
       event&.exception&.values&.each { |value| value.value = "(message withheld)" }
+      # The page a request came from is sent without its query string, as the request's own address is (#433): a search
+      # typed on the page before would be in it.
+      headers = event&.request&.headers
+      headers["Referer"] = headers["Referer"].split("?", 2).first if headers&.key?("Referer")
       # Rails.error.report's context goes out as given: filter it like the log, in case a later call adds a secret.
       context = event&.contexts&.dig("rails.error")
       if context.is_a?(Hash)
