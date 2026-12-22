@@ -39,7 +39,7 @@ These are added to `cmdb/config/fact_manifest.yml` with schemas. The agent reads
 
 ## UB-A04a: The existing facts on the Ubuntu VM leg
 
-Proving the existing fact readers over 26.04 fixtures is [UB-FACTS](ub-facts.md) (split out by the review of #394, so UB-CIS can depend on it alone). This issue adds the live check: the Ubuntu VM leg (UB-AGENT-INSTALL) sends a config report and checks that every manifest fact, the new ones included, is read or `not_applicable`; a fact left `unreadable` on 26.04 is listed in the PR with its reason, never hidden. Built as scenario 313 of `agent/scripts/vm-test.sh`, on both systems: the VM reboots, nothing connects until the report is in, so on Ubuntu `ssh.service` has not run and `sshd -T` cannot answer. The scenario pins the facts that are not read: on Ubuntu `login_defs.umask` and the eight `pwquality.*`, which the stock image does not state.
+Proving the existing fact readers over 26.04 fixtures is [UB-FACTS](ub-facts.md) (split out by the review of #394, so UB-CIS can depend on it alone). This issue adds the live check: the Ubuntu VM leg (UB-AGENT-INSTALL) sends a config report and checks that every manifest fact, the new ones included, is read or `not_applicable`; a fact left `unreadable` on 26.04 is listed in the PR with its reason, never hidden. Built as scenario 313 of `agent/scripts/vm-test.sh`, on both systems: the VM reboots and nobody logs in until the report is in; then, on Ubuntu, with `ssh.service` stopped and `ssh.socket` waiting, where `sshd -T` cannot answer. The scenario pins the facts that are not read: `login_defs.umask` and the eight `pwquality.*`, which neither stock image states.
 
 ## UB-A04c: Package sources on Debian (owner decision 10, 2026-12-07)
 

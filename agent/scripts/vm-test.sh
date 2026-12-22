@@ -1314,7 +1314,9 @@ config_report_before_login() {
     first_login=$(vm "journalctl -b -o short-iso-precise --utc -t sshd -t sshd-session | grep -m 1 Accepted | cut -d' ' -f1")
     echo "report collected at $collected; first login of this boot at $first_login; ssh.service in this boot:"
     vm 'journalctl -b -o short-iso --no-pager -u ssh.service -u ssh.socket | head -n 12'
-    [ -n "$first_login" ] && [[ "${collected%%.*}" < "${first_login%%.*}" ]] || fail "somebody logged in ($first_login) before the report was collected ($collected)"
+    if [ -z "$first_login" ] || [[ ! "${collected%%.*}" < "${first_login%%.*}" ]]; then
+        fail "somebody logged in ($first_login) before the report was collected ($collected)"
+    fi
     facts='.facts | to_entries'
     [ "$(jq -r '.facts | keys[]' "$report" | sort)" = "$(jq -r '.facts[].key' "$stub/config-manifest.json" | sort)" ] \
         || fail "the report does not have exactly the manifest's facts"
