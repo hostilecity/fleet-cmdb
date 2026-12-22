@@ -9,7 +9,8 @@
 # A new report, changed or not, satisfies the host's pending config report request (ReportRequests, P2-S03).
 #
 # Rule evaluation (P2-S06) runs after a new snapshot, or a re-enrolled host's first report (HostEvidence), for that host,
-# once the transaction commits.
+# once the transaction commits. Vulnerability matching runs after any report, changed or not, whose Ubuntu Pro evidence
+# gives the host another profile (ProEvidence, UB-PRO).
 module ConfigRecorder
   Result = Data.define(:report_id, :duplicate, :snapshot)
 
@@ -35,6 +36,7 @@ module ConfigRecorder
     CisEvaluationJob.after_snapshot(host_id) if snapshot || first
     current.update!(**details, ignored_keys: report.ignored_keys.first(AgentApi::ConfigReport::MAX_IGNORED), schema_version: report.schema_version)
     HostEvidence.sync_rule_counts!(host_id) if first
+    ProEvidence.reconsider!(host_id)
     Result.new(report_id: report.report_id, duplicate: false, snapshot:)
   end
 end

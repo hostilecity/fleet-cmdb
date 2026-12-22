@@ -201,7 +201,7 @@ RSpec.describe "Matching Ubuntu 26.04 LTS hosts (UB-MATCH)" do # rubocop:disable
     it "is not read for Debian: a Debian profile reads no Pro ecosystem, and its verdicts keep no Pro fix" do
       expect(Ecosystems.pro_fix_ecosystems("Debian:13")).to eq([])
       expect(Ecosystems.pro_fix_ecosystems(standard)).to eq([ pro_ecosystem ])
-      expect(Ecosystems.pro_fix_ecosystems("Ubuntu:26.04:LTS+pro")).to eq([ pro_ecosystem ]) # until UB-PRO makes it decide
+      expect(Ecosystems.pro_fix_ecosystems("Ubuntu:26.04:LTS+pro")).to eq([ pro_ecosystem ])
       expect(Ecosystems.pocketed?(pro_ecosystem)).to be(true)
       expect(Ecosystems.pocketed?(standard)).to be(false)
       expect(Ecosystems.pocketed?("Debian:13")).to be(false)

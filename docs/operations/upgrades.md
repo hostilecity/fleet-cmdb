@@ -4,6 +4,14 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 
 **How such an upgrade shows itself.** A migration that would take too long at container start refuses before it changes anything, with a log line that starts `fleet-cmdb upgrade step needed:`. The container then stays up without serving: it does not restart into the migration again. `docker ps` still shows it `Up` (the image has no health check), while `/up` refuses connections, so the deploy's wait for `/up` fails and prints the container's log. **The dashboard and the agent API are down until the step is done**, for its whole length (hours on a very large database). Agents keep running and retry. They do not queue or replay what they missed (requirements, FR-1.2): when the server is back they send their current state. So changes in between are recorded as the state they led to, not one by one, and the hosts' status history has a gap for the outage.
 
+## Hosts with Ubuntu Pro are matched on a Pro profile (#389)
+
+**No step and no migration.** A Ubuntu host moves to a Pro profile when its config report shows Ubuntu Pro with an ESM service, which needs the Pro facts in the server's manifest and an agent that reads them (UB-AGENT-EVIDENCE, #387). Until both are there, nothing changes.
+
+- **What runs.** Each such host's next config report (within 6 hours by default) queues its own match, so the move is spread over one report interval. A move writes the stored profile of every active finding of the host: about 0.7 to 1 s and 3 to 8 MB of write-ahead log for a host with 4,480, holding only that host's row ([benchmark.md](benchmark.md#hosts-moving-to-a-ubuntu-pro-profile-389)). The first Pro host also has its package chunks matched for the Pro profile once, which later hosts with the same packages reuse.
+- **What an operator sees.** On a host with the service, findings whose fix is in that ESM service go from Needs attention to Fix available, marked "(Pro)", and those whose Pro fix is already installed resolve as fixed.
+- **Rolling back.** The older code knows the Pro profiles but gives no host one: its next match of each Pro host moves the host back to the standard profile. It does not write the stored profile of the findings already open, so until this version is back their reasons can read "Re-triage pending". Matching happens at the host's next package report; `bin/rails vulnerabilities:match` does it for every host at once.
+
 ## Ubuntu's statuses decide Ubuntu hosts' buckets, and Pro-only fixes are Needs attention (#386)
 
 **No step.** Migration `20261219386001` adds `vulnerability_findings.pro_fix` and `host_compliance_summaries.pro_fix_count`, `NOT NULL` with a constant default, so no row is rewritten (each `ALTER` gives up if its lock is not granted within 3 s), and replaces the summary functions with versions that count it (`host_compliance_counts` v07, `host_compliance_summaries_refresh` v06, `host_compliance_summaries_changed` v08).

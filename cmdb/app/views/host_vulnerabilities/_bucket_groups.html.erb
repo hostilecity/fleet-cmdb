@@ -21,7 +21,7 @@
             <% group.shown.each do |finding| %>
               <tr class="nested finding <%= finding.state %>"><td><%= advisory_cell(finding.advisory) %><% if finding.state == "reopened" %><span class="state-note">Reopened <%= utc(finding.reopened_at) %></span><% end %><% if triage %><%= triage_lines(finding, triage[finding], page: :tab, status: triage_status, os: triage_os) %><% end %></td>
                 <td><%= severity_tag(finding.advisory.severity) %></td>
-                <td><%= fixed_in(finding) %></td>
+                <td><%= fixed_in(finding, sections.inputs[finding.id]) %></td>
                 <td><%= triage_reason(finding, sections, signals) %></td></tr>
             <% end %>
             <% if group.more.positive? %>

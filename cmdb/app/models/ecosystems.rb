@@ -15,14 +15,14 @@ module Ecosystems
   # - backports: read only for the release's backports (BACKPORTS, #274, #304).
   # - pro_fix: read only for the Ubuntu Pro fix beside a verdict (UB-MATCH's pro_fixed_version and pro_pocket), never a
   #   verdict or a fix.
-  # - pro: the Pro entry decides where it has one in an enabled pocket ("pockets"), otherwise the verdicts entry (UB-PRO).
-  #   Until UB-PRO builds that, it is read as pro_fix: the Pro fix is stored beside the verdict, never as its fix.
+  # - pro: the Pro entry decides where it has one in an enabled pocket ("pockets"), otherwise the verdicts entry (UB-PRO,
+  #   VulnerabilityMatcher::Chunks.pro_layer). A Pro fix in any other pocket is read as pro_fix: beside the verdict only.
   # Every place where a profile meets an ecosystem reads this table: VulnerabilityMatcher::Chunks.touches and restamp!,
   # AdvisoryImport.covering, HostContext's "no advisory data", Advisories::Freshness, HostComplianceRead's
   # advisory_data_stale, and SignedSources (by "family"). "feed" names the advisory feed the profile's data comes from.
   # A profile key is its verdicts ecosystem (the standard profiles, which coincide with their OSV name on purpose), or
-  # "<verdicts ecosystem>+<suffix>", which is never an OSV ecosystem name and which no profile reads (check!, at boot). The +pro keys are listed for UB-PRO, which assigns them; until then
-  # no host has one.
+  # "<verdicts ecosystem>+<suffix>", which is never an OSV ecosystem name and which no profile reads (check!, at boot). A
+  # host has a +pro key only on its Ubuntu Pro evidence (ProEvidence, UB-PRO #389).
   PROFILES = {
     "Debian:13" => { "family" => "Debian", "feed" => "debian",
                      "reads" => { "Debian:13" => "verdicts", "Debian:14" => "backports", "Debian:15" => "backports" } },
@@ -80,7 +80,7 @@ module Ecosystems
                "Ubuntu:26.04:LTS" => "dpkg", "Ubuntu:Pro:26.04:LTS" => "dpkg" }.freeze
 
   # What the dashboard calls each ecosystem beside its OSV name (P2-D06). A profile key that is not an ecosystem reads as
-  # its verdicts ecosystem's name (display_name; UB-PRO adds "(Pro)" where a page must tell them apart).
+  # its verdicts ecosystem's name (display_name; the pages add "(Pro)" to a fix, never to a distribution: UB-PRO).
   NAMES = { "Debian:13" => "Debian 13 (trixie)", "Debian:14" => "Debian 14 (forky)", "Debian:15" => "Debian 15 (duke)",
             "Ubuntu:26.04:LTS" => "Ubuntu 26.04 LTS (resolute)", "Ubuntu:Pro:26.04:LTS" => "Ubuntu Pro (ESM) fixes for Ubuntu 26.04 LTS" }.freeze
 
@@ -118,6 +118,26 @@ module Ecosystems
   # The ecosystem whose advisories give a profile's verdicts ("Ubuntu:26.04:LTS+pro" -> "Ubuntu:26.04:LTS"), or nil.
   # A profile is covered by advisory data once an import had data for it (AdvisoryImport.covering, HostContext).
   def primary(profile) = reads(profile).key("verdicts")
+
+  # The ecosystems whose entries can give a profile's verdict: its verdicts ecosystem, and the Pro one on a Pro profile.
+  def deciding(profile) = reads(profile).select { |_, role| %w[verdicts pro].include?(role) }.keys
+
+  # Whether a version is marked as built for an ESM pocket ("8.5.8-1ubuntu0.1~esm1", "1.9.14-1ubuntu2+esm1~24.04.1"). In
+  # UB-SPIKE's archive every Pro fix for 26.04 is, and no version of the standard archive; older releases also have ESM fixes
+  # that are not (their kernels, openjdk).
+  def esm_build?(version) = version.to_s.match?(/[~+]esm\d+/)
+
+  # The ESM services a profile installs from ("pockets"), [] for a profile without Ubuntu Pro.
+  def pockets(profile) = PROFILES.dig(profile, "pockets") || []
+
+  # The Pro profiles of a standard one, { key => its ESM services }: {} for a release without any (Debian's).
+  def pro_profiles(standard) = PROFILES.select { |key, row| row["pockets"] && primary(key) == standard }.transform_values { |row| row["pockets"] }
+
+  # The Pro profile of a standard one for exactly these ESM services (UB-PRO), or nil.
+  def pro_profile(standard, services) = pro_profiles(standard).find { |_, pockets| pockets.sort == services.sort }&.first
+
+  # The os ids ("ubuntu") with a Pro profile, whose hosts' Pro evidence is read (ProEvidence).
+  def pro_distributions = TABLE.filter_map { |(id, _), profile| id if pro_profiles(profile).any? }.uniq
 
   # The distribution family a profile belongs to ("Debian", "Ubuntu"), or nil: SignedSources' table is keyed by it.
   def family(profile) = PROFILES.dig(profile, "family")
@@ -158,7 +178,8 @@ module Ecosystems
   def pocketed?(ecosystem) = readers(ecosystem).any? { |_, role| PRO_ROLES.include?(role) }
 
   # The ecosystems a profile reads for Pro fixes beside its verdicts ("Ubuntu:26.04:LTS" -> ["Ubuntu:Pro:26.04:LTS"]),
-  # [] for none: matching stores their fix as chunk_matches.pro_fixed_version, never as the verdict's fix (UB-MATCH).
+  # [] for none: matching stores their fix as chunk_matches.pro_fixed_version (UB-MATCH), and as the verdict's fix only on
+  # a profile whose pockets have it (UB-PRO).
   def pro_fix_ecosystems(profile) = reads(profile).select { |_, role| PRO_ROLES.include?(role) }.keys
 
   # The release whose ESM pockets a Pro ecosystem's entries name (their purl's distro qualifier, "esm-apps/resolute"):

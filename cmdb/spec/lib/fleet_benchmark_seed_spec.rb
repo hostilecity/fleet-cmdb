@@ -64,6 +64,9 @@ RSpec.describe FleetBenchmark::Seed do
       stored = facts.dig("pro.attached", "value")
       expect([ host.name, stored ]).to eq([ host.name, { debian: nil, ubuntu: false, ubuntu_pro: true }.fetch(distribution) ])
       expect(facts.dig("pro.services", "value")).to eq(%w[esm-apps esm-infra]) if distribution == :ubuntu_pro
+      expect(HostVulnerabilityEvaluation.find_by!(host_id: host.id).ecosystem) # UB-PRO: the evidence gives the profile
+        .to eq({ debian: "Debian:13", ubuntu: "Ubuntu:26.04:LTS", ubuntu_pro: "Ubuntu:26.04:LTS+pro" }.fetch(distribution))
+      expect(HostContext.load([ host.id ]).sole.ecosystem).to eq(HostVulnerabilityEvaluation.find_by!(host_id: host.id).ecosystem) # and still does when matched again
       snapshots = ConfigSnapshot.where(host_id: host.id).map { |s| s.facts.dig("pro.attached", "value") }.uniq
       expect([ host.name, snapshots ]).to eq([ host.name, [ stored ] ])
       distribution
@@ -88,7 +91,7 @@ RSpec.describe FleetBenchmark::Seed do
     hosts.each do |host|
       ubuntu = expected.fetch(host.name) != :debian
       expect(os_of(host.id)).to eq(ubuntu ? "ubuntu" : "debian")
-      expect(HostVulnerabilityEvaluation.find_by!(host_id: host.id).ecosystem).to eq(ubuntu ? "Ubuntu:26.04:LTS" : "Debian:13")
+      expect(Ecosystems.primary(HostVulnerabilityEvaluation.find_by!(host_id: host.id).ecosystem)).to eq(ubuntu ? "Ubuntu:26.04:LTS" : "Debian:13")
       expect(InventorySnapshot.where(host_id: host.id).map { |s| s.stable.dig("os", "id") }.uniq).to eq([ ubuntu ? "ubuntu" : "debian" ])
       # Each host's findings come from its own ecosystem's advisories only.
       ecosystems = AdvisoryPackage.where(advisory_id: VulnerabilityFinding.where(host_id: host.id).select(:advisory_id)).distinct.pluck(:ecosystem)

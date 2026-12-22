@@ -106,7 +106,8 @@ class HostVulnerabilitiesController < ApplicationController
     # Debian's triage for the open and reopened rows drawn on the page (T5); none on the resolved list, nor for a Fix
     # available row's witnesses, which are not drawn (review of #321, N3).
     @triage = @sections && FindingTriage.load(@sections.drawn)
-    @advisory_count = AdvisoryPackage.where(ecosystem: @evaluation.ecosystem).distinct.count(:advisory_id) if @summary.vulnerabilities_evaluated?
+    @advisory_count = AdvisoryPackage.where(ecosystem: Ecosystems.primary(@evaluation.ecosystem)).distinct.count(:advisory_id) if @summary.vulnerabilities_evaluated?
+    load_pro_state
     # Backports are matched against the release they are built from too (#274): the tab says which, and where that
     # release's data names nothing for one.
     @backports = HostBackports.new(@evaluation.ecosystem, @package_set&.package_set_id, host_id: @host.id) if @summary.vulnerabilities_evaluated?
@@ -162,6 +163,13 @@ class HostVulnerabilitiesController < ApplicationController
   def load_host_tab
     @signals = Signals::Freshness.statuses
     super
+  end
+
+  # The ESM services of a host evaluated on a Ubuntu Pro profile (UB-PRO #389), from the profile its findings were matched
+  # on, and its contract's date, read only then.
+  def load_pro_state
+    @pro_services = @summary.vulnerabilities_evaluated? ? Ecosystems.pockets(@evaluation.ecosystem) : []
+    @pro_contract_expires = ProEvidence.of(@host.id).contract_expires if @pro_services.any?
   end
 
   # The host's own tracker and release (UB-TRACKERS: Ubuntu's for a Ubuntu host), and its triage freshness, for the

@@ -229,10 +229,52 @@ A container with 2 CPUs and 7 GB of memory, a private PostgreSQL 16 instance (`s
 | `--hosts 100000 --ubuntu-share 50 --pro-share 10` | 12 min 48 s | 6.49 GB | 77, 261, 285, 74, 58 |
 | `--hosts 250000 --ubuntu-share 50 --pro-share 10` | 24 min 44 s (load 4 to 4.5 throughout) | 13.2 GB | 269, 824, 207, 115, 59 |
 
-- **The mixed seed costs what the Debian one does.** 50,001 Debian and 50,000 Ubuntu hosts (5,000 of them Pro), every host on its own template's profile (`Debian:13` or `Ubuntu:26.04:LTS`; the Pro hosts too until UB-PRO). A Ubuntu package host has 480 findings (450, plus 30 on the 10 sources with a fix only in `esm-apps`), so the findings grow 3% (4.65 million against 4.50 million rows). 2 package sets, 128 chunks.
+- **The mixed seed costs what the Debian one does.** 50,001 Debian and 50,000 Ubuntu hosts (5,000 of them Pro), every host on its own template's profile (`Debian:13` or `Ubuntu:26.04:LTS`; the Pro hosts too, before UB-PRO). A Ubuntu package host has 480 findings (450, plus 30 on the 10 sources with a fix only in `esm-apps`), so the findings grow 3% (4.65 million against 4.50 million rows). 2 package sets, 128 chunks.
 - **Growth with hosts.** From the two mixed seeds: about 44.7 KB a host (`cis_results` 14.2 KB with 71 rows a host, the summaries 4.0 KB, config snapshots 6.3 KB, inventory snapshots and the current rows most of the rest) on a fixed part of about 2.0 GB for the 10,000 package hosts. Ubuntu hosts still store 71 not-applicable CIS results each until UB-CIS-SKIP (#406) lands, which halves `cis_results`.
 - **A million hosts, extrapolated, not measured: 1,000,000 hosts of which 10,000 report packages, at the default 450/480 findings.** About 2.0 + 44.7 = **47 GB**, plus write-ahead log up to `max_wal_size` while it runs, which did not fit the 37 GB free here. The slope comes from two seeds, which cannot show that growth is linear. The 2.0 GB covers only the 10,000 package hosts; UB-MATCH's fleet, with about 4,000 findings on each package host (VT-M6), is much larger in its findings. The time is an order of magnitude, about an hour or two: on these shared, noisy CPUs another agent's load moved the phases more than the share did (the mixed 100k seed's `current state` was faster than the Debian one's, its `hosts` phase three times slower). The same seed with `--inventory-snapshots 1 --config-snapshots 1 --receipts 1 --status-events 1` would be about 30 GB (estimated from the bytes per row).
 - **Per-ecosystem advisory imports** (`bin/benchmark jobs --only "advisory import" --repeat 1` on the mixed 100,000-host seed): a changed `Debian:13` source re-matched 1 chunk (334 ms) and 5,001 Debian hosts (73 s, 14.6 ms a host); a changed `Ubuntu:26.04:LTS` source 1 chunk (40 ms) and 5,000 Ubuntu hosts (78 s, 15.6 ms a host). Neither touched the other distribution's chunks or hosts.
+
+### Hosts moving to a Ubuntu Pro profile (#389)
+
+The same container (2 CPUs, 7 GB of memory, load 3 to 4 from other work) with a private PostgreSQL 16 (`shared_buffers` 256 MB). Seed `--hosts 100000 --package-hosts 2000 --advisories-per-source 5 --ubuntu-share 50 --pro-share 10` (triggers off), with the Pro facts added to the manifest: 6.99 GB, 5,000 Pro hosts matched on `Ubuntu:26.04:LTS+pro`, 45,000 on `Ubuntu:26.04:LTS`, 50,001 on `Debian:13`. Then the evidence of 200 Ubuntu package hosts, each with 4,480 open findings (30 with a Pro-only fix), was changed and the hosts matched. Times are rough; counts are exact. There is no migration.
+
+| | Time a host | Statements | Write-ahead log a host |
+|---|---|---|---|
+| Matched again, nothing changed (200 hosts) | 282 ms | 2,327 (11.6 a host) | none |
+| Attach: moved to `+pro` (200 hosts) | 689 ms | 2,531 (12.7 a host) | 7.5 MB |
+| Matched again on `+pro`, nothing changed | 285 ms | 2,327 | none |
+| Detach (199 hosts) | 713 ms | 2,506 | 4.8 MB |
+| Detach, one host alone, as its report queues it | 992 ms | 29 | 3.4 MB |
+
+- **Findings.** All 896,000 changed profile. The 6,000 with a Pro-only fix went from N3 to F1 and back; no other changed rule.
+- **Locks.** A move holds the host's row for the whole of its transaction (972 ms for one host), so that host's reports wait for it. A run of many hosts starts with a batch of up to 100, which is why neither a report nor `ProEvidenceExpiryJob` queues more than one host a job.
+- **Reading the evidence.** 81 ms of SQL for 1,000 hosts with a cold cache, in `HostContext`'s inventory statement. `ProEvidenceExpiryJob` over 5,000 Pro hosts: 0.8 to 1.0 s, of which the scan of 100,001 evaluations is 14 ms.
+- **Quick wins:** 2.1 s for the whole build.
+
+#### 100,000 hosts that attach Ubuntu Pro, or lose it, at once
+
+Seed `--hosts 100000 --package-hosts 500 --advisories-per-source 5 --ubuntu-share 100 --pro-share 100`. For the attach, every evaluation and finding was put on `Ubuntu:26.04:LTS`, then hosts with Pro facts reported. For the lapse, every host was on `+pro` and every config report made four days old. Real Solid Queue workers with the default threads (two on the evaluation queue). Load 2 to 3.
+
+| | Attach (a changed report, priority 5) | Lapse (priority 10) |
+|---|---|---|
+| Moves (500 hosts of 4,480 findings) | 133 s: 0.27 s a host with two threads, 13,500 an hour | 0.24 s a host, 15,000 an hour |
+| The same on a busier machine (load 3 to 5, 358 hosts) | not measured | 0.62 s a host, 5,838 an hour |
+| A run's job (priority 0) queued meanwhile, time to finish | 0.1 to 0.5 s | 0.1 to 1.2 s (busier machine) |
+| A job on the default queue meanwhile | 0.0 to 0.9 s | 0.0 to 0.9 s (busier machine) |
+| A report's extra time with room, once a host | 44 ms, the mean while 5,000 places fill | 58 ms with 4,900 waiting |
+| A report's extra time, no room | 9 ms | 10 ms |
+
+| Hourly job | |
+|---|---|
+| Nothing lapsed | 8.3 to 9.4 s |
+| All 100,000 lapsed | 10.0 s, 5,000 hosts queued |
+| The next one, none moved yet | 8.4 to 8.7 s, 0 queued |
+| The same, with 100 silent detached hosts behind the lapses | 9.5 s, those 100 queued |
+| Places of both kinds full | 0.6 s, 0 queued |
+
+- **A change while lapses fill their 5,000 places:** 20 hosts reported another service. Each got a place, and all were moved within a second or so of the last report, with 4,679 lapses still waiting (hosts without findings, so only the order is measured).
+- **All 100,000, simulated** from those rates, each host reporting every 6 hours and at most 5,000 waiting: an attach takes 12 hours at 13,500 an hour (half in 4) and 18 at 5,838 (half in 9). At the higher rate most of the end is hosts waiting for their next report. A lapse of hosts that no longer report takes 20 hours, at 5,000 an hour.
+- **Runs go first.** While 5,000 attaches waited, a fleet-wide CIS run was resumed, and its batches ran before the moves still waiting. Until the second review of #498, a changed report's move had priority -10, and a run waited behind every one of them.
 
 ### Ubuntu matching at 100,000 hosts (#383, UB-MATCH)
 

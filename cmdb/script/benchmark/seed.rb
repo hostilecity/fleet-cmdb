@@ -121,7 +121,7 @@ module FleetBenchmark
       host.id
     end
 
-    # What a template ended up with, said plainly, so what UB-PRO has not built yet shows.
+    # What a template ended up with, said plainly, so a host whose facts were not stored shows: without them none is matched on a Pro profile (UB-PRO).
     def template_line(distribution, id)
       results = CisResult.where(host_id: id).group(:result).count.sort.map { |result, n| "#{n} #{result}" }.join(", ")
       profile = HostVulnerabilityEvaluation.where(host_id: id).pick(:ecosystem) || "none"
@@ -129,20 +129,21 @@ module FleetBenchmark
              "#{VulnerabilityFinding.where(host_id: id).count} findings, matched on #{profile}"
       return line if distribution == :debian
 
-      line += "; not on a +pro profile yet (UB-PRO)" if distribution == :ubuntu_pro && !profile.include?("+pro")
+      line += "; not on a +pro profile" if distribution == :ubuntu_pro && !profile.include?("+pro")
       line + pro_only_caveat(id)
     end
 
-    # ADR 0036: a fix only in Ubuntu Pro is Needs attention (N3) on a host that cannot install it. Until UB-TRIAGE-RULES and
-    # UB-PRO, the triage puts these findings in a safer bucket, so the seed says which, and no measurement quotes it.
+    # ADR 0036: a fix only in Ubuntu Pro is Needs attention (N3) on a host that cannot install it, and Fix available (F1) on
+    # one that can. Any other bucket would be wrong, so the seed says which, and no measurement quotes it.
     def pro_only_caveat(id)
       pro_only = VulnerabilityFinding.where(host_id: id, advisory_id: Advisory.where("advisory_id LIKE 'SIMU-PRO-%'").select(:id)).where.not(state: "resolved")
       names = VulnerabilityTriage::BUCKETS.invert
-      safer = pro_only.where("bucket IS DISTINCT FROM ?", VulnerabilityTriage::BUCKETS.fetch("attention")).group(:bucket).count
+      right = Ecosystems.pockets(HostVulnerabilityEvaluation.where(host_id: id).pick(:ecosystem)).any? ? "fix" : "attention"
+      safer = pro_only.where("bucket IS DISTINCT FROM ?", VulnerabilityTriage::BUCKETS.fetch(right)).group(:bucket).count
       return "" if safer.empty?
 
       triaged = safer.sort_by { |bucket, _| bucket.to_i }.map { |bucket, n| "#{n} #{VulnerabilityTriage::BUCKET_NAMES.fetch(names[bucket], 'untriaged')}" }.join(", ")
-      "; its Pro-only findings are triaged #{triaged}, not Needs attention (N3, ADR 0036), until UB-TRIAGE-RULES and UB-PRO"
+      "; its Pro-only findings are triaged #{triaged}, not #{VulnerabilityTriage::BUCKET_NAMES.fetch(right)} (ADR 0036)"
     end
 
     def template_ids = @templates.values.join(",")
@@ -205,8 +206,8 @@ module FleetBenchmark
       SQL
       run_sql(<<~SQL)
         INSERT INTO agent_credentials (host_id, key_id, secret_digest, state, created_at, updated_at)
-        SELECT h.id, split_part(c.plaintext, '.', 1), encode(sha256(convert_to(split_part(c.plaintext, '.', 2), 'UTF8')), 'hex'), 'active', now(), now()
-        FROM hosts h CROSS JOIN LATERAL (SELECT #{FleetBenchmark.credential_sql("substr(h.name, 7)::int")} AS plaintext) c
+        SELECT h.id, split_part(c.plaintext, '.', 1), encode(sha256(convert_to(split_part(c.plaintext, '.', 2), 'UTF8')), 'hex'), 'active', enrolled.at, enrolled.at
+        FROM (SELECT min(created_at) AS at FROM agent_credentials) enrolled, hosts h CROSS JOIN LATERAL (SELECT #{FleetBenchmark.credential_sql("substr(h.name, 7)::int")} AS plaintext) c
         WHERE h.name LIKE 'bench-%' AND h.id NOT IN (#{template_ids})
       SQL
     end
@@ -247,14 +248,14 @@ module FleetBenchmark
       limit = "AND substr(h.name, 7)::int <= #{@o[:package_hosts]}"
       copy("vulnerability_findings", "host_id",
            "advisory_id, package, architecture, state, resolution, first_seen_at, resolved_at, reopened_at, last_source, last_installed_version, last_fixed_version, " \
-           "bucket, bucket_rule, kev, created_at, updated_at",
+           "last_ecosystem, pro_fix, bucket, bucket_rule, kev, created_at, updated_at",
            columns: "advisory_id, package, architecture, state, resolution, first_seen_at, resolved_at, reopened_at, last_source, last_installed_version, last_fixed_version, " \
-                    "bucket, bucket_rule, kev, created_at, updated_at",
+                    "last_ecosystem, pro_fix, bucket, bucket_rule, kev, created_at, updated_at",
            where: limit)
       # Some resolved findings too, as upgrades leave them: a fifth of the open ones, resolved 30 to 120 days ago.
       run_sql(<<~SQL)
         UPDATE vulnerability_findings SET state = 'resolved', resolution = 'fixed', resolved_at = now() - (30 + (id % 90)) * interval '1 day',
-               bucket = NULL, bucket_rule = NULL, kev = NULL
+               bucket = NULL, bucket_rule = NULL, kev = NULL, pro_fix = false
         WHERE id % 5 = 0 AND host_id IN (SELECT id FROM hosts WHERE name LIKE 'bench-%' AND id NOT IN (#{template_ids}))
       SQL
     end

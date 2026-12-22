@@ -50,8 +50,9 @@ module HostVulnerabilitiesHelper
 
   # A backport's (#274): a fix only the release it is built from records is shown but is not a fix for this release,
   # unless a backport at or above it is installed (K1, as its reason says), and a kept finding says why it is open.
-  def fixed_in(finding)
-    if finding.fixed_version then safe_join([ "Fixed in ", tag.span(finding.fixed_version, class: "mono") ])
+  # inputs: the finding's triage inputs, when the page has them, to mark a Ubuntu Pro fix (pro_mark).
+  def fixed_in(finding, inputs = nil)
+    if finding.fixed_version then safe_join([ "Fixed in ", tag.span(finding.fixed_version, class: "mono"), *pro_mark(inputs, finding.fixed_version) ])
     elsif finding.from_fixed_version && finding.bucket_rule == VulnerabilityTriage::RULE_IDS.fetch("K1")
       safe_join([ "Fixed in ", tag.span(finding.from_fixed_version, class: "mono"), ", which is installed (a backport at or above it)" ])
     elsif finding.from_fixed_version
@@ -60,6 +61,29 @@ module HostVulnerabilitiesHelper
     elsif finding.kept then tag.span(KEPT_OPEN, class: "unavailable")
     else tag.span("No fix available", class: "unavailable")
     end
+  end
+
+  # " (Pro)" after a fix that comes from an ESM pocket of a host with that service (UB-PRO #389; approved mockup
+  # ubuntu/reports-vulns.html, O12), as an array for safe_join: [] for a fix of the standard archive, or with no inputs.
+  def pro_mark(inputs, version) = inputs && VulnerabilityTriage.pro_fix_pocket(inputs, version) ? [ " ", tag.span("(Pro)", class: "pro-mark") ] : []
+
+  # The package page's Fixed in cell. A Ubuntu finding with no fix of its own names the Ubuntu Pro one on its own line, so it
+  # is seen without counting as the host's (UB-PRO; approved mockup ubuntu/app-vuln-package.html).
+  def package_fixed_in(finding, inputs)
+    return safe_join([ tag.span(finding.fixed_version, class: "mono"), *pro_mark(inputs, finding.fixed_version) ]) if finding.fixed_version
+    return fixed_in(finding) unless inputs&.ubuntu? && VulnerabilityTriage.f2_version(inputs).nil? # F2's reason names a fix
+
+    where = Ecosystems::POCKETS.include?(inputs.pro_pocket) ? "Ubuntu Pro (#{inputs.pro_pocket}): " : "Ubuntu Pro: "
+    safe_join([ tag.span("No fix for #{Ecosystems.distribution_name(finding.ecosystem)}", class: "unavailable"),
+                (tag.span(safe_join([ where, tag.span(inputs.pro_fixed_version, class: "mono") ]), class: "state-note") if inputs.pro_fixed_version) ].compact)
+  end
+
+  # The Pro state line of a host on a Pro profile (UB-PRO; approved mockup ubuntu/reports-vulns.html#pro_state and
+  # words.html, "Pro state"): the services its fixes are counted from, and the contract's date when its status file gave one.
+  def pro_state_words(services, contract_expires)
+    both = (Ecosystems::POCKETS - services).empty?
+    [ "Ubuntu Pro: attached, #{both ? services.to_sentence : "#{services.first} only"}.", ("Fixes from both ESM services count as this host's fixes." if both),
+      contract_expires ? "Contract expires #{contract_expires.iso8601}." : "Contract expiry is not checked yet." ].compact.join(" ")
   end
 
   # A package row's fix count (HostFindingGroups::Group): how many of its findings have a known fixed version for the
@@ -291,7 +315,7 @@ module HostVulnerabilitiesHelper
   # Ubuntu Pro" here, but no such fix reaches a host today (UB-SPIKE: only Livepatch notices have one, and they are
   # skipped); each finding's own reason names it correctly.
   def pro_fix_words(count, attention, ecosystem)
-    missing = Ecosystems::POCKETS - (Ecosystems::PROFILES.dig(ecosystem, "pockets") || [])
+    missing = Ecosystems::POCKETS - Ecosystems.pockets(ecosystem)
     where = if missing == Ecosystems::POCKETS then "a security fix only in Ubuntu Pro, which this host does not have"
     elsif missing.any? then "a security fix in #{missing.to_sentence}, which this host does not have enabled"
     else "a security fix only outside the ESM services this fleet allows"
@@ -432,9 +456,11 @@ module HostVulnerabilitiesHelper
     # of the row and every finding with none (HostFindingGroups, #318), so the highest is the highest of all its
     # findings. Their inputs are all loaded (HostTriageSections).
     versions = group.loaded.filter_map { |f| (inputs = sections.inputs[f.id]) ? VulnerabilityTriage.fix_for(inputs) : f.fixed_version }.uniq
-    scheme = group.loaded.filter_map { |f| sections.inputs[f.id]&.scheme }.first
+    inputs = group.loaded.filter_map { |f| sections.inputs[f.id] }
+    scheme = inputs.first&.scheme
     best = scheme ? versions.max { |a, b| VulnerabilityTriage.compare(a, b, scheme) || 0 } : versions.max
-    best ? safe_join([ "Upgrade to ", tag.span(best, class: "mono") ]) : "Upgrade"
+    mark = inputs.lazy.map { |i| pro_mark(i, best) }.find(&:any?) # any of the row's findings that this version fixes
+    best ? safe_join([ "Upgrade to ", tag.span(best, class: "mono"), *mark ]) : "Upgrade"
   end
 
   # A kernel row's action: reboot into the installed newer image (K1), or install the new kernel package, then reboot

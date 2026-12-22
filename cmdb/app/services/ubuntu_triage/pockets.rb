@@ -16,8 +16,7 @@ module UbuntuTriage
     # The pockets a profile reads, for its release ("Ubuntu:26.04:LTS+pro-apps", "resolute" => ["resolute",
     # "esm-apps/resolute"]).
     def for_profile(profile, release)
-      services = Ecosystems::PROFILES.dig(profile, "pockets") || []
-      [ release, *services.map { |service| "#{service}/#{release}" } ]
+      [ release, *Ecosystems.pockets(profile).map { |service| "#{service}/#{release}" } ]
     end
 
     # The row that decides among a host's rows for one source and CVE (all of pockets it reads), or nil for none.
