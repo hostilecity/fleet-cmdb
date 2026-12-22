@@ -180,6 +180,31 @@ class Sanitise(Base):
         names, _ips = u.hosts_in(line)
         self.assertEqual(names, {"changelogs.ubuntu.com"})
 
+    def test_every_placeholder_apt_ships_is_kept(self):
+        # As Ubuntu 26.04's `apt-config dump` prints them.
+        text = ('A "https://metadata.ftp-master.debian.org/changelogs/@CHANGEPATH@_changelog";\n'
+                'B "https://changelogs.ubuntu.com/changelogs/pool/@CHANGEPATH@/changelog";\n'
+                'C "https://snapshot.debian.org/archive/debian/@SNAPSHOTID@/";\n'
+                'D "https://snapshot.ubuntu.com/@SNAPSHOTID@/";\n')
+        self.put("config/apt-config-dump.txt", text)
+        self.run_all()
+        self.assertEqual(self.get("config/apt-config-dump.txt"), text)
+
+    def test_a_password_around_a_placeholder_is_removed(self):
+        # Malformed URLs too: a "/" in the password makes what is before it look like a host.
+        host = "mirror.corp-example.internal"
+        for secret in ("tok/en@CHANGEPATH", "tok/@CHANGEPATH@en", "tok/@CHANGEPATH@/en", "tok/en@SNAPSHOTID@/x",
+                       "tok/@CHANGEPATH@_changelog/en", "bob:p@CHANGEPATH", "bob:p/@CHANGEPATH@/w",
+                       "tok/@CHANGEPATH"):
+            with self.subTest(secret):
+                self.put("config/apt-config-dump.txt", f'X "http://{secret}@{host}/";\n')
+                self.run_all()
+                self.assertEqual(self.get("config/apt-config-dump.txt"), 'X "http://<redacted>@host-1.example.lan/";\n')
+        # Not a segment of its own, so not apt's, with no host after it either.
+        self.put("config/apt-config-dump.txt", 'X "http://tok/en@CHANGEPATH@/";\n')
+        self.run_all()
+        self.assertEqual(self.get("config/apt-config-dump.txt"), 'X "http://<redacted>@/";\n')
+
     def test_url_credentials(self):
         self.put("config/apt-config-dump.txt", 'Acquire::http::Proxy "http://bob:hunter2@mirror.corp-example.internal:3128";\n')
         self.run_all()

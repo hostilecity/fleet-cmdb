@@ -1084,9 +1084,12 @@ MAC = re.compile(r"(?<![0-9A-Za-z:])([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})(?![0-
 URL_HOST = re.compile(r"[a-z][a-z0-9+.-]*://(?:[^\s\"'<>]*@)?(\[[^\]]+\]|[^/\s:\"'\]]+)", re.I)
 USERINFO = re.compile(r"([a-z][a-z0-9+.-]*://)[^\s\"'<>]*@", re.I)
 # apt's own placeholders in `apt-config dump` ("https://changelogs.ubuntu.com/changelogs/pool/@CHANGEPATH@/changelog")
-# look like user information. Only these two words, only after a plain host and "/", and only when no "@" follows, are
-# hidden from the URL patterns, so a password that happens to hold one is still removed.
-APT_PLACEHOLDER = re.compile(r"(://[A-Za-z0-9.-]+/[^\s\"'<>@]*)@(CHANGEPATH|SNAPSHOTID)@(?![^\s\"'<>]*@)")
+# look like user information. A placeholder is hidden from the URL patterns only in the shapes apt writes: after a
+# plain host, as a path segment of its own ("/@CHANGEPATH@/", or "/@CHANGEPATH@_changelog", Debian's).
+# Anything else, such as "http://tok/en@CHANGEPATH@host/", is taken for a password and removed, and so is everything up
+# to a later "@".
+APT_PLACEHOLDER = re.compile(r"(://[A-Za-z0-9.-]+/(?:[^\s\"'<>@]*/)?)@(CHANGEPATH|SNAPSHOTID)@"
+                             r"(?=/|_changelog)")
 
 
 def hide_placeholders(text):
