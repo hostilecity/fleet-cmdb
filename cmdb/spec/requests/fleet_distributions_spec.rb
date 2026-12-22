@@ -328,13 +328,14 @@ RSpec.describe "Distributions in the fleet views", :signed_in, type: :request do
 
     it "dates each distribution from its own sources only, stale ones in words, and says when a source has no refresh" do
       saved = DebianTriage.config.tracker_url
+      stale_at = 4.days.ago # once: read again after the page is drawn, it can be in the next minute (#462)
       AdvisoryImport.create!(origin: "feed", source: "feeds.example.lan/osv/all.zip", full: true, state: "succeeded", ecosystems: %w[Ubuntu:26.04:LTS],
-                             started_at: 4.days.ago, finished_at: 4.days.ago, counts: {})
-      TriageImport.update_all(finished_at: 4.days.ago)
+                             started_at: stale_at, finished_at: stale_at, counts: {})
+      TriageImport.update_all(finished_at: stale_at)
       get "/risk"
       rows = table_rows
-      expect(rows[0].last(2)).to eq([ "Advisories about 3 hours ago (OSV, Debian)", "Triage: Debian's tracker for trixie, out of date since #{4.days.ago.utc.strftime('%Y-%m-%d %H:%M')} UTC" ])
-      expect(rows[1].last(2)).to eq([ "Advisories out of date since #{4.days.ago.utc.strftime('%Y-%m-%d %H:%M')} UTC (Canonical OSV)", "Triage: Ubuntu's VEX data for resolute, not imported yet" ])
+      expect(rows[0].last(2)).to eq([ "Advisories about 3 hours ago (OSV, Debian)", "Triage: Debian's tracker for trixie, out of date since #{stale_at.utc.strftime('%Y-%m-%d %H:%M')} UTC" ])
+      expect(rows[1].last(2)).to eq([ "Advisories out of date since #{stale_at.utc.strftime('%Y-%m-%d %H:%M')} UTC (Canonical OSV)", "Triage: Ubuntu's VEX data for resolute, not imported yet" ])
       TriageImport.delete_all
       DebianTriage.config.tracker_url = nil
       feed = Advisories.config.feed_url

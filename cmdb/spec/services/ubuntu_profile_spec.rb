@@ -158,8 +158,10 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
       releases: { [ "debian", "12" ] => "bookworm", [ "debian", "13" ] => "trixie", [ "debian", "14" ] => "forky", [ "debian", nil ] => "sid" }
     }.freeze
 
-    # A page's main element, with every number of two or more digits in an attribute replaced by its order of first
-    # appearance, since record ids differ between the two runs (text is compared as it is). A 16-character hex digest
+    # A page's main element, with every record id in an attribute (a number of two or more digits, or one digit after _, /
+    # or =) replaced by its order of first appearance among those after the same words, since ids differ between the two
+    # runs (text is compared as it is). After the same words, so that ids of two tables that happen to be equal in one run
+    # only (advisory_import_12, host_12) never share a number (#431). A 16-character hex digest
     # in an id (a package group's, from its key) is the same in both runs and kept whole: renumbering the digits in it
     # made the two runs differ whenever a digit run in it was also a record id in one run only (UB-TRACKERS' CI).
     def body_of(path)
@@ -167,12 +169,31 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
       expect(response).to have_http_status(:ok)
       doc = Nokogiri::HTML(response.body)
       doc.css("meta[name=csrf-token], input[name=authenticity_token], turbo-cable-stream-source").each(&:remove)
-      ids = Hash.new { |all, id| all[id] = "N#{all.size}" }
+      ids = Hash.new { |all, words| all[words] = Hash.new { |own, id| own[id] = "N#{own.size}" } }
       doc.css("main *").each do |node|
-        node.attribute_nodes.each { |attribute| attribute.value = attribute.value.gsub(/[0-9a-f]{16}|\d{2,}/) { |n| n.match?(/\A\h{16}\z/) && n.match?(/[a-f]/) ? n : ids[n] } }
+        node.attribute_nodes.each { |attribute| attribute.value = attribute.value.gsub(/[0-9a-f]{16}|\d{2,}|(?<=[_\/=])\d/) { |n| n.match?(/\A\h{16}\z/) && n.match?(/[a-f]/) ? n : ids[$~.pre_match[/\D*\z/]][n] } }
       end
       doc.at_css("main").to_html
     end
+
+    DEBIAN_TABS = 4..5 # of scenario's pages: the Vulnerabilities tabs of Debian A and Debian B
+
+    # What only a server that lists Ubuntu says on the fleet pages: the notice that its data was never refreshed (Debian's own
+    # line is then a paragraph of its own), its filter options and table rows, and these phrases in sentences about both.
+    UBUNTU_NODES = "div#advisory_freshness"
+    UBUNTU_PHRASES = [ " or Ubuntu 26.04 LTS (resolute)", " Ubuntu's triage for resolute: not imported yet.", "; not checked against Ubuntu's triage (resolute)" ].freeze
+
+    # A page's text, one entry a text node, without the above: what it says of Debian and of the fleet, headings and cards
+    # included. A phrase or node that is not named above and differs fails the comparison.
+    def debian_text(html)
+      doc = Nokogiri::HTML(html)
+      doc.css(UBUNTU_NODES).each(&:remove)
+      doc.css("tr, option").each { |node| node.remove if node.text.include?("Ubuntu") && !node.text.include?("Ubuntu 24.04") }
+      doc.xpath("//text()").map { |node| UBUNTU_PHRASES.reduce(node.text.squish) { |text, phrase| text.sub(phrase, "").sub(phrase.strip, "") } }.reject(&:empty?)
+    end
+
+    # The table rows that do not speak of Ubuntu, as HTML: a class or link that changes in one is not in the text.
+    def debian_rows(html) = Nokogiri::HTML(html).css("tr").reject { |row| row.text.include?("Ubuntu") }.map(&:to_html)
 
     def scenario
       hosts = [ debian_host(name: "Debian A", hostname: "vm-01.example.lan", packages: [ [ "openssl", "3.5.0-1", "openssl" ], [ "linux-image-6.12.48+deb13-amd64", "6.12.48-1", "linux-signed-amd64" ],
@@ -222,6 +243,13 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
         # never refreshed, and freshness and Data sources gain its row. Findings, evaluations and Debian's rows are unchanged.
         same = %i[imported pages freshness sources]
         expect(after.except(*same)).to eq(before.except(*same))
+        # The pages, since then compared for what is Debian's (#431): the two Debian hosts' tabs whole, and all the
+        # text of the four fleet pages but what debian_text names as Ubuntu's, with their other table rows as HTML. The last page is the Ubuntu 24.04 host's.
+        expect(after[:pages][DEBIAN_TABS]).to eq(before[:pages][DEBIAN_TABS])
+        after[:pages].first(4).zip(before[:pages]).each { |with, without| expect(debian_text(with)).to eq(debian_text(without)) }
+        expect(after[:pages].map { |html| debian_rows(html) }).to eq(before[:pages].map { |html| debian_rows(html) })
+        expect(before[:pages].first(4).map { |html| debian_rows(html) }).to all(be_present)
+        expect(before[:pages].first(4).map { |html| debian_text(html).size }).to all(be > 40) # the pages' text, not what is left of it
         expect(after[:imported]).to eq(BEFORE[:imported] + %w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS])
         expect(after[:freshness]).to eq(before[:freshness] + [ [ "Ubuntu:26.04:LTS", false, true ] ])
         expect(after[:sources]).to eq(before[:sources] + [ [ "Ubuntu:26.04:LTS", "Ubuntu 26.04 LTS (resolute)", 0, 0, 0 ] ])
