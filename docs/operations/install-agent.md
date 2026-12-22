@@ -134,7 +134,7 @@ From that release on, no unit whose name starts with `sshd-` can be in a VM's `a
 2. **Remove the entry** from `allowed_services` in `/etc/fleet-agent/config.toml` on each of them, then run `sudo fleet-agent check-config && sudo systemctl restart fleet-agent`.
 3. **Check:** the command in step 1 no longer lists the host once its next heartbeat has arrived.
 
-**If a VM was updated first,** its **Tasks** tab shows no type enabled, `fleet-agent check-config` fails with `is never restarted remotely (it is part of the SSH server, DEC-15); remove it`, and the agent logs the same at start. Step 2 fixes it.
+**If a VM was updated first,** its **Tasks** tab shows no type enabled, `fleet-agent check-config` fails with `is never restarted remotely (it is part of the SSH server, DEC-15); remove it`, and the agent logs the same at start. Step 2 fixes it. Do it before running the installer with `--reenroll`, or with a `--ca-file` that changes the config: either one replaces the invalid `[tasks]` section with an empty one, and you would have to write its lists again.
 
 ### Remotely, in a rollout
 
