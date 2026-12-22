@@ -74,8 +74,8 @@ module SignedSources
 
   def add_rule(file, rules, row)
     signed, source, version, binaries = row.is_a?(Hash) ? row.values_at("signed", "source", "version", "binaries") : []
-    # signed == source only for named binaries whose version embeds their source's (UB-KERNEL #384: Ubuntu's bpftool):
-    # a binary version rule there would map nothing.
+    # signed == source only for named binaries whose version embeds their source's (bpftool, UB-KERNEL #384; Debian's
+    # usbip, #465): a binary version rule there would map nothing.
     same = signed == source && binaries.is_a?(Array) && version == "after_signed_version"
     valid = [ signed, source ].all? { |name| name.is_a?(String) && name.match?(NAME) } && (signed != source || same) && VERSIONS.include?(version) &&
             (binaries.nil? || (binaries.is_a?(Array) && binaries.any? && binaries.all? { |name| name.is_a?(String) && name.match?(NAME) })) &&

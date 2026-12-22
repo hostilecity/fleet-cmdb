@@ -19,6 +19,14 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 
 **Rolling back.** Before starting the older image, run `bin/rails db:migrate:down VERSION=20261214385002`, then `bin/rails db:migrate:down VERSION=20261214385001`, in that order. The first drops a Ubuntu tracker change whose CVE also has a Debian one and restores the old index; the second drops every Ubuntu triage row and Ubuntu's queued changes, and restores Debian's checks. Ubuntu's imports stay in `triage_imports` but describe rows that are gone, so after rolling forward again the next Ubuntu refresh (or `bin/rails advisories:triage_refresh TRACKER=ubuntu`) imports everything again.
 
+## Debian's `bpftool` and `usbip` are compared at their kernel's version (#465)
+
+**No step.** Migration `20261221465001` changes no table. It queues one background re-match of `linux` for Debian's profiles, when any Debian chunk has been matched, shown on **Data sources** as a re-match after a change to how packages are matched.
+
+- **What changes.** On Debian 13 hosts with `bpftool`, kernel findings wrongly resolved as fixed reopen, and advisories that were published already fixed open, as Fix available when the installed version is older than the fix. On hosts with `usbip`, findings whose fix is installed resolve. **A rise in open findings on hosts with `bpftool` is expected and correct:** they were vulnerable before, and the server did not say so. An ordinary `apt upgrade` clears them.
+- **Cost.** Every chunk holding a `linux` package is matched again (its preparation is that of an import that changed one `linux` advisory), then only the hosts on package sets holding `bpftool` or `usbip` move their findings: the run carries a bound, as an import's does ([ADR 0034](../decisions/0034-rematch-only-changed-verdicts.md)). Measured on 100 hosts, 10 of them with `bpftool`, and 400 `linux` advisories: the run reached the 10 hosts, not the 100, and opened their 2,000 findings in 4.1 s on a busy 2-CPU machine. No Ubuntu chunk or host is touched. If an earlier import's run has not finished, this one takes over its hosts too.
+- **Rolling back.** The older code has no Debian row, and keeps the new verdicts until a `linux` import or `bin/rails vulnerabilities:rematch SOURCES=linux PROFILE=Debian:13`, which bring the wrong ones back.
+
 ## Ubuntu kernels are triaged, with their modules packages and `kernel_not_matched` (#384)
 
 **No step.** Migration `20261214384001` adds `host_vulnerability_evaluations.kernel_not_matched` and `kernel_release`, nullable columns with no default, so no row is rewritten; it gives up if its lock is not granted within 3 s.

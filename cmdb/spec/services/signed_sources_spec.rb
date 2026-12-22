@@ -26,6 +26,17 @@ RSpec.describe SignedSources do
       expect(resolve("shim-signed", "shim-signed", "16.1-2")[:problem]).to be_present # no signed version before it
     end
 
+    it "compares bpftool and usbip, the only binaries of linux with a version of their own, at linux's version (#465)" do
+      rows = Rails.root.join("spec/fixtures/debian/kernel/archive-binaries.tsv").readlines.grep_v(/\A#/).map { |line| line.chomp.split("\t") }
+      expect(rows.map { |row| row[2] }.tally).to eq("amd64" => 25, "arm64" => 28, "all" => 8)
+      expect(rows.reject { |_, version, _, _, source_version| version == source_version }.map(&:first).uniq).to eq(%w[bpftool usbip])
+      rows.each do |name, version, _, source, source_version|
+        expect(resolve(name, source, version)).to eq(source: "linux", version: source_version, problem: nil), name
+      end
+      expect(resolve("bpftool", "linux", "7.7.0+7.3.4-1~bpo13+1")[:version]).to eq("7.3.4-1~bpo13+1") # from backports
+      expect(resolve("usbip", "linux", "6.12.96-1")).to include(version: nil, problem: /cannot be read from it/) # never compared at a guess
+    end
+
     it "keeps everything else as reported: a binary the row does not cover, the packages left out, and other ecosystems" do
       expect(resolve("shim-signed-common", "shim-signed", "1.51~1+deb13u1+16.1-2~deb13u1")).to eq(source: "shim-signed", version: "1.51~1+deb13u1+16.1-2~deb13u1", problem: nil)
       expect(resolve("grub-efi-amd64-signed", "grub-efi-amd64-signed", "1+2.12+9+deb13u2")).to eq(source: "grub-efi-amd64-signed", version: "1+2.12+9+deb13u2", problem: nil)
@@ -59,6 +70,7 @@ RSpec.describe SignedSources do
       table = described_class.load(Rails.root.join("config/signed_sources.yml"))
       expect(table.keys).to eq(%w[Debian Ubuntu])
       expect(table["Debian"]["shim-signed"]).to have_attributes(source: "shim", version: "after_signed_version", binaries: [ "shim-signed" ])
+      expect(table["Debian"]["linux"]).to have_attributes(source: "linux", version: "after_signed_version", binaries: %w[bpftool usbip])
       expect(table["Ubuntu"].values).to eq([ SignedSources::Rule.new(signed: "linux-signed", source: "linux", version: "binary", binaries: nil), # UB-MATCH
                                              SignedSources::Rule.new(signed: "linux", source: "linux", version: "after_signed_version", binaries: [ "bpftool" ]) ]) # UB-KERNEL
       expect(table).to be_frozen
