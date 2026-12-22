@@ -322,8 +322,11 @@ impl RealHost {
         let target = path.to_owned();
         // If the thread cannot start, the closure (and `release` with it) is dropped, which frees the key.
         start_thread("fleet-agent-fact-io", move || {
-            let _release = release;
-            let _ = sender.send(f(&target));
+            let release = release;
+            let result = f(&target);
+            // Before the answer: whoever gets it may ask for the same path again at once (#491).
+            drop(release);
+            let _ = sender.send(result);
         })?;
         match receiver.recv_timeout(IO_TIMEOUT) {
             Ok(result) => result,
@@ -657,6 +660,18 @@ mod tests {
     use super::*;
     use crate::test_support::TempDir;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn a_path_can_be_read_again_as_soon_as_it_was_read() {
+        // #491: two SSH units name the same environment file, and the second read came while the first was
+        // still marked as going on.
+        let dir = TempDir::new();
+        let file = dir.write("f", "x");
+        let host = RealHost::new();
+        for turn in 0..5000 {
+            assert!(host.read(&file, 10).is_ok(), "read {turn}");
+        }
+    }
 
     #[test]
     fn secret_paths_are_recognised() {
