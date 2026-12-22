@@ -10,10 +10,10 @@
 //!    (`postgresql@17-main.service`) is a full name and is allowed when listed exactly.
 //! 2. `protected_service`: the name is protected (DEC-15, [`protected`]: the agent's own units, SSH,
 //!    systemd's units, networking, D-Bus, and their template instances), **or** it names the same
-//!    unit as a protected name through symbolic links in a systemd unit directory ([`UNIT_DIRS`]):
-//!    the name is a link whose chain reaches a protected unit (`messagebus.service` pointing at
-//!    `dbus.service`), or a link with a protected name leads to it (`ssh.service` pointing at
-//!    `remote-shell.service`) ([`aliased_protected`]). There is no override (owner, 2026-11-08);
+//!    unit as a protected name through symbolic links in the systemd unit directories ([`UNIT_DIRS`]):
+//!    the name leads to a protected unit (`messagebus.service` pointing at `dbus.service`), or a
+//!    protected name leads to it (`ssh.service` pointing at `remote-shell.service`), in any number of
+//!    links across any of the directories ([`aliased_protected`]). There is no override (owner, 2026-11-08);
 //!    listing such a name locally does not help. The alias check reads the file system only.
 //! 3. `not_allowed_locally` (AC-3.9): the type is enabled and the exact name is in the local
 //!    `[tasks] allowed_services` ([`TaskSettings::allows_restart_of`]). The server checks its own
@@ -39,6 +39,7 @@
 //! current program, and waits no longer between programs.
 
 use std::collections::BTreeSet;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -85,8 +86,13 @@ pub const ACTIVE_WAIT: Duration = Duration::from_secs(15);
 /// How often `systemctl is-active` is asked while the unit is not active yet.
 pub const RECHECK: Duration = Duration::from_secs(1);
 
-/// At most this many links of an alias chain are followed.
-const MAX_LINKS: usize = 8;
+/// At most this many links of an alias chain are followed: the kernel's own limit (`path_resolution(7)`),
+/// so nothing can open a unit through a longer chain. Real aliases have one or two.
+const MAX_LINKS: usize = 40;
+
+/// Where a chain that goes on after [`MAX_LINKS`], or in a circle, is taken to lead. Not a unit name; every
+/// name that shares such a chain is refused.
+const UNRESOLVED: &str = "(unresolved)";
 
 /// The task type.
 pub struct RestartService {
@@ -148,68 +154,117 @@ impl TaskImpl for RestartService {
 }
 
 /// Why `unit` shares a unit with a protected name, if it does, reading symbolic links in `dirs` only.
-/// The unit's names are `unit` (and, for a template instance, its template) and every name their
-/// links lead to; it is protected if any of them is, or if a link anywhere in `dirs` whose chain
-/// reaches one of them has a protected name on its chain (`ssh.service -> remote-shell.service`
-/// makes `remote-shell.service` the SSH server too; review of #169).
+///
+/// systemd resolves an alias by name, whichever directory each link is in, so this follows links by name
+/// too, from every directory and in both directions: a protected name on either end makes the unit
+/// protected (`ssh.service -> remote-shell.service` makes `remote-shell.service` the SSH server; review
+/// of #169). A template instance also has its template's names. When in doubt it refuses: if two
+/// directories disagree about a name, both links count; a chain without an end counts as protected; and
+/// if any link cannot be read, every unit does, since that link could be the one that matters.
 pub fn aliased_protected(unit: &str, dirs: &[PathBuf]) -> Option<&'static str> {
-    let mut own = vec![unit.to_owned()];
-    if let Some((base, instance)) = unit.split_once('@')
-        && instance != ".service"
-    {
-        own.push(format!("{base}@.service"));
-    }
-    let mut group: BTreeSet<String> = own.iter().cloned().collect();
-    for dir in dirs {
-        for name in &own {
-            group.extend(chain(&dir.join(name)));
+    let links = match alias_links(dirs) {
+        Ok(links) => links,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "restart refused: the systemd unit directories could not be read, so the agent cannot tell whether the unit is a protected one"
+            );
+            return Some("its aliases could not be read");
         }
-    }
-    if let Some(why) = group.iter().find_map(|name| protected(name)) {
-        return Some(why);
-    }
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            if !entry.file_type().is_ok_and(|t| t.is_symlink()) {
-                continue;
+    };
+    let mut names = BTreeSet::from([unit.to_owned()]);
+    let mut queue = vec![unit.to_owned()];
+    while let Some(name) = queue.pop() {
+        if name == UNRESOLVED {
+            return Some("its links do not lead to a unit");
+        }
+        if let Some(why) = protected(&name) {
+            return Some(why);
+        }
+        let template = name
+            .split_once('@')
+            .map(|(base, _)| format!("{base}@.service"));
+        let linked = links.iter().filter_map(|(from, to)| {
+            if *from == name {
+                Some(to.clone())
+            } else if *to == name {
+                Some(from.clone())
+            } else {
+                None
             }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            let links = chain(&entry.path());
-            if links.iter().any(|link| group.contains(link))
-                && let Some(why) = std::iter::once(&name)
-                    .chain(&links)
-                    .find_map(|n| protected(n))
-            {
-                return Some(why);
+        });
+        for other in template.into_iter().chain(linked) {
+            if names.insert(other.clone()) {
+                queue.push(other);
             }
         }
     }
     None
 }
 
-/// The names the symbolic links from `path` lead to, in order (at most [`MAX_LINKS`]).
-fn chain(path: &Path) -> Vec<String> {
+/// Every step of every service alias in `dirs`: a link's name and the next unit name it leads to. Names on
+/// the way that are not service names (`/opt/current`) are passed over, and a masked unit (a link to
+/// `/dev/null`) is not an alias. Only a directory that does not exist is skipped.
+fn alias_links(dirs: &[PathBuf]) -> io::Result<Vec<(String, String)>> {
+    let in_dir =
+        |dir: &Path, e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", dir.display()));
+    let mut links = Vec::new();
+    for dir in dirs {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(in_dir(dir, e)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|e| in_dir(dir, e))?;
+            let mut from = entry.file_name().to_string_lossy().into_owned();
+            if !from.ends_with(".service") {
+                continue;
+            }
+            for to in chain(&entry.path()).map_err(|e| in_dir(dir, e))? {
+                if to.ends_with(".service") || to == UNRESOLVED {
+                    links.push((from, to.clone()));
+                    from = to;
+                }
+            }
+        }
+    }
+    Ok(links)
+}
+
+/// The names the symbolic links from `path` lead to, in order; none if it is not a link. The last is
+/// [`UNRESOLVED`] if the chain has no end.
+fn chain(path: &Path) -> io::Result<Vec<String>> {
     let mut names = Vec::new();
     let mut path = path.to_owned();
-    for _ in 0..MAX_LINKS {
-        let Ok(target) = std::fs::read_link(&path) else {
-            break;
+    loop {
+        let target = match std::fs::read_link(&path) {
+            Ok(target) => target,
+            // Not a link (EINVAL), or nothing there: the end of the chain.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::InvalidInput
+                        | io::ErrorKind::NotFound
+                        | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(names);
+            }
+            Err(e) => return Err(e),
         };
-        let Some(name) = target.file_name().and_then(|n| n.to_str()) else {
-            break;
-        };
-        names.push(name.to_owned());
+        if names.len() == MAX_LINKS {
+            names.push(UNRESOLVED.to_owned());
+            return Ok(names);
+        }
+        // `/` and `..` have no file name; they are directories, which end the chain at the next step.
+        let name = target.file_name().unwrap_or_default();
+        names.push(name.to_string_lossy().into_owned());
         path = match path.parent() {
             Some(parent) if target.is_relative() => parent.join(&target),
             _ => target,
         };
     }
-    names
 }
 
 struct RestartJob {
@@ -740,6 +795,152 @@ mod tests {
         assert!(registry.check(&restart("nginx.service")).is_ok());
         assert!(registry.check(&restart("rsyslog.service")).is_ok());
         assert!(systemctl.calls().is_empty());
+    }
+
+    #[test]
+    fn an_alias_of_an_ssh_unit_is_refused_wherever_its_links_are() {
+        // DEC-15, #452: the unit systemd would restart decides, not the name it is asked for by.
+        let units = TempDir::new();
+        let [etc, run, lib] = ["etc", "run", "lib"].map(|name| {
+            let dir = units.path(name);
+            std::fs::create_dir(&dir).unwrap();
+            dir
+        });
+        for unit in [
+            "ssh.service",
+            "sshd@.service",
+            "nginx.service",
+            "web@.service",
+        ] {
+            std::fs::write(lib.join(unit), "[Service]\n").unwrap();
+        }
+        // As Debian 13 and Ubuntu 26.04 ship it.
+        symlink("sshd@.service", lib.join("sshd-unix-local@.service")).unwrap();
+        symlink(lib.join("ssh.service"), etc.join("login.service")).unwrap();
+        symlink(lib.join("sshd@.service"), etc.join("console@.service")).unwrap();
+        // Each link is in another directory than the next, so its own target path does not exist.
+        symlink("middle.service", etc.join("far.service")).unwrap();
+        symlink("login.service", run.join("middle.service")).unwrap();
+        // An instance linked to an instance of an aliased template.
+        symlink("console@b.service", run.join("hatch@a.service")).unwrap();
+        // A regular alias, and masked units (one with a protected name), share nothing with SSH.
+        symlink(lib.join("nginx.service"), etc.join("proxy.service")).unwrap();
+        symlink("/dev/null", etc.join("quiet.service")).unwrap();
+        symlink("/dev/null", run.join("sshd.service")).unwrap();
+        let dirs = [etc, run, lib];
+        for unit in [
+            "login.service",
+            "console@tty1.service",
+            "far.service",
+            "middle.service",
+            "hatch@a.service",
+        ] {
+            assert!(protected(unit).is_none(), "{unit}: refused by its name");
+            assert!(aliased_protected(unit, &dirs).is_some(), "{unit}");
+        }
+        for unit in [
+            "nginx.service",
+            "proxy.service",
+            "quiet.service",
+            "web@1.service",
+            "hatch@z.service",
+        ] {
+            assert_eq!(aliased_protected(unit, &dirs), None, "{unit}");
+        }
+    }
+
+    /// A unit directory with `ssh.service` and `nginx.service`, and one outside systemd's search path.
+    fn unit_dir_and_outside() -> (TempDir, PathBuf, PathBuf) {
+        let root = TempDir::new();
+        let [units, outside] = ["units", "outside"].map(|name| {
+            let dir = root.path(name);
+            std::fs::create_dir(&dir).unwrap();
+            dir
+        });
+        for unit in ["ssh.service", "nginx.service"] {
+            std::fs::write(units.join(unit), "[Service]\n").unwrap();
+        }
+        (root, units, outside)
+    }
+
+    #[test]
+    fn an_alias_through_a_name_that_is_not_a_unit_is_refused() {
+        // Review of #481: the step through `current` must not lose the rest of the chain.
+        let (_root, units, outside) = unit_dir_and_outside();
+        symlink(units.join("ssh.service"), outside.join("current")).unwrap();
+        symlink(outside.join("current"), units.join("outer.service")).unwrap();
+        symlink("ssh.service", units.join("current")).unwrap();
+        symlink("current", units.join("inner.service")).unwrap();
+        // The same, to a unit that is not protected.
+        symlink(units.join("nginx.service"), outside.join("latest")).unwrap();
+        symlink(outside.join("latest"), units.join("web.service")).unwrap();
+        let dirs = [units];
+        for unit in ["outer.service", "inner.service"] {
+            assert_eq!(
+                aliased_protected(unit, &dirs),
+                Some("it is the SSH server"),
+                "{unit}"
+            );
+        }
+        assert_eq!(aliased_protected("web.service", &dirs), None);
+    }
+
+    #[test]
+    fn a_missing_unit_directory_is_skipped_and_an_unreadable_one_refuses() {
+        let (_root, units, outside) = unit_dir_and_outside();
+        symlink("ssh.service", units.join("login.service")).unwrap();
+        let missing = outside.join("missing");
+        // The directories after the missing one are still read.
+        let dirs = [missing, units.clone()];
+        assert_eq!(aliased_protected("nginx.service", &dirs), None);
+        assert!(aliased_protected("login.service", &dirs).is_some());
+        // Tests may run as root, whom no file mode stops, so the error here is "not a directory".
+        let file = outside.join("file");
+        std::fs::write(&file, "").unwrap();
+        for dirs in [[file.clone(), units.clone()], [units, file]] {
+            assert!(aliased_protected("nginx.service", &dirs).is_some());
+            let systemctl = FakeSystemctl::new(0);
+            let registry = registry(systemctl.task(dirs.to_vec()), allowing(&["nginx.service"]));
+            assert_eq!(
+                registry.check(&restart("nginx.service")),
+                Err("protected_service")
+            );
+        }
+    }
+
+    #[test]
+    fn a_chain_is_followed_to_its_end_and_refused_if_it_has_none() {
+        let (_root, units, outside) = unit_dir_and_outside();
+        // `links` links in all, from `name` to `end`, all but the first outside the unit directory.
+        let long = |name: &str, links: usize, end: &str| {
+            let hop = |i: usize| outside.join(format!("{name}-{i}"));
+            symlink(units.join(end), hop(1)).unwrap();
+            for i in 2..links {
+                symlink(hop(i - 1), hop(i)).unwrap();
+            }
+            symlink(hop(links - 1), units.join(name)).unwrap();
+        };
+        long("deep.service", 12, "ssh.service");
+        long("most.service", MAX_LINKS, "nginx.service");
+        long("over.service", MAX_LINKS + 1, "nginx.service");
+        symlink("round.service", units.join("about.service")).unwrap();
+        symlink("about.service", units.join("round.service")).unwrap();
+        // The kernel agrees on what has an end.
+        assert!(std::fs::metadata(units.join("most.service")).is_ok());
+        assert!(std::fs::metadata(units.join("over.service")).is_err());
+        let dirs = [units];
+        for unit in [
+            "deep.service",
+            "over.service",
+            "about.service",
+            "round.service",
+        ] {
+            assert!(aliased_protected(unit, &dirs).is_some(), "{unit}");
+        }
+        // Someone else's endless chain does not stop the other restarts.
+        for unit in ["most.service", "nginx.service", "cron.service"] {
+            assert_eq!(aliased_protected(unit, &dirs), None, "{unit}");
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@ The task types an operator may run on a VM (FR-3.1, P3-S01). The server can only
 
 - **[`task-catalog.json`](task-catalog.json)** is the one definition. The server reads it at boot (`cmdb/lib/task_catalog.rb`) and the agent compiles it into its binary (P3-A01), so the two cannot drift; CI checks that both read this file. Neither side builds a task type from anything else.
 - **[`task-catalog.schema.json`](task-catalog.schema.json)** is the structural half of the catalog lint (JSON Schema draft 2020-12).
+- **[`protected-services.json`](protected-services.json)** lists service names that `restart_service` must always refuse, and similar ones it must not (DEC-15). The server's and the agent's tests both read it, so their protected lists agree.
 - **[`examples/`](examples/)** holds catalogs the lint must accept (`valid/`) and reject (`invalid/`, named for why). `cmdb/spec/contract/task_catalog_contract_spec.rb` checks every one.
 
 The file is JSON so that both sides read it with the parsers they already have (`serde_json` in the agent, `JSON` in the server), with no YAML parser in the agent. It must be UTF-8 and must not repeat a key.

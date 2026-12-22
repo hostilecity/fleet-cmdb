@@ -120,6 +120,22 @@ For cloud-init, templates, and scripts, where nobody is at the terminal to appro
 
 ## Update agents
 
+### Before the first release that protects `sshd-*` units (#452)
+
+From that release on, no unit whose name starts with `sshd-` can be in a VM's `allowed_services` ([ADR 0015](../decisions/0015-restartable-services.md)). **On a VM that still lists one, every task stops after the update, `refresh_reports` included**, until the entry is removed. Heartbeats and reports carry on, so the update itself succeeds and the rollout does not halt. This applies however the VM is updated.
+
+1. **Find the VMs** before you start the rollout. On the server, this lists each host whose agent last reported such an entry:
+
+   ```sh
+   docker exec fleet-cmdb bin/rails runner 'puts Host.in_fleet.where("EXISTS (SELECT 1 FROM unnest(task_services_allowed) AS s WHERE s LIKE ?)", "sshd-%").order(:id).map { |h| "#{h.id} #{h.name}: #{h.task_services_allowed.grep(/\Asshd-/).join(", ")}" }'
+   ```
+
+   It knows only what agents reported: a host that has not reported since the entry was added, or whose `[tasks]` section already has a mistake, is not listed. On a VM: `sudo grep -n 'sshd-' /etc/fleet-agent/config.toml`.
+2. **Remove the entry** from `allowed_services` in `/etc/fleet-agent/config.toml` on each of them, then run `sudo fleet-agent check-config && sudo systemctl restart fleet-agent`.
+3. **Check:** the command in step 1 no longer lists the host once its next heartbeat has arrived.
+
+**If a VM was updated first,** its **Tasks** tab shows no type enabled, `fleet-agent check-config` fails with `is never restarted remotely (it is part of the SSH server, DEC-15); remove it`, and the agent logs the same at start. Step 2 fixes it. Do it before running the installer with `--reenroll`, or with a `--ca-file` that changes the config: either one replaces the invalid `[tasks]` section with an empty one, and you would have to write its lists again.
+
 ### Remotely, in a rollout
 
 Agents update themselves only to a newer release signed by the release key, verified on the VM, with automatic rollback if the new version does not confirm within 5 minutes ([ADR 0018](../decisions/0018-signed-agent-updates.md)). A rollout offers a release in stages: canary hosts first, then a percentage of the rest, then all; any failure or rollback halts it.

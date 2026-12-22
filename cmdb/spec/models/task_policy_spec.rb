@@ -31,6 +31,15 @@ RSpec.describe TaskPolicy do
     expect(described_class.protected_service?("sshguard.service")).to be(false)
   end
 
+  it "protects the same units as the agent, whose tests read the same file (DEC-15, #452)" do
+    shared = JSON.parse(Rails.root.join("../docs/api/tasks/protected-services.json").read)
+    expect(shared.keys).to eq(%w[protected not_protected])
+    expect(shared.fetch("protected")).to include("sshd-keygen.service", "sshd-unix-local@x.service")
+    expect(shared.fetch("protected").reject { |service| described_class.protected_service?(service) }).to eq([])
+    expect(shared.fetch("not_protected")).to include("sshguard.service")
+    expect(shared.fetch("not_protected").select { |service| described_class.protected_service?(service) }).to eq([])
+  end
+
   it "reads the allowlist, and for a host only the entries that apply to it (P3-S06, Q31)" do
     allow_restart("nginx.service", tag: "web")
     allow_restart("chrony.service")
