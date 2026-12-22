@@ -671,3 +671,5 @@ pub fn check(fact: &ManifestFact, value: &Value) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ubuntu_tests;

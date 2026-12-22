@@ -21,6 +21,14 @@ Split out of UB-AGENT-EVIDENCE by the review of #394 (2026-12-07). The CIS-align
 - A fact that cannot be read on 26.04 is listed in the PR with its reason, never hidden, and UB-CIS's PR is told.
 - `docs/operations/agent-config-facts.md` says the fixtures now cover both systems.
 
+## As built (#400)
+
+- **One reader was wrong on 26.04: `sshd`.** With `ssh.socket`, `sshd -T` fails until the first connection after a boot (`/run/sshd` is missing), so all 20 `sshd.*` facts were unreadable and 19 SSH rules could not be judged. For that failure alone the reader now runs `sshd -G`, a second fixed command of the same program with no new privilege. UB-SPIKE measured its output identical to `sshd -T`'s with SSH by socket, idle, and by service. Debian's tests pass unchanged.
+- Every other reader gives 26.04's values as it was.
+- **Unreadable on a stock server**, each because the host states nothing: `login_defs.umask` (no `UMASK` in 26.04's `login.defs`) and the eight `pwquality.*` facts (`libpam-pwquality` is not installed). A test pins the list.
+- **The rules over the same facts.** `facts/ubuntu_tests.rs` checks `cmdb/spec/fixtures/cis_rules/ubuntu-26.04-stock-facts.json` against what the readers give, and `spec/rules/ubuntu_2604_stock_host_spec.rb` evaluates the 73 rules over it: 45 pass, 20 fail, 8 not readable, none against the evidence. `ubuntu-2604-ufw-service` passes with ufw off, as its remediation says; `ubuntu-2604-firewall-enabled` fails beside it ([cis-rules.md](../../operations/cis-rules.md)).
+- **Not proven here:** the readers under the agent's own unit on a 26.04 VM, which UB-AGENT-EVIDENCE's live check does (it should include a report before the first SSH login), and op-works' image, whose values differ.
+
 ## Test notes
 
 - `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`.

@@ -21,7 +21,7 @@ The agent never runs anything the manifest names. The manifest lists keys, file 
 
 | Facts | Read from | Notes |
 |---|---|---|
-| `sshd.*` (20) | `sshd -T` (`/usr/sbin/sshd`), 10 second limit | The effective values, not the file. Lists are split on commas; `without-password` is reported as `prohibit-password`. Without `sshd`, all are `unreadable`. |
+| `sshd.*` (20) | `sshd -T` (`/usr/sbin/sshd`), 10 second limit; `sshd -G` when `-T` says `/run/sshd` is missing (below) | The effective values, not the file. Lists are split on commas; `without-password` is reported as `prohibit-password`. Without `sshd`, all are `unreadable`. |
 | `login_defs.*` (5), `useradd.inactive` | `/etc/login.defs`, `/etc/default/useradd` | The last assignment wins, as in `shadow`. A setting that is not set is `unreadable` ("not set") rather than a guessed default; `useradd.inactive` is `-1` when absent, which is `useradd`'s own default. |
 | `pwquality.*` (8) | `/etc/security/pwquality.conf.d/*.conf` by name, then `/etc/security/pwquality.conf`, then the `pam_pwquality.so` line in `/etc/pam.d/common-password` | As libpwquality reads them, a later setting wins: a PAM option over the files, the main file over every drop-in, a later drop-in over an earlier one. `retry` comes from the PAM line only. A `conf=` option makes them all `unreadable`, since the agent does not follow it. Without `pam_pwquality` set up, they are `unreadable`. |
 | `auto_updates.installed`, `.enabled` | `/usr/bin/unattended-upgrade` exists; `apt-config dump`; `systemctl show` of `apt-daily.timer` and `apt-daily-upgrade.timer` | `enabled` needs `APT::Periodic::Enable` not `0`, `Update-Package-Lists` and `Unattended-Upgrade` set to run (`always`, or above 0 with an optional `s`, `m`, `h`, or `d`), and both timers active and enabled (`UnitFileState=enabled`; `enabled-runtime` and `static` do not count). |
@@ -30,6 +30,8 @@ The agent never runs anything the manifest names. The manifest lists keys, file 
 | `users.*` (3) | `/etc/passwd`, `/etc/group` | Names only; a line that does not parse makes all three `unreadable`. A shell of `nologin`, `false`, `sync`, `shutdown`, or `halt` is not login-capable. |
 | `file:<path>` | `stat` only | `{mode, owner, group}`; `null` for a file that does not exist. `/etc/shadow`, `/etc/gshadow`, and other secret paths are never opened, and the test suite asserts it. Paths that are not canonical absolute paths are `unsupported`. |
 | `service:<unit>` | `systemctl show` | `{active, enabled}`; `null` for a unit that does not exist. Unit names are validated before use and passed after `--`. |
+
+**SSH started by a socket.** Ubuntu 26.04 enables `ssh.socket`, and `ssh.service` starts on the first connection. Until then `/run/sshd` does not exist, and `sshd -T` stops with "Missing privilege separation directory". After that failure, and no other, the agent runs `sshd -G`, which prints the same settings without the check, so a host nobody has logged in to since it booted still reports them. Any other `sshd -T` failure (no host key, a bad line in the configuration) leaves the facts `unreadable`: that sshd would not start.
 
 ## The three states
 
@@ -54,7 +56,11 @@ The agent's unit grants only `CAP_DAC_READ_SEARCH`, so it cannot run `ufw status
 
 ## Checking a reader on a real host
 
-Fixtures in `agent/tests/fixtures/facts/debian13/` are modelled on Debian 13 file formats and command output; they were not captured from a running host. After changing a reader, or on a new image, compare the report with the host:
+The readers are tested over both systems. The Debian 13 fixtures (`agent/tests/fixtures/facts/debian13/`) are modelled on its file formats and command output; they were not captured from a running host. The Ubuntu 26.04 LTS ones (`agent/tests/fixtures/ubuntu/facts/`) were captured from a VM running Ubuntu's stock server cloud image, which is not op-works' hardened image ([UB-SPIKE's results](ub-spike-results.md)).
+
+On that stock image nine facts are `unreadable`, because the host states nothing, not because they cannot be read: `login_defs.umask` (26.04's `login.defs` has no `UMASK` line) and the eight `pwquality.*` facts (`libpam-pwquality` is not installed). Setting `UMASK` and installing and configuring pwquality makes them readable.
+
+After changing a reader, or on a new image, compare the report with the host:
 
 ```sh
 sshd -T | grep -i -E '^(permitrootlogin|passwordauthentication) '

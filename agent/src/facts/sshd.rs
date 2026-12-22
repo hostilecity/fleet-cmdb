@@ -7,7 +7,17 @@
 //! the configuration files are never parsed as a substitute, because a guess from the files can
 //! disagree with what sshd really does (an `Include` order, a `Match` block, a built-in default).
 //!
-//! The command is exactly `sshd -T`: a fixed program path (`/usr/sbin/sshd`, `/sbin/sshd`), the
+//! # When `ssh.socket` starts SSH (UB-FACTS)
+//!
+//! Before it prints anything, `sshd -T` checks that `/run/sshd` exists. `ssh.service` makes that
+//! directory while it runs. On Ubuntu 26.04 `ssh.socket` listens and starts the service on the first
+//! connection, so on a host nobody has logged in to since it booted, `sshd -T` fails with
+//! [`NO_RUN_DIRECTORY`]. For that failure alone the reader runs `sshd -G`, which prints the same
+//! configuration, from the same program, without that check (on 26.04 the two outputs are the same
+//! byte for byte, UB-SPIKE). After any other failure nothing else is run: an sshd that cannot start
+//! for another reason (no host key, a bad setting) has no effective settings to report.
+//!
+//! The command is exactly `sshd -T`, or `sshd -G`: a fixed program path (`/usr/sbin/sshd`, `/sbin/sshd`), the
 //! single fixed argument, no `-f`, no `-C`, no shell, ten seconds and 1 MiB at most. Without `-C`
 //! the global values are printed; `Match` blocks, which need a connection to evaluate, are not
 //! applied. Only the keywords in [`FACTS`] are taken from the output; nothing else sshd prints (host
@@ -23,10 +33,14 @@ use serde_json::{Value, json};
 
 use super::manifest::FactType;
 use super::{Ctx, Outcome};
-use crate::facts::host::Command;
+use crate::facts::host::{Command, RunError};
 
 const PROGRAMS: &[&str] = &["/usr/sbin/sshd", "/sbin/sshd"];
 const WHAT: &str = "sshd -T";
+/// Prints the configuration without `-T`'s checks of the host (OpenSSH 9.3 and later).
+const WITHOUT_CHECKS: &str = "sshd -G";
+/// How `sshd -T` says that `/run/sshd` is missing: `ssh.service` is not running.
+const NO_RUN_DIRECTORY: &str = "Missing privilege separation directory";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_OUTPUT: usize = 1024 * 1024;
 
@@ -79,47 +93,64 @@ pub fn keys() -> impl Iterator<Item = (&'static str, FactType)> {
     FACTS.iter().map(|(key, ty, _)| (*key, ty.clone()))
 }
 
-/// Runs `sshd -T` and converts the output; every key is `unreadable` if it cannot.
+/// Runs `sshd -T` (or `sshd -G`, see the module documentation) and converts the output; every key is
+/// `unreadable` if it cannot.
 pub fn read(ctx: &Ctx) -> HashMap<&'static str, Outcome> {
-    let mut command = Command::new(PROGRAMS, &["-T"]);
+    match run(ctx, "-T") {
+        Ok(output) => convert(&output),
+        Err(error) if no_run_directory(&error) => match run(ctx, "-G") {
+            Ok(output) => convert_from(WITHOUT_CHECKS, &output),
+            Err(second) => unreadable(&format!(
+                "{}; {}",
+                error.reason(WHAT),
+                second.reason(WITHOUT_CHECKS)
+            )),
+        },
+        Err(error) => unreadable(&error.reason(WHAT)),
+    }
+}
+
+fn run(ctx: &Ctx, arg: &str) -> Result<Vec<u8>, RunError> {
+    let mut command = Command::new(PROGRAMS, &[arg]);
     command.timeout = TIMEOUT;
     command.max_output = MAX_OUTPUT;
-    match ctx.run(command) {
-        Ok(output) => convert(&output),
-        Err(error) => {
-            let reason = error.reason(WHAT);
-            FACTS
-                .iter()
-                .map(|(key, _, _)| (*key, Outcome::Unreadable(reason.clone())))
-                .collect()
-        }
-    }
+    ctx.run(command)
+}
+
+fn no_run_directory(error: &RunError) -> bool {
+    matches!(error, RunError::Failed { stderr, .. } if stderr.starts_with(NO_RUN_DIRECTORY))
+}
+
+fn unreadable(reason: &str) -> HashMap<&'static str, Outcome> {
+    FACTS
+        .iter()
+        .map(|(key, _, _)| (*key, Outcome::Unreadable(reason.to_owned())))
+        .collect()
 }
 
 /// Converts the output of `sshd -T` into the facts of [`FACTS`].
 pub fn convert(output: &[u8]) -> HashMap<&'static str, Outcome> {
+    convert_from(WHAT, output)
+}
+
+/// As [`convert`], for the output of the command `what`, which the reasons name.
+fn convert_from(what: &str, output: &[u8]) -> HashMap<&'static str, Outcome> {
     let parsed = match parse(output) {
         Ok(parsed) => parsed,
-        Err(reason) => {
-            let reason = format!("cannot read the output of {WHAT}: {reason}");
-            return FACTS
-                .iter()
-                .map(|(key, _, _)| (*key, Outcome::Unreadable(reason.clone())))
-                .collect();
-        }
+        Err(reason) => return unreadable(&format!("cannot read the output of {what}: {reason}")),
     };
     FACTS
         .iter()
         .map(|(key, _, kind)| {
             let keyword = key.strip_prefix("sshd.").unwrap_or(key);
             let outcome = match parsed.get(keyword).map(Vec::as_slice) {
-                None => Outcome::Unreadable(format!("{WHAT} did not print `{keyword}`")),
+                None => Outcome::Unreadable(format!("{what} did not print `{keyword}`")),
                 Some([value]) => match value_of(*kind, value) {
                     Ok(value) => Outcome::Ok(value),
                     Err(problem) => Outcome::Unreadable(format!("`{keyword}`: {problem}")),
                 },
                 Some(_) => Outcome::Unreadable(format!(
-                    "{WHAT} printed `{keyword}` more than once; cannot tell which applies"
+                    "{what} printed `{keyword}` more than once; cannot tell which applies"
                 )),
             };
             (*key, outcome)

@@ -66,9 +66,14 @@ Two areas have no rule yet, because a rule inspects one fact and these need two:
 - **MACs.** The benchmark also counts `umac-128-etm@openssh.com` as weak, so the MAC rule lists it, and a host on OpenSSH's stock MAC list fails until `MACs` is set.
 - **Forwarding.** The benchmark asks for `DisableForwarding yes`, which the manifest does not report. The X11 and TCP forwarding rules read `X11Forwarding` and `AllowTcpForwarding`, which `sshd -T` reports as set even when `DisableForwarding` is on, so the remediation says to set both.
 - **sudo-rs**, the default `sudo`, reads `/etc/sudoers` as classic sudo does, so the sudoers permission rule applies as it is.
-- **SSH socket activation.** `ssh.service` can read `disabled` while `ssh.socket` starts SSH. No rule reads an SSH unit's state; the `sshd.*` facts are sshd's effective settings, the same either way.
+- **SSH socket activation.** `ssh.service` can read `disabled` while `ssh.socket` starts SSH. No rule reads an SSH unit's state; the `sshd.*` facts are sshd's effective settings, the same either way, before the first connection too (UB-FACTS).
 - **Wording that names a unit.** The DHCP, telnet, and rsh rules say exactly what they read (the ISC server's unit, `telnet.socket`, `rsh.socket`), because a Kea server or a server started by inetd is not seen. The DHCP and telnet rules therefore cite section 2.1, not the recommendations for Kea and telnetd, whose checks they do not make.
 - **Password complexity.** `ubuntu-2604-password-complexity` requires `minclass` 4, as the Debian set does. The benchmark leaves the number of character classes to site policy, so this rule is stricter than it.
+
+**On a stock server** (Ubuntu's cloud image, measured by UB-SPIKE and checked in `spec/rules/ubuntu_2604_stock_host_spec.rb`), 45 rules pass, 20 fail and 8 are not readable. Two results need reading with care:
+
+- `ubuntu-2604-ufw-service` **passes while ufw is off**: 26.04 enables `ufw.service` whether or not ufw is. `ubuntu-2604-firewall-enabled` reads ufw's own setting and fails on the same host, so keep both on.
+- `ubuntu-2604-default-umask` and the seven `pwquality` rules are **not readable** until the image sets `UMASK` in `/etc/login.defs` and installs and configures `libpam-pwquality`: the stock system states neither.
 
 **Profile.** 64 of the 73 rules map to a Level 1 Server recommendation, the two ufw rules among them. The other nine are marked with a comment in the file:
 

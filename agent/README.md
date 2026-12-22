@@ -243,7 +243,7 @@ The unit also caps the agent's memory and tasks (#182): `MemoryMax=128M`, `Memor
 | `shutdown` | Graceful stop on `SIGTERM` and `SIGINT` | P1-AGENT-CORE |
 | `collect` | Read-only system, disk, and network collectors; see [Collected facts](#collected-facts) | P1-AGENT-COLLECT |
 | `report` | Heartbeat loop, server-directed intervals, inventory reports, config reports, package reports, and on-demand report requests; see [Heartbeats and inventory reports](#heartbeats-and-inventory-reports) | P1-AGENT-REPORT, P2-A01 |
-| `facts` | Configuration fact readers behind a `Host` trait (files, `sshd -T`, systemd, apt, passwd), the manifest parser, and bounded, validated collection; see [Configuration reports](#configuration-reports) | P2-A01, P2-A02, P2-A03 |
+| `facts` | Configuration fact readers behind a `Host` trait (files, `sshd -T` or `-G`, systemd, apt, passwd), the manifest parser, and bounded, validated collection; see [Configuration reports](#configuration-reports) | P2-A01, P2-A02, P2-A03 |
 | `packages` | Package manager detection and the dpkg listing, checked against the contract; see [Package reports](#package-reports) | P2-AGENT-PACKAGES |
 | `in_use` | What is in use, sent in the package report: listening and running services' packages from `/proc/net`, `sock_diag`, the cgroup tree, `systemctl`, and dpkg's file lists, and the optional library-use scan in its own unit (`library-scan`); see `docs/operations/agent-packages.md` | FR-2.6, VT-APPLICABILITY |
 | `process` | The heartbeat's `process` object: this process's start, systemd's `NRestarts` (one `systemctl show` per process), and how the process before it stopped, from `last-stop.json`, which `note-stop` writes when the unit's `ExecStopPost=` runs it; every value checked and capped | #251 |
