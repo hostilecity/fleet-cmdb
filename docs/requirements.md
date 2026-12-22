@@ -1,6 +1,6 @@
 # Fleet Security — Requirements
 
-Inventory, vulnerabilities, hardening and patching for Linux virtual machines (VMs) in a homelab, with a Ruby on Rails server, a monitoring dashboard, and a Rust agent on each VM.
+Inventory, vulnerabilities, hardening and patching for Linux virtual machines (VMs), with a Ruby on Rails server, a monitoring dashboard, and a Rust agent on each VM.
 
 This document is the product source of truth: it defines the requirement IDs (`FR-*`, `NFR-*`, `AC-*`) that issues, specs, and pull requests cite. Decisions are recorded as ADRs in [`docs/decisions/`](decisions/README.md) (referenced here as `DEC-nn`). How work is run (issues, specs, pull requests, delivery notes, phase gates) is in [`AGENTS.md`](../AGENTS.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md); implementation details are in [`docs/backlog/specs/`](backlog/specs/).
 
@@ -55,7 +55,7 @@ docs/
   mockups/
   decisions/      # architecture decision records, one per DEC-nn
   api/            # agent API spec, JSON Schemas, example payloads
-server/             # Rails server and dashboard
+server/           # Rails server and dashboard
 agent/            # Rust agent
 ```
 

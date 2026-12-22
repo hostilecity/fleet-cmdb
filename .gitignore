@@ -39,6 +39,9 @@ server/coverage/
 server/node_modules/
 server/public/assets/
 
+# The server's folder before #500, left in a clone with its logs, storage and settings
+/cmdb/
+
 # Rust (agent/)
 agent/target/
 **/*.rs.bk

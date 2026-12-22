@@ -15,23 +15,27 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 
 The owner does this once, after the change above is deployed. **Never create a new repository called `fleet-cmdb`:** it would end GitHub's redirects, and the server, the install commands and op-works would then ask the new, empty one.
 
-1. Check that no workflow is running (**Actions**), above all no Deploy or Agent release.
-2. **Settings > General > Repository name:** `fleet-security`, then **Rename**. Environments, secrets, variables, rulesets, branch protection, releases and issues stay with the repository.
-3. On each clone: `git remote set-url origin https://github.com/hostilecity/fleet-security.git`.
-4. Check, in this order:
+1. **Have two pull requests written, reviewed and green, but not merged:**
+   - **here**, the follow-up that names the new repository: the install page and guide, the release import's default, the release docs and the backup unit;
+   - **in op-works**, its console's list of agent releases, and its install scripts. The list comes from `api.github.com` and follows no redirect, so from the rename until this is deployed the console refuses to install the agent on a VM. Agents already installed are not affected.
+2. Check that no workflow is running (**Actions**), above all no Deploy or Agent release.
+3. **Settings > General > Repository name:** `fleet-security`, then **Rename**. Environments, secrets, variables, rulesets, branch protection, releases and issues stay with the repository.
+4. Merge the op-works pull request and deploy it.
+5. Make the first two checks below, then merge the follow-up here. Its deploy is the third.
+6. On each clone: `git remote set-url origin https://github.com/hostilecity/fleet-security.git`.
+7. The checks, in this order:
 
    | Check | Expected | If not |
    |---|---|---|
    | **Settings > Actions > Runners** | The self-hosted runner is Idle | GitHub does not document this case. Remove the runner and register it again for the new address, with the same labels |
-   | **Actions > Deploy > Run workflow** on `main` | Green, and `/health` as before | The app is still the old one: read the failed step |
    | **Settings > Environments, Rules, Branches** | `production` and `release`, the `agent-v*` tag ruleset, and `main`'s required checks are there | Set them again ([docs/releases.md](../releases.md#repository-settings-the-release-relies-on)) |
-   | `curl -fsSLo /dev/null -w '%{http_code}\n' https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/agent-v0.2.0/agent/release-keys/current.pub`, then the same with `fleet-security` | `200` twice | If only the new name answers, installs fail until the server names it: merge the follow-up below at once |
-   | **Agents**: import a release the server does not have yet | Imported | Set `FLEET_RELEASE_REPOSITORY=hostilecity/fleet-security` in the variable `FLEET_EXTRA_SETTINGS`, then deploy |
+   | The follow-up's **Deploy** run on `main` | Green, and `/health` as before | The app is still the old one: read the failed step |
+   | `curl -fsSLo /dev/null -w '%{http_code}\n' https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/agent-v0.2.0/agent/release-keys/current.pub`, then the same with `fleet-security` | `200` twice | If the old name fails, only older copies of the install commands are affected: once the follow-up is deployed, the server uses the new one |
+   | **Agents**: import a release the server does not have yet | Imported | The page says why. If `FLEET_RELEASE_REPOSITORY` is set in the variable `FLEET_EXTRA_SETTINGS`, it must name the new repository |
    | `gh attestation verify <0.2.0 binary> --repo hostilecity/fleet-cmdb` | Verified ([docs/releases.md](../releases.md#verifying-a-download-by-hand)) | Report it on #500 |
    | An agent update on one VM | The new version is confirmed | Agents update from your server, never from GitHub: look at the rollout |
 
-5. Merge a small follow-up that names the new repository: `SOURCE_REPOSITORY` in `server/app/services/releases.rb`, the default of `FLEET_RELEASE_REPOSITORY`, the install page and its specs, `install-agent.md`, `docs/releases.md`, `configuration.md`, the workflow's comment, and the backup unit's `Documentation=`.
-6. **Change op-works the same day.** Its console lists the agent's releases from `api.github.com` and follows no redirect, so it refuses to install the agent on a VM from the rename until it names the new repository. Agents already installed are not affected.
+8. Optional: the name on Google's sign-in screen. In the Google Cloud console, open **Google Auth Platform > Branding** (it was "OAuth consent screen") of the project the server's client ID belongs to, and set **App name** to `Fleet Security`. Only the owner can: it is not in this repository, and sign-in works whatever it says.
 
 ## The baseline of each host, and its filter (#388)
 
