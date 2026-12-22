@@ -104,6 +104,10 @@ class HostSummary
   # and goes by what its checks wait for.
   def waiting_for_new_machine? = vulnerability_evaluation ? vulnerability_evaluation.reason == HostEvidence::REASON : reenrolled?
 
+  # When the findings of a host not evaluated now were last checked, and as which profile (#447): [time, profile], or nil
+  # while it is evaluated and when that time is not stored. From the row already loaded: no query.
+  def kept_from = (vulnerability_evaluation&.kept_from unless vulnerabilities_evaluated?)&.then { |from| from if from.first }
+
   # Why the host is not evaluated, for its tiles: the off-profile reason, else its last matching run's, else nil.
   def not_evaluated_reason = off_profile_reason || vulnerability_evaluation&.detail || (HostEvidence::DETAIL if waiting_for_new_machine?)
 

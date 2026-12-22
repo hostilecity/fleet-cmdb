@@ -120,6 +120,10 @@ The deploy shows itself as above: the container logs `fleet-cmdb upgrade step ne
 
 A server without the guard (development, CI, or one where the step was never run) needs nothing: the migration runs at container start as usual. `spec/db/audit_guard_spec.rb` runs these exact statements from this page against an installed guard.
 
+## Kept findings show when they were last checked (#447)
+
+**No step.** Migration `20261221447001` adds `host_vulnerability_evaluations.kept_from_at` and `kept_from_ecosystem`, nullable columns with no default, so no row is rewritten; it gives up if its lock is not granted within 3 s. There is no backfill: a host that was already not evaluated at the upgrade keeps saying "from its last evaluation", since that time was not stored. **Rolling back:** the older code ignores the columns. `bin/rails db:migrate:down VERSION=20261221447001` before deploying the older image drops them.
+
 ## Re-matching only the hosts whose chunk verdicts changed (#273)
 
 Nothing to do. The migration `AddVerdictsVersionToChunkEvaluations` adds `chunk_evaluations.verdicts_version` with a constant default, then attaches its sequence, so the table is not rewritten. Then it builds one index. On 1.8 million rows (ADR 0028's count at a million hosts) the column took 20 ms and the index 0.4 s. `CreateAdvisoryRunSets` adds an empty table.
