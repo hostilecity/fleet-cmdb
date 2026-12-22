@@ -229,4 +229,35 @@ RSpec.describe Advisories::Import do
     ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { import_advisories(osv_record(id: "DSA-1-1")) }
     expect(sql.first(3).join).to include("pg_advisory_xact_lock")
   end
+
+  # #485: such an entry's content cannot be searched for a name, so it may be any ecosystem's of the feed.
+  describe "an archive entry that could not be read at all" do
+    let(:good) { osv_record(id: "DEBIAN-CVE-2026-94851", package: "openssl", fixed: "3.5.1-1") }
+
+    def import_zip(path, **options) = Advisories::Import.new(origin: options.key?(:feed) ? "feed" : "file", source: "all.zip", full: true, **options).call(Advisories::Reader.new(path))
+
+    def refused = Advisories::Freshness.statuses.to_h { |status| [ status.ecosystem, status.refused ] }
+
+    it "counts against every ecosystem of the import's feed, and no other's, and still skips the sweep" do
+      import_zip(osv_zip("a.json" => good, "gone.json" => osv_record(id: "DEBIAN-CVE-2026-94852", package: "curl")), feed: "debian")
+      expect(refused).to eq("Debian:13" => 0, "Ubuntu:26.04:LTS" => 0)
+      %i[damaged_zip understated_zip].each do |broken|
+        import = import_zip(send(broken, { "a.json" => "x" * 5_000, "b.json" => good }), feed: "debian").import
+        all = Advisories::Feeds.ecosystems("debian")
+        expect(import.counts).to include("malformed" => 1, "unreadable" => 1, "oversized" => 0, "absent" => 0, "malformed_by_ecosystem" => all.index_with(1))
+        expect(import.problems).to eq([ { "location" => "a.json", "id" => nil, "problem" => "could not be read from the archive", "ecosystems" => all } ])
+        expect(refused).to eq("Debian:13" => 1, "Ubuntu:26.04:LTS" => 0)
+      end
+      import_zip(osv_zip("a.json" => good), feed: "debian", allowed_withdrawals: { "Debian:13" => 1 })
+      expect(refused).to eq("Debian:13" => 0, "Ubuntu:26.04:LTS" => 0) # the next full import reads everything
+    end
+
+    it "counts against the feed an upload turns out to be of, and in the total alone when no record names one" do
+      import = import_zip(damaged_zip("a.json" => "x" * 5_000, "b.json" => good)).import
+      expect(import).to have_attributes(feed: "debian", counts: include("malformed_by_ecosystem" => Advisories::Feeds.ecosystems("debian").index_with(1)))
+      import = import_zip(damaged_zip("a.json" => "x" * 5_000)).import
+      expect(import.feed).to be_nil
+      expect(import.counts).to include("malformed" => 1, "unreadable" => 1).and(satisfy { |counts| !counts.key?("malformed_by_ecosystem") })
+    end
+  end
 end

@@ -34,6 +34,26 @@ module AdvisoryHelpers
     path
   end
 
+  # osv_zip with its first entry's compressed bytes overwritten, so it cannot be decompressed.
+  def damaged_zip(entries)
+    osv_zip(entries).tap do |path|
+      bytes = path.binread
+      from = 30 + bytes[26, 4].unpack("v2").sum # after the local header, the name and the extra field
+      bytes[from, 8] = "\xFF".b * 8
+      path.binwrite(bytes)
+    end
+  end
+
+  # osv_zip with its first entry declaring one byte, in the local header and the central directory.
+  def understated_zip(entries)
+    osv_zip(entries).tap do |path|
+      bytes = path.binread
+      bytes[22, 4] = [ 1 ].pack("V")
+      bytes[bytes.index("PK\x01\x02".b) + 24, 4] = [ 1 ].pack("V")
+      path.binwrite(bytes)
+    end
+  end
+
   # Stores a dpkg package report for an enrolled host through PackageRecorder, as the endpoint does. packages:
   # [[name, version, source], ...] (amd64), or full Hashes.
   def report_packages(host, packages, manager: "dpkg", unsupported_reason: nil, skipped: nil)

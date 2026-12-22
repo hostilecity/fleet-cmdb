@@ -46,10 +46,13 @@ RSpec.describe Advisories::Reader do
     expect { entries(zip) }.to raise_error(Advisories::Unreadable, "all.zip holds more than 0 GiB of JSON")
   end
 
-  it "reports an entry that cannot be decompressed as a problem" do
-    zip = osv_zip("a.json" => "{}")
-    allow_any_instance_of(Zip::Entry).to receive(:get_input_stream).and_raise(Zlib::DataError, "invalid stored block lengths")
-    expect(entries(zip).sole).to have_attributes(location: "a.json", bytes: nil, problem: "could not be read from the archive")
+  # Real archives, damaged as a hostile or broken one would be (#485), beside a good entry.
+  it "reports an entry that cannot be decompressed, or that holds more than it declares, as one it could not read at all" do
+    { damaged_zip("a.json" => "x" * 5_000, "b.json" => "{}") => "undecompressable", understated_zip("a.json" => "x" * 5_000, "b.json" => "{}") => "understates its size" }.each do |zip, what|
+      bad, good = entries(zip)
+      expect(bad).to have_attributes(location: "a.json", bytes: nil, named: nil, oversized: false, unreadable?: true, problem: "could not be read from the archive"), what
+      expect(good).to have_attributes(location: "b.json", bytes: "{}", unreadable?: false), what
+    end
   end
 
   it "is an Enumerable that can be read lazily" do

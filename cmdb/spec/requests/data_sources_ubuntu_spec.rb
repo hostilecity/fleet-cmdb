@@ -145,6 +145,19 @@ RSpec.describe "Data sources for the Ubuntu feed", :signed_in, type: :request do
     expect(page.at_css("#refused_ubuntu_26_04_lts")).to be_nil
   end
 
+  # #485: such an entry may name any release of its feed, so the notice does not say it names this one.
+  it "says an entry that could not be read at all counts for every release its feed covers" do
+    path = damaged_zip("DSA-9001-1.json" => "x" * 5_000, "b.json" => osv_record(id: "DSA-9002-1"))
+    Advisories::Import.new(origin: "feed", source: "all.zip", full: true, feed: "debian").call(Advisories::Reader.new(path))
+    get "/data-sources"
+    expect(page.at_css("#refused_debian_13").text.squish).to include(
+      "1 Debian 13 (trixie) record could not be read; findings may be missing.",
+      "refused 1 record that names or may name Debian:13 (DSA-9001-1), as malformed or over the feed's limits. " \
+      "1 record could not be read at all, so it counts for every release this feed covers. Hosts' findings for them are missing until a full import reads them."
+    )
+    expect(page.at_css("#refused_ubuntu_26_04_lts")).to be_nil
+  end
+
   # Review of #423: the count is the last full import's *of the ecosystem*, and each notice names only its own records.
   it "keeps an ecosystem's refused count until a full import of that ecosystem, and names each ecosystem's own records", withdrawal_guard: { share: 1.0, min_records: 0 } do
     stub_const("Advisories::TarXzReader::UBUNTU_OSV", Advisories::TarXzReader::UBUNTU_OSV.with(record_bytes: 16.kilobytes))

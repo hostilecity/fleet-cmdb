@@ -32,7 +32,8 @@ module Advisories
   # - Livepatch notices (LSN-..., decided here 4) are skipped: counted as skipped_lsn when they name a kept ecosystem, never
   #   as malformed. A refused record (malformed, or oversized: over the reader's bytes or values cap) is also counted per
   #   kept ecosystem it names (malformed_by_ecosystem), which Data sources shows as an error and the host tier as "not
-  #   fully checked" (honesty rule 9); one that names none is counted in malformed only.
+  #   fully checked" (honesty rule 9); one that names none is counted in malformed only. An archive entry that could not be read at all
+  #   (counted as unreadable too) may name any of them, so it counts against every ecosystem of the import's feed (#485).
   #
   # The result's changed_packages, { "Debian:13" => ["openssl"] }, names every package an added, changed,
   # or withdrawn advisory affects or affected; VulnerabilityMatchJob re-matches them once the import commits (P2-S11).
@@ -164,6 +165,7 @@ module Advisories
       started_at = Time.current
       @counts = COUNTS.index_with(0)
       @problems = []
+      @unreadable = [] # the problems of the entries that could not be read at all, among those listed
       @changed = Changed.new
       @refilled = {}
       @lost = Hash.new { |hash, ecosystem| hash[ecosystem] = Set.new }
@@ -204,6 +206,7 @@ module Advisories
         end
         store(batch) if batch.any?
         check_deadline!
+        count_unreadable!
         reader_stats(reader)
         drop_held!
         sweep_absent if @full && @counts["malformed"].zero?
@@ -261,14 +264,30 @@ module Advisories
     rescue Record::Malformed => e
       @counts["malformed"] += 1
       @counts["oversized"] += 1 if entry.oversized
+      @counts["unreadable"] = @counts.fetch("unreadable", 0) + 1 if entry.unreadable?
       named = entry.named || (entry.bytes ? @needles.filter_map { |ecosystem, needle| ecosystem if entry.bytes.include?(needle) } : [])
-      if named.any?
-        by = (@counts["malformed_by_ecosystem"] ||= {})
-        named.each { |ecosystem| by[ecosystem] = by.fetch(ecosystem, 0) + 1 }
-      end
+      count_malformed(named, 1) if named.any?
       # ecosystems: the kept ecosystems the record names, so Data sources lists it only under its own (review of #423).
-      @problems << { "location" => entry.location, "id" => id_of(entry), "problem" => e.message }.merge(named.any? ? { "ecosystems" => named } : {}) if @problems.size < PROBLEM_LIMIT
+      return if @problems.size >= PROBLEM_LIMIT
+
+      @problems << { "location" => entry.location, "id" => id_of(entry), "problem" => e.message }.merge(named.any? ? { "ecosystems" => named } : {})
+      @unreadable << @problems.last if entry.unreadable?
       nil
+    end
+
+    def count_malformed(ecosystems, count)
+      by = (@counts["malformed_by_ecosystem"] ||= {})
+      ecosystems.each { |ecosystem| by[ecosystem] = by.fetch(ecosystem, 0) + count }
+    end
+
+    # The entries that could not be read at all, against every ecosystem of the feed (#485), once every record is read: only
+    # then is an upload's feed known. One whose records name no feed is counted in malformed only, and is no feed's import.
+    def count_unreadable!
+      return unless @feed && @counts["unreadable"]
+
+      ecosystems = Feeds.ecosystems(@feed)
+      count_malformed(ecosystems, @counts["unreadable"])
+      @unreadable.each { |problem| problem["ecosystems"] = ecosystems }
     end
 
     # The members a tar.xz reader skipped (links, devices, unsafe paths, other files), when it skipped any.

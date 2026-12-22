@@ -13,9 +13,12 @@ module Advisories
   # #129): 256 KiB a document, 200,000 documents, and 512 MiB of JSON in all.
   class Reader
     # named: for an entry refused before it was parsed (too large), the kept ecosystems whose names appear in the bytes
-    # read, so the import can count it per ecosystem (ADR 0036 honesty rule 9); oversized: refused for its size.
+    # read, so the import can count it per ecosystem (ADR 0036 honesty rule 9); oversized: refused for its size. Neither
+    # bytes nor named: it could not be read at all, so nothing says which ecosystems it names (unreadable?, #485).
     Entry = Data.define(:location, :bytes, :problem, :named, :oversized) do
       def initialize(location:, bytes:, problem:, named: nil, oversized: false) = super
+
+      def unreadable? = bytes.nil? && named.nil?
     end
 
     # record_bytes: the largest document; entries: the most documents; total_bytes: the most JSON read in all.

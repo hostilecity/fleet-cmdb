@@ -74,9 +74,12 @@ module DataSourcesHelper
     names = own.filter_map { |p| p["id"] || File.basename(p["location"].to_s, ".json").presence }.first(2)
     more = refused - names.size
     listed = names.any? ? " (#{[ *names, ("#{more} more" if more.positive?) ].compact.to_sentence})" : ""
+    # An entry that could not be read at all counts against every ecosystem of its feed (#485), so it is not said to name this one.
+    unreadable = import.counts["unreadable"].to_i
+    whole = "#{pluralize(number_with_delimiter(unreadable), 'record')} could not be read at all, so #{unreadable == 1 ? 'it counts' : 'they count'} for every release this feed covers. " if unreadable.positive?
     [ "#{pluralize(number_with_delimiter(refused), "#{Ecosystems.display_name(ecosystem) || ecosystem} record")} could not be read; findings may be missing.",
-      "The last full #{import_feed_name(import)} import (#{utc(import.finished_at)}) refused #{pluralize(number_with_delimiter(refused), 'record')} naming " \
-      "#{ecosystem}#{listed}, as malformed or over the feed's limits. Hosts' findings for them are missing until a full import reads them. " \
+      "The last full #{import_feed_name(import)} import (#{utc(import.finished_at)}) refused #{pluralize(number_with_delimiter(refused), 'record')} #{unreadable.positive? ? "that #{refused == 1 ? 'names' : 'name'} or may name" : 'naming'} " \
+      "#{ecosystem}#{listed}, as malformed or over the feed's limits. #{whole}Hosts' findings for them are missing until a full import reads them. " \
       "The feed's limits are in docs/operations/configuration.md." ]
   end
 

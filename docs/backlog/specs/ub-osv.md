@@ -42,7 +42,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 - **CVE ids** come from UB-CVE-IDS's rule, which every site uses before this issue lands: a USN whose `upstream` is `UBUNTU-CVE-2026-5704` joins `CVE-2026-5704` in the import's CVE changes, KEV, EPSS, the triage store and decisions. This issue adds a spec over UB-SPIKE's real USN fixture.
 - **Severity:** CVSS v3 first (ADR 0011), else the `Ubuntu` priority entry (`negligible` normalised to `low`), with the raw value kept. CVSS v4 is not parsed (VT-M2).
 - **Withdrawal guard:** already per ecosystem. A full Ubuntu import never sweeps a Debian ecosystem (spec).
-- **Oversized or malformed records** are counted per ecosystem. When the last full import of an ecosystem had any, Data sources shows an error ("N records could not be read; findings may be missing"), and the host tier qualifier says "not fully checked" (ADR 0036, honesty rule 9).
+- **Oversized or malformed records** are counted per ecosystem. When the last full import of an ecosystem had any, Data sources shows an error ("N records could not be read; findings may be missing"), and the host tier qualifier says "not fully checked" (ADR 0036, honesty rule 9). An archive entry that could not be read at all (it does not decompress, or holds more than it declares) names nothing that can be searched for, so it counts against every ecosystem of its feed, and the notice says so (#485).
 - **Attribution:** Data sources names Canonical's Ubuntu Security Notices as the source, with the licence UB-SPIKE recorded.
 
 ## Test notes
