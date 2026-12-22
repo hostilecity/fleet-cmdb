@@ -6,27 +6,30 @@
 //! Every enabled binary (`deb`) entry of `/etc/apt/sources.list` and `/etc/apt/sources.list.d/`, in the
 //! one-line and the deb822 form, as `<host> <suite> <components>`: one string for each URI and suite. A file
 //! apt would ignore for its name is ignored. A source that is not fetched over HTTP(S) or FTP has no archive
-//! host, so its method is part of the name: `file:`, `cdrom:`, `mirror+file:`, `mirror+http:example.lan`.
-//! A user name and password in a URI never leave the parser, and no reason quotes a line.
+//! host, so its method is part of the name: `file:`, `cdrom:`, `s3:`, `mirror+http:example.lan`. A user name
+//! and password in a URI never leave the parser ([`super::apt_uri`]): a source that can be read in two ways
+//! makes the fact unreadable, and no reason quotes a line.
 //!
 //! # `apt.vendor_packages`
 //!
 //! The installed packages whose exact name, architecture and version one of the manifest's repositories for
 //! this distribution offers, as `<name> <arch> <version> <repository host>`. The manifest gives a
 //! repository's host, path, suite and components ([`Repository`], each checked); the agent builds the name
-//! apt gives its index under `/var/lib/apt/lists/` from them and opens only those files. Each is streamed: at
-//! most [`MAX_INDEX_BYTES`], lines over [`crate::fsx::MAX_LINE`] skipped, and only the three fields wanted kept.
+//! apt gives its index under `/var/lib/apt/lists/` from them and opens only those files. Each is streamed, at
+//! most [`MAX_INDEX_BYTES`]. What is held does not grow with the index (review of #497): one line, three
+//! fields of one package ([`MAX_FIELD`]), and of what it offers only the packages this host has installed.
 //!
 //! A repository that is switched on but has never been fetched is `unreadable`, not "no packages": without
 //! its index nobody can tell. So is a compressed index, which this agent does not read.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json;
 
 use super::manifest::{FactType, ManifestFact, Repository};
-use super::{Ctx, Outcome, io_reason};
+use super::{Ctx, Outcome, apt_uri, io_reason};
 
 const MAIN: &str = "/etc/apt/sources.list";
 const PARTS: &str = "/etc/apt/sources.list.d";
@@ -36,11 +39,14 @@ const MAX_PARTS: usize = 512;
 /// PGDG's index for one suite was 1.3 MB compressed on 2026-12-22 (UB-SPIKE).
 pub const MAX_INDEX_BYTES: u64 = 64 * 1024 * 1024;
 
+/// The longest `Package`, `Version` or `Architecture` line looked at: no installed package has a longer one.
+const MAX_FIELD: usize = 1024;
+
 pub const SOURCES_KEYS: &[(&str, FactType)] = &[("apt.sources", FactType::StringList)];
 pub const VENDOR_KEYS: &[(&str, FactType)] = &[("apt.vendor_packages", FactType::StringList)];
 
-/// What an index offers: name, architecture, version.
-type Offers = HashSet<(String, String, String)>;
+/// Packages by name, architecture and version.
+type Packages = HashSet<(String, String, String)>;
 
 /// One enabled archive: a URI with one suite.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,25 +98,28 @@ pub fn sources(ctx: &Ctx) -> Result<Vec<Entry>, String> {
     }
     let mut entries = Vec::new();
     if let Some(text) = main {
-        entries.extend(one_line(&text).map_err(|line| malformed(MAIN, line))?);
+        entries.extend(parse(MAIN, &text)?);
     }
     for name in parts.unwrap_or_default() {
         let path = format!("{PARTS}/{name}");
-        let parse = match name.rsplit_once('.') {
-            _ if !counts(&name) => continue,
-            Some((_, "list")) => one_line,
-            Some((_, "sources")) => deb822,
-            _ => continue,
-        };
+        if !counts(&name) || !(name.ends_with(".list") || name.ends_with(".sources")) {
+            continue;
+        }
         // Listed a moment ago, so a missing file is a dangling link or a race: not known, not empty.
         let text = read_text(ctx, &path)?.ok_or_else(|| format!("{path} does not exist"))?;
-        entries.extend(parse(&text).map_err(|line| malformed(&path, line))?);
+        entries.extend(parse(&path, &text)?);
     }
     Ok(entries)
 }
 
-fn malformed(path: &str, line: usize) -> String {
-    format!("{path} line {line} could not be parsed")
+/// The enabled entries of one file, in the form its name says, or which line is not understood.
+pub(super) fn parse(path: &str, text: &str) -> Result<Vec<Entry>, String> {
+    let entries = if path.ends_with(".sources") {
+        deb822(text)
+    } else {
+        one_line(text)
+    };
+    entries.map_err(|line| format!("{path} line {line} could not be parsed"))
 }
 
 /// The file names apt reads in a parts directory: letters, digits, `_`, `-` and `.`, not hidden.
@@ -135,9 +144,14 @@ fn read_text(ctx: &Ctx, path: &str) -> Result<Option<String>, String> {
 fn one_line(text: &str) -> Result<Vec<Entry>, usize> {
     let mut entries = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        let line = line.split('#').next().unwrap_or("").trim();
+        let (line, comment) = line.split_once('#').unwrap_or((line, ""));
+        let line = line.trim();
         if line.is_empty() {
             continue;
+        }
+        // Not a comment but the rest of a URI whose password holds a `#`, perhaps.
+        if apt_uri::has_at(comment) {
+            return Err(index + 1);
         }
         let entry = one_line_entry(line).ok_or(index + 1)?;
         entries.extend(entry);
@@ -179,6 +193,9 @@ fn deb822(text: &str) -> Result<Vec<Entry>, usize> {
         }
         if line.trim().is_empty() {
             if !fields.is_empty() {
+                if fields.iter().any(|(name, value)| astray(name, value)) {
+                    return Err(first);
+                }
                 entries.extend(stanza(&std::mem::take(&mut fields)).ok_or(first)?);
             }
             continue;
@@ -197,6 +214,41 @@ fn deb822(text: &str) -> Result<Vec<Entry>, usize> {
         fields.insert(last.clone(), value.trim().to_owned());
     }
     Ok(entries)
+}
+
+/// sources.list(5)'s fields.
+const FIELDS: &[&str] = &[
+    "types",
+    "uris",
+    "suites",
+    "components",
+    "enabled",
+    "architectures",
+    "languages",
+    "targets",
+    "pdiffs",
+    "by-hash",
+    "allow-insecure",
+    "allow-weak",
+    "allow-downgrade-to-insecure",
+    "trusted",
+    "signed-by",
+    "check-valid-until",
+    "valid-until-min",
+    "valid-until-max",
+    "check-date",
+    "date-max-future",
+    "inrelease-path",
+    "snapshot",
+    "include",
+    "exclude",
+];
+
+/// A line apt has no field for, with an `@`: perhaps the rest of a URI whose password holds a line break.
+fn astray(name: &str, value: &str) -> bool {
+    !FIELDS.contains(&name)
+        && !name.starts_with("x-")
+        && (apt_uri::has_at(name) || apt_uri::has_at(value))
 }
 
 fn stanza(fields: &HashMap<String, String>) -> Option<Vec<Entry>> {
@@ -219,6 +271,10 @@ fn stanza(fields: &HashMap<String, String>) -> Option<Vec<Entry>> {
     if !types.contains(&"deb") {
         return Some(Vec::new());
     }
+    // Several URIs, or one whose password holds a blank: only a person can tell.
+    if uris.len() > 1 && uris.iter().any(|uri| apt_uri::has_at(uri)) {
+        return None;
+    }
     let components: Vec<String> = words("components")
         .iter()
         .map(|c| (*c).to_owned())
@@ -236,32 +292,20 @@ fn is_no(value: &str) -> bool {
         .any(|no| value.eq_ignore_ascii_case(no))
 }
 
-/// `None` when the URI has no method, or when components are missing where apt requires them.
+/// `None` when the URI does not say one place only ([`apt_uri::place`]), when a word has a character no archive
+/// uses, or when components are missing where apt requires them.
 fn entry(uri: &str, suite: &str, components: Vec<String>) -> Option<Entry> {
-    let (method, rest) = uri.split_once(':')?;
-    // A suite that ends in a slash is an exact path and takes no components; any other needs one.
-    if method.is_empty() || suite.ends_with('/') != components.is_empty() {
+    let (host, path) = apt_uri::place(uri)?;
+    if !apt_uri::plain_word(suite) || !components.iter().all(|c| apt_uri::plain_word(c)) {
         return None;
     }
-    let method = method.to_ascii_lowercase();
-    let (authority, path) = match rest.strip_prefix("//") {
-        Some(rest) => rest.split_once('/').unwrap_or((rest, "")),
-        None => ("", rest),
-    };
-    // Everything up to the last `@` is a user name and password.
-    let host = authority
-        .rsplit('@')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let host = match method.as_str() {
-        "http" | "https" | "ftp" if host.is_empty() => return None,
-        "http" | "https" | "ftp" => host,
-        _ => format!("{method}:{host}"),
-    };
+    // A suite that ends in a slash is an exact path and takes no components; any other needs one.
+    if suite.ends_with('/') != components.is_empty() {
+        return None;
+    }
     Some(Entry {
         host,
-        path: path.trim_matches('/').to_owned(),
+        path,
         suite: suite.to_owned(),
         components,
     })
@@ -285,7 +329,9 @@ fn vendor_packages(ctx: &Ctx, fact: &ManifestFact) -> Result<BTreeSet<String>, S
             .ok_or_else(|| format!("the manifest names no repositories for {distribution}"))?,
     };
     let sources = ctx.apt_sources().as_ref().map_err(Clone::clone)?;
-    let mut offers: Vec<(Offers, &str)> = Vec::new();
+    let mut installed: Option<Arc<Packages>> = None;
+    let mut lines = BTreeSet::new();
+    let mut named = Packages::new();
     for repository in repositories {
         for component in &repository.components {
             let enabled = sources.iter().any(|s| {
@@ -294,37 +340,47 @@ fn vendor_packages(ctx: &Ctx, fact: &ManifestFact) -> Result<BTreeSet<String>, S
                     && s.suite == repository.suite
                     && s.components.contains(component)
             });
-            let index = index(ctx, repository, component, enabled)?;
-            if !index.is_empty() {
-                offers.push((index, &repository.host));
+            let offered = offered(ctx, repository, component, enabled, &mut installed)?;
+            // The first repository that offers it.
+            for package in offered.difference(&named) {
+                let (name, architecture, version) = package;
+                lines.insert(format!(
+                    "{name} {architecture} {version} {}",
+                    repository.host
+                ));
             }
+            named.extend(offered);
         }
     }
-    if offers.is_empty() {
-        return Ok(BTreeSet::new());
-    }
-    let packages = ctx.packages().as_ref().map_err(Clone::clone)?;
-    Ok(packages
-        .iter()
-        .filter_map(|p| {
-            let key = (p.name.clone(), p.architecture.clone(), p.version.clone());
-            let (_, host) = offers.iter().find(|(index, _)| index.contains(&key))?;
-            Some(format!(
-                "{} {} {} {host}",
-                p.name, p.architecture, p.version
-            ))
-        })
-        .collect())
+    Ok(lines)
 }
 
-/// What one component of a repository offers this host: its amd64 index and, where the repository has a
-/// separate one, its index of architecture-independent packages.
-fn index(
+/// The installed packages, listed only once an index is there to compare them with.
+fn installed_packages(
+    ctx: &Ctx,
+    installed: &mut Option<Arc<Packages>>,
+) -> Result<Arc<Packages>, String> {
+    if installed.is_none() {
+        let packages = ctx.packages().as_ref().map_err(Clone::clone)?;
+        *installed = Some(Arc::new(
+            packages
+                .iter()
+                .map(|p| (p.name.clone(), p.architecture.clone(), p.version.clone()))
+                .collect(),
+        ));
+    }
+    Ok(installed.clone().unwrap_or_default())
+}
+
+/// The installed packages that one component of a repository offers: in its amd64 index and, where the
+/// repository has a separate one, its index of architecture-independent packages.
+fn offered(
     ctx: &Ctx,
     repository: &Repository,
     component: &str,
     enabled: bool,
-) -> Result<Offers, String> {
+    installed: &mut Option<Arc<Packages>>,
+) -> Result<Packages, String> {
     let base = [&repository.host, &repository.path]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -335,15 +391,24 @@ fn index(
         "{LISTS}/{base}_dists_{}",
         repository.suite.replace('/', "_")
     );
-    let mut offered = HashSet::new();
+    let offered = Arc::new(Mutex::new(Packages::new()));
     let mut found = false;
     for architecture in ["amd64", "all"] {
         let path = format!("{release}_{component}_binary-{architecture}_Packages");
-        match ctx.filter_lines(&path, MAX_INDEX_BYTES, wanted_field) {
-            Ok(kept) => {
-                parse_index(&kept, &mut offered);
-                found = true;
+        let read = match ctx.stat(&path) {
+            Ok(_) => {
+                let mut index =
+                    Index::new(installed_packages(ctx, installed)?, Arc::clone(&offered));
+                ctx.each_line(
+                    &path,
+                    MAX_INDEX_BYTES,
+                    Box::new(move |line| index.line(line)),
+                )
             }
+            Err(e) => Err(e),
+        };
+        match read {
+            Ok(()) => found = true,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 if ["lz4", "gz", "xz", "zst", "bz2"]
                     .iter()
@@ -369,34 +434,84 @@ fn index(
             repository.host, repository.suite
         ));
     }
+    let offered = std::mem::take(&mut *offered.lock().unwrap_or_else(PoisonError::into_inner));
     Ok(offered)
 }
 
-/// The index lines kept: the three fields that identify a package, and the blank line between packages.
-fn wanted_field(line: &[u8]) -> bool {
-    line.is_empty()
-        || [&b"Package:"[..], b"Version:", b"Architecture:"]
-            .iter()
-            .any(|field| line.starts_with(field))
+/// Reads an index line by line, holding the three fields of the package it is in.
+struct Index {
+    installed: Arc<Packages>,
+    offered: Arc<Mutex<Packages>>,
+    name: Option<String>,
+    version: Option<String>,
+    architecture: Option<String>,
 }
 
-fn parse_index(kept: &[u8], offered: &mut Offers) {
-    let (mut name, mut version, mut architecture) = (None, None, None);
-    for line in kept.split(|b| *b == b'\n').chain([&b""[..]]) {
-        let Ok(line) = std::str::from_utf8(line) else {
-            continue;
-        };
-        match line.split_once(':') {
-            Some(("Package", value)) => name = Some(value.trim().to_owned()),
-            Some(("Version", value)) => version = Some(value.trim().to_owned()),
-            Some(("Architecture", value)) => architecture = Some(value.trim().to_owned()),
-            _ => {
-                if let (Some(n), Some(v), Some(a)) =
-                    (name.take(), version.take(), architecture.take())
-                {
-                    offered.insert((n, a, v));
-                }
+impl Index {
+    fn new(installed: Arc<Packages>, offered: Arc<Mutex<Packages>>) -> Self {
+        Self {
+            installed,
+            offered,
+            name: None,
+            version: None,
+            architecture: None,
+        }
+    }
+
+    /// One line, or an empty one after the last.
+    fn line(&mut self, line: &[u8]) {
+        if line.is_empty() {
+            self.package();
+            return;
+        }
+        for (field, held) in [
+            (&b"Package:"[..], &mut self.name),
+            (b"Version:", &mut self.version),
+            (b"Architecture:", &mut self.architecture),
+        ] {
+            if let Some(value) = line.strip_prefix(field) {
+                *held = (line.len() <= MAX_FIELD)
+                    .then(|| std::str::from_utf8(value).ok())
+                    .flatten()
+                    .map(|value| value.trim().to_owned());
             }
         }
     }
+
+    fn package(&mut self) {
+        let fields = (
+            self.name.take(),
+            self.architecture.take(),
+            self.version.take(),
+        );
+        if let (Some(name), Some(architecture), Some(version)) = fields {
+            let package = (name, architecture, version);
+            if self.installed.contains(&package) {
+                self.offered
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(package);
+            }
+        }
+    }
+}
+
+/// How many of `installed` the index at `path` offers, read as on a real host.
+#[cfg(test)]
+pub(super) fn offers_of(path: &std::path::Path, installed: &[(&str, &str, &str)]) -> usize {
+    use super::Host;
+    let installed = installed
+        .iter()
+        .map(|(n, a, v)| ((*n).into(), (*a).into(), (*v).into()))
+        .collect();
+    let offered = Arc::new(Mutex::new(Packages::new()));
+    let mut index = Index::new(Arc::new(installed), Arc::clone(&offered));
+    super::host::RealHost::new()
+        .each_line(
+            path,
+            MAX_INDEX_BYTES,
+            Box::new(move |line| index.line(line)),
+        )
+        .unwrap();
+    offered.lock().unwrap().len()
 }

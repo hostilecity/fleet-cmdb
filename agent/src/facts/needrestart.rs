@@ -88,6 +88,10 @@ fn drop_ins(ctx: &Ctx) -> Result<Vec<String>, String> {
         Ok(mut names) => {
             names.retain(|n| n.ends_with(".conf") && !n.starts_with('.'));
             names.sort();
+            // Perl reads it, and this agent cannot open it by a name it does not know.
+            if names.iter().any(|n| n.contains('\u{fffd}')) {
+                return Err(format!("a file name in {DROP_INS} is not UTF-8"));
+            }
             Ok(names)
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),

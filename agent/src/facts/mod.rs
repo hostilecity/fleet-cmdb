@@ -63,6 +63,7 @@
 //! homes, and shells; `sshd -T` output is reduced to the listed keywords.
 
 pub mod apt;
+mod apt_uri;
 #[cfg(test)]
 pub(crate) mod fake;
 pub mod files;
@@ -264,19 +265,19 @@ impl<'a> Ctx<'a> {
             })
     }
 
-    /// [`Host::filter_lines`], within the budget; refuses secret files.
-    pub fn filter_lines(
+    /// [`Host::each_line`], within the budget; refuses secret files.
+    pub fn each_line(
         &self,
         path: &str,
         max_bytes: u64,
-        keep: fn(&[u8]) -> bool,
-    ) -> io::Result<Vec<u8>> {
+        visit: crate::fsx::LineVisitor,
+    ) -> io::Result<()> {
         self.in_time()?;
         if host::is_secret_path(path) {
             return Err(host::refused());
         }
         self.host
-            .filter_lines(std::path::Path::new(path), max_bytes, keep)
+            .each_line(std::path::Path::new(path), max_bytes, visit)
     }
 
     /// No command or filesystem call starts once `stop` is requested (Rust practice review of

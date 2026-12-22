@@ -216,29 +216,266 @@ fn every_form_apt_accepts() {
     }
 }
 
+/// Every part of a report about the sources, in lower case as a host would be.
+fn said(host: &FakeHost) -> String {
+    serde_json::to_string(&facts_of(host))
+        .unwrap()
+        .to_ascii_lowercase()
+}
+
 #[test]
 fn a_password_in_a_source_is_never_reported() {
-    for (name, text) in [
-        ("a.list", "deb https://user:s3cret@a.example.lan/x s main\n"),
+    for (name, text, expected) in [
         (
             "a.list",
-            "deb https://user:s3@cret@a.example.lan/x s main\n",
+            "deb https://zuser:s3cret@a.example.lan/x s main\n",
+            Some("a.example.lan s main"),
         ),
         (
             "a.list",
-            "deb tor+https://user:s3cret@a.example.lan/x s main\n",
+            "deb tor+https://zuser:s3%2Fcret@A.example.lan:8443/x s main\n",
+            Some("tor+https:a.example.lan:8443 s main"),
         ),
-        // Lines that cannot be parsed: the reason names the line, never what it says.
-        ("a.list", "deb https://user:s3cret@a.example.lan/x\n"),
+        (
+            "a.list",
+            "deb https://zuser:s3cret@[2001:DB8::1]:8443/x s main\n",
+            Some("[2001:db8::1]:8443 s main"),
+        ),
+        // The documented form of apt's S3 method (review of #497).
+        (
+            "a.list",
+            "deb s3://AKIAEXAMPLE:[abc/DEF+cret]@s3.example.lan/bucket s main\n",
+            Some("s3: s main"),
+        ),
         (
             "a.sources",
-            "Types: deb\nURIs: https://user:s3cret@a.example.lan\n",
+            "Types: deb\nURIs: s3://AKIAEXAMPLE:[abc/DEF+cret]@s3.example.lan/bucket\nSuites: s\nComponents: main\n",
+            Some("s3: s main"),
         ),
-        ("a.sources", "https//user/s3cret\n"),
+        (
+            "a.list",
+            "deb https://zuser:se/cret@a.example.lan/x s main\n",
+            None,
+        ),
+        (
+            "a.list",
+            "deb https://zuser:s3@cret@a.example.lan/x s main\n",
+            None,
+        ),
+        // The reason names the line, never what it says.
+        ("a.list", "deb https://zuser:s3cret@a.example.lan/x\n", None),
+        (
+            "a.sources",
+            "Types: deb\nURIs: https://zuser:s3cret@a.example.lan\n",
+            None,
+        ),
+        ("a.sources", "https//zuser/s3cret\n", None),
+        // A comment, or a password with blanks and a `#`.
+        (
+            "a.list",
+            "deb https://zuser:31337/x s main #cret@a.example.lan/x s main\n",
+            None,
+        ),
+        // Two sources, or one whose password is `12 https://cret`.
+        (
+            "a.sources",
+            "Types: deb\nURIs: https://zuser:31337 https://cret@a.example.lan\nSuites: s\nComponents: main\n",
+            None,
+        ),
+        (
+            "a.sources",
+            "Types: deb\nURIs: https://zuser:31337\nx:cret@a.example.lan\nSuites: s\nComponents: main\n",
+            None,
+        ),
     ] {
         let host = with_source(name, text);
-        let json = serde_json::to_string(&facts_of(&host)).unwrap();
-        assert!(!json.contains("cret") && !json.contains("user:"), "{text}");
+        match expected {
+            Some(line) => assert_eq!(sources_of(&host), [line], "{text}"),
+            None => assert!(
+                unreadable(&host, "apt.sources").ends_with("could not be parsed"),
+                "{text}"
+            ),
+        }
+        let said = said(&host);
+        for part in ["cret", "zuser", "akia", "abc", "31337"] {
+            assert!(!said.contains(part), "{text}: {part}");
+        }
+    }
+}
+
+/// Every malformed URI this can build from credentials with a special character in them, in both forms of
+/// file: no part of the user name or password is in the report, its reasons included.
+#[test]
+fn no_part_of_any_malformed_credentials_is_reported() {
+    let between = [
+        "",
+        "/",
+        "//",
+        "@",
+        ":",
+        "[",
+        "]",
+        "#",
+        "?",
+        "\\",
+        " ",
+        "\t",
+        " #",
+        " # ",
+        "%2F",
+        "%40",
+        "%2540",
+        "%",
+        "\n",
+        "\n ",
+        "\r",
+        "\u{b}",
+        "\u{a0}",
+        "\u{0}",
+        "é",
+        "'",
+        "\"",
+        " s ",
+        "/x s ",
+        "[/]",
+        "://",
+        " file:",
+        " https://",
+        "$(ARCH)",
+        "_",
+        ".",
+    ];
+    let secrets = ["{0}{a}{1}{b}{2}", "[{0}{a}{1}{b}{2}]", "{0}{a}[{1}]{b}{2}"];
+    let uris = [
+        "{method}{slashes}zqusr:{secret}@mirror.example.lan/debian",
+        "{method}{slashes}{secret}@mirror.example.lan/debian",
+        "{method}{slashes}{secret}:zqusr@mirror.example.lan:8080",
+        "{method}{slashes}zqusr:{secret}%40mirror.example.lan/debian",
+        "{method}{slashes}mirror.example.lan@zqusr:{secret}@/debian",
+    ];
+    let methods = [
+        "http",
+        "HTTPS",
+        "ftp",
+        "s3",
+        "tor+https",
+        "mirror+http",
+        "mirror",
+        "ar+https",
+        "zqscheme",
+        "",
+    ];
+    // Digits first, last and between: they can be read as a port.
+    let parts = [
+        ["31337", "zqkey", "zqend"],
+        ["zqkey", "31337", "zqend"],
+        ["zqkey", "zqend", "31337"],
+    ];
+    let forms = [
+        ("a.list", "deb {uri} s main\n"),
+        ("a.list", "deb [arch=amd64] {uri} s main # why\n"),
+        (
+            "a.sources",
+            "Types: deb\nURIs: {uri}\nSuites: s\nComponents: main\n",
+        ),
+        (
+            "a.sources",
+            "URIs:\n {uri}\nTypes: deb\nComponents: main\nSuites: s\n",
+        ),
+    ];
+    let (mut read, mut refused, mut turn) = (0, 0, 0);
+    let mut check = |name: &str, text: &str| {
+        let mut said = match super::apt::parse(name, text) {
+            Ok(entries) => {
+                read += 1;
+                format!("{entries:?}")
+            }
+            Err(reason) => {
+                refused += 1;
+                reason
+            }
+        };
+        // The whole report, for some of them.
+        if (read + refused) % 5_000 == 0 {
+            said.push_str(&serde_json::to_string(&facts_of(&with_source(name, text))).unwrap());
+        }
+        let said = said.to_ascii_lowercase();
+        for part in ["zq", "31337"] {
+            assert!(!said.contains(part), "{text:?} gives {said}");
+        }
+    };
+    for method in methods {
+        for slashes in ["://", ":/", ":", "//", ":\\\\"] {
+            for uri in uris {
+                for secret in secrets {
+                    for part in parts {
+                        for (n, a) in between.iter().enumerate() {
+                            // Every pair of special characters comes up, each time in other surroundings.
+                            turn += 1;
+                            for b in between.iter().skip(turn % 9).step_by(9) {
+                                let secret = secret
+                                    .replace("{0}", part[0])
+                                    .replace("{1}", part[1])
+                                    .replace("{2}", part[2])
+                                    .replace("{a}", a)
+                                    .replace("{b}", b);
+                                let uri = uri
+                                    .replace("{method}", method)
+                                    .replace("{slashes}", slashes)
+                                    .replace("{secret}", &secret);
+                                let (name, form) = forms[(n + secret.len()) % forms.len()];
+                                check(name, &form.replace("{uri}", &uri));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        read > 1_000 && refused > 50_000,
+        "{read} read, {refused} refused"
+    );
+}
+
+#[test]
+fn a_source_is_named_only_when_its_uri_says_one_place() {
+    let place = |uri: &str| super::apt_uri::place(uri).map(|(place, _)| place);
+    for (uri, expected) in [
+        ("http://Mirror.example.lan/debian/", "mirror.example.lan"),
+        ("https://mirror.example.lan:3142", "mirror.example.lan:3142"),
+        ("http://192.0.2.7/x", "192.0.2.7"),
+        ("http://[2001:db8::7]/x", "[2001:db8::7]"),
+        (
+            "mirror://mirror.example.lan/list",
+            "mirror:mirror.example.lan",
+        ),
+        ("mirror+file:/etc/apt/list@x", "mirror+file:"),
+        ("ar+https://k:v@host/projects/x", "ar+https:"),
+    ] {
+        assert_eq!(place(uri).as_deref(), Some(expected), "{uri}");
+    }
+    for uri in [
+        "http://",
+        "http:///x",
+        "http:mirror.example.lan",
+        "http://-a.example.lan",
+        "http://a..example.lan",
+        "http://a_b.example.lan",
+        "http://a.example.lan:",
+        "http://a.example.lan:99999",
+        "http://a.example.lan:+80",
+        "http://[2001:db8::7",
+        "http://[2001:db8::7]x",
+        "http://[mirror]",
+        "http://a.example.lan/x@y",
+        "http://user:p/w@a.example.lan",
+        "http://user:p?w@a.example.lan",
+        "http://user:p#w@a.example.lan",
+        "http://us[er]@a.example.lan",
+        "secret:x",
+    ] {
+        assert_eq!(place(uri), None, "{uri}");
     }
 }
 
@@ -339,6 +576,35 @@ fn both_vendors_and_an_architecture_independent_package() {
             "postgresql-18 amd64 18.7-1.pgdg26.04+2 apt.postgresql.org",
         ])
     );
+}
+
+/// Only fields that can be an installed package's are held, and a later paragraph does not inherit one.
+#[test]
+fn an_index_with_odd_paragraphs_offers_only_what_it_says() {
+    let good = index(DOCKER);
+    let long = "x".repeat(2_000);
+    let mut odd = format!(
+        "Package: containerd.io\n\nVersion: {long}\nPackage: {long}\nArchitecture: amd64\n\n"
+    )
+    .into_bytes();
+    odd.extend_from_slice(b"Package: \xff\nVersion: 1\nArchitecture: amd64\n\n");
+    odd.extend_from_slice(&good);
+    let host = docker_host().with_index(DOCKER, &odd);
+    assert_eq!(
+        ok(&host, "apt.vendor_packages"),
+        ok(&docker_host(), "apt.vendor_packages")
+    );
+    let dir = crate::test_support::TempDir::new();
+    let name = "x".repeat(1_100);
+    let file = dir.write(
+        "Packages",
+        &format!("Package: {name}\nVersion: 1\nArchitecture: all\n"),
+    );
+    assert_eq!(super::apt::offers_of(&file, &[(&name, "all", "1")]), 0);
+    let halves =
+        b"Package: containerd.io\nArchitecture: amd64\n\nVersion: 2.2.2-1~ubuntu.26.04~resolute\n";
+    let host = docker_host().with_index(DOCKER, halves);
+    assert_eq!(ok(&host, "apt.vendor_packages"), json!([]));
 }
 
 #[test]
@@ -622,6 +888,30 @@ fn needrestarts_effective_mode_in_every_configuration_the_spike_measured() {
     }
 }
 
+/// Perl reads such a file and the agent cannot (review of #497).
+#[test]
+fn a_needrestart_drop_in_whose_name_is_not_utf8_leaves_the_mode_unknown() {
+    use crate::test_support::TempDir;
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TempDir::new();
+    std::fs::write(
+        dir.root()
+            .join(std::ffi::OsStr::from_bytes(b"50-\xff.conf")),
+        "$nrconf{restart} = 'a';\n",
+    )
+    .unwrap();
+    let names = host::RealHost::new().list(dir.root(), 10).unwrap();
+    assert_eq!(names, ["50-\u{fffd}.conf"]);
+    let host = FakeHost::ubuntu2604().with_dir("/etc/needrestart/conf.d", &[&names[0]]);
+    assert_eq!(
+        unreadable(&host, "needrestart.mode"),
+        "a file name in /etc/needrestart/conf.d is not UTF-8"
+    );
+    // apt itself ignores such a name.
+    let host = FakeHost::ubuntu2604().with_part("\u{fffd}.list", b"nonsense\n");
+    ok(&host, "apt.sources");
+}
+
 #[test]
 fn snaps_are_counted_by_name_not_by_revision() {
     let dir = "/var/lib/snapd/snaps";
@@ -731,19 +1021,25 @@ fn the_dpkg_listing_and_the_sources_are_read_once_for_every_fact() {
 fn the_real_host_streams_an_index_and_refuses_a_secret_behind_a_link() {
     use crate::test_support::TempDir;
     use std::path::Path;
-    fn package(line: &[u8]) -> bool {
-        line.starts_with(b"Package:")
-    }
     let dir = TempDir::new();
     let long = "x".repeat(crate::fsx::MAX_LINE + 1);
     let text = format!("Package: a\nDescription: b\nPackage: {long}\nPackage: c\nPackage: last");
     let file = dir.write("Packages", &text);
-    let read = |path: &Path, max: u64| host::RealHost::new().filter_lines(path, max, package);
-    assert_eq!(
-        read(&file, 1 << 20).unwrap(),
-        b"Package: a\nPackage: c\nPackage: last\n"
-    );
-    assert_eq!(read(&file, text.len() as u64).unwrap().len(), 36);
+    let read = |path: &Path, max: u64| {
+        let (sender, lines) = std::sync::mpsc::channel();
+        let visit = Box::new(move |line: &[u8]| sender.send(line.to_vec()).unwrap());
+        host::RealHost::new().each_line(path, max, visit)?;
+        Ok::<_, io::Error>(lines.iter().collect::<Vec<_>>())
+    };
+    let expected = [
+        &b"Package: a"[..],
+        b"Description: b",
+        b"Package: c",
+        b"Package: last",
+        b"",
+    ];
+    assert_eq!(read(&file, 1 << 20).unwrap(), expected);
+    assert_eq!(read(&file, text.len() as u64).unwrap(), expected);
     let error = read(&file, text.len() as u64 - 1).unwrap_err();
     assert!(error.to_string().starts_with("larger than"), "{error}");
     assert!(read(dir.root(), 1 << 20).is_err(), "not a regular file");
@@ -774,4 +1070,37 @@ fn the_published_repositories_are_the_two_the_owner_allows() {
             .collect();
         assert_eq!(hosts, ["download.docker.com", "apt.postgresql.org"]);
     }
+}
+
+/// The process's peak memory with an index just under the cap made of tiny packages (review of #497). Scenario
+/// 313 of the VM tests does this under the unit's memory limit.
+#[test]
+#[ignore = "measures the whole process: run alone with --ignored --test-threads=1"]
+fn peak_memory_with_a_hostile_index() {
+    use crate::test_support::TempDir;
+    let dir = TempDir::new();
+    let mut text = String::new();
+    let mut n = 0;
+    while text.len() < 63 * 1024 * 1024 {
+        text.push_str(&format!("Package: p{n}\nVersion: 1\nArchitecture: all\n\n"));
+        n += 1;
+    }
+    let file = dir.write("Packages", &text);
+    drop(text);
+    let peak = || {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|l| l.starts_with("VmHWM")).unwrap();
+        line.split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    let before = peak();
+    let offers = super::apt::offers_of(&file, &[("p7", "all", "1")]);
+    let grown = peak() - before;
+    println!("{n} packages, peak grew by {grown} KiB");
+    assert_eq!(offers, 1);
+    assert!(grown < 16 * 1024, "{grown} KiB");
 }

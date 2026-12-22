@@ -1358,7 +1358,50 @@ config_report_before_login() {
             || fail "Ubuntu's seven facts are not all not applicable on $os"
     fi
     agent_limits "startup reports with the config report"
+    hostile_index
     printf '%s' "$(jq '.facts | length' "$report") facts before any login; not read: $(printf '%s' "$not_read" | wc -w)" > "$tmp/last-result"
+}
+
+# Part of 313 (review of #497): the allowed repository's index grown to just under the 64 MiB the agent reads, with over
+# a million tiny packages, a paragraph of 100,000 names and one line of 4 MiB, under the unit's own memory limit. The
+# report still comes, with the same vendor package, and nothing is killed. The page cache is dropped first, so the
+# file is read, and counted, in the agent's own control group.
+hostile_index() {
+    local seen vendor=$tmp/vendor-packages
+    jq -c '.facts["apt.vendor_packages"]' "$report" > "$vendor"
+    vm "set -e
+        index=\$(ls /var/lib/apt/lists/vendor.example.lan*_Packages)
+        cp \"\$index\" /tmp/fvt-index
+        {
+            awk 'BEGIN { for (i = 0; i < 1300000; i++) printf \"Package: p%d\\nVersion: 1\\nArchitecture: all\\n\\n\", i }' | head -c 58M
+            echo; echo
+            awk 'BEGIN { for (i = 0; i < 100000; i++) print \"Package: q\" i; print \"\" }'
+            head -c 4M /dev/zero | tr '\\0' x
+            echo; echo
+            cat /tmp/fvt-index
+        } > \"\$index\"
+        ls -l \"\$index\"
+        test \"\$(stat -c %s \"\$index\")\" -lt 67108864
+        systemctl stop fleet-agent; rm -f $STATE/inventory.json; systemctl reset-failed fleet-agent
+        sync; echo 3 > /proc/sys/vm/drop_caches"
+    rm -f "$report"
+    since=$(date +%s.%N)
+    vm 'systemctl start fleet-agent'
+    wait_until "the config report with a hostile index" 120 config_since
+    # shellcheck disable=SC2016 # expanded in the guest
+    seen=$(vm 'cg=/sys/fs/cgroup$(systemctl show fleet-agent -p ControlGroup --value)
+        echo "memory.max $(cat "$cg/memory.max")"; echo "memory.peak $(cat "$cg/memory.peak")"; cat "$cg/memory.events"
+        grep -E "^(anon|file) " "$cg/memory.stat"
+        grep VmHWM "/proc/$(systemctl show fleet-agent -p MainPID --value)/status"')
+    echo "with a hostile index: $(printf '%s\n' "$seen" | tr '\n' ' ')"
+    [ "$(printf '%s\n' "$seen" | awk '$1 == "memory.max" { print $2 }')" = 134217728 ] || fail "the agent does not run under MemoryMax=128M"
+    [ "$(printf '%s\n' "$seen" | awk '$1 == "oom_kill" { print $2 }')" = 0 ] || fail "a hostile index got the agent killed"
+    [ "$(vm 'systemctl show fleet-agent -p NRestarts --value')" = 0 ] || fail "the agent restarted over a hostile index"
+    [ "$(jq -c '.facts["apt.vendor_packages"]' "$report")" = "$(cat "$vendor")" ] \
+        || fail "with a hostile index apt.vendor_packages is $(jq -c '.facts["apt.vendor_packages"]' "$report")"
+    # A new control group for the checks that follow, whose counters the page cache has not touched.
+    vm "cp /tmp/fvt-index /var/lib/apt/lists/\$(basename /var/lib/apt/lists/vendor.example.lan*_Packages); rm -f /tmp/fvt-index
+        systemctl stop fleet-agent; systemctl reset-failed fleet-agent; systemctl start fleet-agent"
 }
 
 # exposure UNIT: the overall exposure systemd-analyze security gives the installed UNIT, times ten.

@@ -282,8 +282,6 @@ facts:
     max_items: 100
     example: ["root"]
 
-# Each path becomes a fact `file:<path>` of type file_attributes: its mode, owner, and group, read with stat
-# only (never the contents), or null when the file does not exist.
   # The op-works baseline's evidence (UB-AGENT-EVIDENCE, FR-S.7, ADR 0036 section 9).
   - key: apt.sources
     type: string_list
@@ -354,6 +352,8 @@ facts:
     item_max_length: 128
     example: ["linux-generic"]
 
+# Each path becomes a fact `file:<path>` of type file_attributes: its mode, owner, and group, read with stat
+# only (never the contents), or null when the file does not exist.
 files:
   - path: /etc/passwd
     since: 1

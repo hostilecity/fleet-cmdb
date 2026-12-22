@@ -49,7 +49,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::fsx::{self, Symlinks};
+use crate::fsx::{self, LineVisitor, Symlinks};
 
 /// Time limit for one filesystem call.
 pub const IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -149,19 +149,14 @@ impl RunError {
 pub trait Host: Send + Sync {
     fn stat(&self, path: &Path) -> io::Result<Stat>;
     fn read(&self, path: &Path, max_bytes: u64) -> io::Result<Vec<u8>>;
-    /// The lines of a regular file that `keep` accepts, each with its newline, read as a stream: a file over
-    /// `max_bytes` is an error, and a line over [`fsx::MAX_LINE`] is skipped ([`fsx::filter_lines`]). The
-    /// default filters what [`Host::read`] gives.
-    fn filter_lines(
-        &self,
-        path: &Path,
-        max_bytes: u64,
-        keep: fn(&[u8]) -> bool,
-    ) -> io::Result<Vec<u8>> {
+    /// Each line of a regular file, read as a stream: a file over `max_bytes` is an error, and a line over
+    /// [`fsx::MAX_LINE`] is skipped ([`fsx::each_line`]). The default goes through what [`Host::read`] gives.
+    fn each_line(&self, path: &Path, max_bytes: u64, visit: LineVisitor) -> io::Result<()> {
         let bytes = self.read(path, max_bytes)?;
-        fsx::filter_lines_of(&mut bytes.as_slice(), max_bytes, keep)
+        fsx::each_line_of(&mut bytes.as_slice(), max_bytes, visit)
     }
-    /// File names in `dir` (not paths), sorted. More than `max_entries` is an error.
+    /// File names in `dir` (not paths), sorted; what is not UTF-8 in one reads `\u{fffd}`, so it is seen but
+    /// cannot be opened by that name. More than `max_entries` is an error.
     fn list(&self, dir: &Path, max_entries: usize) -> io::Result<Vec<String>>;
     /// Standard output of the command.
     fn run(&self, command: &Command) -> Result<Vec<u8>, RunError>;
@@ -366,18 +361,13 @@ impl Host for RealHost {
         })
     }
 
-    fn filter_lines(
-        &self,
-        path: &Path,
-        max_bytes: u64,
-        keep: fn(&[u8]) -> bool,
-    ) -> io::Result<Vec<u8>> {
+    fn each_line(&self, path: &Path, max_bytes: u64, visit: LineVisitor) -> io::Result<()> {
         self.bounded(Op::Read, path, move |path| {
             let resolved = fs::canonicalize(path)?;
             if resolved.to_str().is_none_or(is_secret_path) {
                 return Err(refused());
             }
-            fsx::filter_lines(&resolved, max_bytes, keep)
+            fsx::each_line(&resolved, max_bytes, visit)
         })
     }
 
@@ -392,9 +382,7 @@ impl Host for RealHost {
                         dir.display()
                     )));
                 }
-                if let Ok(name) = entry.file_name().into_string() {
-                    names.push(name);
-                }
+                names.push(entry.file_name().to_string_lossy().into_owned());
             }
             names.sort();
             Ok(names)

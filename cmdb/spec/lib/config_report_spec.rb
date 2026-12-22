@@ -136,4 +136,27 @@ RSpec.describe AgentApi::ConfigReport do
     expect(body.bytesize).to be < Api::V1::ConfigReportsController.max_body_bytes
     expect { described_class.new(JSON.parse(body)) }.not_to raise_error
   end
+
+  # What is not a host may be part of a source's password (review of #497).
+  describe "package sources" do
+    let(:manifest) { ConfigManifest::Manifest.new(version: 1, facts: [ fact("apt.sources", "string_list"), fact("apt.vendor_packages", "string_list") ]) }
+
+    def kept?(key, entry) = report({ key => ok([ entry ]) }).facts[key]["state"] == "ok"
+
+    it "keeps entries whose host is a host name, an address or a method" do
+      [ "mirror.example.lan s main", "mirror.example.lan:3142 s/updates main non-free-firmware", "192.0.2.7 ./", "[2001:db8::7]:8080 s main", "mirror+http:mirror.example.lan s main",
+        "file: ./", "s3: s main", "cdrom: s main" ].each { |entry| expect(kept?("apt.sources", entry)).to be(true), entry }
+      expect(kept?("apt.vendor_packages", "docker-ce amd64 5:29.1.3-1~ubuntu.26.04~resolute download.docker.com")).to be(true)
+      expect(report({ "apt.sources" => ok([]) }).facts["apt.sources"]["value"]).to eq([])
+    end
+
+    it "keeps nothing of a fact with an entry that is not one, and says so without quoting it" do
+      [ "s3:akiaexample:[abc s main", "zquser:zqse s main", "zquser@mirror.example.lan s main", "zqkey: s main", "mirror.example.lan:99999 s main", "[zqkey] s main", "[1.2.3.4] s main", "[12:34:56] s main", "-zq.example.lan s main",
+        "zq_key s main", "mirror.example.lan zqkey@mirror.example.lan/x s", "mirror.example.lan", "mirror.example.lan  main", "", "mirror.example.lan s main\nzqkey", "file:/zqkey s main" ].each do |entry|
+        read = report({ "apt.sources" => ok([ "mirror.example.lan s main", entry ]) }).facts["apt.sources"]
+        expect(read).to eq("state" => "unreadable", "value" => nil, "reason" => "The agent named a source whose host is not a host name, so the server kept none of it."), entry
+      end
+      [ "docker-ce amd64 1 zquser:zqse", "docker-ce amd64 1", "docker-ce amd64 1 s3:", "docker-ce amd64 zq@key download.docker.com" ].each { |entry| expect(kept?("apt.vendor_packages", entry)).to be(false), entry }
+    end
+  end
 end
