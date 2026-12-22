@@ -6,6 +6,7 @@
 #   just the words of this app's own routes and numeric ids. Anything else in a path can be typed or secret, such as the
 #   onboarding code of /onboard/:code (redirected to from the box it is typed in) or an import's token, and becomes
 #   [removed]. So a route added later is covered. A Referer from another site keeps its site only.
+# - No trace context: Sentry copies what a request's own Baggage header says into the envelope.
 module ErrorReportScrub
   HEADERS = %w[User-Agent Accept-Language].freeze
   SERVER = %w[SERVER_NAME SERVER_PORT].freeze
@@ -18,6 +19,7 @@ module ErrorReportScrub
   def filter(event)
     return event unless event
 
+    event.dynamic_sampling_context = nil
     event.transaction = path(event.transaction) if event.transaction.to_s.start_with?("/")
     if (request = event.request)
       own = origin(request.url)
@@ -48,10 +50,10 @@ module ErrorReportScrub
 
   def path(text)
     before = nil
-    text.split("?", 2).first.split("/", -1).map do |part|
+    text.split("?", 2).first.to_s.split("/", -1).map do |part|
       # An onboarding code is never read as an id, even one mistyped as digits.
       kept = part.empty? || words.include?(part) || (part.match?(ID) && before != "onboard")
-      before = part
+      before = part unless part.empty? # /onboard//7654321 is the same route
       kept ? part : REMOVED
     end.join("/")
   end
