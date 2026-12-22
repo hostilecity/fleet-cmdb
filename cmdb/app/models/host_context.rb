@@ -24,11 +24,15 @@ class HostContext
 
   # One HostContext per id, in id order.
   def self.load(ids, with_data: ecosystems_with_data)
-    inventories = HostInventory.where(host_id: ids).pluck(:host_id, Arel.sql("stable -> 'os'"), Arel.sql("stable ->> 'kernel_version'"))
+    # superseded: a re-enrolled host's previous machine's reports (HostEvidence, #430), in the statement that reads the inventory.
+    inventories = HostInventory.where(host_id: ids).joins(:host).joins("LEFT JOIN host_package_sets ON host_package_sets.host_id = hosts.id")
+                               .pluck(:host_id, Arel.sql("host_inventories.stable -> 'os'"), Arel.sql("host_inventories.stable ->> 'kernel_version'"), Arel.sql(HostEvidence::VULNERABILITIES))
                                .to_h { |id, *rest| [ id, rest ] }
     sets = HostPackageSet.where(host_id: ids).pluck(:host_id, :manager, :unsupported_reason).to_h { |id, *rest| [ id, rest ] }
-    superseded = HostEvidence.superseded_packages(ids)
-    ids.map { |id| new(id, inventories.key?(id), *inventories.fetch(id, [ nil, nil ]), sets[id], with_data, superseded: superseded.include?(id)) }
+    ids.map do |id|
+      os, kernel_version, superseded = inventories[id]
+      new(id, inventories.key?(id), os, kernel_version, sets[id], with_data, superseded: superseded || false)
+    end
   end
 
   def initialize(host_id, inventoried, os, kernel_version, package_set, with_data, superseded: false)
