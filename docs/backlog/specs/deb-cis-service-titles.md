@@ -20,4 +20,7 @@ In `cmdb/config/rules/debian-13.yml` (DEC-10: our own words, "CIS-aligned"):
 
 ## Open questions
 
-- Do Debian 13's telnet and rsh server packages ship `telnet.socket` and `rsh.socket` at all? If they do not, `telnet-not-in-use` and `rsh-not-in-use` pass on every host through their `absent` branch. Keep them as they are, read another fact (an inetd entry or the installed package), or retire them? The answer may change those two rules in this issue's PR, with the owner's OK.
+- Do Debian 13's telnet and rsh server packages ship `telnet.socket` and `rsh.socket` at all? **As far as could be read, no** (#411, 2026-12-21; Debian's file lists were not reachable, so this rests on the packages' dependencies):
+  - `inetutils-telnetd` 2:2.6-3+deb13u3 depends on `inetutils-inetd | inet-superserver` ([its control file](https://tracker.debian.org/media/packages/i/inetutils/control-22.6-3deb13u3)), and `telnetd` is a transitional package for it: inetd starts the server.
+  - `rsh-server` (`netkit-rsh`) was removed from unstable on 2024-01-31 and from testing on 2024-02-01 ([tracker](https://tracker.debian.org/pkg/rsh-server)), so Debian 13 does not have it.
+  - So `telnet-not-in-use` and `rsh-not-in-use` pass on every such host through their `absent` branch. They are unchanged here, since only the three rules above may get new versions. Whether to keep them, read another fact or retire them is the owner's (asked on #411's pull request).
