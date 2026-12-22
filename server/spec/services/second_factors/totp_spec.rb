@@ -48,7 +48,7 @@ RSpec.describe SecondFactors::Totp do
 
   it "builds the otpauth URI authenticator apps scan, and groups the key in fours" do
     uri = described_class.provisioning_uri("JBSWY3DPEHPK3PXP", account: "operator@example.com")
-    expect(uri).to eq("otpauth://totp/Fleet%20CMDB%3Aoperator%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Fleet%20CMDB&algorithm=SHA1&digits=6&period=30")
+    expect(uri).to eq("otpauth://totp/Fleet%20Security%3Aoperator%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Fleet%20Security&algorithm=SHA1&digits=6&period=30")
     expect(described_class.display_secret("JBSWY3DPEHPK3PXPAB")).to eq("JBSW Y3DP EHPK 3PXP AB")
   end
 end

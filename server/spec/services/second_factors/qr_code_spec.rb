@@ -3,7 +3,7 @@ require "rails_helper"
 # The QR code is drawn by the server as inline SVG (P3-S09, Q26): no third-party service, no style attributes.
 RSpec.describe SecondFactors::QrCode do
   it "draws the modules of the text's QR code as one path, with a quiet zone and no style attribute" do
-    text = "otpauth://totp/Fleet%20CMDB%3Aoperator%40example.com?secret=JBSWY3DPEHPK3PXP"
+    text = "otpauth://totp/Fleet%20Security%3Aoperator%40example.com?secret=JBSWY3DPEHPK3PXP"
     svg = Nokogiri::XML(described_class.svg(text, label: "QR <code>"))
     root = svg.root
     qr = RQRCodeCore::QRCode.new(text, level: :m)

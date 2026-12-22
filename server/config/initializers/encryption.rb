@@ -10,7 +10,9 @@ Rails.application.configure do
   key ||= "EXAMPLE-development-and-test-encryption-key-not-secret" unless Rails.env.production?
 
   config.active_record.encryption.primary_key = key
-  # The salt only stretches the key above; it need not be secret, and the key is already random.
+  # The salt only stretches the key above; it need not be secret, and the key is already random. It and the recovery
+  # codes' label below keep the project's old name (#500): with any other text the keys differ, and every stored TOTP
+  # key and recovery code stops working.
   config.active_record.encryption.key_derivation_salt = "fleet-cmdb active record encryption"
   # No deterministic encryption is used: nothing is looked up by an encrypted value.
   config.active_record.encryption.support_unencrypted_data = false

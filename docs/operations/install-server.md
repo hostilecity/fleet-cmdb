@@ -26,7 +26,7 @@ Names below are placeholders:
 |---|---|
 | `fleet.example.com` | The dashboard hostname, in your Cloudflare zone |
 | `fleet-vm.example.com` | The VM's internal hostname, resolving to `192.0.2.10` on your network (and VPN) only. Agents, the tunnel, and the runner connect to it |
-| `192.0.2.10` | The fleet-cmdb VM's address |
+| `192.0.2.10` | The Fleet Security VM's address |
 | `192.0.2.20` | The tunnel VM's LAN address |
 | `deploy` | The user the runner logs in as on the VM |
 | `postgres_default` | The PostgreSQL container's Docker network |

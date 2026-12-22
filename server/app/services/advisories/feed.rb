@@ -57,7 +57,7 @@ module Advisories
 
     def fetch(etag: nil, last_modified: nil)
       file = Tempfile.new([ "advisories-", @suffix ], binmode: true)
-      headers = { "User-Agent" => "fleet-cmdb advisory refresh", "Accept" => @accept }
+      headers = { "User-Agent" => "fleet-security advisory refresh", "Accept" => @accept }
       headers["If-None-Match"] = etag if etag
       headers["If-Modified-Since"] = last_modified if last_modified
       headers["Authorization"] = "Bearer #{@token}" if @token

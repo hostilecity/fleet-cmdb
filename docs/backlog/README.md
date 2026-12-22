@@ -1,6 +1,6 @@
 # Backlog
 
-Source for the GitHub issues that track the Fleet CMDB build, designed to be cheap to read: **issues are short stubs, and the files in this repository are the source of truth for implementation details.**
+Source for the GitHub issues that track the Fleet Security build, designed to be cheap to read: **issues are short stubs, and the files in this repository are the source of truth for implementation details.**
 
 | Path | Purpose |
 |---|---|

@@ -17,7 +17,7 @@ RSpec.describe "Failed jobs", type: :request do
       get "/jobs/failed"
 
       expect(response).to have_http_status(:ok)
-      expect(page.at_css("title").text).to eq("Failed jobs · Fleet CMDB")
+      expect(page.at_css("title").text).to eq("Failed jobs · Fleet Security")
       expect(page.at_css("#no_failed_jobs")).to be_present
       expect(page.at_css("#failed_jobs_banner")).to be_nil
     end

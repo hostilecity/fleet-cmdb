@@ -35,7 +35,7 @@
       <%= SecondFactors::QrCode.svg(SecondFactors::Totp.provisioning_uri(@secret, account: current_operator.email), label: "QR code of the key shown as text beside it") %>
       <div>
         <h2 id="scan_heading">Scan this with your authenticator app</h2>
-        <p>In the app, add an account and scan the code. It appears as <strong>Fleet CMDB (<%= current_operator.email %>)</strong>.</p>
+        <p>In the app, add an account and scan the code. It appears as <strong>Fleet Security (<%= current_operator.email %>)</strong>.</p>
         <p>Cannot scan? Type this key instead (time-based, 6 digits, 30 seconds):</p>
         <span class="secret" id="totp_key"><%= SecondFactors::Totp.display_secret(@secret) %></span>
         <p class="hint">The key is shown only on this page, only now. It is stored encrypted on the server and never shown again; if you leave without finishing, it is thrown away. This page runs out <%= SecondFactors::FRESH_SIGN_IN_WINDOW.in_minutes.to_i %> minutes after the Google sign-in.</p>

@@ -37,7 +37,7 @@ module SecondFactors
     end
 
     # otpauth URI for the QR code (the de facto Key Uri Format): the label names this server and the operator.
-    def provisioning_uri(secret, account:, issuer: "Fleet CMDB")
+    def provisioning_uri(secret, account:, issuer: "Fleet Security")
       label = ERB::Util.url_encode("#{issuer}:#{account}")
       query = { secret:, issuer:, algorithm: "SHA1", digits: DIGITS, period: PERIOD }.map { |key, value| "#{key}=#{ERB::Util.url_encode(value)}" }
       "otpauth://totp/#{label}?#{query.join('&')}" # %20, not +, for spaces: some apps show a + literally

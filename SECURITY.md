@@ -1,6 +1,6 @@
 # Security policy
 
-Fleet CMDB manages credentials for, and (in Phase 3) can run maintenance tasks on, the machines it monitors. Please report security problems privately.
+Fleet Security manages credentials for, and (in Phase 3) can run maintenance tasks on, the machines it monitors. Please report security problems privately.
 
 ## Reporting a vulnerability
 

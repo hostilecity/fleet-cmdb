@@ -7,9 +7,9 @@ RSpec.describe "Privacy page", type: :request do
     get privacy_path
     expect(response).to have_http_status(:ok)
     expect(page.at_css("h1").text).to eq("Privacy")
-    expect(page.at_css("title").text).to eq("Privacy · Fleet CMDB")
+    expect(page.at_css("title").text).to eq("Privacy · Fleet Security")
     expect(page.at_css("article.privacy").text).to include("Your password stays with Google", "kept permanently", "never passwords")
-    expect(page.at_css("article.privacy a[href='/']").text).to eq("Back to Fleet CMDB")
+    expect(page.at_css("article.privacy a[href='/']").text).to eq("Back to Fleet Security")
 
     get sign_in_path
     expect(page.at_css(".sign-in a[href='/privacy']").text).to eq("Privacy")

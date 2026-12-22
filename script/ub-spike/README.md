@@ -26,7 +26,7 @@ Run `collect.sh` yourself, as below, for what a stock cloud image cannot show: a
 
 ## Run it
 
-From the machine with the fleet-cmdb clone (the VM is `vm-01.example.lan` here; use its real name):
+From the machine with the repository's clone (the VM is `vm-01.example.lan` here; use its real name):
 
 ```sh
 scp script/ub-spike/collect.sh vm-01.example.lan:
@@ -113,7 +113,7 @@ Last of all, after `summary.md` is written, a leak check searches every file for
 - **The kernel metapackage op-works' Packer build installs** (`linux-generic` or `linux-virtual`, for B2): it is in op-works' Packer template, not on this VM. If the VM was built by op-works, `confirm/kernel-companions.txt` lists the metapackages it has.
 - **Whether a kernel, libc or dbus upgrade writes `/var/run/reboot-required`** (`vm-steps.sh` does this on a throwaway VM) (ADR 0036 decided-here 7): the script records the flag's current state and which maintainer scripts and kernel hooks write it, but does not upgrade. To check: on the VM, `sudo apt-get full-upgrade`, then `ls -l /run/reboot-required*` and `cat /run/reboot-required.pkgs`, and note which packages are named.
 - **A real `apt-get upgrade`'s full output** with a phased package: the script captures the plan (`--assume-no`) and the simulation, which hold the phasing block. A real run's tail (dpkg's progress) needs a real upgrade: `sudo apt-get -q -y upgrade` after `--with-test-packages`, if wanted.
-- **Pro's status file with Pro attached**: needs a test machine and a test token, which this script never uses: no token belongs in a script, an image or fleet-cmdb (ADR 0036, Amendment 1 and U4). Since Amendment 1 three captures are needed: both `esm-infra` and `esm-apps` enabled, only one of them, and no ESM service.
+- **Pro's status file with Pro attached**: needs a test machine and a test token, which this script never uses: no token belongs in a script, an image or Fleet Security (ADR 0036, Amendment 1 and U4). Since Amendment 1 three captures are needed: both `esm-infra` and `esm-apps` enabled, only one of them, and no ESM service.
 - **The import of the real OSV archive on `main`'s importer** (UB-S01's last row): done in the PR, from the archive you copy back with `--keep-downloads`. The build environment cannot download it.
 - **The other needrestart fixtures** (`l` in `conf.d`, `a` overridden by `l`, the hook without `-m u`, needrestart absent): made in the PR from the stock files the script copies.
 - The **LICENSE** text, if it is not inside the archives: `summary.md` says so; then fetch `https://security-metadata.canonical.com/osv/` and `.../vex/` in a browser and copy the licence beside the tarball.

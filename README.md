@@ -1,6 +1,8 @@
-# fleet-cmdb
+# Fleet Security
 
-A configuration management database for homelab virtual machines: a Ruby on Rails server and dashboard (`server/`) and a Rust agent on each VM (`agent/`). Built in phases: inventory and liveness, then config/CIS/package/vulnerability reporting, then allowlisted remote tasks. See `docs/requirements.md`.
+**Inventory, vulnerabilities, hardening and patching for Linux VMs.**
+
+A Ruby on Rails server and dashboard (`server/`) and a Rust agent on each VM (`agent/`), for Debian 13 and Ubuntu 26.04 LTS. Built in phases: inventory and liveness, then config/CIS/package/vulnerability reporting, then allowlisted remote tasks. See `docs/requirements.md`.
 
 Project structure:
 ```

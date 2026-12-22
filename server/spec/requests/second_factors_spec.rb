@@ -49,7 +49,7 @@ RSpec.describe "Your second factor", :signed_in, type: :request do
     expect(codes.size).to eq(10)
     expect(codes).to all(match(/\A[2-9A-HJKMNP-TV-Z]{5}-[2-9A-HJKMNP-TV-Z]{5}\z/))
     download = page.at_css("a[download]")
-    expect(download["download"]).to eq("fleet-cmdb-recovery-codes.txt")
+    expect(download["download"]).to eq("fleet-security-recovery-codes.txt")
     expect(CGI.unescape(download["href"].delete_prefix("data:text/plain;charset=utf-8,"))).to include(*codes)
     expect(page.at_css("input[type=checkbox][required]")).to be_present
     expect(operator.reload.second_factor.secret).to eq(key)

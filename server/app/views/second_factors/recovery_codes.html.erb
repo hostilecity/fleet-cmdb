@@ -16,9 +16,9 @@
   <ul class="codes" id="recovery_codes" aria-label="Recovery codes">
     <% shown.each do |code| %><li><%= code %></li><% end %>
   </ul>
-  <% text = "Fleet CMDB recovery codes for #{current_operator.email}\nEach works once in place of a 6-digit code.\n\n#{shown.join("\n")}\n" %>
+  <% text = "Fleet Security recovery codes for #{current_operator.email}\nEach works once in place of a 6-digit code.\n\n#{shown.join("\n")}\n" %>
   <div class="actions">
-    <%= link_to "Download as a text file", "data:text/plain;charset=utf-8,#{ERB::Util.url_encode(text)}", download: "fleet-cmdb-recovery-codes.txt", class: "btn quiet" %>
+    <%= link_to "Download as a text file", "data:text/plain;charset=utf-8,#{ERB::Util.url_encode(text)}", download: "fleet-security-recovery-codes.txt", class: "btn quiet" %>
     <button class="btn quiet" type="button" data-controller="print" data-action="print#print">Print</button>
   </div>
   <%= form_with url: second_factor_path, method: :get, class: "form spaced" do %>

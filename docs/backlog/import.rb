@@ -1,7 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Backlog importer for fleet-cmdb.
+# Backlog importer for Fleet Security.
 #
 # Turns docs/backlog/issues.yml into GitHub labels, milestones, issues, and "blocked by"
 # relationships. Stdlib only; works on Ruby 2.6+.

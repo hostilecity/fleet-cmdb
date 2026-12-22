@@ -124,7 +124,7 @@ RSpec.describe "Host vulnerabilities", :signed_in, type: :request do
       expect(page.at_css("#package_summary").text.squish).to include("the affected range the installed version is in is fixed in 2.0-1. Check the advisory for any other affected range before relying on a later version.")
       expect(page.at_css("#package_summary").text).not_to include("or later resolves it")
       expect(page.at_css("#package_summary a")["href"]).to eq("/hosts/#{host.id}/vulnerabilities/package?package=libacme1")
-      expect(page.at_css("title").text).to eq("Media server: findings for acme-daemon · Fleet CMDB")
+      expect(page.at_css("title").text).to eq("Media server: findings for acme-daemon · Fleet Security")
     end
 
     it "shows one package: what is installed, and a package no longer installed" do

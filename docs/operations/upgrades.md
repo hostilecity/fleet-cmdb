@@ -4,6 +4,35 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 
 **How such an upgrade shows itself.** A migration that would take too long at container start refuses before it changes anything, with a log line that starts `fleet-cmdb upgrade step needed:`. The container then stays up without serving: it does not restart into the migration again. `docker ps` still shows it `Up` (the image has no health check), while `/up` refuses connections, so the deploy's wait for `/up` fails and prints the container's log. **The dashboard and the agent API are down until the step is done**, for its whole length (hours on a very large database). Agents keep running and retry. They do not queue or replay what they missed (requirements, FR-1.2): when the server is back they send their current state. So changes in between are recorded as the state they led to, not one by one, and the hosts' status history has a gap for the outage.
 
+## The rename to Fleet Security (#500)
+
+**No step.** The server's folder moved from `cmdb/` to `server/`, and screens say "Fleet Security" ([ADR 0038](../decisions/0038-fleet-security.md)). No migration, no setting and no name on the server VM changes: the deploy replaces the same `fleet-cmdb` container on the same databases and volume, and backups carry on. Operators stay signed in and their second factors keep working. An authenticator app keeps showing "Fleet CMDB" for an account added before; one added later shows "Fleet Security".
+
+- **Rolling back.** Re-run the Deploy run before this one ([install-server.md](install-server.md#7-upgrade-change-a-setting-roll-back)): a run ships its own commit with its own workflow, so it finds `cmdb/` again. Or revert on `main`.
+- **Your own clone.** After pulling, move what git ignores from the old folder (`cmdb/.env`, `cmdb/config/master.key`, `cmdb/storage/`) to `server/`, then delete `cmdb/`.
+
+### Rename the GitHub repository
+
+The owner does this once, after the change above is deployed. **Never create a new repository called `fleet-cmdb`:** it would end GitHub's redirects, and the server, the install commands and op-works would then ask the new, empty one.
+
+1. Check that no workflow is running (**Actions**), above all no Deploy or Agent release.
+2. **Settings > General > Repository name:** `fleet-security`, then **Rename**. Environments, secrets, variables, rulesets, branch protection, releases and issues stay with the repository.
+3. On each clone: `git remote set-url origin https://github.com/hostilecity/fleet-security.git`.
+4. Check, in this order:
+
+   | Check | Expected | If not |
+   |---|---|---|
+   | **Settings > Actions > Runners** | The self-hosted runner is Idle | GitHub does not document this case. Remove the runner and register it again for the new address, with the same labels |
+   | **Actions > Deploy > Run workflow** on `main` | Green, and `/health` as before | The app is still the old one: read the failed step |
+   | **Settings > Environments, Rules, Branches** | `production` and `release`, the `agent-v*` tag ruleset, and `main`'s required checks are there | Set them again ([docs/releases.md](../releases.md#repository-settings-the-release-relies-on)) |
+   | `curl -fsSLo /dev/null -w '%{http_code}\n' https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/agent-v0.2.0/agent/release-keys/current.pub`, then the same with `fleet-security` | `200` twice | If only the new name answers, installs fail until the server names it: merge the follow-up below at once |
+   | **Agents**: import a release the server does not have yet | Imported | Set `FLEET_RELEASE_REPOSITORY=hostilecity/fleet-security` in the variable `FLEET_EXTRA_SETTINGS`, then deploy |
+   | `gh attestation verify <0.2.0 binary> --repo hostilecity/fleet-cmdb` | Verified ([docs/releases.md](../releases.md#verifying-a-download-by-hand)) | Report it on #500 |
+   | An agent update on one VM | The new version is confirmed | Agents update from your server, never from GitHub: look at the rollout |
+
+5. Merge a small follow-up that names the new repository: `SOURCE_REPOSITORY` in `server/app/services/releases.rb`, the default of `FLEET_RELEASE_REPOSITORY`, the install page and its specs, `install-agent.md`, `docs/releases.md`, `configuration.md`, the workflow's comment, and the backup unit's `Documentation=`.
+6. **Change op-works the same day.** Its console lists the agent's releases from `api.github.com` and follows no redirect, so it refuses to install the agent on a VM from the rename until it names the new repository. Agents already installed are not affected.
+
 ## The baseline of each host, and its filter (#388)
 
 **No step.** Migration `20261222388001` adds `host_configs.baseline_state` and `host_compliance_summaries.baseline_state` with a constant default, so no row is rewritten, and the triggers that keep them; `20261222388002` builds two partial indexes concurrently. Each table is changed in a transaction of its own, which gives up if its lock is not granted within 3 s, for example while a long matching transaction is open. **If the migration gives up, run the deploy again**: it starts over safely, and builds an index again that a stopped run left unusable.

@@ -28,6 +28,14 @@ jobs:
       # keys and the docs that print them changed.
       server: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.server }}
     steps:
+      # Here, and not in bin/ci, because this job runs on every pull request: the names are in the docs too (#500).
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Refuse the names retired by the rename to Fleet Security
+        run: script/check-names.sh
+
       - uses: dorny/paths-filter@v4
         id: filter
         if: github.event_name == 'pull_request'

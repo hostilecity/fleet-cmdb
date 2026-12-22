@@ -42,7 +42,7 @@ RSpec.describe "Audit log", :signed_in, type: :request do
       get "/audit"
       expect(response).to have_http_status(:ok)
       expect(page.at_css('nav[aria-label="Main"] a[aria-current="page"]').text).to eq("Audit log")
-      expect(page.at_css("title").text).to eq("Audit log · Fleet CMDB")
+      expect(page.at_css("title").text).to eq("Audit log · Fleet Security")
     end
   end
 

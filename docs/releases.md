@@ -57,6 +57,8 @@ Nothing in the manifest is used before its signature has verified. The updater a
 gh attestation verify fleet-agent-1.2.0-x86_64-unknown-linux-musl --repo hostilecity/fleet-cmdb
 ```
 
+The provenance names the repository as it was called when the release was built, and `gh` compares the names. So releases built before the repository is renamed to `fleet-security` ([ADR 0038](decisions/0038-fleet-security.md)), 0.2.0 and older among them, always verify with `--repo hostilecity/fleet-cmdb`; releases built after it verify only with `--repo hostilecity/fleet-security`.
+
 
 With an agent you already trust (it checks against the keys built into it, and changes nothing):
 

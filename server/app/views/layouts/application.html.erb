@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
-    <title><%= content_for?(:title) ? "#{yield(:title)} · Fleet CMDB" : "Fleet CMDB" %></title>
+    <title><%= content_for?(:title) ? "#{yield(:title)} · Fleet Security" : "Fleet Security" %></title>
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta name="application-name" content="Fleet CMDB">
+    <meta name="application-name" content="Fleet Security">
     <%= csrf_meta_tags %>
     <%= csp_meta_tag %>
     <%= yield :head %>
@@ -16,7 +16,7 @@
     <header class="bar">
       <% if current_operator %>
         <a class="skip-link" href="#main" data-turbo="false">Skip to content</a>
-        <%= link_to root_path, class: "brand" do %><span class="lamp online" aria-hidden="true"></span>Fleet CMDB<% end %>
+        <%= link_to root_path, class: "brand" do %><span class="lamp online" aria-hidden="true"></span>Fleet Security<% end %>
         <nav aria-label="Main">
           <%= link_to "Fleet", root_path, "aria-current": (controller_name == "hosts" ? "page" : nil) %>
           <%= link_to "Tasks", tasks_path, "aria-current": (controller_name.in?(%w[tasks task_creations task_batches task_cancellations]) ? "page" : nil) %>
@@ -34,7 +34,7 @@
           <%= button_to "Sign out", sign_out_path, method: :delete, form_class: "inline" %>
         </div>
       <% else %>
-        <span class="brand"><span class="lamp online" aria-hidden="true"></span>Fleet CMDB</span>
+        <span class="brand"><span class="lamp online" aria-hidden="true"></span>Fleet Security</span>
       <% end %>
     </header>
     <main id="main" tabindex="-1">

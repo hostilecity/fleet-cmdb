@@ -1,4 +1,4 @@
-# Running fleet-cmdb locally
+# Running Fleet Security locally
 
 How to run the tests, the server, a simulated fleet, and a real agent on your own machine, without deploying anything. The test, simulator, and agent steps were run as written on Linux; the macOS container steps for the agent are marked as not yet verified.
 

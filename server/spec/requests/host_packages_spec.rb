@@ -162,7 +162,7 @@ RSpec.describe "Host packages", :signed_in, type: :request do
       expect(page.at_css("#snapshot_picker select[name=from] option[selected]")["value"]).to eq(first.id.to_s)
       expect(page.css("#snapshot_picker select[name=to] option").map(&:text)).to eq([ "2026-11-06 10:00 UTC (latest, 6 packages)", "2026-11-06 09:00 UTC (oldest kept, 6 packages)" ])
       expect(page.at_css("#snapshot_picker select[name=to] option[selected]")["value"]).to eq(latest.id.to_s)
-      expect(page.at_css("title").text).to eq("Media server: compare package snapshots · Fleet CMDB")
+      expect(page.at_css("title").text).to eq("Media server: compare package snapshots · Fleet Security")
     end
 
     it "filters by kind, compares newer to older with Swap, and refuses another host's snapshot" do

@@ -1,4 +1,4 @@
-# cmdb: Fleet CMDB server and dashboard
+# Fleet Security server and dashboard
 
 The Rails application: host records, dashboard, agent API, evaluation, and audit log. Requirements are in `../docs/requirements.md`; the stack was decided in `../docs/decisions/0002-server-stack.md`.
 

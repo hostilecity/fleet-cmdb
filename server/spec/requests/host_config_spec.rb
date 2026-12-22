@@ -54,7 +54,7 @@ RSpec.describe "Host configuration", :signed_in, type: :request do
         expect(page.css("#host_summary > *").map { |tile| tile.at_css(".label").text })
           .to eq([ "CIS-aligned checks", "Vulnerability exposure", "Work remaining", "Last reports received" ]) # VT-SCORES #262, epic decision 18
       end
-      expect(page.at_css("title").text).to eq("Media server: configuration · Fleet CMDB")
+      expect(page.at_css("title").text).to eq("Media server: configuration · Fleet Security")
     end
 
     it "counts not readable against the pass rate and leaves not applicable out (Q3)" do
@@ -338,7 +338,7 @@ RSpec.describe "Host configuration", :signed_in, type: :request do
       expect(page.at_css("#change_sshd-permitrootlogin del")).to be_present
       expect(page.at_css("#change_pwquality-minlen").css("td").map { |td| words(td) })
         .to eq([ "pwquality.minlen", "State changed", "OK 14", "Unreadable /etc/security/pwquality.conf: permission denied", "password-min-length Pass → Not readable" ])
-      expect(page.at_css("title").text).to eq("Media server: compare config snapshots · Fleet CMDB")
+      expect(page.at_css("title").text).to eq("Media server: compare config snapshots · Fleet Security")
       expect(page.css("nav.tabs a[aria-current]").map(&:text)).to eq([ "Configuration" ])
     end
 

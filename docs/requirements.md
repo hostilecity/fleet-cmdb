@@ -1,6 +1,6 @@
-# Fleet CMDB — Requirements
+# Fleet Security — Requirements
 
-A configuration management database (CMDB) for homelab virtual machines (VMs), with a Ruby on Rails server, a monitoring dashboard, and a Rust agent on each VM.
+Inventory, vulnerabilities, hardening and patching for Linux virtual machines (VMs) in a homelab, with a Ruby on Rails server, a monitoring dashboard, and a Rust agent on each VM.
 
 This document is the product source of truth: it defines the requirement IDs (`FR-*`, `NFR-*`, `AC-*`) that issues, specs, and pull requests cite. Decisions are recorded as ADRs in [`docs/decisions/`](decisions/README.md) (referenced here as `DEC-nn`). How work is run (issues, specs, pull requests, delivery notes, phase gates) is in [`AGENTS.md`](../AGENTS.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md); implementation details are in [`docs/backlog/specs/`](backlog/specs/).
 
@@ -39,7 +39,7 @@ The Rails application is the system of record. It stores inventory, evaluates po
 
 | Component | Technology | Responsibility |
 |---|---|---|
-| CMDB server and dashboard | Ruby on Rails | Host records, dashboard, application programming interface (API), evaluation, task dispatch, audit log |
+| Server and dashboard | Ruby on Rails | Host records, dashboard, application programming interface (API), evaluation, task dispatch, audit log |
 | Database | Relational, via Rails | All persistent state; no state held only in agent or server memory |
 | Agent | Rust, single static binary | Self-install and enrollment, heartbeat, fact collection, signed self-update with rollback, task polling and execution (Phase 3) |
 | Background jobs | Rails job system | Liveness transitions, Phase 2 evaluations, vulnerability matching, stale-data cleanup. The every-minute jobs have a queue and worker of their own, so long jobs never delay them (proposed, ADR 0025) |
@@ -165,7 +165,7 @@ Decided by the owner on 2026-12-07: "Full feature support for 26, vulns and cis,
 - [ ] **AC-4.5** On a Ubuntu 26.04 VM with needrestart in Ubuntu's default mode, `apply_package_updates` upgrades packages and reboots nothing; neither the agent nor needrestart restarts a service (a service whose own package was not upgraded but which uses an upgraded library keeps its PID and is listed; packages' own maintainer scripts may restart their daemons, as on Debian); held-back and phased packages are reported; a signed agent update and a forced rollback work as on Debian
 - [ ] **AC-4.6** A host that deviates from the baseline (Ubuntu Pro attached without both esm-infra and esm-apps enabled, snaps installed, a backports, proposed or non-allow-listed repository enabled, an HWE or unknown kernel, Livepatch active, automatic updates off, needrestart not in list mode) shows each deviation on its page and as an operator API caveat; a Pro host with both ESM services shows no Pro deviation; a Debian host with a package from an allow-listed vendor repository shows it as "vendor, not tracked", and one with any other repository shows the deviation; nothing is shown as matching the baseline without evidence
 
-## 5. Phase 1 — CMDB and fleet inventory
+## 5. Phase 1 — Fleet inventory
 
 Phase 1 is complete when an operator can install and enroll a VM with one command and one approval, see it appear in the dashboard within one heartbeat interval, watch it go stale and then offline when the agent stops, and trust that the inventory shown matches the VM.
 

@@ -59,6 +59,6 @@ There is no code. `LANG=C.UTF-8 ruby import.rb check` passes, and the fixtures a
 
 ## Open questions
 
-The Pro-attached captures and op-works' own image, listed under "What is still open" in the [results](../../operations/ub-spike-results.md#what-is-still-open), wait for the owner. **Where it runs** is decided ([owner decision 12](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07): from the fleet-cmdb server or a homelab VM, once OPNsense allows `security-metadata.canonical.com` (decision 4). The build environment cannot reach that host.
+The Pro-attached captures and op-works' own image, listed under "What is still open" in the [results](../../operations/ub-spike-results.md#what-is-still-open), wait for the owner. **Where it runs** is decided ([owner decision 12](../../decisions/0036-ubuntu-2604-lts.md#decided-by-the-owner-2026-12-07), 2026-12-07): from the Fleet Security server or a homelab VM, once OPNsense allows `security-metadata.canonical.com` (decision 4). The build environment cannot reach that host.
 
 ADR 0036 defaults this issue informs (decided by the owner 2026-12-07): decided here 1 (whether VEX gives a reason for `ignored`), 4 (the share of `LSN` records), 7 (whether 26.04 writes the reboot flag), and 10 (no gate: the spike starts at once).

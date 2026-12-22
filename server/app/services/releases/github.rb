@@ -45,7 +45,7 @@ module Releases
       raise Unavailable, "GitHub redirected to a URL that is not HTTPS" unless uri.is_a?(URI::HTTPS)
 
       Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: OPEN_TIMEOUT, read_timeout: READ_TIMEOUT) do |http|
-        http.request(Net::HTTP::Get.new(uri, "User-Agent" => "fleet-cmdb release import", "Accept" => "application/octet-stream")) do |response|
+        http.request(Net::HTTP::Get.new(uri, "User-Agent" => "fleet-security release import", "Accept" => "application/octet-stream")) do |response|
           case response.code.to_i
           when 200 then return read(response, limit, into, deadline)
           when *REDIRECTS
