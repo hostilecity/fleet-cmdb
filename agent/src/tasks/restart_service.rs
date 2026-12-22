@@ -497,19 +497,45 @@ mod tests {
         assert!(ran.output.contains("Active: failed"), "{}", ran.output);
     }
 
+    /// Stops the agent once systemctl has been called more than `most` times, so a test whose agent
+    /// never settles fails at once instead of waiting out `active_wait`. It counts calls, not time.
+    struct StopAfter<'a> {
+        systemctl: &'a FakeSystemctl,
+        most: usize,
+        shutdown: crate::shutdown::Shutdown,
+    }
+
+    impl crate::tasks::executor::Control for StopAfter<'_> {
+        fn shutdown(&self) -> &crate::shutdown::Shutdown {
+            &self.shutdown
+        }
+
+        fn cancel_requested(&self) -> bool {
+            if self.systemctl.calls().len() > self.most {
+                self.shutdown.request();
+            }
+            false
+        }
+    }
+
     #[test]
     fn a_unit_that_becomes_active_while_activating_succeeds() {
         // The fake counts the asks, so no timer races them (#466). The wait is far longer than three
-        // asks take, so only a hang could use it up.
+        // asks take, and an agent that asks on and on is stopped after 10 calls (this needs 4).
         let systemctl = FakeSystemctl::new(0);
         systemctl.become_active_after(2);
         let task = RestartService {
-            active_wait: Duration::from_secs(120),
+            active_wait: Duration::from_secs(30),
             recheck: Duration::from_millis(1),
             ..systemctl.task(vec![])
         };
         let registry = registry(task, allowing(&["nginx.service"]));
-        let ran = run(&registry, "nginx.service");
+        let control = StopAfter {
+            systemctl: &systemctl,
+            most: 10,
+            shutdown: crate::shutdown::Shutdown::default(),
+        };
+        let ran = registry.run(&restart("nginx.service"), &control).unwrap();
         assert_eq!(ran.outcome, Outcome::Succeeded, "{}", ran.output);
         assert_eq!(ran.details["unit_active"], true);
         assert_eq!(
