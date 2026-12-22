@@ -235,8 +235,9 @@ module HostVulnerabilitiesHelper
   # re-triage has not run yet: for N5, listener evidence that expired before TriageListenerExpiryJob reached the
   # host), it reads "When triaged: <the rule's summary> Re-triage pending: ...", in the past, so it never states the
   # old rule's evidence as today's fact (reviews of #281, B1 and N5). On a host that is not evaluated now, whose inputs
-  # cannot be read, the rule's summary with its KEV and EPSS qualifiers (VT-M1).
-  def triage_reason(finding, sections, signals)
+  # cannot be read, the rule's summary with its KEV and EPSS qualifiers (VT-M1). pro_counted: the page draws the Pro-only
+  # fix line above it (pro_fix_note).
+  def triage_reason(finding, sections, signals, pro_counted: false)
     rule = VulnerabilityTriage.rule_for(finding.bucket_rule)
     return tag.span("Not triaged yet.", class: "reason") unless rule
 
@@ -259,21 +260,23 @@ module HostVulnerabilitiesHelper
     elsif VulnerabilityTriage::RULES.fetch(rule) == "low_risk" && (other = sections.decisions&.for(finding.advisory_id))
       safe_join([ reason, decision_note(finding.host_id, other, sections.decisions) ].compact)
     else
-      safe_join([ reason, pro_fix_note(finding, inputs) ].compact)
+      safe_join([ reason, pro_fix_note(finding, inputs, counted: pro_counted) ].compact)
     end
   end
 
   # ESM services and what they carry, for the Pro-only fix note (approved mockup ubuntu/app-vulns.html#pro_only).
   ESM_CARRIES = { "esm-apps" => "universe's fixes", "esm-infra" => "main's fixes" }.freeze
 
-  # Under a finding the Pro-only fix line counts (pro_fix, in Needs attention): that it is counted there, and which ESM
-  # service carries its fix when that is known.
-  def pro_fix_note(finding, inputs)
+  # Under a finding the Pro-only fix line counts (pro_fix, in Needs attention): that it is counted above, only where that
+  # line is drawn (counted: the tab's open list, not its "All" view or the package page), and which ESM service carries its
+  # fix when that is known. nil with neither to say.
+  def pro_fix_note(finding, inputs, counted:)
     return unless finding.pro_fix && finding.bucket == VulnerabilityTriage::BUCKETS.fetch("attention")
 
     pocket = inputs&.pro_pocket
-    where = (" Ubuntu's fix is in #{pocket}, the ESM service that carries #{ESM_CARRIES.fetch(pocket)}." if ESM_CARRIES.key?(pocket))
-    tag.span("Pro-only fix: counted above.#{where}", class: "state-note")
+    where = ("Ubuntu's fix is in #{pocket}, the ESM service that carries #{ESM_CARRIES.fetch(pocket)}." if ESM_CARRIES.key?(pocket))
+    words = [ ("Pro-only fix: counted above." if counted), where ].compact
+    tag.span(words.join(" "), class: "state-note") if words.any?
   end
 
   # The profile a finding was matched on, for its reason's words: the detail column when the finding was read with its
@@ -296,12 +299,19 @@ module HostVulnerabilitiesHelper
       "They are counted in Needs attention, never as fixable."
   end
 
-  # [rule, N3 kind] for a Needs attention finding, for its suggested controls (VulnerabilityTriage::Controls): the kind
-  # from its inputs as they read now, nil when they cannot be read or the rule is not N3 (every kind's control is then shown).
-  def triage_control_pair(finding, sections)
+  # The [rule, kind] pairs of a Needs attention finding, for its suggested controls (VulnerabilityTriage::Controls): the
+  # kind of an N3, and of an N1 or N2 for the Pro fix the host cannot install (owner, 2026-12-21; their other kinds have no
+  # control), from its inputs as they read now. When they cannot be read, N3's kind is nil (every kind's control is then
+  # shown), and an N1 or N2 flagged pro_fix has every Pro kind.
+  def triage_control_pairs(finding, sections)
     rule = VulnerabilityTriage.rule_for(finding.bucket_rule)
     inputs = sections.inputs[finding.id]
-    [ rule, (VulnerabilityTriage.n3_kind(inputs) if rule == "N3" && inputs) ]
+    kinds = if VulnerabilityTriage::Controls::KIND_RULES.exclude?(rule) then [ nil ]
+    elsif inputs then [ VulnerabilityTriage.n3_kind(inputs) ]
+    elsif rule != "N3" && finding.pro_fix then VulnerabilityTriage::Controls::PRO_KINDS
+    else [ nil ]
+    end
+    kinds.map { |kind| [ rule, kind ] }
   end
 
   # A decision on a Low risk finding that is not O1 (an acceptance, or a control no longer in force), on its nested

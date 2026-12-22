@@ -3,7 +3,8 @@
     count; a filter says how many of them it keeps. keep-open stops a live refresh from closing one the operator
     opened. locals: host, sections, counts, link_params, open, filtered, signals, triage, triage_status, triage_os,
     listeners (VulnerabilityTriage::HostFacts.listener_coverage), due_elsewhere (decisions due whose advisory has no
-    finding in Needs attention), ecosystem (the host's profile, for the kernel fix note). %>
+    finding in Needs attention), ecosystem (the host's profile, for the kernel fix note), pro_counted (the Pro-only
+    fix line is drawn above). %>
 <% common = { host:, sections:, signals:, triage:, triage_status:, triage_os:, link_params:, open: } %>
 <% ecosystem = local_assigns[:ecosystem] %>
 <% distribution = Ecosystems.family(ecosystem) || "Debian" %>
@@ -48,7 +49,7 @@
                 <% if triage %><%= triage_lines(first, triage[first], page: :tab, status: triage_status, os: triage_os) %><% end %></td>
               <td><%= severity_tag(group.advisory.severity) %></td>
               <td><%= advisory_signals(group, sections) %></td>
-              <td><%= safe_join(group.findings.map { |f| triage_reason(f, sections, signals) }.uniq(&:to_s)) %></td>
+              <td><%= safe_join(group.findings.map { |f| triage_reason(f, sections, signals, pro_counted:) }.uniq(&:to_s)) %></td>
               <td class="decision"><%= decision_cell(host, group.advisory, sections.decisions) %></td></tr>
           <% end %>
           </tbody></table></div>
@@ -59,13 +60,12 @@
             <% if attention.next %><%= link_to "Next", vulnerabilities_host_path(host, link_params.merge(attention_after: attention.next, anchor: "attn")), rel: "next" %><% else %><span class="off" aria-disabled="true">Next</span><% end %>
           </nav>
         <% end %>
-        <% pairs = attention.groups.flat_map(&:findings).map { |f| triage_control_pair(f, sections) }.uniq %>
-        <% rules = pairs.map(&:first).uniq %>
+        <% pairs = attention.groups.flat_map(&:findings).flat_map { |f| triage_control_pairs(f, sections) }.uniq %>
         <% controls = VulnerabilityTriage::Controls.for_findings(pairs, distribution:) %>
         <% if controls.any? %>
           <div class="controls" aria-labelledby="controls_heading" id="controls">
             <h3 id="controls_heading">Suggested compensating controls</h3>
-            <ul><% controls.each do |control| %><li><%= control.text %> <span class="rule-id mono">(<%= (control.rules & rules).join(", ") %>)</span></li><% end %></ul>
+            <ul><% controls.each do |control| %><li><%= control.text %> <span class="rule-id mono">(<%= control.rules.join(", ") %>)</span></li><% end %></ul>
             <p class="src">Suggestions come from a short table in this server's code, never from a third party. They are advice: nothing is changed on the host.</p>
           </div>
         <% end %>

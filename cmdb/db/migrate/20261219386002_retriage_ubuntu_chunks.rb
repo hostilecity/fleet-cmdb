@@ -16,6 +16,7 @@ class RetriageUbuntuChunks < ActiveRecord::Migration[8.1]
   end
 
   def down
-    # Nothing to undo: after a rollback, the older code triages Ubuntu hosts without Ubuntu's triage at their next match.
+    # Nothing to undo: after a rollback, the older code reuses the bases stored on the chunks, and applies its own rules to
+    # a chunk only once the chunk itself is matched or re-triaged again.
   end
 end

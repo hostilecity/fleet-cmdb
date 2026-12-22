@@ -57,7 +57,7 @@
     <%= render "host_vulnerabilities/buckets", host: @host, counts: @bucket_counts, open: @state_counts["open"], work: @work, link_params:, bucket: @bucket %>
     <%# The Pro-only fix count (UB-TRIAGE-RULES #386, owner decision 6; approved mockup ubuntu/app-vulns.html#pro_fix_count, O9): a line
         under the strip, not a fifth card, since those findings are inside Needs attention; drawn only above 0. %>
-    <% if @summary.pro_fix_count.positive? && @state == "open" %>
+    <% if (pro_counted = @summary.pro_fix_count.positive? && @state == "open") %>
       <p class="pro-line" id="pro_fix_count"><strong>Pro-only fix: <%= number_with_delimiter(@summary.pro_fix_count) %></strong>
         <span><%= pro_fix_words(@summary.pro_fix_count, @bucket_counts["attention"], @evaluation&.ecosystem) %></span>
         <%= link_to "Show them", vulnerabilities_host_path(@host, link_params.except(:bucket, :rule).merge(pro_fix: HostVulnerabilitiesController::PRO_FIX, bucket: "attention", anchor: "attn")) unless @pro_fix %></p>
@@ -135,7 +135,7 @@
     <% end %>
     <%= render "host_vulnerabilities/sections", host: @host, sections: @sections, counts: @bucket_counts, link_params:, open: @query.present?, filtered:,
                                                 signals: @signals, triage: @triage, triage_status: @triage_status, triage_os: @triage_os, listeners: @listeners,
-                                                due_elsewhere: (@work.due_ids - @work.attention_ids).filter_map { |id| @decisions.for(id) }, ecosystem: @evaluation&.ecosystem %>
+                                                due_elsewhere: (@work.due_ids - @work.attention_ids).filter_map { |id| @decisions.for(id) }, ecosystem: @evaluation&.ecosystem, pro_counted: %>
   <% end %>
   <% if @state != "open" %>
     <section aria-labelledby="resolved_heading" id="resolved_findings">
