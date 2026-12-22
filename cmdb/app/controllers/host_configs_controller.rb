@@ -4,6 +4,8 @@
 # - CIS-aligned results per rule, grouped by area (ConfigArea), filterable by result (default "Needs attention": fail
 #   and not readable, owner decision Q4), severity, and text; the pass rate (CisCompliance, Q3).
 # - The latest facts, grouped by area: by default the ones a rule inspects or that are not OK, ?facts=all for every one.
+#   Facts for other distributions than the host's (ConfigManifest's applies_to) are listed only on request
+#   (?other_facts=1, UB-AGENT-EVIDENCE, approved mockup ubuntu/app-config.html), and never counted.
 # - Config snapshots, each with what changed and the check results it flipped, and result change history with the
 #   cause of each change (CisResultHistory).
 # - compare: any two snapshots, ?from=&to= (snapshot ids), on its own page (Q5); by default the latest against the one
@@ -63,6 +65,7 @@ class HostConfigsController < ApplicationController
   def load_checks
     # The rows the operator API's compliance read counts too (CisCompliance.tab_rows, OP-COMPLIANCE #348).
     os, * = platform = CisCompliance.platforms([ @host.id ]).fetch(@host.id, [ nil, false, false ])
+    @os = os
     @checks = CisCompliance.tab_rows(@host.id, platform:).map do |rule, result|
       shown = result&.result || "not_evaluated"
       Check.new(rule:, version: result&.cis_rule_version || rule.current_version, result: shown,
@@ -96,12 +99,18 @@ class HostConfigsController < ApplicationController
   end
 
   def load_facts
-    facts = @config&.facts || {}
+    @other_facts, facts = (@config&.facts || {}).partition { |key, fact| other_system_fact?(key, fact) }.map(&:to_h)
+    @show_other_facts = params[:other_facts] == "1"
     @rule_facts = @checks.map { |check| check.rule.current_version.fact }.to_set
     @all_facts = params[:facts] == "all"
     @fact_total = facts.size
     @fact_counts = facts.values.map { |fact| fact["state"] }.tally
     @shown_facts = @all_facts ? facts : facts.select { |key, fact| fact["state"] != "ok" || @rule_facts.include?(key) }
+  end
+
+  # A fact of another distribution than the host's. A value the agent did read is never left out.
+  def other_system_fact?(key, fact)
+    fact["state"] != "ok" && ConfigManifest.current.fact(key)&.for_distribution?(@os&.dig("id")) == false
   end
 
   # The newest snapshots, each with the diff from the one before it and the result changes it produced.

@@ -55,6 +55,26 @@ module HostConfigsHelper
     end
   end
 
+  # A fact's value on the Configuration tab. The baseline's evidence reads as the approved mockup has it
+  # (ubuntu/app-config.html): plain words, and a vendor package by its name alone. The snapshot comparison keeps
+  # fact_value, so a version that changed shows there.
+  def tab_fact_value(key, value, definition)
+    return fact_value(key, value, definition) unless [ "Package sources", "Ubuntu baseline" ].include?(ConfigArea.of(key))
+
+    text = case key
+    when "apt.sources" then safe_join(value, tag.br).presence || "none"
+    when "apt.vendor_packages" then [ pluralize(value.size, "package"), value.map { |line| line.split.first }.join(", ").presence ].compact.join(": ")
+    else value.is_a?(Array) ? value.join(", ").presence || "none" : value.to_s
+    end
+    tag.span(text, class: "val")
+  end
+
+  # "Debian 13", "Ubuntu 26.10": the host's release in a sentence.
+  def os_release_name(os)
+    profile = Ecosystems.for_os(os)
+    profile ? Ecosystems.distribution_name(profile) : FleetDistributions.release_name(os["id"], os["version_id"])
+  end
+
   def list_value(value, ordered:)
     entries = Array(value)
     note = "#{pluralize(entries.size, 'entry')}#{', order matters' if ordered}"

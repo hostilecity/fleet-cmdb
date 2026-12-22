@@ -272,6 +272,7 @@ Phase 2 starts only after Phase 1 is accepted.
 - The initial fact set must cover, where the VM exposes them: secure shell (SSH) server settings, password and login policy values, firewall enabled state, automatic updates enabled state, file permissions on a defined list of sensitive files, running and enabled services, and local user accounts with login shells.
 - The fact set is defined by a versioned manifest the server publishes, so adding a fact is a server-side change plus agent support for reading it — not a new ad hoc payload per check.
 - Facts the agent cannot read are reported as unreadable with a reason, never silently omitted and never guessed.
+- A fact may be for one distribution only. The agent does not read it on another one, and the dashboard leaves it out there by default, saying how many it leaves out (owner, 2026-12-08, UB-AGENT-EVIDENCE).
 - The server stores each config report as a dated snapshot, creates a new snapshot only when facts change, and can diff two snapshots for one host.
 
 ### FR-2.2 CIS benchmark evaluation — server side

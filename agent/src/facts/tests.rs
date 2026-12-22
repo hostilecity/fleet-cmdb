@@ -72,9 +72,13 @@ fn every_fact_of_the_manifest_is_in_the_result_and_none_is_unsupported() {
     for fact in &manifest.facts {
         assert!(facts.contains_key(&fact.key), "{} is missing", fact.key);
     }
+    let ubuntu_only = |key: &String| {
+        let fact = manifest.facts.iter().find(|f| &f.key == key).unwrap();
+        fact.applies_to.as_deref() == Some(&["ubuntu".to_owned()])
+    };
     let unsupported: Vec<_> = facts
         .iter()
-        .filter(|(_, f)| f.state() == State::Unsupported)
+        .filter(|(k, f)| f.state() == State::Unsupported && !ubuntu_only(k))
         .map(|(k, _)| k.as_str())
         .collect();
     // Only a named key with no reader may be unsupported (none today: the published manifest has 89
@@ -347,6 +351,7 @@ fn readers_run_only_their_own_fixed_commands() {
     let allowed_prefixes = [
         "/usr/sbin/sshd -T",
         "/usr/bin/apt-config dump",
+        "/usr/bin/dpkg-query --show --showformat=",
         "/usr/bin/systemctl show --no-pager --property=LoadState,ActiveState,UnitFileState -- ",
         "/usr/bin/systemctl list-units --type=service --state=running --plain --no-legend --no-pager --full",
         "/usr/bin/systemctl list-unit-files --type=service --state=enabled --plain --no-legend --no-pager --full",
@@ -621,6 +626,8 @@ fn reasons_are_safe_and_within_the_contract() {
 fn check_enforces_each_types_limits() {
     let fact = |ty: FactType| manifest::ManifestFact {
         key: "x.y".into(),
+        applies_to: None,
+        repositories: None,
         ty,
         limits: manifest::Limits {
             max_length: 4,

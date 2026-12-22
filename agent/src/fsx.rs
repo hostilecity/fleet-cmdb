@@ -3,12 +3,13 @@
 //! apart (review of #68).
 //!
 //! - [`read_regular`]: read a regular file of bounded size, never waiting on a FIFO or device.
+//! - [`filter_lines`]: the wanted lines of a large one, without holding the rest.
 //! - [`write_atomic`]: replace a file so a crash leaves the old contents or the new, never a mix.
 //! - [`Lock`]: an exclusive `flock` that a killed process never leaves held, and that a dropped lock
 //!   never leaves held through a child another thread forked (#242).
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -49,6 +50,63 @@ pub fn read_regular(path: &Path, max_bytes: u64, symlinks: Symlinks) -> io::Resu
         return Err(io::Error::other(format!("larger than {max_bytes} bytes")));
     }
     Ok(bytes)
+}
+
+/// The longest line [`filter_lines`] looks at; a longer one is skipped.
+pub const MAX_LINE: usize = 64 * 1024;
+
+/// The lines of a regular file that `keep` accepts (given without the newline, returned with it), read as a
+/// stream so that only those are held. A file over `max_bytes` is an error, not a part of it. Opened without
+/// blocking, like [`read_regular`].
+pub fn filter_lines(path: &Path, max_bytes: u64, keep: fn(&[u8]) -> bool) -> io::Result<Vec<u8>> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    filter_lines_of(&mut file, max_bytes, keep)
+}
+
+/// [`filter_lines`] of any reader.
+pub fn filter_lines_of(
+    source: &mut dyn Read,
+    max_bytes: u64,
+    keep: fn(&[u8]) -> bool,
+) -> io::Result<Vec<u8>> {
+    let mut reader = BufReader::with_capacity(64 * 1024, source.take(max_bytes + 1));
+    let mut kept = Vec::new();
+    let mut line = Vec::new();
+    let mut too_long = false;
+    let mut read = 0u64;
+    loop {
+        let chunk = reader.fill_buf()?;
+        let end = chunk.is_empty();
+        let newline = chunk.iter().position(|b| *b == b'\n');
+        let taken = newline.map_or(chunk.len(), |at| at + 1);
+        let text = &chunk[..newline.unwrap_or(chunk.len())];
+        too_long = too_long || line.len() + text.len() > MAX_LINE;
+        if !too_long {
+            line.extend_from_slice(text);
+        }
+        reader.consume(taken);
+        read += taken as u64;
+        if read > max_bytes {
+            return Err(io::Error::other(format!("larger than {max_bytes} bytes")));
+        }
+        if newline.is_some() || (end && !line.is_empty()) {
+            if !too_long && keep(&line) {
+                kept.extend_from_slice(&line);
+                kept.push(b'\n');
+            }
+            line.clear();
+            too_long = false;
+        }
+        if end {
+            return Ok(kept);
+        }
+    }
 }
 
 /// At most the first `bytes` bytes of a regular file, however long it is, opened without blocking and

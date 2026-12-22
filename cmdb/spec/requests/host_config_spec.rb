@@ -262,7 +262,7 @@ RSpec.describe "Host configuration", :signed_in, type: :request do
       expect(keys).to include("sshd.permitrootlogin", "pwquality.minlen", "file:/etc/sudoers", "pwquality.retry", "sshd.banner")
       expect(keys).not_to include("firewall.backend")
       expect(fact_row("pwquality.retry").css("td")[1..].map { |td| words(td) }).to eq([ "Unsupported", "No value", "libpwquality is not installed." ])
-      total = ConfigManifest.current.facts.size
+      total = ConfigManifest.current.facts.count { |fact| fact.for_distribution?("debian") } # the others: host_evidence_facts_spec
       expect(words(page.at_css("#facts_pager"))).to eq("Showing #{keys.size} of #{total} facts: the ones a rule checks or that are not OK. Show all #{total}")
       expect(page.at_css("#facts_section > p.muted").text).to start_with("#{total} facts in the latest snapshot: ")
 

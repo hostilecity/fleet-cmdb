@@ -15,6 +15,8 @@
 //!
 //! Nothing here touches the host.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 
 use crate::logging::sanitize;
@@ -97,6 +99,22 @@ pub struct ManifestFact {
     pub key: String,
     pub ty: FactType,
     pub limits: Limits,
+    /// The `os-release` IDs the fact is for; `None` for every one. An older server sends none.
+    pub applies_to: Option<Vec<String>>,
+    /// `apt.vendor_packages` only: the vendor repositories the baseline allows, by `os-release` ID, or why
+    /// the manifest's list cannot be used. One bad entry spoils the list: leaving it out would hide packages.
+    pub repositories: Option<Result<BTreeMap<String, Vec<Repository>>, String>>,
+}
+
+/// An apt repository the manifest names (UB-AGENT-EVIDENCE). Every part is checked by [`repositories`],
+/// since the agent builds a file name from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repository {
+    pub host: String,
+    /// Without slashes around it; empty for an archive at the host's root.
+    pub path: String,
+    pub suite: String,
+    pub components: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +183,8 @@ pub fn parse(body: &Value) -> Result<Manifest, String> {
             key: key.to_owned(),
             ty,
             limits,
+            applies_to: applies_to(entry),
+            repositories: entry.get("repositories").map(repositories),
         });
     }
     if over_limit > 0 {
@@ -220,6 +240,65 @@ pub fn valid_key(key: &str) -> bool {
             && (!start_with_letter || part.as_bytes()[0].is_ascii_lowercase())
     };
     word(first, true) && !rest.is_empty() && rest.iter().all(|part| word(part, false))
+}
+
+/// The most repositories of one distribution, and components of one repository.
+const MAX_REPOSITORIES: usize = 16;
+
+/// `applies_to`: a list of `os-release` IDs. Anything else is read as no restriction, so the fact is read.
+fn applies_to(entry: &serde_json::Map<String, Value>) -> Option<Vec<String>> {
+    entry
+        .get("applies_to")?
+        .as_array()?
+        .iter()
+        .map(|id| id.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// `{"ubuntu": [{"host", "path", "suite", "components"}]}`, each part of a plain set of characters: none can
+/// leave the lists directory, name another file, or be one apt writes differently in a file name.
+fn repositories(value: &Value) -> Result<BTreeMap<String, Vec<Repository>>, String> {
+    let bad = || "the manifest's list of repositories is not one this agent can use".to_owned();
+    let word = |value: Option<&Value>, slashes: bool| -> Option<String> {
+        let text = value?.as_str()?;
+        let plain = text.len() <= 200
+            && text.split('/').all(|part| {
+                part.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+                    && (part.is_empty() || part.as_bytes()[0].is_ascii_alphanumeric())
+            })
+            && (slashes || !text.contains('/'));
+        plain.then(|| text.to_owned())
+    };
+    let repository = |entry: &Value| -> Option<Repository> {
+        let components = entry.get("components")?.as_array()?;
+        let repository = Repository {
+            host: word(entry.get("host"), false)?.to_ascii_lowercase(),
+            path: word(entry.get("path"), true)?.trim_matches('/').to_owned(),
+            suite: word(entry.get("suite"), false)?,
+            components: components
+                .iter()
+                .map(|c| word(Some(c), false).filter(|c| !c.is_empty()))
+                .collect::<Option<_>>()?,
+        };
+        let usable = !repository.host.is_empty()
+            && !repository.suite.is_empty()
+            && (1..=MAX_REPOSITORIES).contains(&repository.components.len());
+        usable.then_some(repository)
+    };
+    value
+        .as_object()
+        .ok_or_else(bad)?
+        .iter()
+        .map(|(id, list)| {
+            let list = list
+                .as_array()
+                .filter(|l| l.len() <= MAX_REPOSITORIES)
+                .ok_or_else(bad)?;
+            let list = list.iter().map(repository).collect::<Option<Vec<_>>>();
+            Ok((id.clone(), list.ok_or_else(bad)?))
+        })
+        .collect()
 }
 
 fn limits(

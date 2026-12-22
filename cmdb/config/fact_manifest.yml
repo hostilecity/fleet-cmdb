@@ -8,8 +8,10 @@
 #
 # Types: string, integer, boolean, string_list, file_attributes, service_state (see ConfigManifest). A string_list
 # whose order does not matter needs nothing; one whose order does (ciphers) says `ordered: true`.
+# `applies_to` names the distributions a fact is for (os-release IDs), and is left out for every one. `repositories: baseline`
+# publishes the vendor repositories of config/baselines/ with the fact (UB-AGENT-EVIDENCE).
 # `example` is a valid value, used by the specs and the docs; it is not published.
-manifest_version: 1
+manifest_version: 2
 
 facts:
   - key: sshd.permitrootlogin
@@ -282,6 +284,76 @@ facts:
 
 # Each path becomes a fact `file:<path>` of type file_attributes: its mode, owner, and group, read with stat
 # only (never the contents), or null when the file does not exist.
+  # The op-works baseline's evidence (UB-AGENT-EVIDENCE, FR-S.7, ADR 0036 section 9).
+  - key: apt.sources
+    type: string_list
+    since: 2
+    applies_to: [debian, ubuntu]
+    description: "Enabled apt sources: host, suite and components"
+    max_items: 64
+    item_max_length: 512
+    example: ["mirror.example.lan resolute main restricted universe"]
+  - key: apt.vendor_packages
+    type: string_list
+    since: 2
+    applies_to: [debian, ubuntu]
+    repositories: baseline
+    description: "Installed packages offered by an allow-listed vendor repository"
+    max_items: 512
+    item_max_length: 512
+    example: ["containerd.io amd64 2.2.2-1~ubuntu.26.04~resolute download.docker.com"]
+  - key: pro.attached
+    type: boolean
+    since: 2
+    applies_to: [ubuntu]
+    description: "Ubuntu Pro is attached (from the Pro client's public status file)"
+    example: false
+  - key: pro.services
+    type: string_list
+    since: 2
+    applies_to: [ubuntu]
+    description: "Enabled Ubuntu Pro services"
+    max_items: 32
+    item_max_length: 32
+    example: ["esm-apps", "esm-infra"]
+  - key: pro.contract_expires
+    type: string
+    since: 2
+    applies_to: [ubuntu]
+    description: "The day the Ubuntu Pro contract expires (UTC), or `not_present`"
+    max_length: 16
+    example: "2027-01-31"
+  - key: livepatch.state
+    type: string
+    since: 2
+    applies_to: [ubuntu]
+    description: "Livepatch client state"
+    max_length: 16
+    example: "absent"
+  - key: snaps.count
+    type: integer
+    since: 2
+    applies_to: [ubuntu]
+    description: "Installed snaps"
+    minimum: 0
+    maximum: 10000
+    example: 0
+  - key: needrestart.mode
+    type: string
+    since: 2
+    applies_to: [ubuntu]
+    description: "needrestart's effective restart mode"
+    max_length: 16
+    example: "l"
+  - key: kernel.metapackage
+    type: string_list
+    since: 2
+    applies_to: [ubuntu]
+    description: "Installed kernel flavour metapackages"
+    max_items: 32
+    item_max_length: 128
+    example: ["linux-generic"]
+
 files:
   - path: /etc/passwd
     since: 1

@@ -149,6 +149,18 @@ impl RunError {
 pub trait Host: Send + Sync {
     fn stat(&self, path: &Path) -> io::Result<Stat>;
     fn read(&self, path: &Path, max_bytes: u64) -> io::Result<Vec<u8>>;
+    /// The lines of a regular file that `keep` accepts, each with its newline, read as a stream: a file over
+    /// `max_bytes` is an error, and a line over [`fsx::MAX_LINE`] is skipped ([`fsx::filter_lines`]). The
+    /// default filters what [`Host::read`] gives.
+    fn filter_lines(
+        &self,
+        path: &Path,
+        max_bytes: u64,
+        keep: fn(&[u8]) -> bool,
+    ) -> io::Result<Vec<u8>> {
+        let bytes = self.read(path, max_bytes)?;
+        fsx::filter_lines_of(&mut bytes.as_slice(), max_bytes, keep)
+    }
     /// File names in `dir` (not paths), sorted. More than `max_entries` is an error.
     fn list(&self, dir: &Path, max_entries: usize) -> io::Result<Vec<String>>;
     /// Standard output of the command.
@@ -231,7 +243,7 @@ pub fn read_file(host: &dyn Host, path: &str, max_bytes: u64) -> io::Result<Vec<
     host.read(Path::new(path), max_bytes)
 }
 
-fn refused() -> io::Error {
+pub(super) fn refused() -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
         "refused: this agent never reads secret files",
@@ -239,13 +251,16 @@ fn refused() -> io::Error {
 }
 
 /// Files whose contents are secret, or hold secrets: password hashes, group passwords, sudo rules,
-/// SSH host and user private keys, and the old-password list. The agent reads none of them, and the
+/// SSH host and user private keys, the old-password list, apt's repository passwords, and the Ubuntu Pro
+/// client's private directory (its machine token). The agent reads none of them, and the
 /// manifest's `file:` facts only `stat` them.
 pub fn is_secret_path(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let base = name.trim_end_matches('-');
     matches!(base, "shadow" | "gshadow" | "opasswd" | "sudoers")
         || path.starts_with("/etc/sudoers.d")
+        || path.starts_with("/etc/apt/auth.conf")
+        || path.starts_with("/var/lib/ubuntu-advantage/private")
         || (name.starts_with("ssh_host_") && !name.ends_with(".pub"))
         || name.starts_with("id_")
         || name.ends_with("_key")
@@ -348,6 +363,21 @@ impl Host for RealHost {
                 return Err(refused());
             }
             fsx::read_regular(&resolved, max_bytes, Symlinks::Follow)
+        })
+    }
+
+    fn filter_lines(
+        &self,
+        path: &Path,
+        max_bytes: u64,
+        keep: fn(&[u8]) -> bool,
+    ) -> io::Result<Vec<u8>> {
+        self.bounded(Op::Read, path, move |path| {
+            let resolved = fs::canonicalize(path)?;
+            if resolved.to_str().is_none_or(is_secret_path) {
+                return Err(refused());
+            }
+            fsx::filter_lines(&resolved, max_bytes, keep)
         })
     }
 
@@ -653,6 +683,10 @@ mod tests {
             "/etc/ssh/ssh_host_ed25519_key",
             "/root/.ssh/id_ed25519",
             "/etc/ssl/private/ssl-cert-snakeoil.key",
+            "/etc/apt/auth.conf",
+            "/etc/apt/auth.conf.d/90ubuntu-advantage",
+            "/var/lib/ubuntu-advantage/private",
+            "/var/lib/ubuntu-advantage/private/machine-token.json",
         ] {
             assert!(is_secret_path(path), "{path}");
         }
@@ -662,6 +696,8 @@ mod tests {
             "/etc/login.defs",
             "/etc/ssh/ssh_host_ed25519_key.pub",
             "/etc/security/pwquality.conf",
+            "/etc/apt/apt.conf.d/99needrestart",
+            "/var/lib/ubuntu-advantage/status.json",
         ] {
             assert!(!is_secret_path(path), "{path}");
         }

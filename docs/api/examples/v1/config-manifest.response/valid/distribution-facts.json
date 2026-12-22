@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "manifest_version": 2,
+  "facts": [
+    {
+      "key": "apt.vendor_packages",
+      "type": "string_list",
+      "since": 2,
+      "description": "Installed packages offered by an allow-listed vendor repository",
+      "max_items": 512,
+      "item_max_length": 512,
+      "ordered": false,
+      "applies_to": [
+        "debian",
+        "ubuntu"
+      ],
+      "repositories": {
+        "ubuntu": [
+          {
+            "host": "vendor.example.lan",
+            "path": "linux/ubuntu",
+            "suite": "resolute",
+            "components": [
+              "stable"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "key": "snaps.count",
+      "type": "integer",
+      "since": 2,
+      "description": "Installed snaps",
+      "minimum": 0,
+      "maximum": 10000,
+      "applies_to": [
+        "ubuntu"
+      ]
+    }
+  ]
+}

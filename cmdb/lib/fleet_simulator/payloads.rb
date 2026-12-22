@@ -50,7 +50,7 @@ module FleetSimulator
 
     # A configuration report (P2-S12): the documented typical facts. Each config generation flips the SSH root login
     # setting, so a host that changes writes a new snapshot and moves a CIS result (AC-2.1's shape). A Ubuntu host adds
-    # its Pro evidence (Phase2::PRO_FACTS or NO_PRO_FACTS), which the server ignores until UB-AGENT-EVIDENCE adds them.
+    # its Pro evidence (Phase2::PRO_FACTS or NO_PRO_FACTS); the rest of the baseline's evidence is missing, as from an older agent.
     def config(host, now:)
       report = deep_copy(@config).merge("agent_version" => @agent_version, "report_id" => SecureRandom.uuid, "collected_at" => now.utc.iso8601)
       report["facts"]["sshd.permitrootlogin"] = { "state" => "ok", "value" => host.config_generation.odd? ? "yes" : "no", "reason" => nil }

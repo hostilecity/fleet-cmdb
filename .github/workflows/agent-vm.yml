@@ -26,11 +26,15 @@ on:
   pull_request:
     paths:
       - 'agent/**'
+      - 'cmdb/config/fact_manifest.yml'
+      - 'cmdb/config/baselines/**'
       - '.github/workflows/agent-vm.yml'
   push:
     branches: [main]
     paths:
       - 'agent/**'
+      - 'cmdb/config/fact_manifest.yml'
+      - 'cmdb/config/baselines/**'
       - '.github/workflows/agent-vm.yml'
   workflow_dispatch:
     inputs:
@@ -110,7 +114,7 @@ jobs:
       - name: Install musl tools, minisign, and QEMU
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools minisign qemu-system-x86 qemu-utils genisoimage
+          sudo apt-get install -y --no-install-recommends musl-tools minisign qemu-system-x86 qemu-utils genisoimage python3-yaml
 
       - name: Let the runner user use KVM
         # GitHub's Linux runners expose /dev/kvm to root only; vm-test.sh falls back to TCG without it.

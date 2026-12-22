@@ -1,0 +1,11 @@
+# The op-works baseline of Debian 13 hosts (ADR 0036 section 9). UB-DEVIATIONS (#388) adds what a host is compared with.
+# Checked when the server starts (Baselines).
+distribution: debian
+version_id: "13"
+
+apt:
+  # The vendor repositories allowed beside the distribution's archive (owner, 2026-12-07): these two and no other. The
+  # agent is told them in the config fact manifest and reads only their package indexes (apt.vendor_packages).
+  vendor_repositories:
+    - { name: Docker, host: download.docker.com, path: linux/debian, suite: trixie, components: [stable] }
+    - { name: PostgreSQL PGDG, host: apt.postgresql.org, path: pub/repos/apt, suite: trixie-pgdg, components: [main] }

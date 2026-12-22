@@ -48,6 +48,26 @@ RSpec.describe ConfigManifest do
       expect(manifest.fact("file:/etc/passwd").as_json.keys).to match_array(%w[key type since description])
     end
 
+    it "publishes who a fact is for, and the baselines' vendor repositories with the vendor packages (UB-AGENT-EVIDENCE)" do
+      expect(manifest.facts.group_by(&:applies_to).transform_values { |facts| facts.map(&:key) }.except(nil)).to eq(
+        [ "debian", "ubuntu" ] => %w[apt.sources apt.vendor_packages],
+        [ "ubuntu" ] => %w[kernel.metapackage livepatch.state needrestart.mode pro.attached pro.contract_expires pro.services snaps.count]
+      )
+      expect(manifest.fact("apt.vendor_packages").as_json["repositories"]).to eq(
+        "debian" => [ { "host" => "download.docker.com", "path" => "linux/debian", "suite" => "trixie", "components" => [ "stable" ] },
+                      { "host" => "apt.postgresql.org", "path" => "pub/repos/apt", "suite" => "trixie-pgdg", "components" => [ "main" ] } ],
+        "ubuntu" => [ { "host" => "download.docker.com", "path" => "linux/ubuntu", "suite" => "resolute", "components" => [ "stable" ] },
+                      { "host" => "apt.postgresql.org", "path" => "pub/repos/apt", "suite" => "resolute-pgdg", "components" => [ "main" ] } ]
+      )
+      expect(manifest.facts.count { |fact| fact.as_json.key?("repositories") }).to eq(1)
+    end
+
+    it "says whether a fact is for a host's distribution, and never rules one out that is not known" do
+      snaps = manifest.fact("snaps.count")
+      expect([ "ubuntu", "Ubuntu", nil, "debian" ].map { |id| snaps.for_distribution?(id) }).to eq([ true, true, true, false ])
+      expect(manifest.fact("sshd.banner").for_distribution?("arch")).to be(true)
+    end
+
     it "lists facts for a report made against an older version only up to that version" do
       expect(manifest.facts_for(manifest.version)).to eq(manifest.facts)
       expect(manifest.facts_for(0)).to eq([])
@@ -151,6 +171,8 @@ RSpec.describe ConfigManifest do
         load_yaml(base) do |d|
           d["manifest_version"] = 3
           d["facts"] += [ { "key" => "Bad", "type" => "string", "since" => 1, "description" => "x", "example" => "x" },
+                          { "key" => "a.e", "type" => "boolean", "since" => 1, "description" => "x", "example" => true, "applies_to" => [ "arch" ], "repositories" => "http://x" },
+                          { "key" => "a.f", "type" => "boolean", "since" => 1, "description" => "x", "example" => true, "applies_to" => "debian" },
                           { "key" => "a.b", "type" => "regex", "since" => 1, "description" => "x" },
                           { "key" => "a.d", "type" => "string_list", "since" => 1, "description" => "x", "ordered" => "yes", "example" => [] },
                           { "key" => "a.c", "type" => "integer", "since" => 0, "description" => "", "minimum" => 1, "max_length" => 3, "example" => "x" },
@@ -163,7 +185,7 @@ RSpec.describe ConfigManifest do
       end
       expect(error).to include("Bad: key must look like", "a.b: unknown type \"regex\"", "a.c: since must be a positive integer", "a.c: description must be 1 to 512 characters",
                                "a.d: ordered must be true or false", "a.c: unknown or misplaced fields max_length", "a.c: its example must be an integer", "sshd.loglevel: listed 2 times",
-                               "etc/passwd: path must be absolute", "bad unit: unit name is not valid", "manifest_version is 3 but no fact has since 3")
+                               "etc/passwd: path must be absolute", "a.e: applies_to must list distributions of the fleet profile", "a.e: repositories must be baseline", "a.f: applies_to must list", "bad unit: unit name is not valid", "manifest_version is 3 but no fact has since 3")
     end
 
     it "refuses a manifest that is not a mapping, has no version, or has a malformed list" do

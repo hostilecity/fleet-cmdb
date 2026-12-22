@@ -24,9 +24,22 @@ These are added to `cmdb/config/fact_manifest.yml` with schemas. The agent reads
 - **No token, account, contract id or machine id** is read or reported from the Pro client: of the contract, only its expiry date (owner, 2026-12-08). If its status file carries the others, the reader extracts only the fields above and drops the rest before anything leaves the parser (threat model U4).
 - Hosts and suites in `apt.sources` are the VM's own configuration. They are stored and shown like other config facts, escaped (NFR-1).
 
+### As built
+
+- **`not_applicable` is not a state on the wire.** The agent reports a fact for another distribution as `unsupported` ("not applicable to this host's operating system"), reading nothing for it, and the dashboard shows it as "Not applicable". A new state would have made an older server refuse the whole report. The manifest says which distributions a fact is for (`applies_to`), so an older agent's `unsupported` on a Debian host reads the same.
+- **The allow-list** is `apt.vendor_repositories` in `cmdb/config/baselines/debian-13.yml` and `ubuntu-26.04.yml`, which this issue adds with only that; UB-DEVIATIONS adds the rest. The manifest publishes it with `apt.vendor_packages` (`repositories`, by `os-release` ID).
+- **`apt.sources`**: a source not fetched over HTTP(S) or FTP is named by its method (`file:`, `mirror+file:`), and a port stays with its host. Credentials in a URI are dropped.
+- **`apt.vendor_packages`** is unreadable, not empty, when an allowed repository is enabled but was never fetched, or its index is compressed.
+- **`livepatch.state`**: `applied` comes from the kernel's own list (`/sys/kernel/livepatch`), the rest from the client's unit. A running client counts as `enabled` whether or not it has a token, which is the cautious reading.
+- **`snaps.count`** counts the snap files' names: snapd's `state.json` holds credentials.
+- **`needrestart.mode`**: only plain assignments are understood; anything else about the setting is unreadable.
+- **`kernel.metapackage`**: `linux-image-<flavour>` is named only where `linux-<flavour>` is not installed.
+- **Read from the stock image** (UB-SPIKE): `status.json` exists before anybody runs `pro`.
+- **Not proven yet:** every attached Pro state. The tests build them from the captured detached file; the owner's captures (#379) replace them.
+
 ## UB-A04a: The existing facts on the Ubuntu VM leg
 
-Proving the existing fact readers over 26.04 fixtures is [UB-FACTS](ub-facts.md) (split out by the review of #394, so UB-CIS can depend on it alone). This issue adds the live check: the Ubuntu VM leg (UB-AGENT-INSTALL) sends a config report and checks that every manifest fact, the new ones included, is read or `not_applicable`; a fact left `unreadable` on 26.04 is listed in the PR with its reason, never hidden.
+Proving the existing fact readers over 26.04 fixtures is [UB-FACTS](ub-facts.md) (split out by the review of #394, so UB-CIS can depend on it alone). This issue adds the live check: the Ubuntu VM leg (UB-AGENT-INSTALL) sends a config report and checks that every manifest fact, the new ones included, is read or `not_applicable`; a fact left `unreadable` on 26.04 is listed in the PR with its reason, never hidden. Built as scenario 313 of `agent/scripts/vm-test.sh`, on both systems: the VM reboots, nothing connects until the report is in, so on Ubuntu `ssh.service` has not run and `sshd -T` cannot answer. The scenario pins the facts that are not read: on Ubuntu `login_defs.umask` and the eight `pwquality.*`, which the stock image does not state.
 
 ## UB-A04c: Package sources on Debian (owner decision 10, 2026-12-07)
 
@@ -37,7 +50,7 @@ Proving the existing fact readers over 26.04 fixtures is [UB-FACTS](ub-facts.md)
 
 ## UB-A04b: Bounds, display and growth (plan once-over, 2026-12-07)
 
-- **The vendor index reader** opens only the index files of allow-listed repositories, by a name built from the manifest's parameters (host, suite, component, architecture), never a path or glob from the server; it streams each file, stops at a size cap per file (sized from UB-SPIKE, with headroom), skips lines over 64 KiB, and reports `unreadable` with the reason when a cap is reached (threat model U10).
+- **The vendor index reader** opens only the index files of allow-listed repositories, by a name built from the manifest's parameters (host, suite, component, architecture), never a path or glob from the server; it streams each file, stops at a size cap per file (sized from UB-SPIKE, with headroom), skips lines over 64 KiB, and reports `unreadable` with the reason when a cap is reached (threat model U10). The cap is 64 MiB: PGDG's index was 1.3 MB compressed and Docker's 37 KB on 2026-12-22, and no index of Ubuntu's own archive but universe's is over 8 MB uncompressed.
 - **Facts for other systems are hidden by default** (owner, 2026-12-08, on #418, question 2; it amends P2-D02's default fact view). A fact the manifest applies only to other distributions than the host's (on a Debian host, the six "Ubuntu baseline" facts, `not_applicable`) is left out of the default view, as #412 leaves out rules for other systems, with "N facts for other systems are not listed here: they do not apply to this host's operating system. Show the N facts for other systems" (`?other_facts=1`) and "Hide the facts for other systems". Unreadable, unsupported and missing facts are never hidden. Approved mockup `app-config.html#debian_excerpt`.
 - **The Configuration tab** groups the new facts under an area of their own instead of "Other" (`ConfigArea`): "Package sources" for `apt.*` on both distributions, and "Ubuntu baseline" for the rest, following the approved mockups (UB-MOCKUP).
 - **Growth.** `apt.vendor_packages` changes when a vendor package is upgraded, and each change is a config snapshot (DEC-07). The PR gives the snapshot's size with 512 entries and the expected changes a month for a host with Docker's repository, and `docs/operations/agent-config-facts.md` documents the new facts.

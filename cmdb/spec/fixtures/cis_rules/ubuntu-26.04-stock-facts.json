@@ -1,4 +1,19 @@
 {
+  "apt.sources": {
+    "state": "ok",
+    "value": [
+      "archive.ubuntu.com resolute main universe restricted multiverse",
+      "archive.ubuntu.com resolute-updates main universe restricted multiverse",
+      "archive.ubuntu.com resolute-backports main universe restricted multiverse",
+      "security.ubuntu.com resolute-security main universe restricted multiverse"
+    ],
+    "reason": null
+  },
+  "apt.vendor_packages": {
+    "state": "ok",
+    "value": [],
+    "reason": null
+  },
   "auto_updates.enabled": {
     "state": "ok",
     "value": true,
@@ -213,6 +228,18 @@
     "value": false,
     "reason": null
   },
+  "kernel.metapackage": {
+    "state": "ok",
+    "value": [
+      "linux-virtual"
+    ],
+    "reason": null
+  },
+  "livepatch.state": {
+    "state": "ok",
+    "value": "absent",
+    "reason": null
+  },
   "login_defs.encrypt_method": {
     "state": "ok",
     "value": "YESCRYPT",
@@ -237,6 +264,26 @@
     "state": "unreadable",
     "value": null,
     "reason": "UMASK is not set in /etc/login.defs"
+  },
+  "needrestart.mode": {
+    "state": "ok",
+    "value": "ubuntu_auto",
+    "reason": null
+  },
+  "pro.attached": {
+    "state": "ok",
+    "value": false,
+    "reason": null
+  },
+  "pro.contract_expires": {
+    "state": "ok",
+    "value": "not_present",
+    "reason": null
+  },
+  "pro.services": {
+    "state": "ok",
+    "value": [],
+    "reason": null
   },
   "pwquality.dcredit": {
     "state": "unreadable",
@@ -503,6 +550,11 @@
       "unattended-upgrades.service",
       "user@1000.service"
     ],
+    "reason": null
+  },
+  "snaps.count": {
+    "state": "ok",
+    "value": 0,
     "reason": null
   },
   "sshd.allowtcpforwarding": {

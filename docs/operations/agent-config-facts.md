@@ -28,6 +28,13 @@ The agent never runs anything the manifest names. The manifest lists keys, file 
 | `firewall.backend`, `.enabled` | `systemctl show` of `ufw`, `firewalld`, `nftables`, `iptables`; `/etc/ufw/ufw.conf` | The first mechanism that is present and enabled, else the first present, else `none`. See "Firewall" below. |
 | `services.running`, `services.enabled` | `systemctl list-units`, `systemctl list-unit-files` | Service units only, sorted, bounded. Names are kept as systemd prints them (escaped names included); the manifest's item limits apply. |
 | `users.*` (3) | `/etc/passwd`, `/etc/group` | Names only; a line that does not parse makes all three `unreadable`. A shell of `nologin`, `false`, `sync`, `shutdown`, or `halt` is not login-capable. |
+| `apt.sources` | `/etc/apt/sources.list`, `/etc/apt/sources.list.d/*.list` and `*.sources` | Debian and Ubuntu. Each enabled `deb` entry as `<host> <suite> <components>`. See "Package sources" below. |
+| `apt.vendor_packages` | The package indexes apt keeps in `/var/lib/apt/lists/` of the repositories the manifest names (Docker and PGDG, `config/baselines/`), and the `dpkg-query` listing | Debian and Ubuntu. Installed packages whose exact version such a repository offers, as `<name> <arch> <version> <repository>`. See below. |
+| `pro.attached`, `pro.services`, `pro.contract_expires` | `/var/lib/ubuntu-advantage/status.json` | Ubuntu only. The three fields and nothing else of the file; the client's `private/` directory, which holds the machine token, is never opened. `not_present` when the file gives no expiry date. Without the file: not attached when the client is not installed, otherwise `unreadable`. |
+| `livepatch.state` | `/sys/kernel/livepatch`, `systemctl show` of the client's unit | Ubuntu only. `applied`: a live patch is in effect in the running kernel. `enabled`: the client runs. `disabled`: it is installed and does not. `absent`. |
+| `snaps.count` | The file names in `/var/lib/snapd/snaps` | Ubuntu only. Snaps, not revisions. snapd's `state.json` holds credentials and is never opened. |
+| `needrestart.mode` | `/etc/needrestart/needrestart.conf`, its `conf.d`, `/etc/apt/apt.conf.d/99needrestart` | Ubuntu only. The mode that is in effect after an apt upgrade: `a`, `i` or `l` where it is set, else `ubuntu_auto` when the apt hook passes `-m u`, else `i`; `absent` without needrestart. The files are Perl: a line about the restart mode that is not a plain `$nrconf{restart} = 'l';` makes it `unreadable`. |
+| `kernel.metapackage` | The `dpkg-query` listing | Ubuntu only. The packages of source `linux-meta` that pull in a kernel (`linux-generic`, `linux-generic-hwe-26.04`). |
 | `file:<path>` | `stat` only | `{mode, owner, group}`; `null` for a file that does not exist. `/etc/shadow`, `/etc/gshadow`, and other secret paths are never opened, and the test suite asserts it. Paths that are not canonical absolute paths are `unsupported`. |
 | `service:<unit>` | `systemctl show` | `{active, enabled}`; `null` for a unit that does not exist. Unit names are validated before use and passed after `--`. |
 
@@ -35,11 +42,20 @@ The agent never runs anything the manifest names. The manifest lists keys, file 
 
 **SSH stopped.** The same happens on a Debian or Ubuntu host whose `ssh.service` is stopped: `/run/sshd` goes with the service, and the `sshd.*` facts are then the settings sshd **would start with**, not those of a running server. `service:ssh.service` says whether it is running (with `ssh.socket`, "inactive" only means that nobody has connected yet).
 
+## Package sources
+
+- A source that is not fetched over HTTP(S) or FTP is named by its method (`file:`, `cdrom:`, `mirror+file:`). A port is part of the host (`mirror.example.lan:3142`). A user name or password in a URI is never reported.
+- A file that cannot be read or parsed makes `apt.sources` and `apt.vendor_packages` `unreadable`: an entry might be in it.
+- `apt.vendor_packages` is `unreadable` when an allowed repository is switched on but has never been fetched (run `apt-get update`), when its index is kept compressed (`Acquire::GzipIndexes`), or when the index is over 64 MiB. PGDG's was 1.3 MB compressed in December 2026. The index is read as a stream, and only the package names, versions and architectures are kept.
+- A package whose repository has been removed from the sources and whose index is gone is not named: nothing on the host says where it came from.
+
+**How much it stores.** A stock Ubuntu host's config snapshot grows from 3.6 to 4.0 KB as PostgreSQL stores it, to 4.1 KB with 4 vendor packages and to 8.5 KB with 512, the most the manifest allows. A vendor package upgrade is a change, so it writes a snapshot. Docker's packages are usually upgraded together, so a host with its repository writes about one more snapshot per Docker release: an estimate of one to three a month, not a measurement.
+
 ## The three states
 
 - `ok`: the agent read the value, and it satisfies the manifest's type and limits.
 - `unreadable`: the agent has a reader, but it could not read this now. The `reason` says why (permission denied, command missing, timed out, parse error, not set, value over the manifest's limit). A value outside the limits is reported `unreadable`, never cut to fit, because a cut value would be a wrong value.
-- `unsupported`: the agent has no reader for this key (or for this type), or refused the path or unit name. The server accepts it and the dashboard shows it, so adding a fact to the manifest never needs an agent release first.
+- `unsupported`: the agent has no reader for this key (or for this type), or refused the path or unit name. Also for a fact of another distribution ("not applicable to this host's operating system"), for which nothing is read: the Configuration tab leaves those out unless asked. The server accepts it and the dashboard shows it, so adding a fact to the manifest never needs an agent release first.
 
 No fact is ever left out. A report that is over the server's size limit turns the largest list facts to `unreadable` until it fits.
 

@@ -27,7 +27,7 @@ Split out of UB-AGENT-EVIDENCE by the review of #394 (2026-12-07). The CIS-align
 - Every other reader gives 26.04's values as it was.
 - **Unreadable on a stock server**, each because the host states nothing: `login_defs.umask` (no `UMASK` in 26.04's `login.defs`) and the eight `pwquality.*` facts (`libpam-pwquality` is not installed). A test pins the list.
 - **The rules over the same facts.** `facts/ubuntu_tests.rs` checks `cmdb/spec/fixtures/cis_rules/ubuntu-26.04-stock-facts.json` against what the readers give, and `spec/rules/ubuntu_2604_stock_host_spec.rb` evaluates the 73 rules over it: 45 pass, 20 fail, 8 not readable, none against the evidence. `ubuntu-2604-ufw-service` passes with ufw off, so it is now a partial rule that cites 4.1 and says so in its title; `ubuntu-2604-firewall-enabled` fails beside it ([cis-rules.md](../../operations/cis-rules.md)).
-- **Not proven here:** the readers under the agent's own unit on a 26.04 VM, which UB-AGENT-EVIDENCE's live check does (it should include a report before the first SSH login), and op-works' image, whose values differ.
+- **Not proven here:** the readers under the agent's own unit on a 26.04 VM, which UB-AGENT-EVIDENCE's live check does (scenario 313 of `agent/scripts/vm-test.sh`, a report before the first SSH login), and op-works' image, whose values differ.
 
 ## Test notes
 

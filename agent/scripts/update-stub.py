@@ -19,6 +19,8 @@ DIR holds everything the test shares with the stub:
     events.jsonl                    what the stub saw, one JSON object per line (written by the stub)
     heartbeat.json, inventory.json  the last accepted heartbeat and inventory report (written by the stub)
     packages.json                   the last accepted package report, decompressed (P2-AGENT-PACKAGES)
+    config-manifest.json            what GET /api/v1/manifest/config answers; without it, 404 (UB-AGENT-EVIDENCE)
+    config.json                     the last accepted config report (written by the stub)
     releases/NAME/manifest.json     a release: its manifest, the minisign signature of the manifest,
     releases/NAME/manifest.json.minisig   and the binary (the test builds and signs them with throwaway keys)
     releases/NAME/fleet-agent
@@ -154,6 +156,14 @@ class Handler(BaseHTTPRequestHandler):
                 manager=body.get("manager"), count=len(body.get("packages") or []), skipped=len(body.get("skipped") or []))
             save("packages.json", body)
             return self.send(200, {"report_id": body.get("report_id"), "duplicate": False})
+        if self.path == "/api/v1/reports/config":
+            manifest = self.config_manifest()
+            if manifest is None:
+                return self.error(404, "not_found", "Not found.")
+            save("config.json", body)
+            log(kind="config", agent_version=agent, status=200, facts=len(body.get("facts") or {}))
+            return self.send(200, {"report_id": body.get("report_id"), "duplicate": False,
+                                   "manifest_version": json.loads(manifest)["manifest_version"]})
         if self.path == "/api/v1/update-results":
             return self.update_result(current, agent, body)
         if self.path == "/api/v1/tasks/poll":
@@ -231,7 +241,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):  # noqa: N802
         self.serve(head=True)
 
+    def config_manifest(self):
+        try:
+            with open(os.path.join(DIR, "config-manifest.json"), "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+
     def serve(self, head):
+        if self.path == "/api/v1/manifest/config" and (manifest := self.config_manifest()) is not None:
+            return self.send(200, manifest, {"ETag": '"' + hashlib.sha256(manifest).hexdigest() + '"'})
         match = re.fullmatch(r"/api/v1/releases/([A-Za-z0-9._-]+)/(manifest|signature|binary)", self.path)
         if not match:
             return self.error(404, "not_found", "Not found.")

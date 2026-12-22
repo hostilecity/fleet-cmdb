@@ -11,6 +11,8 @@ The server publishes a versioned list of the configuration facts an agent may re
 | `since` | The manifest version that introduced it. |
 | `description` | What it is, for the operator. |
 | limits | `max_length` (string); `minimum` and `maximum` (integer); `max_items` and `item_max_length` (string_list). Published, so an agent bounds what it collects. Each has a default (see `ConfigManifest::CONSTRAINTS`). |
+| `applies_to` | The distributions the fact is for (`os-release` IDs, `[ubuntu]`). Left out for every one. The agent reads nothing for it elsewhere, and the Configuration tab leaves it out there behind "Show the N facts for other systems". Published. |
+| `repositories` | `baseline`, on `apt.vendor_packages` only: publishes the vendor repositories of `config/baselines/*.yml`, by distribution. |
 | `example` | A valid value, used by the specs. Not published. |
 
 A report's value for a fact is checked against these rules by `ConfigManifest::Fact#value_errors`, so the manifest alone decides what is acceptable.
@@ -29,6 +31,7 @@ A released fact is never removed, renamed, or given another type, and its limits
 
 ## Safety
 
-- The manifest lists no commands, paths to run, or arguments. Files are read with `stat` only (mode, owner, group), never their contents; for `/etc/shadow` and the like that is the whole point of listing them.
+- The manifest lists no commands, paths to run, or arguments. Its `file:` facts are read with `stat` only (mode, owner, group), never their contents; for `/etc/shadow` and the like that is the whole point of listing them.
+- `repositories` holds a host, a path, a suite and components, each a plain word or a path of plain words. The server refuses to start with anything else, and the agent refuses the whole list, so no file outside `/var/lib/apt/lists/` can be named.
 - No fact may carry secret material. The user facts hold names, ids, homes, and shells, never hashes.
 - Every list has a `max_items`, so a hostile or broken agent cannot send an unbounded report.
