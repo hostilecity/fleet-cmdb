@@ -141,8 +141,8 @@ class FleetCompliance
     return {} if hosts.empty?
 
     ActiveRecord::Associations::Preloader.new(records: hosts, associations: :liveness).call # the status lamps
-    details = Host.where(id: hosts.map(&:id)).joins(REPORTS)
-                  .pluck(:id, "hve.state", "hve.reason", "hve.ecosystem", "hc.received_at", "hps.received_at", REENROLLED).to_h { |id, *rest| [ id, rest ] }
+    details = Host.where(id: hosts.map(&:id)).joins(DETAILS)
+                  .pluck(:id, "hve.state", "hve.reason", "hve.ecosystem", "hc.received_at", "hps.received_at", Arel.sql(HostEvidence::FLEET_LIST)).to_h { |id, *rest| [ id, rest ] }
     unmatched = hosts.reject { |host| details.dig(host.id, 0) }.map(&:id)
     contexts = unmatched.empty? ? {} : HostContext.load(unmatched).index_by(&:host_id)
     hosts.to_h { |host| [ host.id, row(host, details.fetch(host.id), contexts[host.id]) ] }
@@ -151,11 +151,11 @@ class FleetCompliance
   REPORTS = <<~SQL.squish.freeze
     LEFT JOIN host_configs hc ON hc.host_id = hosts.id
     LEFT JOIN host_package_sets hps ON hps.host_id = hosts.id
-    LEFT JOIN host_vulnerability_evaluations hve ON hve.host_id = hosts.id
   SQL
-  # Whether the host was re-enrolled and waits for its new machine's reports (HostEvidence, #430): why its CIS-aligned
-  # checks are not evaluated.
-  REENROLLED = Arel.sql(HostEvidence::FLEET_PAGES).freeze
+  # The fleet list's and the Risk page's rows, and the Compliance page's: with the last value read, whether the host was
+  # re-enrolled and waits for its new machine's reports (HostEvidence, #430), which is why its checks are not evaluated.
+  DETAILS = "LEFT JOIN host_vulnerability_evaluations hve ON hve.host_id = hosts.id #{REPORTS}".freeze
+  CIS_DETAILS = "LEFT JOIN host_inventories inv ON inv.host_id = hosts.id #{REPORTS}".freeze
 
   def self.row(host, details, context)
     vuln_state, vuln_reason, vuln_ecosystem, config_received_at, packages_received_at, reenrolled = details
@@ -256,7 +256,8 @@ class FleetCompliance
     @rows ||= begin
       hosts = page.rows
       ActiveRecord::Associations::Preloader.new(records: hosts, associations: :liveness).call
-      reports = hosts.empty? ? {} : Host.where(id: hosts.map(&:id)).joins(REPORTS).pluck(:id, "hc.received_at", "hps.received_at", REENROLLED).to_h { |id, *times| [ id, times ] }
+      reports = hosts.empty? ? {} : Host.where(id: hosts.map(&:id)).joins(CIS_DETAILS)
+                                        .pluck(:id, "hc.received_at", "hps.received_at", Arel.sql(HostEvidence::COMPLIANCE_PAGE)).to_h { |id, *rest| [ id, rest ] }
       hosts.map do |host|
         config_received_at, packages_received_at, reenrolled = reports.fetch(host.id)
         CisRow.new(host:, cis_passed: host.cis_passed, cis_counted: host.cis_counted, cis: CIS_SEVERITIES.index_with { |s| host.public_send(:"cis_#{s}") },
