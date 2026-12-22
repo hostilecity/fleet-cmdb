@@ -178,7 +178,19 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
 
     DEBIAN_TABS = 4..5 # of scenario's pages: the Vulnerabilities tabs of Debian A and Debian B
 
-    def debian_rows(html) = Nokogiri::HTML(html).css("tr").reject { |row| row.text.include?("Ubuntu") }.map(&:to_html)
+    # What only a server that lists Ubuntu says on the fleet pages: the notice that its data was never refreshed (Debian's own
+    # line is then a paragraph of its own), its filter options and table rows, and these phrases in sentences about both.
+    UBUNTU_NODES = "div#advisory_freshness"
+    UBUNTU_PHRASES = [ " or Ubuntu 26.04 LTS (resolute)", " Ubuntu's triage for resolute: not imported yet.", "; not checked against Ubuntu's triage (resolute)" ].freeze
+
+    # A page's text, one entry a text node, without the above: what it says of Debian and of the fleet, headings and cards
+    # included. A phrase or node that is not named above and differs fails the comparison.
+    def debian_text(html)
+      doc = Nokogiri::HTML(html)
+      doc.css(UBUNTU_NODES).each(&:remove)
+      doc.css("tr, option").each { |node| node.remove if node.text.include?("Ubuntu") && !node.text.include?("Ubuntu 24.04") }
+      doc.xpath("//text()").map { |node| UBUNTU_PHRASES.reduce(node.text.squish) { |text, phrase| text.sub(phrase, "").sub(phrase.strip, "") } }.reject(&:empty?)
+    end
 
     def scenario
       hosts = [ debian_host(name: "Debian A", hostname: "vm-01.example.lan", packages: [ [ "openssl", "3.5.0-1", "openssl" ], [ "linux-image-6.12.48+deb13-amd64", "6.12.48-1", "linux-signed-amd64" ],
@@ -228,11 +240,11 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
         # never refreshed, and freshness and Data sources gain its row. Findings, evaluations and Debian's rows are unchanged.
         same = %i[imported pages freshness sources]
         expect(after.except(*same)).to eq(before.except(*same))
-        # The pages, since then compared for what is Debian's (#431): the two Debian hosts' tabs whole, and every table row that
-        # does not speak of Ubuntu on the others.
+        # The pages, since then compared for what is Debian's (#431): the two Debian hosts' tabs whole, and all the
+        # text of the four fleet pages but what debian_text names as Ubuntu's. The last page is the Ubuntu 24.04 host's.
         expect(after[:pages][DEBIAN_TABS]).to eq(before[:pages][DEBIAN_TABS])
-        expect(after[:pages].map { |html| debian_rows(html) }).to eq(before[:pages].map { |html| debian_rows(html) })
-        expect(before[:pages].first(4).map { |html| debian_rows(html) }).to all(be_present)
+        after[:pages].first(4).zip(before[:pages]).each { |with, without| expect(debian_text(with)).to eq(debian_text(without)) }
+        expect(before[:pages].first(4).map { |html| debian_text(html).size }).to all(be > 40) # the pages' text, not what is left of it
         expect(after[:imported]).to eq(BEFORE[:imported] + %w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS])
         expect(after[:freshness]).to eq(before[:freshness] + [ [ "Ubuntu:26.04:LTS", false, true ] ])
         expect(after[:sources]).to eq(before[:sources] + [ [ "Ubuntu:26.04:LTS", "Ubuntu 26.04 LTS (resolute)", 0, 0, 0 ] ])

@@ -16,7 +16,7 @@ module AnalyzedTables
   # Analyses them as they are now; one the example created is gone with its transaction.
   def self.restore!(tables)
     connection = ActiveRecord::Base.connection
-    tables.each { |name| connection.execute("ANALYZE #{name}") if connection.select_value("SELECT to_regclass(#{connection.quote(name)})") }
+    tables.each { |name| connection.execute("ANALYZE #{name}") if connection.select_value("SELECT to_regclass(#{connection.quote(name)}) IS NOT NULL") }
   end
 end
 
