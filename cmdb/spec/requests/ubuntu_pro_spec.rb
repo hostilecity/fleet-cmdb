@@ -52,6 +52,43 @@ RSpec.describe "A host with Ubuntu Pro", :signed_in, type: :request do
       pending: [ open, text ].any? { |t| t.include?("Re-triage pending") } }
   end
 
+  # The date a host's kept findings were last checked (#447), when the host also moves between profiles.
+  it "keeps the date of its last evaluation, on the profile it had moved to by then, through a change of Pro while it is not evaluated" do
+    day = Time.utc(2026, 11, 30, 6, 10)
+    row = -> { HostVulnerabilityEvaluation.find_by!(host:) }
+    at = ->(days) { VulnerabilityMatcher.match!([ host.id ], now: day + days.days) }
+    at.call(0)
+    report_pro(host)
+    at.call(1) # moved to the Pro profile: still evaluated, so nothing is kept
+    expect(row.call).to have_attributes(state: "evaluated", kept_from_at: nil, kept_from: [ day + 1.day, "Ubuntu:26.04:LTS+pro" ])
+
+    report_packages(host, [], manager: "unreadable", unsupported_reason: "locked")
+    at.call(2)
+    report_pro(host, attached: false, services: [])
+    at.call(3)
+    expect(row.call).to have_attributes(state: "not_evaluated", ecosystem: "Ubuntu:26.04:LTS+pro", kept_from: [ day + 1.day, "Ubuntu:26.04:LTS+pro" ])
+    tab
+    expect(words(page.at_css("#not_evaluated"))).to include("They were last checked as Ubuntu 26.04 LTS (2026-12-01 06:10 UTC).")
+
+    report_packages(host, [ [ "node-postcss", "8.5.8+~cs9.3.30-1", "node-postcss", "all" ] ])
+    at.call(4)
+    expect(row.call).to have_attributes(state: "evaluated", ecosystem: "Ubuntu:26.04:LTS", kept_from_at: nil, kept_from_ecosystem: nil)
+  end
+
+  it "is one release with a host without Pro in the Risk page's kept date" do
+    day = Time.utc(2026, 11, 30, 6, 10)
+    plain = enrolled_host(name: "Plain", hostname: "plain.example.lan").first
+    record_inventory(plain, os: UbuntuProHelpers::UBUNTU_OS)
+    report_packages(plain, [ [ "node-postcss", "8.5.8+~cs9.3.30-1", "node-postcss", "all" ] ])
+    report_pro(host)
+    VulnerabilityMatcher.match!([ host.id, plain.id ], now: day)
+    [ host, plain ].each { |h| record_inventory(h, os: UbuntuProHelpers::UBUNTU_OS.merge("version_id" => "26.10")) }
+    VulnerabilityMatcher.match!([ host.id, plain.id ], now: day + 1.day)
+    expect(HostVulnerabilityEvaluation.where(host: [ host, plain ]).pluck(:kept_from_ecosystem)).to contain_exactly("Ubuntu:26.04:LTS+pro", "Ubuntu:26.04:LTS")
+    get "/risk"
+    expect(words(page.at_css("#by_distribution"))).to include("last evaluation as Ubuntu 26.04 LTS (2026-11-30), not re-checked")
+  end
+
   it "gets the right text through every attach and detach after its findings were created" do
     match
     plain = { reason: [ NO_PRO ], control: [ ATTACH ], count: [ WITHOUT_PRO ], pending: false }
