@@ -356,13 +356,86 @@ RSpec.describe "Ubuntu's statuses in the triage rules", :signed_in, type: :reque
       expect(controls).to eq([ n1, "#{n2_start}. (N2)", "#{pro_only} (N2)" ])
     end
 
-    it "shows every kind of Pro control when the host is not evaluated now, so which one applies cannot be read" do
-      score_high(POSTCSS_CVES.first)
-      match
-      record_inventory(host, os: ubuntu_os.merge("version_id" => "27.04"))
-      expect(controls).to eq([ "#{n2_start}. (N2)", "#{pro_only} (N2)", "#{pro_service} (N2)", "#{pro_other} (N2)" ])
-      VulnerabilityFinding.where(host:, package: "node-postcss").update_all(pro_fix: false)
-      expect(controls).to eq([ "#{n2_start}, and check again when Ubuntu publishes a fix. (N2)" ])
+    # A move to a release outside the fleet profile, before the next match (the evaluation still names 26.04) and after it
+    # (it names no profile, and the open findings stay; review of #467).
+    [ false, true ].each do |matched|
+      describe "on a host moved to an unsupported release, #{matched ? 'and matched again' : 'not matched yet'}" do
+        let(:ignored) { "Ubuntu will not fix this package in this release. Plan to replace or remove it; until then keep it away from untrusted files, networks and input." }
+
+        # The notices above them name the fleet profile's releases, and every release's advisory freshness.
+        def sections = page.at_css("#bucket_sections").text.squish
+
+        def move(matched)
+          record_inventory(host, os: ubuntu_os.merge("version_id" => "27.04"))
+          match if matched
+          expect(HostVulnerabilityEvaluation.find_by(host:).ecosystem).to eq(matched ? nil : "Ubuntu:26.04:LTS")
+        end
+
+        it "shows every kind of Pro control for a flagged N2, and Ubuntu's own without the flag" do
+          score_high(POSTCSS_CVES.first)
+          match
+          move(matched)
+          expect(controls).to eq([ "#{n2_start}. (N2)", "#{pro_only} (N2)", "#{pro_service} (N2)", "#{pro_other} (N2)" ])
+          expect(sections).not_to include("Debian")
+          VulnerabilityFinding.where(host:, package: "node-postcss").update_all(pro_fix: false)
+          expect(controls).to eq([ "#{n2_start}, and check again when Ubuntu publishes a fix. (N2)" ])
+        end
+
+        it "shows a flagged N3 the Pro controls only" do
+          match
+          move(matched)
+          expect(pro_state).to eq([ "N3", true, 1 ])
+          expect(controls).to eq([ "#{pro_only} (N3)", "#{pro_service} (N3)", "#{pro_other} (N3)" ])
+        end
+
+        it "shows an N3 Ubuntu ignores that control only" do
+          report_packages(host, [ [ "matanza", "0.13+ds2-2build1", "matanza" ] ])
+          TriageEntry.create!(tracker: "ubuntu", release: "resolute", package: "matanza", cve_id: "CVE-2009-3560", status: "ignored")
+          match
+          move(matched)
+          expect(pro_state("matanza")).to eq([ "N3", false, 0 ])
+          expect(controls).to eq([ "#{ignored} (N3)" ])
+        end
+
+        it "names Ubuntu, never Debian, in every section, the All view and the package page" do
+          { "deferred" => "Ubuntu deferred the fix, or rates it negligible", "dne" => "Ubuntu or this host's own state says it does not apply here" }.each do |status, words|
+            TriageEntry.where(tracker: "ubuntu").delete_all
+            TriageEntry.create!(tracker: "ubuntu", release: "resolute", package: "matanza", cve_id: "CVE-2009-3560", status:)
+            record_inventory(host, os: ubuntu_os)
+            VulnerabilityMatcher.match_again!
+            move(matched)
+            [ {}, { state: "all" } ].each do |params|
+              get "/hosts/#{host.id}/vulnerabilities", params: params
+              expect(sections).to include(words)
+              expect(sections).not_to include("Debian")
+            end
+            get "/hosts/#{host.id}/vulnerabilities/package", params: { package: "matanza" }
+            expect(page.css("#package_findings tbody tr").size).to eq(1)
+            expect(page.css("#package_summary, #package_findings").text).not_to include("Debian")
+          end
+        end
+
+        it "still names the missing ESM service in the Pro-only fix line of a host that had the other" do
+          on_profile("Ubuntu:26.04:LTS+pro-infra")
+          match
+          allow(Ecosystems).to receive(:for_os).and_return(nil)
+          match if matched
+          get "/hosts/#{host.id}/vulnerabilities"
+          expect(words(page.at_css("#pro_fix_count"))).to include("a security fix in esm-apps, which this host does not have enabled")
+        end
+      end
+    end
+
+    it "keeps Debian's control for a Debian host moved to an unsupported release and matched again" do
+      debian = debian_host(name: "Debian box", packages: [ [ "expat", "2.7.1-2", "expat" ] ])
+      import_advisories(osv_record(id: "DEBIAN-CVE-2026-95002", package: "expat", fixed: nil))
+      TriageEntry.create!(tracker: "debian", release: "trixie", package: "expat", cve_id: "CVE-2026-95002", status: "open", urgency: "end-of-life")
+      VulnerabilityMatcher.match!([ debian.id ])
+      record_inventory(debian, os: { "id" => "debian", "version_id" => "14" })
+      VulnerabilityMatcher.match!([ debian.id ])
+      get "/hosts/#{debian.id}/vulnerabilities"
+      expect(page.css("#controls li").map { |li| words(li) })
+        .to eq([ "Debian no longer fixes this package in this release. Plan to remove or replace it; meanwhile keep it off untrusted networks and away from untrusted input. (N3)" ])
     end
   end
 end

@@ -3,7 +3,8 @@
     count; a filter says how many of them it keeps. keep-open stops a live refresh from closing one the operator
     opened. locals: host, sections, counts, link_params, open, filtered, signals, triage, triage_status, triage_os,
     listeners (VulnerabilityTriage::HostFacts.listener_coverage), due_elsewhere (decisions due whose advisory has no
-    finding in Needs attention), ecosystem (the host's profile, for the kernel fix note), pro_counted (the Pro-only
+    finding in Needs attention), ecosystem (the profile the words follow, words_profile: the distribution's
+    name, the controls and the kernel fix note), pro_counted (the Pro-only
     fix line is drawn above). %>
 <% common = { host:, sections:, signals:, triage:, triage_status:, triage_os:, link_params:, open: } %>
 <% ecosystem = local_assigns[:ecosystem] %>

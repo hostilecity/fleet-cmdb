@@ -299,17 +299,19 @@ module HostVulnerabilitiesHelper
       "They are counted in Needs attention, never as fixable."
   end
 
-  # The [rule, kind] pairs of a Needs attention finding, for its suggested controls (VulnerabilityTriage::Controls): the
-  # kind of an N3, and of an N1 or N2 for the Pro fix the host cannot install (owner, 2026-12-21; their other kinds have no
-  # control), from its inputs as they read now. When they cannot be read, N3's kind is nil (every kind's control is then
-  # shown), and an N1 or N2 flagged pro_fix has every Pro kind.
+  # The [rule, kind] pairs of a Needs attention finding, for its suggested controls (VulnerabilityTriage::Controls): its
+  # kind from its inputs as they read now (n3_kind; on N1 and N2 only a Pro fix's kinds have a control: owner,
+  # 2026-12-21). When they cannot be read (a host not evaluated now), from what its last transition stored: every Pro kind
+  # when it is flagged pro_fix, since which one is not known, else its distribution's own N3, so no two controls
+  # contradict each other.
   def triage_control_pairs(finding, sections)
     rule = VulnerabilityTriage.rule_for(finding.bucket_rule)
+    return [ [ rule, nil ] ] if VulnerabilityTriage::Controls::KIND_RULES.exclude?(rule)
+
     inputs = sections.inputs[finding.id]
-    kinds = if VulnerabilityTriage::Controls::KIND_RULES.exclude?(rule) then [ nil ]
-    elsif inputs then [ VulnerabilityTriage.n3_kind(inputs) ]
-    elsif rule != "N3" && finding.pro_fix then VulnerabilityTriage::Controls::PRO_KINDS
-    else [ nil ]
+    kinds = if inputs then [ VulnerabilityTriage.n3_kind(inputs) ]
+    elsif finding.pro_fix then VulnerabilityTriage::Controls::PRO_KINDS
+    else [ Ecosystems.family(finding_ecosystem(finding)) == "Ubuntu" ? "ignored" : "end_of_life" ]
     end
     kinds.map { |kind| [ rule, kind ] }
   end

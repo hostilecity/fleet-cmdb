@@ -59,12 +59,12 @@
         under the strip, not a fifth card, since those findings are inside Needs attention; drawn only above 0. %>
     <% if (pro_counted = @summary.pro_fix_count.positive? && @state == "open") %>
       <p class="pro-line" id="pro_fix_count"><strong>Pro-only fix: <%= number_with_delimiter(@summary.pro_fix_count) %></strong>
-        <span><%= pro_fix_words(@summary.pro_fix_count, @bucket_counts["attention"], @evaluation&.ecosystem) %></span>
+        <span><%= pro_fix_words(@summary.pro_fix_count, @bucket_counts["attention"], @words_profile) %></span>
         <%= link_to "Show them", vulnerabilities_host_path(@host, link_params.except(:bucket, :rule).merge(pro_fix: HostVulnerabilitiesController::PRO_FIX, bucket: "attention", anchor: "attn")) unless @pro_fix %></p>
     <% end %>
     <% kev = @signals.find { |status| status.signal == Signals::KEV } %>
     <%= render "host_vulnerabilities/work", host: @host, work: @work, summary: @summary, attention: @bucket_counts["attention"], untriaged: @bucket_counts["untriaged"], open: @state_counts["open"],
-                                             advisories_stale: @advisories_stale, kev: kev, ecosystem: @evaluation&.ecosystem %>
+                                             advisories_stale: @advisories_stale, kev: kev, ecosystem: @words_profile %>
     <%= render "host_vulnerabilities/score", summary: @summary, exposure: @exposure, signals: @signals if @exposure %>
   <% end %>
   <ul class="chips" aria-label="Filter findings by state" id="state_filters">
@@ -135,7 +135,7 @@
     <% end %>
     <%= render "host_vulnerabilities/sections", host: @host, sections: @sections, counts: @bucket_counts, link_params:, open: @query.present?, filtered:,
                                                 signals: @signals, triage: @triage, triage_status: @triage_status, triage_os: @triage_os, listeners: @listeners,
-                                                due_elsewhere: (@work.due_ids - @work.attention_ids).filter_map { |id| @decisions.for(id) }, ecosystem: @evaluation&.ecosystem, pro_counted: %>
+                                                due_elsewhere: (@work.due_ids - @work.attention_ids).filter_map { |id| @decisions.for(id) }, ecosystem: @words_profile, pro_counted: %>
   <% end %>
   <% if @state != "open" %>
     <section aria-labelledby="resolved_heading" id="resolved_findings">

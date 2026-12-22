@@ -204,6 +204,15 @@ class HostVulnerabilitiesController < ApplicationController
     # The run badge is withheld while the advisory data for the host's release is stale (VT-M5 rule 2).
     @advisories_stale = Advisories::Freshness.stale_for?(statuses, profile)
     @package_set = HostPackageSet.find_by(host_id: @host.id)
+    @words_profile = words_profile
+  end
+
+  # The profile the page's words follow (distribution, Pro-only fix line, controls, kernel notes): the evaluation's, or,
+  # when it has none (a host that moved to a release outside the fleet profile and was matched again), the one its open
+  # findings were matched on, which they keep, so a Ubuntu host's findings never read Debian's words (review of #467).
+  # nil when neither tells. The first open finding in the host's unique index, read only then.
+  def words_profile
+    @evaluation&.ecosystem || VulnerabilityFinding.active.where(host_id: @host.id).order(:advisory_id).limit(1).pick(:last_ecosystem) || @context&.ecosystem
   end
 
   # The host's findings for the tab and the package page (#302): the plain table, so that counts, groups, and sorts
