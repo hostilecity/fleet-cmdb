@@ -78,8 +78,8 @@ max_seconds = 300
 # enabled = ["refresh_reports"]
 # The services restart_service may restart, as full unit names (for example "nginx.service"), at
 # most 64. Empty by default, so every restart is refused. The server keeps its own list too, and a
-# restart needs both. The agent's own unit, ssh and sshd, systemd-* units, networking, and D-Bus are
-# refused even if listed (DEC-15). apply_package_updates has no settings: it always upgrades with
+# restart needs both. The agent's own unit, the SSH units (ssh, sshd, sshd-*), systemd-* units,
+# networking, D-Bus, and any alias of one are refused even if listed (DEC-15). apply_package_updates has no settings: it always upgrades with
 # apt-get, keeps local configuration files, removes nothing, and never reboots (DEC-16).
 # allowed_services = []
 

@@ -30,7 +30,7 @@ Owner decision (2026-12-07, second round on #394): for a host upgraded in place 
 
 ## UB-A06: `restart_service`
 
-- Nothing changes. Socket units are **already refused by the name check**: only names ending in `.service` are accepted (`agent/src/tasks/restart_service.rs`), and `ssh.socket` is refused as `invalid_params`. A test pins that reason, so nobody adds `.socket` handling. The always-refused `.service` names are checked against 26.04's.
+- Nothing changes. Socket units are **already refused by the name check**: only names ending in `.service` are accepted (`agent/src/tasks/restart_service.rs`), and `ssh.socket` is refused as `invalid_params`. A test pins that reason, so nobody adds `.socket` handling. The always-refused `.service` names are checked against 26.04's, which with Debian 13's led to `sshd-*` being added (#452).
 
 ## UB-A07: Words and docs (plan once-over, 2026-12-07)
 
@@ -48,7 +48,7 @@ Owner decision (2026-12-07, second round on #394): for a host upgraded in place 
   - no reboot;
   - the following package report shows the new versions.
 - The Debian leg runs the same library check.
-- `restart_service` on `ssh.service` is refused by the always-refused list, and on `ssh.socket` by the name check, on the VM.
+- On both systems' VMs, `restart_service` on every SSH service they ship (template instances included), and on aliases of them, is refused by the always-refused list, and on every SSH socket by the name check (#452).
 - Unit tests with os-release fixtures (ubuntu 26.10, ubuntu 24.04, debian 14, none): both tasks refused with `not_in_fleet_profile`, nothing spawned; ubuntu 26.04 and debian 13 run. A request spec for the words on the task and the task creation page.
 
 ## Open questions

@@ -257,8 +257,8 @@ pub fn is_service_unit(name: &str) -> bool {
 
 /// Why `unit` is protected (DEC-15), if it is: refused even when listed. The agent's own units,
 /// the SSH server, systemd's own units, networking, and D-Bus. A template instance
-/// (`sshd@x.service`) counts as its template; `fleet-agent*`, `systemd-*`, and `NetworkManager-*`
-/// match by prefix. The server refuses the same units (`cmdb/app/models/task_policy.rb`).
+/// (`sshd@x.service`) counts as its template; `fleet-agent*`, `sshd-*`, `systemd-*`, and `NetworkManager-*`
+/// match by prefix. The server refuses the same units (`docs/api/tasks/protected-services.json`).
 pub fn protected(unit: &str) -> Option<&'static str> {
     let stem = unit.strip_suffix(".service").unwrap_or(unit);
     let base = stem.split_once('@').map_or(stem, |(base, _)| base);
@@ -268,6 +268,8 @@ pub fn protected(unit: &str) -> Option<&'static str> {
         Some("it is part of systemd")
     } else if base.starts_with("NetworkManager-") {
         Some("it runs networking")
+    } else if base.starts_with("sshd-") {
+        Some("it is part of the SSH server")
     } else {
         match base {
             "ssh" | "sshd" => Some("it is the SSH server"),
@@ -459,6 +461,24 @@ mod tests {
     }
 
     #[test]
+    fn the_protected_list_is_the_one_shared_with_the_server() {
+        // The server's spec (cmdb/spec/models/task_policy_spec.rb) reads the same file (DEC-15, #452).
+        let shared: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../docs/api/tasks/protected-services.json"
+        ))
+        .unwrap();
+        for (list, want) in [("protected", true), ("not_protected", false)] {
+            let units = shared[list].as_array().unwrap();
+            assert!(!units.is_empty(), "{list}");
+            for unit in units {
+                let unit = unit.as_str().unwrap();
+                assert!(is_service_unit(unit), "{unit}");
+                assert_eq!(protected(unit).is_some(), want, "{unit}");
+            }
+        }
+    }
+
+    #[test]
     fn protected_services_are_refused_even_when_listed() {
         // DEC-15: the agent's own unit, SSH, systemd, networking, and D-Bus.
         for unit in [
@@ -467,6 +487,8 @@ mod tests {
             "ssh.service",
             "sshd.service",
             "sshd@1-192.0.2.1-198.51.100.7.service",
+            "sshd-keygen.service",
+            "sshd-unix-local@x.service",
             "systemd-journald.service",
             "systemd-networkd.service",
             "systemd-udevd.service",

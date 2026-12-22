@@ -16,7 +16,7 @@ RSpec.describe "Settings: Tasks", type: :request do
     expect(response).to have_http_status(:ok)
     expect(page.at_css("nav.tabs a[aria-current=page]").text).to eq("Tasks")
     expect(page.text).to include("No service can be restarted yet.")
-    expect(page.css("tr.locked-row td.mono").map(&:text)).to include("ssh.service, sshd.service", "systemd-*.service")
+    expect(page.css("tr.locked-row td.mono").map(&:text)).to include("ssh.service, sshd.service, sshd-*.service", "systemd-*.service")
     expect(page.at_css("#max_hosts_per_batch")["value"]).to eq("25")
     expect(page.at_css("#output_limit_kib")["value"]).to eq("64")
     expect(page.at_css("#poll_seconds")["value"]).to eq("300")

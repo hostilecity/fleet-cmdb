@@ -1,0 +1,43 @@
+{
+  "protected": [
+    "fleet-agent.service",
+    "fleet-agent-rollback.service",
+    "fleet-agent@x.service",
+    "fleet-agentx.service",
+    "ssh.service",
+    "ssh@1.service",
+    "sshd.service",
+    "sshd@1-192.0.2.1-198.51.100.7.service",
+    "sshd-keygen.service",
+    "sshd-unix-local@x.service",
+    "sshd-vsock@x.service",
+    "systemd.service",
+    "systemd@x.service",
+    "systemd-journald.service",
+    "systemd-networkd-wait-online.service",
+    "systemd-resolved.service",
+    "networking.service",
+    "networking@x.service",
+    "NetworkManager.service",
+    "NetworkManager-dispatcher.service",
+    "NetworkManager@x.service",
+    "ifup.service",
+    "ifup@eth0.service",
+    "dbus.service",
+    "dbus@user.service",
+    "dbus-broker.service",
+    "dbus-broker@x.service"
+  ],
+  "not_protected": [
+    "nginx.service",
+    "postgresql@17-main.service",
+    "sshguard.service",
+    "sshdx.service",
+    "my-sshd-proxy.service",
+    "my-systemd-app.service",
+    "systemdx.service",
+    "ifupdown.service",
+    "dbusx.service",
+    "unattended-upgrades.service"
+  ]
+}

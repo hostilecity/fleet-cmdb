@@ -121,8 +121,10 @@
 #                            the restarted agent reports it succeeded (threat model L8)
 #   forced timeout           a maintainer script that hangs, with a 60 s deadline: timed_out, the whole
 #                            process tree ended, the repair guidance in the output
-#   restart refusals         restart_service on ssh.service is refused by the always-refused list
-#                            (protected_service), and on ssh.socket by the name check (invalid_params)
+#   restart refusals         restart_service on every SSH service the system ships, template instances
+#                            included, and on aliases of them that the VM's allowlist names, is refused by
+#                            the always-refused list (protected_service), and on every SSH socket by the name
+#                            check (invalid_params); SSH is not restarted (DEC-15, #452)
 #   outside the profile      /etc/os-release replaced by a release outside the fleet profile (Ubuntu 26.10,
 #                            Debian 14): apply_package_updates and restart_service are refused with
 #                            not_in_fleet_profile and the output names what the agent read, nothing runs;
@@ -1442,8 +1444,9 @@ updates_setup() {
     vm_ok 'systemctl is-active --quiet fvt-demo' || fail "fvt-demo.service is not running: $(vm 'systemctl status --no-pager fvt-demo 2>&1 | tail -n 5')"
     wait_until "fvt-loadlib to load its library" 30 vm_ok "grep -q /usr/lib/fvt/libfvt-lib.so.1 /proc/\$(systemctl show -p MainPID --value fvt-loadlib)/maps"
     # The owner's opt-in (DEC-14), and polls often enough for a test. restart_service for scenario 376; its
-    # allowlist names only a test service (a protected one there is a configuration error, DEC-15).
-    vm "printf '%s\n' '' '[tasks]' 'enabled = [\"refresh_reports\", \"apply_package_updates\", \"restart_service\"]' 'allowed_services = [\"fvt-loadlib.service\"]' '' '[task_poll]' 'interval_seconds = 10' 'min_seconds = 5' \
+    # allowlist names only a test service (a protected one there is a configuration error, DEC-15), and the two
+    # aliases of SSH units that scenario 376 makes, so that only the alias check can refuse them.
+    vm "printf '%s\n' '' '[tasks]' 'enabled = [\"refresh_reports\", \"apply_package_updates\", \"restart_service\"]' 'allowed_services = [\"fvt-loadlib.service\", \"fvt-ssh-alias.service\", \"fvt-sshd-alias@1.service\"]' '' '[task_poll]' 'interval_seconds = 10' 'min_seconds = 5' \
         >> /etc/fleet-agent/config.toml && $LIB/current/fleet-agent check-config > /dev/null && systemctl restart fleet-agent"
     since=$(date +%s.%N)
     wait_until "a heartbeat after enabling the task" 90 event_exists "[.[] | select(.kind == \"heartbeat\" and .status == 200 and .at > $since)] | length > 0"
@@ -1682,20 +1685,42 @@ forced_timeout() {
     agent_limits "an upgrade stopped at its deadline"
 }
 
-# restart_service's refusals on the VM (UB-TASKS): ssh.service by the always-refused list, ssh.socket (how Ubuntu
-# starts SSH) by the name check. Nothing is restarted: sshd keeps its PID.
+# restart_service's refusals on the VM (UB-TASKS, #452): every SSH service this system ships by the always-refused
+# list, an instance standing for its template; every SSH socket (how Ubuntu starts SSH) by the name check; and two
+# aliases of SSH units under other names, which the VM's own allowlist names (updates_setup), so only the unit they
+# resolve to refuses them. Nothing is restarted: sshd keeps its PID, and no SSH unit is started again.
+ssh_state() { vm 'systemctl show -p Id,MainPID,InvocationID ssh.service ssh.socket'; }
 restart_refusals() {
-    local ssh_unit ssh_pid
-    ssh_unit=$(vm 'systemctl show -p Id --value ssh.service')
-    ssh_pid=$(main_pid ssh.service)
-    echo "the VM's SSH units: $(vm "systemctl list-unit-files --no-legend --plain 'ssh*' 'sshd*' | awk '{print \$1\" \"\$2}' | tr '\n' ';'")"
-    run_task "$(($1 * 10 + 1))" 300 restart_service '{"service": "ssh.service"}'
-    expect_task refused protected_service
-    run_task "$(($1 * 10 + 2))" 300 restart_service '{"service": "ssh.socket"}'
-    expect_task refused invalid_params
-    [ "$(main_pid ssh.service)" = "$ssh_pid" ] || fail "ssh.service ($ssh_unit) was restarted"
+    local state unit units want n=0 checked=''
+    state=$(ssh_state)
+    units=$(vm "systemctl list-unit-files --no-legend --plain 'ssh*' | awk '{print \$1}'")
+    echo "the VM's SSH units: $(vm "systemctl list-unit-files --no-legend --plain 'ssh*' | awk '{print \$1\" \"\$2}' | tr '\n' ';'")"
+    for unit in ssh.service sshd@.service sshd-unix-local@.service sshd-keygen.service ssh.socket; do
+        grep -qxF "$unit" <<< "$units" || fail "this system has no $unit: check what DEC-15 must protect here"
+    done
+    # shellcheck disable=SC2016 # expanded in the guest
+    vm 'ln -s "$(systemctl show -p FragmentPath --value ssh.service)" /etc/systemd/system/fvt-ssh-alias.service
+        ln -s "$(systemctl show -p FragmentPath --value sshd@1.service)" /etc/systemd/system/fvt-sshd-alias@.service
+        systemctl daemon-reload'
+    [ "$(vm 'systemctl show -p Id --value fvt-ssh-alias.service')" = ssh.service ] || fail "fvt-ssh-alias.service is not an alias of ssh.service"
+    [ "$(vm 'systemctl show -p Id --value fvt-sshd-alias@1.service')" = sshd@1.service ] || fail "fvt-sshd-alias@1.service is not an alias of sshd@1.service"
+    for unit in $units fvt-ssh-alias.service fvt-sshd-alias@1.service; do
+        case $unit in
+            *.service) want=protected_service ;;
+            *.socket) want=invalid_params ;;
+            *) continue ;;
+        esac
+        unit=${unit/@./@1.}
+        n=$((n + 1))
+        echo "restart_service $unit:"
+        run_task "$(($1 * 100 + n))" 300 restart_service "{\"service\": \"$unit\"}"
+        expect_task refused "$want"
+        checked+="$unit: $want; "
+    done
+    [ "$(ssh_state)" = "$state" ] || fail "an SSH unit was restarted: $(ssh_state | tr '\n' ' '), before: $(tr '\n' ' ' <<< "$state")"
     no_task_units || fail "a task unit is left"
-    printf '%s' "ssh.service: protected_service; ssh.socket: invalid_params; sshd kept its PID" > "$tmp/last-result"
+    vm 'rm /etc/systemd/system/fvt-ssh-alias.service /etc/systemd/system/fvt-sshd-alias@.service && systemctl daemon-reload'
+    printf '%s' "${checked}SSH was not restarted" > "$tmp/last-result"
 }
 
 # The fleet profile (UB-TASKS, ADR 0036 decision 16): with /etc/os-release saying a release outside the profile,
@@ -1906,7 +1931,7 @@ if in_group packages; then
     scenario 371 "Package manager lock held: lock_timeout" lock_contention
     scenario 372 "Agent restarted during the upgrade (L8)" agent_restart_mid_upgrade
     scenario 373 "Forced timeout ends the process tree" forced_timeout
-    scenario 376 "restart_service refuses ssh.service and ssh.socket (DEC-15, UB-TASKS)" restart_refusals
+    scenario 376 "restart_service refuses every SSH unit, by name, instance, alias and socket (DEC-15, UB-TASKS, #452)" restart_refusals
     scenario 377 "Outside the fleet profile: update and restart refused, nothing run (UB-TASKS)" outside_profile
     if [ "$distro" = ubuntu-26.04 ]; then
         scenario 378 "Ubuntu's archive: a real upgrade, measured and recorded (UB-TASKS, #379)" ubuntu_archive_measured

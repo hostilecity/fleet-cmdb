@@ -11,19 +11,19 @@ module TaskPolicy
   Refusal = Data.define(:reason, :errors)
 
   # Always refused, even when listed (DEC-15): the agent's own units, SSH, systemd's own units, networking, and
-  # D-Bus. Each name covers its template instances too (sshd@blue.service), and the agent's covers every unit
-  # whose name starts with it (fleet-agent-rollback.service), as the agent's own check does (agent/src/tasks).
-  # Compared without regard to case.
+  # D-Bus. Each name covers its template instances too (sshd@blue.service). The agent refuses the same names:
+  # both sides' tests read docs/api/tasks/protected-services.json. The agent also refuses any other name for one
+  # of these units (an alias), which only the VM can tell. Compared without regard to case.
   PROTECTED_SERVICES = [
-    /\Afleet-agent.*\.service\z/, /\Asshd?(@.*)?\.service\z/, /\Asystemd-.*\.service\z/,
-    /\Anetworking(@.*)?\.service\z/, /\Anetworkmanager([-@].*)?\.service\z/, /\Aifup@.*\.service\z/,
+    /\Afleet-agent.*\.service\z/, /\Assh(@.*)?\.service\z/, /\Asshd([-@].*)?\.service\z/, /\Asystemd([-@].*)?\.service\z/,
+    /\Anetworking(@.*)?\.service\z/, /\Anetworkmanager([-@].*)?\.service\z/, /\Aifup(@.*)?\.service\z/,
     /\Adbus(-broker)?(@.*)?\.service\z/
   ].freeze
 
   # The protected services as Settings: Tasks lists them (mockup settings-tasks.html): names, and why.
   PROTECTED_SERVICE_NOTES = [
     [ "fleet-agent.service, fleet-agent-*.service", "The agent itself: restarting it would cut off the task that asked for it." ],
-    [ "ssh.service, sshd.service", "Remote access to the VM." ],
+    [ "ssh.service, sshd.service, sshd-*.service", "Remote access to the VM." ],
     [ "systemd-*.service", "Parts of the service manager." ],
     [ "networking.service, NetworkManager.service, ifup@*.service", "The VM's network, and with it the agent's connection." ],
     [ "dbus.service, dbus-broker.service", "The message bus that systemd and other services depend on." ]
