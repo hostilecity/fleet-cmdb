@@ -47,6 +47,7 @@ module InventoryRecorder
     # A rule's applies_to depends on the operating system, so a host whose os changes (or is first known) is
     # evaluated again (P2-S06).
     CisEvaluationJob.after_snapshot(host_id) if rebuilt || os_before != report.stable["os"]
+    BaselineEvaluation.refresh!(host_id, report.stable["os"]) if os_before != report.stable["os"] # another baseline, or the first known (UB-DEVIATIONS)
     # The kernel triage rules (I1, K1, K2) read the running kernel, so a new one re-classifies the host (a first inventory
     # comes before the first package report, which matches the host anyway; VT-BUCKETS #259).
     VulnerabilityTriage::HostFacts.changed!(host_id) if !first && kernel_before != report.stable["kernel_version"]

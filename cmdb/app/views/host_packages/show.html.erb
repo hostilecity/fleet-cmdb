@@ -21,6 +21,8 @@
       <dt>Last report</dt><dd>Received <%= seen_ago(@set.received_at).downcase_first %>, collected <%= utc(@set.collected_at) %></dd></dl>
   <% else %>
     <p class="muted"><%= pluralize(number_with_delimiter(@set.package_count), "package") %> from <strong><%= @set.manager %></strong>. The list is the package manager's own, with no packages added or left out. Source package is shown where the manager records one.</p>
+    <% if (note = vendor_note(@summary.baseline)) %><p id="vendor_note"><%= note %></p><% end %>
+    <% vendor = @summary.baseline&.vendor_packages || {} %>
     <%= form_with url: packages_host_path(@host), method: :get, class: "filters", role: "search", id: "package_filters", data: { turbo_action: "replace", controller: "keep-edits", action: "turbo:before-morph-element->keep-edits#protect turbo:submit-start->keep-edits#submitted" } do %>
       <% if @list.sort != "name" %><%= hidden_field_tag :sort, @list.sort, id: nil %><% end %>
       <% if @list.direction != "asc" %><%= hidden_field_tag :dir, @list.direction, id: nil %><% end %>
@@ -33,7 +35,7 @@
       <div class="sheet empty" id="no_matches"><p><strong>No packages match<%= %( "#{@list.q}") if @list.q %><%= %( on architecture "#{@list.arch}") if @list.arch %><%= " with open findings" if @list.findings %>.</strong></p>
         <p><%= link_to "Clear the search and filters", packages_host_path(@host) %></p></div>
     <% else %>
-      <div class="table-wrap"><table id="package_list"><caption class="visually-hidden">Installed packages, sorted by <%= @list.sort %></caption>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Installed packages list"><table id="package_list"><caption class="visually-hidden">Installed packages, sorted by <%= @list.sort %></caption>
         <thead><tr>
           <% { "name" => "Package", "version" => "Version" }.each do |column, label| %>
             <th scope="col" aria-sort="<%= @list.aria_sort(column) %>"><%= link_to label, packages_host_path(@host, @list.sort_params(column)) %></th>
@@ -44,9 +46,10 @@
         </tr></thead><tbody>
         <% @list.packages.each do |package| %>
           <% findings = @list.open_findings[[ package.name, package.architecture ]] %>
-          <tr><td><span class="mono"><%= package.name %></span></td><td><span class="mono"><%= package.version %></span></td><td><span class="mono"><%= package.architecture %></span></td>
+          <% from_vendor = vendor.key?([ package.name, package.architecture, package.version ]) %>
+          <tr><td><span class="mono"><%= package.name %></span><%= vendor_mark if from_vendor %></td><td><span class="mono"><%= package.version %></span></td><td><span class="mono"><%= package.architecture %></span></td>
             <td><%= package.source ? tag.span(package.source, class: "mono") : tag.span("—", class: "muted") %></td><td><%= @set.manager %></td>
-            <td><% if findings %><%= link_to "#{findings.open} open#{' (reopened)' if findings.reopened}", package_vulnerabilities_host_path(@host, package: package.name) %><% else %><span class="muted">—</span><% end %></td></tr>
+            <td><% if findings %><%= link_to "#{findings.open} open#{' (reopened)' if findings.reopened}", package_vulnerabilities_host_path(@host, package: package.name) %><% elsif from_vendor && @summary.vulnerabilities_evaluated? %><span class="muted">None found</span><% else %><span class="muted">—</span><% end %><% if from_vendor && (findings || @summary.vulnerabilities_evaluated?) %><span class="state-note">may be incomplete</span><% end %></td></tr>
         <% end %>
       </tbody></table></div>
     <% end %>
@@ -67,7 +70,7 @@
   <% if @timeline.latest.nil? %>
     <p class="muted">No snapshots yet.</p>
   <% else %>
-    <div class="table-wrap"><table id="snapshot_list"><caption class="visually-hidden">Package snapshots</caption>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Recent package snapshots"><table id="snapshot_list"><caption class="visually-hidden">Package snapshots</caption>
       <thead><tr><th scope="col" class="when">Recorded (UTC)</th><th scope="col">What changed</th><th scope="col">Compare</th></tr></thead><tbody>
       <% latest = @timeline.latest %>
       <% @timeline.entries.each do |row| %>

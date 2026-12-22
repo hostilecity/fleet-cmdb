@@ -271,7 +271,7 @@ op-works builds the hardened Ubuntu image. These are the assumptions this design
 
 **Debian hosts** (decision 10) have one baseline item only, their package sources: B3's rule with Debian's suites (`trixie`, `trixie-updates`, `trixie-security`, and `trixie-backports`, which Debian's matching supports), its components, and the vendor repositories allow-listed for Debian, in `config/baselines/debian-13.yml`. They carry `apt_sources_outside_baseline` and `vendor_packages_untracked` as Ubuntu hosts do, and none of the other codes.
 
-**When evidence is missing** (an older agent, an unreadable fact), the deviation is reported as "not known", never as "matches the baseline" (section 10). The baseline is evaluated by fixed server code from the latest config snapshot. It is not a CIS-aligned check, so it changes no pass rate.
+**When evidence is missing** (an older agent, an unreadable fact), the deviation is reported as "not known", never as "matches the baseline" (section 10). The baseline is evaluated by fixed server code from the latest config snapshot. It is not a CIS-aligned check, so it changes no pass rate. As built (#388): the codes are worked out when they are shown, so an expired contract or an old report shows without a new snapshot; a host with no enabled source of security updates never matches, on both distributions (`security_source_missing`); only whether a host matches, deviates or is not known is stored, for the fleet list's filter. A config report over 3 days old is "not known" too (owner, 2026-12-22).
 
 ### 10. Honesty rules
 

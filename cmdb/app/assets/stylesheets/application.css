@@ -331,7 +331,7 @@ td .ref code { font-size: 0.8125rem; }
 pre.value { margin: 0; font-family: var(--mono); font-size: 0.8125rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--rule); border-radius: 4px; padding: 0.5rem 0.625rem; max-height: 9rem; overflow: auto; }
 .trunc { display: block; font-size: 0.8125rem; color: var(--lamp-stale); font-style: normal; margin-top: 0.25rem; }
 .state-note { display: block; font-size: 0.875rem; color: var(--ink-soft); }
-.reason-line { display: block; font-size: 0.875rem; color: #7a5410; overflow-wrap: anywhere; }
+.reason-line, .baseline-line { display: block; font-size: 0.875rem; color: #7a5410; overflow-wrap: anywhere; }
 /* Counts that must never be confused: none open vs not evaluated */
 .none-open { display: inline-flex; gap: 0.4375rem; align-items: center; }
 .none-open::before { content: "\2713"; color: var(--lamp-online); font-weight: 700; }
@@ -909,3 +909,22 @@ table.by-dist tfoot td, table.by-dist tfoot th { font-weight: 700; border-top: 2
 /* The fleet list's Exposure and Work lines wrap, so the table fits at 1,280 px whatever qualifiers they carry (review of #437). */
 td.wraps .rate-detail { white-space: normal; }
 td.wraps .honest { flex-wrap: wrap; }
+
+/* Baseline and Package sources panels (UB-DEVIATIONS #388; mockup ubuntu/baseline-panels.html) */
+.baseline h2 { margin: 0 0 0.25rem; font-size: 1rem; }
+.baseline .pro-state { margin: 0.25rem 0 0.5rem; font-size: 0.9375rem; }
+.baseline .matches { display: inline-flex; gap: 0.4375rem; align-items: baseline; margin: 0.25rem 0 0; }
+.baseline .matches::before { content: "\2713"; content: "\2713" / ""; color: var(--lamp-online); font-weight: 700; }
+.dev-list { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.dev-list > li { margin: 0 0 0.625rem; padding: 0.125rem 0 0.125rem 0.75rem; border-left: 3px solid #b7791f; font-size: 0.9375rem; }
+.dev-list > li.note-only { border-left-color: var(--rule); }
+.dev-list > li.unknown { border-left: 3px dotted var(--lamp-off); }
+.dev-list .what { display: block; font-weight: 700; }
+.dev-list .means { display: block; font-size: 0.875rem; color: var(--ink-soft); }
+.dev-list .code { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-soft); }
+.dev-list .entries { margin: 0.125rem 0 0; padding-left: 1rem; font-family: var(--mono); font-size: 0.8125rem; }
+.panel-head { display: flex; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; align-items: baseline; }
+.panel-head .muted { font-size: 0.875rem; }
+
+/* "vendor, not tracked" beside a package: a dashed tag, since it is a note about scope, not a result */
+.vendor { display: inline-block; font-size: 0.75rem; font-weight: 700; padding: 0 0.375rem; border: 1px dashed #55625f; border-radius: 3px; color: #3c4744; background: var(--panel); white-space: nowrap; margin-left: 0.25rem; }

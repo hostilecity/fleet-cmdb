@@ -1,11 +1,30 @@
-# The op-works baseline of Ubuntu 26.04 LTS hosts (ADR 0036 section 9). UB-DEVIATIONS (#388) adds what a host is compared with.
+# The op-works baseline of Ubuntu 26.04 LTS hosts (ADR 0036 section 9), which BaselineEvaluation compares each host's evidence with.
 # Checked when the server starts (Baselines).
 distribution: ubuntu
 version_id: "26.04"
 
 apt:
+  # Ubuntu's own archive, its security host and its ports host. FLEET_UBUNTU_APT_HOSTS adds mirrors
+  # (docs/operations/configuration.md). Exact names only: a country mirror (us.archive.ubuntu.com) is a mirror to add.
+  # No backports, no proposed, no multiverse (B3).
+  hosts: [archive.ubuntu.com, security.ubuntu.com, ports.ubuntu.com]
+  suites: [resolute, resolute-updates, resolute-security]
+  components: [main, restricted, universe]
   # The vendor repositories allowed beside the distribution's archive (owner, 2026-12-07): these two and no other. The
   # agent is told them in the config fact manifest and reads only their package indexes (apt.vendor_packages).
   vendor_repositories:
     - { name: Docker, host: download.docker.com, path: linux/ubuntu, suite: resolute, components: [stable] }
     - { name: PostgreSQL PGDG, host: apt.postgresql.org, path: pub/repos/apt, suite: resolute-pgdg, components: [main] }
+
+# Ubuntu Pro is optional, and then with both ESM services (B4, ADR 0036 Amendment 1). Its client adds these sources.
+pro:
+  services: [esm-infra, esm-apps]
+  hosts: [esm.ubuntu.com]
+  suites: [resolute-infra-security, resolute-infra-updates, resolute-apps-security, resolute-apps-updates]
+  components: [main]
+
+hwe_kernel: false # B2: the GA kernel's metapackage
+livepatch: false # B4
+auto_updates: true # B5
+needrestart_mode: l # B6 (owner decision 5)
+snaps: false # B7

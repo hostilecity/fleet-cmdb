@@ -62,6 +62,8 @@ class FleetRisk
     *VulnerabilityExposure::TIERS.keys.sort.map { |tier| [ :"tier#{tier}", "count(*) FILTER (WHERE summaries.exposure_tier = #{tier})" ] },
     [ :kernel_not_running, "COALESCE(sum(summaries.vuln_kernel_not_running), 0)" ],
     [ :kernel_hosts, "count(*) FILTER (WHERE summaries.vuln_kernel_not_running > 0)" ],
+    # Hosts evaluated on a running kernel the server does not know (UB-KERNEL #384), for the tier line.
+    [ :kernel_unknown, "count(*) FILTER (WHERE summaries.vuln_evaluated AND evaluations.kernel_not_matched)" ],
     [ :kernel_uncounted, "count(*) FILTER (WHERE summaries.vuln_kernel_not_running IS NULL)" ],
     [ :no_fixable_critical, "count(*) FILTER (WHERE #{SCORED} AND #{SHOWN} AND summaries.vuln_fix_critical = 0)" ],
     [ :in_grace, "count(*) FILTER (WHERE #{SCORED} AND #{SHOWN} AND #{IN_GRACE})" ],

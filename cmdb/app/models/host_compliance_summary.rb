@@ -75,9 +75,9 @@ class HostComplianceSummary < ApplicationRecord
     total
   end
 
-  # The host fields first (creating a missing row), then the counts: the database functions the triggers call.
+  # The host fields first (creating a missing row), then the counts and the baseline state: the database functions the triggers call.
   def self.recompute(ids)
-    %w[host_compliance_summaries_sync host_compliance_summaries_refresh].each do |function|
+    %w[host_compliance_summaries_sync host_compliance_summaries_refresh host_compliance_summaries_baseline].each do |function|
       connection.execute(sanitize_sql_array([ "SELECT #{function}(ARRAY[?]::bigint[])", ids ]))
     end
   end

@@ -1,0 +1,81 @@
+{
+  "host_id": 1201,
+  "cis": {
+    "evaluated": true,
+    "passed": 58,
+    "failed": 3,
+    "not_readable": 1,
+    "not_applicable": 9,
+    "not_evaluated": 0,
+    "score": 0.9354838709677419,
+    "failing_rules": [
+      "auditd-enabled",
+      "ssh-max-auth-tries",
+      "tmp-noexec"
+    ],
+    "evaluated_at": "2026-12-05T08:00:04Z",
+    "config_report_received_at": "2026-12-05T08:00:01Z",
+    "caveats": []
+  },
+  "vulnerabilities": {
+    "evaluated": true,
+    "fix": 12,
+    "attention": 2,
+    "low_risk": 40,
+    "ignorable": 3510,
+    "not_triaged": 0,
+    "evaluated_at": "2026-12-05T08:01:10Z",
+    "package_report_received_at": "2026-12-05T08:00:02Z",
+    "caveats": [
+      {
+        "code": "kernel_not_matched",
+        "scope": "host"
+      },
+      {
+        "code": "snaps_installed",
+        "scope": "host"
+      },
+      {
+        "code": "apt_sources_outside_baseline",
+        "scope": "host"
+      },
+      {
+        "code": "security_source_missing",
+        "scope": "host"
+      },
+      {
+        "code": "vendor_packages_untracked",
+        "scope": "host"
+      },
+      {
+        "code": "pro_services_incomplete",
+        "scope": "host"
+      },
+      {
+        "code": "livepatch_active",
+        "scope": "host"
+      },
+      {
+        "code": "auto_updates_off",
+        "scope": "host"
+      },
+      {
+        "code": "needrestart_not_list",
+        "scope": "host"
+      },
+      {
+        "code": "kernel_track_hwe",
+        "scope": "host"
+      },
+      {
+        "code": "baseline_unknown",
+        "scope": "host"
+      }
+    ]
+  },
+  "distribution": {
+    "id": "ubuntu",
+    "version_id": "26.04",
+    "in_fleet_profile": true
+  }
+}

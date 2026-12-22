@@ -1,9 +1,15 @@
-# The op-works baseline of Debian 13 hosts (ADR 0036 section 9). UB-DEVIATIONS (#388) adds what a host is compared with.
+# The op-works baseline of Debian 13 hosts (ADR 0036 section 9), which BaselineEvaluation compares each host's evidence with. Its
+# package sources only: Debian hosts have no other baseline item (owner decision 10).
 # Checked when the server starts (Baselines).
 distribution: debian
 version_id: "13"
 
 apt:
+  # Debian's own archive and its security host. FLEET_DEBIAN_APT_HOSTS adds mirrors (docs/operations/configuration.md).
+  # Exact names only: ftp.<country>.debian.org is a mirror to add.
+  hosts: [deb.debian.org, security.debian.org]
+  suites: [trixie, trixie-updates, trixie-security, trixie-backports]
+  components: [main, contrib, non-free, non-free-firmware]
   # The vendor repositories allowed beside the distribution's archive (owner, 2026-12-07): these two and no other. The
   # agent is told them in the config fact manifest and reads only their package indexes (apt.vendor_packages).
   vendor_repositories:

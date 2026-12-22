@@ -36,7 +36,7 @@ RSpec.describe "Hosts", :signed_in, type: :request do
         row = page.at_css("tr#row_host_#{media.id}")
         # The hostname and tags are under the name (VT-SCORES #262, VT-D06), and Exposure and Work replace Open vulnerabilities.
         expect(row.css("td").map { |td| td.text.squish }).to eq(
-          [ "Media server#{media.hostname}media", "Online", "less than 5 seconds ago", "Debian 13",
+          [ "Media server#{media.hostname}media", "Online", "less than 5 seconds ago", "Debian 13Baseline not known",
             "Not evaluated: no rules are defined", "Not evaluated: no package report yet", "Not known", "0.1.0" ]
         )
         expect(row.at_css("td:first-child .host-line").text).to eq(media.hostname)

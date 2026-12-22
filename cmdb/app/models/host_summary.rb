@@ -14,7 +14,7 @@ class HostSummary
                  .map { |sql| Arel.sql(sql) }.freeze
 
   attr_reader :cis, :package_set, :vulnerability_evaluation, :open_by_severity, :open_by_bucket, :received, :open_tasks,
-              :intervals, :now, :scores, :work_done, :work_cleared, :badges, :pro_fix_count
+              :intervals, :now, :scores, :work_done, :work_cleared, :badges, :pro_fix_count, :baseline
 
   def initialize(host, now: Time.current)
     @now = now
@@ -27,8 +27,11 @@ class HostSummary
     by_bucket = VulnerabilityFinding.active.where(host_id: host.id).joins(:advisory).group("advisories.severity", :bucket).count
     @open_by_severity = by_bucket.group_by { |(severity, _), _| severity }.transform_values { |rows| rows.sum(&:last) }
     @open_by_bucket = by_bucket.group_by { |(_, bucket), _| VulnerabilityTriage.bucket_for(bucket) }.transform_values { |rows| rows.sum(&:last) }
-    inventory_at, @inventory_distribution, *@inventory_os, @reenrolled = HostInventory.where(host_id: host.id).pick(:received_at, *INVENTORY_OS)
-    @received = { "config" => HostConfig.where(host_id: host.id).pick(:received_at), "packages" => @package_set&.received_at,
+    inventory_at, @inventory_distribution, kernel_not_matched, inventoried, *@inventory_os, @reenrolled = HostInventory.where(host_id: host.id)
+      .pick(:received_at, INVENTORY_OS.first, Arel.sql(BaselineEvaluation.kernel_sql("host_inventories")), Arel.sql(BaselineEvaluation.current_sql("host_inventories")), *INVENTORY_OS.drop(1))
+    config_at, facts, current, dated_at = HostConfig.where(host_id: host.id).pick(:received_at, *BaselineEvaluation.columns("host_configs").map { |sql| Arel.sql(sql) })
+    @baseline = baseline_of((facts || {} if current), dated_at:, waiting: host.enrollment_state == "pending" || !inventoried, kernel_not_matched:)
+    @received = { "config" => config_at, "packages" => @package_set&.received_at,
                   "inventory" => inventory_at }
     @open_tasks = Task.open_now.where(host_id: host.id).group(:state).count
     load_scores(host.id)
@@ -39,7 +42,7 @@ class HostSummary
   # ADR 0036 honesty rule 9 (UB-OSV): "not fully checked" while the last full import of the host's ecosystem refused
   # records naming it: from advisory_statuses when the page has read them (the Vulnerabilities tab), else one query.
   def qualifiers
-    @qualifiers ||= [ *VulnerabilityExposure.qualifiers(signals: Signals::Freshness.statuses(now:), tracker: tracker_status), refused_qualifier ].compact
+    @qualifiers ||= [ *VulnerabilityExposure.qualifiers(signals: Signals::Freshness.statuses(now:), tracker: tracker_status), refused_qualifier, (VulnerabilityExposure::KERNEL_QUALIFIER if vulnerability_evaluation&.kernel_not_matched) ].compact
   end
 
   # Advisories::Freshness statuses the page read already, so the tile does not read the refused counts again.
@@ -127,10 +130,42 @@ class HostSummary
     ReportSchedule.state(received_at: received[type], interval: intervals.fetch(type), first_seen_at: @first_seen_at, now:)
   end
 
+  # Whether the host's Ubuntu Pro evidence gives it another profile than its findings were matched on: its contract has just
+  # lapsed or its services changed, and ProProfileMoveJob has not moved it yet. From the rows loaded already.
+  def pro_moving?
+    profile = vulnerability_evaluation&.ecosystem
+    !profile.nil? && !baseline.nil? && baseline.pro_profile(Ecosystems.primary(profile)) != profile
+  end
+
+  # How many of pro_fix_count need one of these ESM services (Ecosystems::POCKETS), from the verdicts of the set and profile
+  # the findings were matched on; nil when the host is not evaluated, or its findings are still another profile's
+  # (pro_moving?), which says nothing of what waits. A query only on a host that has such findings.
+  def pro_fixes_of(services)
+    return nil if !vulnerabilities_evaluated? || pro_moving?
+    return 0 if pro_fix_count.zero?
+
+    chunks = PackageStore.chunk_ids_of(vulnerability_evaluation.package_set_id)
+    VulnerabilityFinding.active.where(host_id: vulnerability_evaluation.host_id, pro_fix: true, bucket: VulnerabilityTriage::BUCKETS.fetch("attention"))
+                        .where("EXISTS (SELECT 1 FROM chunk_matches m WHERE m.package_chunk_id IN (:chunks) AND m.ecosystem = :ecosystem AND m.advisory_id = vulnerability_findings.advisory_id " \
+                               "AND m.package = vulnerability_findings.package AND m.architecture = vulnerability_findings.architecture AND m.pro_pocket IN (:services))",
+                               chunks: chunks.presence || [ nil ], ecosystem: vulnerability_evaluation.ecosystem, services:).count
+  end
+
   # The report types in a state, in the order of REPORT_TYPES.
   def report_types(state) = REPORT_TYPES.select { |type| report_state(type) == state }
 
   private
+
+  # The host compared with its baseline (UB-DEVIATIONS #388), from the rows loaded above, or nil while its operating system
+  # is not known. A config report from before the host's newest credential is the previous machine's. waiting: so is the
+  # inventory, or the host is pending (HostDistribution's rule), and nothing is known of the current machine.
+  def baseline_of(facts, dated_at:, waiting:, kernel_not_matched:)
+    id, version_id = @inventory_os
+    return nil if id.nil?
+
+    BaselineEvaluation.new(os: { "id" => id, "version_id" => version_id }, facts:, dated_at:, now:, waiting:,
+                           kernel_not_matched:, kernel_release: vulnerability_evaluation&.kernel_release)
+  end
 
   # The host's exposure and work from its summary row (VulnerabilityExposure::Scores; nil before the row exists), the
   # work events of the last HostVulnerabilityWork::WINDOW for the tile's progress, and the badge settings: three

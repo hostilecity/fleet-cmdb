@@ -4,6 +4,20 @@ Almost every upgrade is a merge to `main`: the deploy builds the image, starts t
 
 **How such an upgrade shows itself.** A migration that would take too long at container start refuses before it changes anything, with a log line that starts `fleet-cmdb upgrade step needed:`. The container then stays up without serving: it does not restart into the migration again. `docker ps` still shows it `Up` (the image has no health check), while `/up` refuses connections, so the deploy's wait for `/up` fails and prints the container's log. **The dashboard and the agent API are down until the step is done**, for its whole length (hours on a very large database). Agents keep running and retry. They do not queue or replay what they missed (requirements, FR-1.2): when the server is back they send their current state. So changes in between are recorded as the state they led to, not one by one, and the hosts' status history has a gap for the outage.
 
+## The baseline of each host, and its filter (#388)
+
+**No step.** Migration `20261222388001` adds `host_configs.baseline_state` and `host_compliance_summaries.baseline_state` with a constant default, so no row is rewritten, and the triggers that keep them; `20261222388002` builds two partial indexes concurrently. Each table is changed in a transaction of its own, which gives up if its lock is not granted within 3 s, for example while a long matching transaction is open. **If the migration gives up, run the deploy again**: it starts over safely, and builds an index again that a stopped run left unusable.
+
+- **Mirrors.** Ubuntu's and Debian's own archive hosts are allowed as they are. If your VMs install from a mirror, name it in `FLEET_UBUNTU_APT_HOSTS` or `FLEET_DEBIAN_APT_HOSTS` ([configuration.md](configuration.md#the-baseline)), at any time.
+- **What shows at first.** Every host reads "Baseline not known" in the fleet list, and "Deviates or not known" lists every active host, until its next config report (every 6 hours). A host whose agent is older than #387 stays there: its agent does not report the baseline's facts. A Ubuntu host also needs its running kernel checked (#384).
+- **New caveats in the operator API**, served from the first request on, for existing hosts too. A gate that accepts no unknown host code then refuses every host that has one, so decide first which ones it accepts ([fleet-operations.md](fleet-operations.md#service-credentials)):
+  - `kernel_not_matched`, `kernel_track_hwe`: the running kernel, or its metapackage;
+  - `apt_sources_outside_baseline`, `security_source_missing`, `vendor_packages_untracked`, `snaps_installed`: where packages come from. The third is on every host with Docker's or PostgreSQL's packages;
+  - `pro_services_incomplete`, `pro_contract_expired`, `livepatch_active`: Ubuntu Pro;
+  - `auto_updates_off`, `needrestart_not_list`: updates and restarts. A stock Ubuntu host has the second, and `apt_sources_outside_baseline` for its backports and multiverse;
+  - `baseline_unknown`: every host whose agent does not send the new facts. Update the agents first.
+- **Rolling back.** The older code ignores the columns; the triggers keep running and do no harm. A report the older code records keeps the state of the last one the newer code did, which the next report after rolling forward replaces. To drop the columns, run `bin/rails db:migrate:down VERSION=20261222388002`, then `bin/rails db:migrate:down VERSION=20261222388001`, before deploying the older image.
+
 ## Hosts with Ubuntu Pro are matched on a Pro profile (#389)
 
 **No step and no migration.** A Ubuntu host moves to a Pro profile when its config report shows Ubuntu Pro with an ESM service, which needs the Pro facts in the server's manifest and an agent that reads them (UB-AGENT-EVIDENCE, #387). Until both are there, nothing changes.

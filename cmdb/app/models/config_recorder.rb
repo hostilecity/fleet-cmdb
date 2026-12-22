@@ -30,11 +30,13 @@ module ConfigRecorder
     snapshot = current.content_hash != hash
     details = { facts: report.facts, content_hash: hash, state_counts: report.counts, manifest_version: report.manifest_version,
                 report_id: report.report_id, collected_at: report.collected_at, received_at: now }
+    os = HostInventory.where(host_id:).pick(Arel.sql("stable -> 'os'"))
+    baseline_state = BaselineEvaluation.stored_state(os:, facts: report.facts, dated_at: [ report.collected_at, now ].min, now:) # on every report, changed or not (UB-DEVIATIONS)
     if snapshot
       ConfigSnapshot.create!(host_id:, **details)
     end
     CisEvaluationJob.after_snapshot(host_id) if snapshot || first
-    current.update!(**details, ignored_keys: report.ignored_keys.first(AgentApi::ConfigReport::MAX_IGNORED), schema_version: report.schema_version)
+    current.update!(**details, baseline_state:, ignored_keys: report.ignored_keys.first(AgentApi::ConfigReport::MAX_IGNORED), schema_version: report.schema_version)
     HostEvidence.sync_rule_counts!(host_id) if first
     ProEvidence.reconsider!(host_id)
     Result.new(report_id: report.report_id, duplicate: false, snapshot:)

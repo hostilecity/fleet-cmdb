@@ -39,7 +39,9 @@ class HostComplianceRead
   # docs/api/operator/README.md describes each.
   CIS_CAVEATS = { "not_evaluated" => "host", "distribution_not_in_profile" => "host", "config_report_overdue" => "host", "config_report_pending" => "host",
                   "rule_evaluation_pending" => "fleet", "rule_evaluation_failed" => "fleet" }.freeze
-  VULNERABILITY_CAVEATS = { "not_evaluated" => "host", "distribution_not_in_profile" => "host", "not_triaged" => "host", "packages_not_checked" => "host", "control_lapsed" => "host",
+  # BaselineEvaluation::CODES are about the packages and the host the counts are of, so they are listed in this part,
+  # evaluated or not (UB-DEVIATIONS #388).
+  VULNERABILITY_CAVEATS = { "not_evaluated" => "host", "distribution_not_in_profile" => "host", **BaselineEvaluation::CODES.index_with("host"), "not_triaged" => "host", "packages_not_checked" => "host", "control_lapsed" => "host",
                             "listener_evidence_unknown" => "host", "package_report_old" => "host", "package_report_pending" => "host",
                             "retriage_queued" => "host", "summary_recount_pending" => "host", "upgrade_recount_pending" => "host",
                             "advisory_data_stale" => "fleet", "tracker_data_stale" => "fleet", "kev_data_stale" => "fleet", "epss_data_stale" => "fleet",
@@ -69,10 +71,12 @@ class HostComplianceRead
   # index_finding_decisions_active: its findings stay in Low risk by rule O1 until FindingDecisionExpiryJob ends it), and
   # its distribution from its inventory (HostDistribution, UB-API #405: a probe of its unique host_id index), so the os
   # and the distribution are read in the statement that reads the counts.
+  # The kernel check and the baseline's facts are read there too (BaselineEvaluation, UB-DEVIATIONS).
   HOST_SQL = <<~SQL.squish.freeze
     SELECT s.host_id IS NOT NULL, s.vuln_evaluated, s.vuln_fix, s.vuln_attention, s.vuln_low_risk, s.vuln_ignorable, s.vuln_open,
            e.evaluated_at, e.ecosystem, e.package_set_id, COALESCE(e.not_evaluated_count, 0), e.retriage_requested_at IS NOT NULL, p.package_set_id,
            p.received_at, c.received_at, #{HostEvidence.superseded_sql(host_id: "h.id", state: "h.state", times: %w[i.received_at c.received_at])}, i.stable -> 'os',
+           #{BaselineEvaluation.kernel_sql("i")}, #{BaselineEvaluation.columns("c").join(", ")},
            EXISTS (SELECT 1 FROM host_compliance_recounts q WHERE q.host_id = :id),
            EXISTS (SELECT 1 FROM finding_decisions d WHERE d.host_id = :id AND d.ended_at IS NULL AND d.kind = 'control' AND d.expires_on < :today),
            #{HostDistribution::COMPLIANCE_SQL}
@@ -114,11 +118,15 @@ class HostComplianceRead
   def load_host
     sql = ApplicationRecord.sanitize_sql_array([ HOST_SQL, { id: @host.id, state: @host.enrollment_state, today: @now.in_time_zone.to_date } ])
     @summary, @vuln_evaluated, fix, attention, low_risk, ignorable, @open, @evaluated_at, @ecosystem, @evaluated_set, @not_checked, @retriage_queued,
-      @package_set, @packages_received_at, @config_received_at, superseded, os, @queued, @control_lapsed, *distribution = connection.select_all(sql).cast_values.first
+      @package_set, @packages_received_at, @config_received_at, superseded, os, kernel_not_matched, facts, current, dated_at, @queued, @control_lapsed, *distribution = connection.select_all(sql).cast_values.first
     @distribution = HostDistribution.build(*distribution, enrollment_state: @host.enrollment_state)
     @outside_profile = HostDistribution.outside_profile?(@distribution)
+    os = JSON.parse(os) if os.is_a?(String)
+    facts = JSON.parse(facts) if facts.is_a?(String)
+    baseline = BaselineEvaluation.new(os:, facts: (facts || {} if current && @config_received_at), dated_at:, kernel_not_matched:, now: @now)
+    @baseline = @outside_profile ? {} : baseline.codes.index_with(true)
     @buckets = [ fix, attention, low_risk, ignorable ]
-    @rows = CisCompliance.tab_rows(@host.id, platform: [ os.is_a?(String) ? JSON.parse(os) : os, !@config_received_at.nil? && !superseded ])
+    @rows = CisCompliance.tab_rows(@host.id, platform: [ os, !@config_received_at.nil? && !superseded ])
     # As the Vulnerabilities tab reads it (HostFacts.listener_coverage): one primary-key read of host_applicability.
     @listeners = VulnerabilityTriage::HostFacts.listener_coverage(@host.id, now: @now)
   end
@@ -181,7 +189,7 @@ class HostComplianceRead
     base = { "package_report_received_at" => iso(@packages_received_at) }
     unless @summary && @vuln_evaluated
       return { "evaluated" => false, **BUCKETS.index_with { nil }, "not_triaged" => nil, "evaluated_at" => nil, **base,
-               "caveats" => listed(VULNERABILITY_CAVEATS, "not_evaluated" => true, "distribution_not_in_profile" => @outside_profile) }
+               "caveats" => listed(VULNERABILITY_CAVEATS, "not_evaluated" => true, "distribution_not_in_profile" => @outside_profile, **@baseline) }
     end
 
     not_triaged = @open - @buckets.sum
@@ -193,6 +201,7 @@ class HostComplianceRead
     kev, epss = @signals.values_at(Signals::KEV, Signals::EPSS)
     {
       "distribution_not_in_profile" => @outside_profile,
+      **@baseline,
       "not_triaged" => not_triaged.positive?,
       # The tab's "N package and advisory pairs could not be checked": findings can be missing.
       "packages_not_checked" => @not_checked.positive?,

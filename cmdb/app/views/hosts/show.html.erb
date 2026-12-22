@@ -105,6 +105,7 @@
 </div>
 
 <div>
+  <%= render "hosts/baseline", baseline: @summary.baseline, host: @host, summary: @summary if @summary.baseline %>
   <section class="sheet" aria-labelledby="enrollment_heading">
     <h2 id="enrollment_heading">Enrollment</h2>
     <dl class="facts">

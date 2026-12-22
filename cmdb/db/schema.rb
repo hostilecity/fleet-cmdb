@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_388002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -547,6 +547,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
     t.text "distribution", collation: "C"
     t.text "distribution_name", collation: "C"
     t.integer "pro_fix_count", default: 0, null: false
+    t.integer "baseline_state", limit: 2, default: 2, null: false
     t.index "((- cis_critical)), ((- cis_high)), ((- cis_medium)), ((- cis_low)), COALESCE(pass_rate, (2)::numeric), name_key, host_id", name: "host_compliance_summaries_cis_worst", where: "((enrollment_state)::text = 'active'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_tier\n    ELSE NULL::smallint\nEND) DESC NULLS LAST, (\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN exposure_points\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_exposure", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index "(\nCASE\n    WHEN ((enrollment_state)::text = 'active'::text) THEN work_items\n    ELSE NULL::integer\nEND) DESC NULLS LAST, name_key, host_id", name: "host_compliance_summaries_work", where: "((enrollment_state)::text <> 'retired'::text)"
@@ -560,6 +561,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
     t.index ["fleet_vulns_key", "name_key", "host_id"], name: "host_compliance_summaries_vulns", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["fleet_vulns_key", "name_key", "host_id"], name: "host_compliance_summaries_vulns_desc", order: { fleet_vulns_key: "DESC NULLS LAST" }, where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["hostname", "name_key", "host_id"], name: "host_compliance_summaries_hostname", where: "((enrollment_state)::text <> 'retired'::text)"
+    t.index ["name_key", "host_id"], name: "host_compliance_summaries_baseline", where: "(((enrollment_state)::text = 'active'::text) AND (baseline_state > 0))"
     t.index ["name_key", "host_id"], name: "host_compliance_summaries_decisions_due", where: "(((enrollment_state)::text = 'active'::text) AND ((vuln_decisions_suspended > 0) OR (vuln_decisions_suspended IS NULL)))"
     t.index ["name_key", "host_id"], name: "host_compliance_summaries_name", where: "((enrollment_state)::text <> 'retired'::text)"
     t.index ["no_fixable_critical_since", "host_id"], name: "host_compliance_summaries_run", where: "(((enrollment_state)::text = 'active'::text) AND (no_fixable_critical_since IS NOT NULL))"
@@ -584,7 +586,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
     t.datetime "received_at", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.integer "baseline_state", limit: 2, default: 2, null: false
     t.index ["host_id"], name: "index_host_configs_on_host_id", unique: true
+    t.index "LEAST(collected_at, received_at)", name: "index_host_configs_matching_by_age", where: "(baseline_state = 0)"
   end
 
   create_table "host_inventories", force: :cascade do |t|
@@ -1835,6 +1839,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
         status_ids bigint[];
         count_ids bigint[];
         gap_ids bigint[];
+        baseline_ids bigint[];
       BEGIN
         -- Runs once a transaction, at commit (a deferred constraint trigger on host_compliance_flushes, #193): syncs and
         -- recounts every host the transaction marked. Every summary row it needs is locked in one statement, in host id
@@ -1847,8 +1852,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
                array_agg(host_id ORDER BY host_id) FILTER (WHERE kinds & 1 <> 0),
                array_agg(host_id ORDER BY host_id) FILTER (WHERE kinds & 3 = 2),
                array_agg(host_id ORDER BY host_id) FILTER (WHERE kinds & 4 <> 0),
-               array_agg(host_id ORDER BY host_id) FILTER (WHERE kinds & 8 <> 0)
-          INTO all_ids, sync_ids, status_ids, count_ids, gap_ids
+               array_agg(host_id ORDER BY host_id) FILTER (WHERE kinds & 8 <> 0),
+               array_agg(host_id ORDER BY host_id) FILTER (WHERE kinds & 16 <> 0)
+          INTO all_ids, sync_ids, status_ids, count_ids, gap_ids, baseline_ids
           FROM taken;
         IF all_ids IS NULL THEN
           RETURN NULL;
@@ -1881,6 +1887,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
          WHERE s.host_id = ANY (gap_ids) AND (s.fixable_critical_since IS NOT NULL OR s.no_fixable_critical_since IS NOT NULL);
 
         PERFORM host_compliance_summaries_refresh(count_ids);
+
+        -- v05 (UB-DEVIATIONS, #388): the baseline state, of the hosts whose evidence changed (kind 16) and of those synced,
+        -- whose distribution or enrollment may have.
+        PERFORM host_compliance_summaries_baseline(ARRAY(SELECT DISTINCT h FROM unnest(sync_ids || COALESCE(baseline_ids, '{}'::bigint[])) h ORDER BY h));
         RETURN NULL;
       END;
       $function$
@@ -2610,6 +2620,88 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
       $function$
   SQL
 
+  create_function :host_compliance_summaries_baseline, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.host_compliance_summaries_baseline(host_ids bigint[])
+       RETURNS void
+       LANGUAGE plpgsql
+      AS $function$
+      BEGIN
+        -- Whether each host matches its distribution's baseline (0), deviates (1) or is not known to match (2), for the fleet
+        -- list's Baseline filter (UB-DEVIATIONS #388, ADR 0036 sections 9 and 10; BaselineEvaluation::STATES). The config facts'
+        -- own state is host_configs.baseline_state, which the server's code works out; this adds what the facts do not say:
+        -- - a release outside the fleet profile has no baseline to match (1);
+        -- - no current inventory, no config report, or one from before the host's newest credential (the previous machine's,
+        --   HostDistribution's rule) is not known (2);
+        -- - on Ubuntu, a running kernel this server does not know is a deviation, and one it has not checked is not known. A check
+        --   counts only when it is of the kernel the inventory names, and it, the inventory and the package report are not older
+        --   than the newest credential: else it was the previous machine's, or an earlier kernel's (BaselineEvaluation.kernel_sql).
+        -- Called from host_compliance_summaries_flush, which has already locked these rows in one sorted statement, and from the
+        -- rebuild, so it locks them first and reads in a later statement, as host_compliance_summaries_sync does.
+        IF host_ids IS NULL OR cardinality(host_ids) = 0 THEN
+          RETURN;
+        END IF;
+
+        PERFORM 1 FROM host_compliance_summaries s WHERE s.host_id = ANY (host_ids) ORDER BY s.host_id FOR UPDATE;
+
+        UPDATE host_compliance_summaries s SET baseline_state = n.state
+          FROM (SELECT o.host_id,
+                       CASE WHEN o.distribution = 'other' THEN 1
+                            WHEN o.distribution IS NULL OR c.host_id IS NULL
+                                 OR EXISTS (SELECT 1 FROM agent_credentials a WHERE a.host_id = o.host_id AND a.created_at > c.received_at) THEN 2
+                            WHEN c.baseline_state = 1 OR (k.not_matched AND o.distribution LIKE 'Ubuntu:%') THEN 1
+                            WHEN c.baseline_state = 0 AND (o.distribution NOT LIKE 'Ubuntu:%' OR NOT k.not_matched) THEN 0
+                            ELSE 2
+                       END::smallint AS state
+                  FROM host_compliance_summaries o
+                  LEFT JOIN host_configs c ON c.host_id = o.host_id
+                  LEFT JOIN LATERAL (SELECT e.kernel_not_matched AS not_matched
+                                       FROM host_vulnerability_evaluations e
+                                       JOIN host_inventories i ON i.host_id = e.host_id
+                                       JOIN host_package_sets p ON p.host_id = e.host_id
+                                      WHERE e.host_id = o.host_id AND e.kernel_release = i.stable ->> 'kernel_version'
+                                        AND NOT EXISTS (SELECT 1 FROM agent_credentials a WHERE a.host_id = e.host_id
+                                                        AND a.created_at > LEAST(e.evaluated_at, p.received_at, i.received_at))) k ON true
+                 WHERE o.host_id = ANY (host_ids)) n
+         WHERE s.host_id = n.host_id AND s.baseline_state <> n.state;
+      END;
+      $function$
+  SQL
+
+  create_function :host_baseline_changed, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.host_baseline_changed()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      BEGIN
+        -- Marks a host whose baseline state can have changed (kind 16, UB-DEVIATIONS #388), for host_compliance_summaries_flush
+        -- at commit. Row triggers whose WHEN clauses leave the other changes out.
+        IF TG_OP = 'DELETE' THEN
+          PERFORM host_compliance_summaries_mark(ARRAY[OLD.host_id], 16::smallint);
+          RETURN NULL;
+        END IF;
+
+        -- A config report or a matching run that changes nothing else still counts for a host that is not known to match: the
+        -- first one of a rebuilt machine. One probe of the summary's primary key; every other one marks nothing.
+        IF TG_OP = 'UPDATE' THEN
+          IF TG_TABLE_NAME = 'host_configs' THEN
+            IF OLD.baseline_state = NEW.baseline_state
+               AND (NEW.baseline_state = 2 OR NOT EXISTS (SELECT 1 FROM host_compliance_summaries s WHERE s.host_id = NEW.host_id AND s.baseline_state = 2)) THEN
+              RETURN NULL;
+            END IF;
+          ELSIF TG_TABLE_NAME = 'host_vulnerability_evaluations' THEN
+            IF (OLD.kernel_not_matched, OLD.kernel_release) IS NOT DISTINCT FROM (NEW.kernel_not_matched, NEW.kernel_release)
+               AND NOT EXISTS (SELECT 1 FROM host_compliance_summaries s WHERE s.host_id = NEW.host_id AND s.baseline_state = 2) THEN
+              RETURN NULL;
+            END IF;
+          END IF;
+        END IF;
+
+        PERFORM host_compliance_summaries_mark(ARRAY[NEW.host_id], 16::smallint);
+        RETURN NULL;
+      END;
+      $function$
+  SQL
+
   create_trigger :audit_entries_no_update_or_delete, sql_definition: <<-SQL
       CREATE TRIGGER audit_entries_no_update_or_delete BEFORE DELETE OR UPDATE ON public.audit_entries FOR EACH ROW EXECUTE FUNCTION audit_entries_append_only()
   SQL
@@ -2714,6 +2806,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
       CREATE TRIGGER host_vulnerability_evaluations_no_truncate BEFORE TRUNCATE ON public.host_vulnerability_evaluations FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_truncate_guard()
   SQL
 
+  create_trigger :host_baseline_kernel_update, sql_definition: <<-SQL
+      CREATE TRIGGER host_baseline_kernel_update AFTER UPDATE ON public.host_vulnerability_evaluations FOR EACH ROW WHEN (((old.kernel_not_matched IS DISTINCT FROM new.kernel_not_matched) OR ((new.kernel_not_matched IS NOT NULL) AND (((old.kernel_release)::text IS DISTINCT FROM (new.kernel_release)::text) OR (old.evaluated_at IS DISTINCT FROM new.evaluated_at))))) EXECUTE FUNCTION host_baseline_changed()
+  SQL
+
+  create_trigger :host_baseline_running_kernel, sql_definition: <<-SQL
+      CREATE TRIGGER host_baseline_running_kernel AFTER UPDATE ON public.host_inventories FOR EACH ROW WHEN (((old.stable ->> 'kernel_version'::text) IS DISTINCT FROM (new.stable ->> 'kernel_version'::text))) EXECUTE FUNCTION host_baseline_changed()
+  SQL
+
+  create_trigger :host_baseline_kernel_insert, sql_definition: <<-SQL
+      CREATE TRIGGER host_baseline_kernel_insert AFTER INSERT ON public.host_vulnerability_evaluations FOR EACH ROW WHEN ((new.kernel_not_matched IS NOT NULL)) EXECUTE FUNCTION host_baseline_changed()
+  SQL
+
   create_trigger :host_compliance_summaries_hosts_insert, sql_definition: <<-SQL
       CREATE TRIGGER host_compliance_summaries_hosts_insert AFTER INSERT ON public.hosts REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION host_compliance_summaries_changed()
   SQL
@@ -2778,6 +2882,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
       CREATE TRIGGER host_compliance_summaries_package_sets_gap AFTER UPDATE OF received_at ON public.host_package_sets FOR EACH ROW WHEN (((new.received_at - old.received_at) > 'P1D'::interval)) EXECUTE FUNCTION host_compliance_summaries_changed()
   SQL
 
+  create_trigger :host_baseline_kernel_delete, sql_definition: <<-SQL
+      CREATE TRIGGER host_baseline_kernel_delete AFTER DELETE ON public.host_vulnerability_evaluations FOR EACH ROW WHEN ((old.kernel_not_matched IS NOT NULL)) EXECUTE FUNCTION host_baseline_changed()
+  SQL
+
   create_trigger :host_compliance_summaries_applicability_update, sql_definition: <<-SQL
       CREATE TRIGGER host_compliance_summaries_applicability_update AFTER UPDATE OF reboot_required ON public.host_applicability FOR EACH ROW WHEN ((old.reboot_required IS DISTINCT FROM new.reboot_required)) EXECUTE FUNCTION host_compliance_summaries_changed()
   SQL
@@ -2812,6 +2920,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_465001) do
 
   create_trigger :cis_rule_counts_configs_update, sql_definition: <<-SQL
       CREATE TRIGGER cis_rule_counts_configs_update AFTER UPDATE OF host_id ON public.host_configs FOR EACH ROW WHEN ((old.host_id <> new.host_id)) EXECUTE FUNCTION cis_rule_counts_host()
+  SQL
+
+  create_trigger :host_baseline_config_insert_delete, sql_definition: <<-SQL
+      CREATE TRIGGER host_baseline_config_insert_delete AFTER INSERT OR DELETE ON public.host_configs FOR EACH ROW EXECUTE FUNCTION host_baseline_changed()
+  SQL
+
+  create_trigger :host_baseline_config_update, sql_definition: <<-SQL
+      CREATE TRIGGER host_baseline_config_update AFTER UPDATE ON public.host_configs FOR EACH ROW WHEN (((old.baseline_state <> new.baseline_state) OR (old.received_at <> new.received_at))) EXECUTE FUNCTION host_baseline_changed()
   SQL
 
   create_trigger :cis_rule_counts_inventory_insert_delete, sql_definition: <<-SQL
