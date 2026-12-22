@@ -123,6 +123,45 @@ RSpec.describe "A Ubuntu host's kernel on the Vulnerabilities tab", :signed_in, 
     expect(words(kernel_rows.sole.element_children.last)).to eq("Reboot into the newer kernel Install the new kernel package ( apt full-upgrade ), then reboot #{HostVulnerabilitiesHelper::RETRIAGE_PENDING}")
   end
 
+  it "keeps a reopened finding, and one whose re-triage is pending, apart from the other package's" do
+    host = ubuntu_host([ image(22), modules(22), image(28) ], running: "7.0.0-22-generic", records: { 84_001 => "7.0.0-28.28", 84_002 => "7.0.0-28.28" })
+    finding(host, image(22)[0], 84_001).update_columns(state: "reopened", resolved_at: 4.days.ago, reopened_at: Time.utc(2026, 12, 1, 9, 30))
+    # The data now gives 84002 a newer fix on the modules package only, which its stored rule and fix do not say yet.
+    moved = finding(host, modules(22)[0], 84_002).id
+    allow(VulnerabilityTriage::Explain).to receive(:load).and_wrap_original do |load, *arguments, **options|
+      load.call(*arguments, **options).to_h { |id, inputs| [ id, id == moved ? inputs.with(fixed_version: "7.0.0-31.31") : inputs ] }
+    end
+    get "/hosts/#{host.id}/vulnerabilities"
+    rows = nested.map { |cells| [ cells.first[/84\d{3}/], cells.first[/linux-[a-z]+/], cells.first[/Reopened \S+ \S+/], cells.last.include?("Re-triage pending") ] }
+    expect(rows).to eq([ [ "84001", "linux-image", "Reopened 2026-12-01 09:30", false ], [ "84001", "linux-modules", nil, false ],
+                         [ "84002", "linux-image", nil, false ], [ "84002", "linux-modules", nil, true ] ])
+  end
+
+  it "shows when each package's finding was reopened where the times differ, and the time once where they do not" do
+    host = ubuntu_host([ image(22), modules(22), image(28) ], running: "7.0.0-22-generic")
+    findings = [ image(22), modules(22) ].map { |package| finding(host, package[0], 84_001) }
+    findings.each { |each| each.update_columns(state: "reopened", resolved_at: Time.utc(2026, 11, 1), reopened_at: Time.utc(2026, 12, 1, 9, 30)) }
+    notes = lambda do
+      get "/hosts/#{host.id}/vulnerabilities"
+      page.css("#kernel_list tr.nested.finding").sole.css(".state-note").map(&:text).grep(/Reopened/)
+    end
+    expect(notes.call).to eq([ "Reopened 2026-12-01 09:30 UTC" ])
+    findings.last.update_columns(reopened_at: Time.utc(2026, 12, 3, 8, 0))
+    expect(notes.call).to contain_exactly("Reopened 2026-12-01 09:30 UTC: linux-image-7.0.0-22-generic:amd64", "Reopened 2026-12-03 08:00 UTC: linux-modules-7.0.0-22-generic:amd64")
+  end
+
+  it "names the kernel to reboot into when a worse advisory needs an install, and gives each architecture's row its own id" do
+    host = ubuntu_host([ image(22), modules(22), image(28) ], running: "7.0.0-22-generic", records: { 84_001 => "7.0.0-31.31", 84_002 => "7.0.0-28.28" })
+    [ image(22), modules(22) ].each { |package| finding(host, package[0], 84_002).update_columns(first_seen_at: 1.minute.from_now) } # drawn last
+    get "/hosts/#{host.id}/vulnerabilities"
+    expect(nested.map { |cells| cells.last[/K\d\z/] }).to eq(%w[K2 K1])
+    expect(words(kernel_rows.sole.element_children.last)).to eq("Reboot into 7.0.0-28-generic (installed) Install the new kernel package ( apt full-upgrade ), then reboot")
+
+    [ image(22), modules(22) ].each { |package| finding(host, package[0], 84_002).update_columns(architecture: "arm64") }
+    get "/hosts/#{host.id}/vulnerabilities"
+    expect(page.css("#kernel_list details.advisories").map { |details| details["id"] }.uniq.size).to eq(2)
+  end
+
   it "names each package's version when they differ, and says so per advisory" do
     host = ubuntu_host([ image(22), [ modules(22)[0], "7.0.0-22.23", "linux" ], image(28) ], running: "7.0.0-22-generic")
     get "/hosts/#{host.id}/vulnerabilities"
@@ -149,13 +188,27 @@ RSpec.describe "A Ubuntu host's kernel on the Vulnerabilities tab", :signed_in, 
     get "/hosts/#{host.id}/vulnerabilities"
     expect(nested.map { |cells| cells.first[/UBUNTU-CVE-2026-\d+/] }).to eq(%w[UBUNTU-CVE-2026-84001 UBUNTU-CVE-2026-84002])
     more = page.at_css("#kernel_list tr.nested.more")
-    expect(words(more)).to start_with("Open the package pages, linux-image-7.0.0-22-generic:amd64 , linux-modules-7.0.0-22-generic:amd64 : 3 more advisories here match. The first 2 are shown")
+    expect(words(more)).to eq("The first 2 are shown, worst first. 3 more match: see all for linux-image-7.0.0-22-generic:amd64 , linux-modules-7.0.0-22-generic:amd64 .")
     listed = more.css("a").map { |link| link["href"] }.map do |path|
       get path
       expect(words(page.at_css("main"))).to include("Fix available, the kernel's steps (K1, K2)")
       response.body.scan(/UBUNTU-CVE-2026-84\d+/).uniq.sort
     end
     expect(listed).to eq([ (84_001..84_005).map { |number| "UBUNTU-CVE-2026-#{number}" } ] * 2)
+  end
+
+  it "lists from \"N more\" only what the row counts: its architecture, and the tab's signal filter" do
+    stub_const("HostTriageSections::NESTED_MAX", 1)
+    host = ubuntu_host([ image(22), modules(22), image(28) ], running: "7.0.0-22-generic", records: (84_001..84_004).index_with("7.0.0-28.28"))
+    VulnerabilityFinding.where(host:).where.not(advisory_id: finding(host, image(22)[0], 84_003).advisory_id).update_all(kev: true)
+    [ image(22), modules(22) ].each { |package| finding(host, package[0], 84_004).update_columns(architecture: "arm64") }
+    get "/hosts/#{host.id}/vulnerabilities", params: { signal: "kev" }
+    expect(kernel_rows.map { |row| words(row.at_css("td")) }).to eq([ "2 advisories 4 findings, one work item", "1 advisory 2 findings, one work item" ])
+    listed = page.css("#kernel_list tr.nested.more").sole.css("a").map { |link| link["href"] }.map do |path|
+      get path
+      response.body.scan(/UBUNTU-CVE-2026-84\d+/).uniq.sort
+    end
+    expect(listed).to eq([ %w[UBUNTU-CVE-2026-84001 UBUNTU-CVE-2026-84002] ] * 2)
   end
 
   it "sends the same statements for one kernel advisory and for many" do

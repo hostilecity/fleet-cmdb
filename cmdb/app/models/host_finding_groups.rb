@@ -44,7 +44,7 @@ class HostFindingGroups
     def shown = findings.first(drawn_max)
     def more = [ total - drawn_max, 0 ].max
     def installed_version = findings.first.installed_version
-    def key = "#{package}:#{architecture}"
+    def key(name = package) = "#{name}:#{architecture}"
     def merged? = false # one package; HostKernelGroups' rows can hold several
     def companions = [] # its packages that are a kernel image's companions; HostKernelGroups knows them
     # Every finding loaded: the ones drawn first, then the witnesses.

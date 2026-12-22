@@ -75,7 +75,9 @@ RSpec.describe HostKernelGroups do
     ActiveSupport::Notifications.subscribed(->(*, payload) { sql << payload[:sql] unless payload[:name] == "SCHEMA" }, "sql.active_record") do
       expect(groups.groups.map { |group| [ group.release, group.architecture, group.finding_total ] }).to include([ "7.0.0-22-generic", "amd64", 7 ], [ "7.0.0-22-generic", "arm64", 1 ])
     end
-    expect(sql.grep_v(/FROM "advisories"/).size).to eq(2)
+    sql = sql.grep_v(/FROM "advisories"/)
+    expect(sql.size).to eq(2)
+    expect(sql).to all(include('"k" AS MATERIALIZED')) # the releases once, not once a finding (review of #507)
     none = described_class.new(scope.none, table:, host_id: host.id)
     expect([ none.groups, none.finding_count, none.package_count ]).to eq([ [], 0, 0 ])
   end

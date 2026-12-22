@@ -24,20 +24,20 @@
         <td><%= severity_tag(group.worst) %> <span class="state-note"><%= finding_severity_breakdown(group) %></span></td>
         <td><%= case action when :kernel then kernel_action(group, sections) when :upgrade then upgrade_action(group, sections) else fixable_count(group) end %></td></tr>
       <tr class="advisories"><td colspan="4">
-        <details class="advisories" id="<%= "#{id}_#{Digest::SHA256.hexdigest(group.merged? ? group.release : group.key).first(16)}" %>"<%= " open" if local_assigns[:open] %>>
+        <details class="advisories" id="<%= "#{id}_#{Digest::SHA256.hexdigest(group.merged? ? group.key(group.release) : group.key).first(16)}" %>"<%= " open" if local_assigns[:open] %>>
           <summary><span class="when-closed">Show the <%= pluralize(group.total, "advisory", plural: "advisories") %></span><span class="when-open">Hide the <%= pluralize(group.total, "advisory", plural: "advisories") %></span><span class="visually-hidden"> for <%= name %></span></summary>
           <table class="nested-findings"><caption class="visually-hidden">Advisories for <%= name %></caption>
             <thead><tr><th scope="col">Advisory</th><th scope="col">Severity</th><th scope="col">Fixed in</th><th scope="col">Why this bucket</th></tr></thead><tbody>
             <% kernel_verdicts(group, sections).each do |verdict| %>
               <% finding = verdict.finding %>
-              <tr class="nested finding <%= finding.state %>"><td><%= advisory_cell(finding.advisory) %><% if verdict.packages %><span class="state-note mono"><%= verdict.packages.map { |package| group.key(package) }.join(", ") %></span><% end %><% if finding.state == "reopened" %><span class="state-note">Reopened <%= utc(finding.reopened_at) %></span><% end %><% if triage %><%= triage_lines(finding, triage[finding], page: :tab, status: triage_status, os: triage_os) %><% end %></td>
+              <tr class="nested finding <%= finding.state %>"><td><%= advisory_cell(finding.advisory) %><% if verdict.packages %><span class="state-note mono"><%= verdict.packages.map { |package| group.key(package) }.join(", ") %></span><% end %><%= reopened_notes(verdict, group) %><% if triage %><%= triage_lines(finding, triage[finding], page: :tab, status: triage_status, os: triage_os) %><% end %></td>
                 <td><%= severity_tag(finding.advisory.severity) %></td>
                 <td><%= fixed_in(finding, sections.inputs[finding.id]) %></td>
                 <td><%= triage_reason(finding, sections, signals, companion_note: verdict.image) %></td></tr>
             <% end %>
             <% if group.more.positive? %>
               <% if group.merged? %>
-              <tr class="nested more"><td colspan="4">Open the package pages, <%= kernel_more_links(host, group, link_params:) %>: <%= number_with_delimiter(group.more) %> more advisories here match. The first <%= group.drawn_max %> are shown, worst severity first; the package pages list every finding with the same filters, in pages.</td></tr>
+              <tr class="nested more"><td colspan="4">The first <%= group.drawn_max %> are shown, worst first. <%= number_with_delimiter(group.more) %> more match: see all for <%= kernel_more_links(host, group, link_params:) %>.</td></tr>
               <% else %>
               <tr class="nested more"><td colspan="4"><%= link_to "Open the package page", package_more_path(host, group, link_params:, section: cursor, rule: sections.rule) %>: <%= number_with_delimiter(group.more) %> more findings here match. The first <%= group.drawn_max %> are shown, worst severity first; the package page lists the rest with the same filters, in pages.</td></tr>
               <% end %>

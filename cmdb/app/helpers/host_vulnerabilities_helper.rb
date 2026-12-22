@@ -469,11 +469,13 @@ module HostVulnerabilitiesHelper
   # (K2). The update task does neither (DEC-16). The image to reboot into is named only while today's data still gives
   # K1; once it no longer does (the host rebooted, or the newer image was purged, and its re-triage has not run), the
   # row says "the newer kernel" with the pending note, never a kernel that is running or gone (re-check of #281, S1).
+  # A merged row names it from its first K1 finding, which need not be its worst (review of #507).
   def kernel_action(group, sections)
     shown = group.shown + group.witnesses # a merged row's witnesses: a step only findings past the drawn ones need
     rules = shown.map { |f| VulnerabilityTriage.rule_for(f.bucket_rule) }
     stale = shown.any? { |f| (inputs = sections.inputs[f.id]) && VulnerabilityTriage.classify(inputs).rule != VulnerabilityTriage.rule_for(f.bucket_rule) }
-    inputs = shown.filter_map { |f| sections.inputs[f.id] }.first
+    named = group.merged? ? shown.select { |f| VulnerabilityTriage.rule_for(f.bucket_rule) == "K1" } : shown
+    inputs = named.filter_map { |f| sections.inputs[f.id] }.first
     target = kernel_target(inputs) if !stale && inputs && VulnerabilityTriage.classify(inputs).rule == "K1"
     reboot = target ? safe_join([ tag.strong("Reboot"), " into ", tag.span(target, class: "mono"), " (installed)" ]) : safe_join([ tag.strong("Reboot"), " into the newer kernel" ])
     install = safe_join([ tag.strong("Install the new kernel package"), " (", tag.code("apt full-upgrade"), "), then reboot" ])
@@ -498,27 +500,37 @@ module HostVulnerabilitiesHelper
   end
 
   # One nested row of a merged kernel row: the finding it draws, the packages it names (nil when it speaks for every
-  # package of the row), and whether it also speaks for an image.
-  KernelVerdict = Data.define(:finding, :packages, :image)
+  # package of the row), whether it also speaks for an image, and every finding it speaks for.
+  KernelVerdict = Data.define(:finding, :packages, :image, :findings)
 
   # The nested rows of a kernel row (#464). One per advisory while its packages' findings say the same, which draws the
   # modules package's, whose reason speaks for both. Where they differ (another rule, fix, version, or state, or data
   # that changed for one), a row each, naming its packages, the one with more left to do first (K2, then K1); an
   # advisory on only some of the packages names them. A row of one package has one per finding.
   def kernel_verdicts(group, sections)
-    return group.shown.map { |finding| KernelVerdict.new(finding:, packages: nil, image: true) } unless group.merged?
+    return group.shown.map { |finding| KernelVerdict.new(finding:, packages: nil, image: true, findings: [ finding ]) } unless group.merged?
 
     group.shown.group_by(&:advisory_id).values.flat_map do |findings|
       same = findings.group_by { |finding| kernel_verdict_key(finding, sections.inputs[finding.id]) }.values
       same.sort_by { |list| [ -list.first.bucket_rule, list.first.package ] }.map do |list|
         companions, images = list.partition { |finding| group.companions.include?(finding.package) }
         packages = list.map(&:package)
-        KernelVerdict.new(finding: (companions + images).first, packages: (packages unless packages.size == group.packages.size), image: images.any?)
+        KernelVerdict.new(finding: (companions + images).first, packages: (packages unless packages.size == group.packages.size), image: images.any?, findings: list)
       end
     end
   end
 
-  # Everything a nested row says of a finding besides its advisory.
+  # "Reopened <time>" on a nested row; where its packages' findings were reopened at different times, one for each,
+  # naming them (review of #507).
+  def reopened_notes(verdict, group)
+    times = verdict.findings.select { |finding| finding.state == "reopened" }.group_by { |finding| utc(finding.reopened_at) }
+    safe_join(times.map do |time, findings|
+      names = tag.span(findings.map { |finding| group.key(finding.package) }.join(", "), class: "mono") if times.many?
+      tag.span(safe_join([ "Reopened #{time}", names ].compact, ": "), class: "state-note")
+    end)
+  end
+
+  # Everything a nested row says of a finding besides its advisory, and when it was reopened (reopened_notes).
   def kernel_verdict_key(finding, inputs)
     [ finding.bucket_rule, finding.state, finding.fixed_version, finding.from_fixed_version, finding.installed_version, finding.kept, inputs && VulnerabilityTriage.classify(inputs).rule ]
   end

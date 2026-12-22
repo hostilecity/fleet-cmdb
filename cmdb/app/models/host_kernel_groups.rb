@@ -13,8 +13,8 @@
 #   packages and every step it needs. The figures are window aggregates of that same statement (as in
 #   HostFindingGroups: review of #321, S1).
 # - Pages: HostFindingGroups' cursors, with the kernel release in the package's place. The release is computed from
-#   the package name by the table's patterns, in SQL (Applicability::Table#release_sql), once for each package name of the host's kernel section and joined to the
-#   findings: read for each of a kernel's 3,300 findings, the patterns cost 50 to 120 ms a statement instead of 7 to 30.
+#   the package name by the table's patterns, in SQL (Applicability::Table#release_sql), once for each package name of
+#   the host's kernel section, and joined to the findings (releases).
 class HostKernelGroups < HostFindingGroups
   Group = Data.define(:release, :architecture, :counts, :findings, :total, :finding_total, :witnesses, :companions, :drawn_max) do
     def worst = Advisory::SEVERITIES.find { |severity| counts.fetch(severity, 0).positive? }
@@ -46,14 +46,21 @@ class HostKernelGroups < HostFindingGroups
   # table: the host's family's VulnerabilityTriage::Applicability::Table.
   def initialize(scope, table:, host_id:, **)
     @table = table
-    names = VulnerabilityFinding.unscoped.active.where(host_id:, bucket_rule: RULE_IDS).select(:package).distinct
-    # OFFSET 0 keeps the planner from moving the patterns back onto every finding.
-    releases = Arel::SelectManager.new(names.arel.as("n")).project(Arel.sql("n.package"), Arel.sql(table.release_sql("n.package")).as("release")).skip(0).as("kernels")
-    kernels = Arel::Nodes::OuterJoin.new(releases, Arel::Nodes::On.new(Arel.sql("kernels.package = vulnerability_findings.package")))
+    kernels = Arel::Nodes::OuterJoin.new(releases(host_id), Arel::Nodes::On.new(Arel.sql("kernels.package = vulnerability_findings.package")))
     super(scope.joins(kernels), host_id:, **)
   end
 
   private
+
+  # Each package name of the host's kernel section with its release, as "kernels". MATERIALIZED, so that it is computed
+  # once whatever the statistics: when the planner underestimates the findings, as after a restore, a plain subquery
+  # (OFFSET 0 included) is run again for every one of them (review of #507).
+  def releases(host_id)
+    names = VulnerabilityFinding.unscoped.active.where(host_id:, bucket_rule: RULE_IDS).select(:package).distinct
+    named = Arel::SelectManager.new(names.arel.as("n")).project(Arel.sql("n.package"), Arel.sql(@table.release_sql("n.package")).as("release"))
+    Arel::SelectManager.new(Arel::Table.new("k")).project(Arel.sql("k.package"), Arel.sql("k.release"))
+                       .with(Arel::Nodes::Cte.new("k", named, materialized: true)).as("kernels")
+  end
 
   def read(...) = super.tap { |rows| @finding_count = rows.first ? rows.first["total_findings"].to_i : 0 }
 
