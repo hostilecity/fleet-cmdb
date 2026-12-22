@@ -1,6 +1,6 @@
 [Unit]
 Description=fleet-cmdb backup (P1-O01, #138)
-Documentation=https://github.com/hostilecity/fleet-cmdb/blob/main/docs/operations/backup-and-restore.md
+Documentation=https://github.com/hostilecity/fleet-security/blob/main/docs/operations/backup-and-restore.md
 
 [Service]
 Type=oneshot

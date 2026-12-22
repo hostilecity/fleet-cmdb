@@ -6,7 +6,7 @@ How to put the agent on a VM, enroll it, keep it updated, roll back, and remove 
 
 ## Install one VM (approved in the dashboard)
 
-The primary path is the dashboard's **Agents > Install an agent** page. It shows the exact commands for the newest imported release, with its version filled in. The page comes from the server, and what you copy from it can differ from what it shows (hidden text, or a script that changes what is copied). So open this guide on GitHub yourself (`docs/operations/install-agent.md` in `github.com/hostilecity/fleet-cmdb`), not from a link on the page. Paste one step at a time and, before you press Enter, check what you pasted in the terminal against this guide: only the server's address and the version may differ. (The bash of Debian 13 and Ubuntu 26.04 waits for Enter after a paste.) The steps are:
+The primary path is the dashboard's **Agents > Install an agent** page. It shows the exact commands for the newest imported release, with its version filled in. The page comes from the server, and what you copy from it can differ from what it shows (hidden text, or a script that changes what is copied). So open this guide on GitHub yourself (`docs/operations/install-agent.md` in `github.com/hostilecity/fleet-security`), not from a link on the page. Paste one step at a time and, before you press Enter, check what you pasted in the terminal against this guide: only the server's address and the version may differ. (The bash of Debian 13 and Ubuntu 26.04 waits for Enter after a paste.) The steps are:
 
 1. **Install the tools** on the VM, as a user who can use sudo:
 
@@ -22,7 +22,7 @@ The primary path is the dashboard's **Agents > Install an agent** page. It shows
 
    ```sh
    cd "$(mktemp -d)"
-   curl -fsSL -o fleet-server-ca.pem https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/agent-v1.2.0/agent/trust/cloudflare-origin-ecc.pem
+   curl -fsSL -o fleet-server-ca.pem https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/agent-v1.2.0/agent/trust/cloudflare-origin-ecc.pem
    curl -fL --cacert fleet-server-ca.pem -o fleet-agent https://fleet-vm.example.com/api/v1/releases/1.2.0/binary
    curl -fL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json https://fleet-vm.example.com/api/v1/releases/1.2.0/manifest
    curl -fL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json.minisig https://fleet-vm.example.com/api/v1/releases/1.2.0/signature
@@ -35,7 +35,7 @@ The primary path is the dashboard's **Agents > Install an agent** page. It shows
 3. **Check the signature.** Get the release public key from the repository on GitHub, at the release's own tag, not from the server:
 
    ```sh
-   curl -fsSL -o fleet-release-key.pub https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/agent-v1.2.0/agent/release-keys/current.pub
+   curl -fsSL -o fleet-release-key.pub https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/agent-v1.2.0/agent/release-keys/current.pub
    ```
 
    Then check the manifest's signature with that key, and the binary against the SHA-256 in the manifest minisign has just verified. The pattern is the whole manifest of release 1.2.0 with only its SHA-256 left open (on the page, the version is the one you are installing, with its dots written `\.`):

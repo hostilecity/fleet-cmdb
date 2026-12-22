@@ -60,7 +60,7 @@ RSpec.describe "Agent releases", :signed_in, type: :request do
 
     it "shows the outcome, refusals included, once the job has run" do
       release = signed_release(version: "1.2.0")
-      base = "https://github.com/hostilecity/fleet-cmdb/releases/download/agent-v1.2.0/fleet-agent-1.2.0-#{Releases::TARGET}"
+      base = "https://github.com/hostilecity/fleet-security/releases/download/agent-v1.2.0/fleet-agent-1.2.0-#{Releases::TARGET}"
       stub_request(:get, "#{base}.manifest.json").to_return(body: release.manifest)
       stub_request(:get, "#{base}.manifest.json.minisig").to_return(body: TestReleaseKey.new.sign(release.manifest))
       perform_enqueued_jobs { post "/agents/releases/import", params: { version: "1.2.0" } }

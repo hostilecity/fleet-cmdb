@@ -12,7 +12,7 @@
 
 - The product is **Fleet Security**, on screens and in docs: "Inventory, vulnerabilities, hardening and patching for Linux VMs."
 - The server's folder is `server/`, not `cmdb/`.
-- The GitHub repository `hostilecity/fleet-cmdb` becomes `hostilecity/fleet-security`. The owner renames it after this change is merged, by the steps in [upgrades.md](../operations/upgrades.md#rename-the-github-repository). Until then everything here names it as it is.
+- The GitHub repository `hostilecity/fleet-cmdb` becomes `hostilecity/fleet-security`. The owner renames it, by the steps in [upgrades.md](../operations/upgrades.md#rename-the-github-repository). Links to issues, pull requests and runs keep the old name: GitHub redirects them.
 - **Nobody creates a new repository called `fleet-cmdb`.** GitHub redirects the old name only while no repository has it, and installed units, older docs, op-works and servers not yet updated still use it.
 
 **These names stay**, because production data or an installed machine depends on them:

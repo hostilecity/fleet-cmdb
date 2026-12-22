@@ -16,7 +16,7 @@ Rails.application.configure do
   releases.storage_dir ||= Pathname(ENV.fetch("FLEET_RELEASES_DIR") { Rails.root.join("storage/releases").to_s }).expand_path
 
   # Where GitHub imports come from: the release assets of the tag agent-v<version> in this repository.
-  releases.github_repository ||= ENV.fetch("FLEET_RELEASE_REPOSITORY", "hostilecity/fleet-cmdb")
+  releases.github_repository ||= ENV.fetch("FLEET_RELEASE_REPOSITORY", "hostilecity/fleet-security")
 
   # Per client address, across the unauthenticated download endpoints.
   releases.download_rate_limit ||= { to: Integer(ENV.fetch("FLEET_RELEASE_DOWNLOAD_RATE_LIMIT_PER_MINUTE", "60")), within: 1.minute }
