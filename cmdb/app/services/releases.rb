@@ -34,6 +34,8 @@ module Releases
     nxt = PublicKey.parse(config.next_key, role: "next")
     raise KeyError, "FLEET_RELEASE_KEY_NEXT is set without FLEET_RELEASE_KEY_CURRENT" if nxt && !current
     raise KeyError, "FLEET_RELEASE_KEY_CURRENT and FLEET_RELEASE_KEY_NEXT are the same key" if current && nxt && current == nxt
+    # A signature names its key by id, so with a shared id the verifier would only ever try the first (#450).
+    raise KeyError, "FLEET_RELEASE_KEY_CURRENT and FLEET_RELEASE_KEY_NEXT have the same key id" if current && nxt && current.key_id == nxt.key_id
 
     [ current, nxt ].compact
   end

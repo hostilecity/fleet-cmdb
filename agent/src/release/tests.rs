@@ -46,7 +46,18 @@ impl TestKey {
     }
 }
 
-const BINARY: &[u8] = b"\x7fELF not really a binary, but bytes to check";
+/// A post-quantum key's `.pub` text and its valid signature over `manifest_for(BINARY, "1.2.3")`. No
+/// release uses this algorithm. Made once, because signing takes seconds in a test build.
+pub(crate) static SLH_DSA: std::sync::LazyLock<(String, Vec<u8>)> =
+    std::sync::LazyLock::new(|| {
+        let key = TestKey {
+            pair: minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::SlhDsa)
+                .expect("generate a key"),
+        };
+        (key.pub_file(), key.sign(&manifest_for(BINARY, "1.2.3")))
+    });
+
+pub(crate) const BINARY: &[u8] = b"\x7fELF not really a binary, but bytes to check";
 
 /// A manifest for `binary` as the release workflow writes it.
 pub(crate) fn manifest_for(binary: &[u8], version: &str) -> Vec<u8> {
@@ -145,7 +156,7 @@ fn a_signature_with_a_modified_trusted_comment_is_refused() {
 }
 
 #[test]
-fn malformed_and_legacy_signatures_are_refused() {
+fn malformed_signatures_are_refused() {
     let key = TestKey::generate();
     let keys = [key.release_key(KeyRole::Current)];
     let manifest = manifest_for(BINARY, "1.2.3");
@@ -161,23 +172,198 @@ fn malformed_and_legacy_signatures_are_refused() {
             "{junk:?}"
         );
     }
-    // minisign's own published test vector: a legacy (not pre-hashed) signature over "test".
-    let legacy_key = ReleaseKey {
-        role: KeyRole::Current,
-        key: parse_key_file(
-            "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n",
-        )
-        .unwrap()
-        .unwrap(),
-    };
-    let legacy = "untrusted comment: signature from minisign secret key\n\
+}
+
+/// minisign's published legacy (not pre-hashed) signature over "test", and the key that made it.
+const LEGACY_PUB: &str = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n";
+const LEGACY_SIG: &str = "untrusted comment: signature from minisign secret key\n\
 RWQf6LRCGA9i59SLOFxz6NxvASXDJeRtuZykwQepbDEGt87ig1BNpWaVWuNrm73YiIiJbq71Wi+dP9eKL8OC351vwIasSSbXxwA=\n\
 trusted comment: timestamp:1555779966\tfile:test\n\
 QtKMXWyYcwdpZAlPF7tE2ENJkRd1ujvKjlj1m9RtHTBnZPa5WKU5uWRs5GoP5M/VqE81QFuMKI5k/SfNQUaOAA==\n";
+
+/// `text` with the header (algorithm, key id) of its base64 line replaced by `header`'s own.
+fn with_header(text: &str, header: &[u8; 10]) -> String {
+    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let decode = |c: u8| B64.iter().position(|b| *b == c).unwrap() as u32;
+    // 16 characters are 12 bytes: the header, and two bytes of what follows, which stay.
+    let mut head = [0u8; 12];
+    for (chars, bytes) in lines[1].as_bytes()[..16].chunks(4).zip(head.chunks_mut(3)) {
+        let n = chars.iter().fold(0, |n, c| n << 6 | decode(*c));
+        bytes.copy_from_slice(&n.to_be_bytes()[1..]);
+    }
+    head[..10].copy_from_slice(header);
+    let encoded: String = head
+        .chunks(3)
+        .flat_map(|b| {
+            let n = u32::from_be_bytes([0, b[0], b[1], b[2]]);
+            [18, 12, 6, 0].map(|shift| B64[(n >> shift & 63) as usize] as char)
+        })
+        .collect();
+    lines[1].replace_range(..16, &encoded);
+    lines.join("\n") + "\n"
+}
+
+fn header_of(text: &str) -> [u8; 10] {
+    let header = Header::read(text.lines().nth(1).unwrap()).unwrap();
+    let mut bytes = [0; 10];
+    bytes[..2].copy_from_slice(&header.algorithm);
+    bytes[2..].copy_from_slice(&header.key_id);
+    bytes
+}
+
+#[test]
+fn a_post_quantum_signature_is_refused_by_name_whatever_key_it_names() {
+    let (current, next) = (TestKey::generate(), TestKey::generate());
+    let keys = [
+        current.release_key(KeyRole::Current),
+        next.release_key(KeyRole::Next),
+    ];
+    let manifest = manifest_for(BINARY, "1.2.3");
+    let (slh_pub, signature) = &*SLH_DSA;
+    let signature = std::str::from_utf8(signature).unwrap();
+    // It is a good signature by its own key: only its algorithm is refused.
+    PublicKey::decode(slh_pub)
+        .unwrap()
+        .verify(&manifest, &Signature::decode(signature).unwrap(), false)
+        .unwrap();
+    let refusal = Refusal::UnsupportedAlgorithm("SLH-DSA (post-quantum)".into());
+    let refused = Err(refusal.clone());
     assert_eq!(
-        verify_manifest(b"test", legacy.as_bytes(), &[legacy_key]),
-        Err(Refusal::LegacySignature)
+        verify_manifest(&manifest, signature.as_bytes(), &keys),
+        refused
     );
+    // Naming one of our keys changes nothing.
+    for key in [&current, &next] {
+        let mut header = header_of(&key.pub_file());
+        header[..2].copy_from_slice(b"SL");
+        let ours = with_header(signature, &header);
+        assert_eq!(verify_manifest(&manifest, ours.as_bytes(), &keys), refused);
+    }
+    let text = refusal.to_string();
+    assert!(
+        text.contains("SLH-DSA") && !text.contains("legacy"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_algorithm_the_library_does_not_know_is_named_safely() {
+    let key = TestKey::generate();
+    let keys = [key.release_key(KeyRole::Current)];
+    let manifest = manifest_for(BINARY, "1.2.3");
+    let signature = String::from_utf8(key.sign(&manifest)).unwrap();
+    for (code, name) in [(b"XY", "\"XY\""), (b"\x1b\n", "\"\\x1b\\n\"")] {
+        let mut header = header_of(&signature);
+        header[..2].copy_from_slice(code);
+        assert_eq!(
+            verify_manifest(
+                &manifest,
+                with_header(&signature, &header).as_bytes(),
+                &keys
+            ),
+            Err(Refusal::UnsupportedAlgorithm(format!(
+                "an unknown algorithm {name}"
+            )))
+        );
+    }
+}
+
+#[test]
+fn a_legacy_signature_is_refused_as_legacy_by_either_key() {
+    let other = TestKey::generate();
+    let other_pub = other.pub_file();
+    for (current, next) in [(LEGACY_PUB, &*other_pub), (&*other_pub, LEGACY_PUB)] {
+        let keys = keys_from(current, next).unwrap();
+        assert_eq!(
+            verify_manifest(b"test", LEGACY_SIG.as_bytes(), &keys),
+            Err(Refusal::LegacySignature)
+        );
+    }
+    // By a key this agent does not have, that is the reason, as before.
+    assert_eq!(
+        verify_manifest(
+            b"test",
+            LEGACY_SIG.as_bytes(),
+            &[other.release_key(KeyRole::Current)]
+        ),
+        Err(Refusal::UnknownKey)
+    );
+    // Relabelled as pre-hashed, it is not a valid signature.
+    let mut header = header_of(LEGACY_SIG);
+    header[..2].copy_from_slice(b"ED");
+    assert_eq!(
+        verify_manifest(
+            b"test",
+            with_header(LEGACY_SIG, &header).as_bytes(),
+            &keys_from(LEGACY_PUB, "").unwrap()
+        ),
+        Err(Refusal::BadSignature)
+    );
+}
+
+#[test]
+fn a_file_tampered_with_after_the_second_key_signed_it_is_refused() {
+    let (current, next) = (TestKey::generate(), TestKey::generate());
+    let keys = [
+        current.release_key(KeyRole::Current),
+        next.release_key(KeyRole::Next),
+    ];
+    let manifest = manifest_for(BINARY, "1.2.3");
+    let mut tampered = manifest.clone();
+    tampered[40] ^= 1;
+    for key in [&current, &next] {
+        let signature = key.sign(&manifest);
+        assert!(verify_manifest(&manifest, &signature, &keys).is_ok());
+        // Whichever key comes first, and however many follow it.
+        assert_eq!(
+            verify_manifest(&tampered, &signature, &keys),
+            Err(Refusal::BadSignature)
+        );
+    }
+    // A trusted key's signature that claims to be the other key's is not valid either.
+    let signature = String::from_utf8(next.sign(&manifest)).unwrap();
+    let mut header = header_of(&current.pub_file());
+    header[..2].copy_from_slice(b"ED");
+    assert_eq!(
+        verify_manifest(
+            &manifest,
+            with_header(&signature, &header).as_bytes(),
+            &keys
+        ),
+        Err(Refusal::BadSignature)
+    );
+}
+
+#[test]
+fn a_valid_signature_in_an_oversized_file_is_still_refused() {
+    // More is read since #450, to name a post-quantum signature; no more is accepted.
+    let key = TestKey::generate();
+    let keys = [key.release_key(KeyRole::Current)];
+    let manifest = manifest_for(BINARY, "1.2.3");
+    let mut signature = key.sign(&manifest);
+    signature.resize(MAX_SIGNATURE_BYTES as usize, b'\n');
+    assert!(verify_manifest(&manifest, &signature, &keys).is_ok());
+    signature.push(b'\n');
+    assert_eq!(
+        verify_manifest(&manifest, &signature, &keys),
+        Err(Refusal::OversizedSignature)
+    );
+}
+
+#[test]
+fn key_files_hold_only_ed25519_keys_with_different_ids() {
+    let (a, b) = (TestKey::generate(), TestKey::generate());
+    let (a_pub, b_pub) = (a.pub_file(), b.pub_file());
+    let slh = &SLH_DSA.0;
+    for (current, next) in [(slh.as_str(), ""), (slh, &a_pub), (&a_pub, slh)] {
+        let why = keys_from(current, next).unwrap_err();
+        assert!(why.contains("SLH-DSA"), "{why}");
+    }
+    let twin = with_header(&b_pub, &header_of(&a_pub));
+    let why = keys_from(&a_pub, &format!("# notes\n{twin}")).unwrap_err();
+    assert!(why.contains("same key id"), "{why}");
+    assert_eq!(keys_from(&a_pub, &b_pub).unwrap().len(), 2);
 }
 
 #[test]
@@ -476,6 +662,12 @@ fn verify_files_checks_everything_on_disk() {
             "{m} {s} {b}"
         );
     }
+    // A post-quantum signature is read far enough to be named (#450).
+    std::fs::write(dir.path("slh.minisig"), &SLH_DSA.1).unwrap();
+    assert!(matches!(
+        run("m.json", "slh.minisig", "bin"),
+        Err(Failure::Refused(Refusal::UnsupportedAlgorithm(_)))
+    ));
     // An oversized manifest is not read.
     std::fs::write(dir.path("big.json"), vec![b' '; 8192]).unwrap();
     assert!(matches!(

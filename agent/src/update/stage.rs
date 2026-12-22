@@ -26,7 +26,7 @@ use super::layout::Layout;
 use crate::fsx;
 use crate::release::{self, Manifest, Refusal, ReleaseKey};
 
-/// Manifests and signatures are a few hundred bytes (`docs/releases.md`).
+/// Manifests and accepted signatures are a few hundred bytes (`docs/releases.md`).
 pub const MAX_SMALL_BYTES: u64 = 4 * 1024;
 
 /// Room to leave on the disk beyond the binary itself.
@@ -103,8 +103,18 @@ impl Stager<'_> {
         let dir = self.layout.staging(&version);
         self.prepare(&dir, &version)?;
 
-        let manifest_bytes = small(self.fetch, &directive.manifest_url, "manifest")?;
-        let signature_bytes = small(self.fetch, &directive.signature_url, "signature")?;
+        let manifest_bytes = small(
+            self.fetch,
+            &directive.manifest_url,
+            "manifest",
+            MAX_SMALL_BYTES,
+        )?;
+        let signature_bytes = small(
+            self.fetch,
+            &directive.signature_url,
+            "signature",
+            release::MAX_SIGNATURE_READ_BYTES,
+        )?;
         let verified = release::verify_manifest(&manifest_bytes, &signature_bytes, self.keys)
             .map_err(|refusal| StageError::Failed(refusal_text(&refusal)))?;
         let manifest = verified.manifest;
@@ -215,8 +225,8 @@ impl Stager<'_> {
     }
 }
 
-fn small(fetch: &dyn Fetch, url: &str, what: &str) -> Result<Vec<u8>, StageError> {
-    fetch::download_small(fetch, url, MAX_SMALL_BYTES).map_err(|e| match e {
+fn small(fetch: &dyn Fetch, url: &str, what: &str, max: u64) -> Result<Vec<u8>, StageError> {
+    fetch::download_small(fetch, url, max).map_err(|e| match e {
         FetchError::Transient(why) => StageError::Retry(format!("the {what}: {why}")),
         FetchError::Permanent(why) => StageError::Failed(format!("the {what}: {why}")),
         FetchError::RangeNotSatisfiable => {
@@ -411,6 +421,7 @@ pub(crate) mod tests {
     use crate::test_support::TempDir;
     use crate::update::fetch::tests::FakeFetch;
 
+    use crate::release::tests::{BINARY, SLH_DSA};
     pub(crate) use crate::release::tests::{TestKey, manifest_for as manifest};
 
     pub const BASE: &str = "https://fleet-agent.example.lan/api/v1/releases";
@@ -588,6 +599,79 @@ pub(crate) mod tests {
             why.contains("0.0.9") && why.contains("not the offered 0.3.0"),
             "{why}"
         );
+    }
+
+    #[test]
+    fn downgrades_are_refused_whichever_key_signed_them() {
+        // #450 tries every key; the version checks do not depend on which one verified.
+        let f = Fixture::new();
+        let (current, next) = (&f.key, TestKey::generate());
+        let keys = [
+            current.release_key(KeyRole::Current),
+            next.release_key(KeyRole::Next),
+        ];
+        for key in [current, &next] {
+            let stage = |d: &Directive| {
+                Stager {
+                    layout: &f.layout,
+                    keys: &keys,
+                    fetch: &f.fetch,
+                    running: &f.running,
+                    free_bytes: &|_: &Path| Ok(PLENTY),
+                    self_test: &|_: &Path, _: &semver::Version| Ok(()),
+                }
+                .stage(d)
+            };
+            let old = publish(&f.fetch, key, "0.0.9", &binary(100), 3);
+            let mut behind_newer = directive("0.3.0", 3);
+            behind_newer.manifest_url.clone_from(&old.manifest_url);
+            behind_newer.signature_url.clone_from(&old.signature_url);
+            for (d, want) in [
+                (&old, "not newer"),
+                (&behind_newer, "not the offered 0.3.0"),
+            ] {
+                match stage(d) {
+                    Err(StageError::Failed(why)) => assert!(why.contains(want), "{why}"),
+                    other => panic!("{other:?}"),
+                }
+            }
+            // The same key does stage a newer release.
+            stage(&publish(&f.fetch, key, "0.2.0", &binary(100), 3)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_manifest_over_4_kib_is_refused_even_when_signed() {
+        // More of the signature is read than of the manifest (#450); the two limits must not be swapped.
+        let f = Fixture::new();
+        let bin = binary(1000);
+        let d = publish(&f.fetch, &f.key, "0.2.0", &bin, 3);
+        let mut manifest = manifest(&bin, "0.2.0");
+        manifest.resize(4096, b' ');
+        f.fetch.put(&d.manifest_url, &manifest);
+        f.fetch.put(&d.signature_url, &f.key.sign(&manifest));
+        f.stage(&d, PLENTY, Ok(())).unwrap();
+        manifest.push(b' ');
+        f.fetch.put(&d.manifest_url, &manifest);
+        f.fetch.put(&d.signature_url, &f.key.sign(&manifest));
+        assert_eq!(
+            refused(&f, &d),
+            "the manifest: the file is larger than the 4096 bytes allowed"
+        );
+    }
+
+    #[test]
+    fn a_post_quantum_signature_is_refused_by_name_not_by_its_size() {
+        let f = Fixture::new();
+        let d = publish(&f.fetch, &f.key, "1.2.3", BINARY, 3);
+        let signature = &SLH_DSA.1;
+        assert!(signature.len() as u64 > MAX_SMALL_BYTES);
+        f.fetch.put(&d.signature_url, signature);
+        assert_eq!(
+            refused(&f, &d),
+            "release refused: the signature uses SLH-DSA (post-quantum); this agent accepts only Ed25519 signatures"
+        );
+        assert!(!f.layout.staging("1.2.3").join(SIGNATURE_NAME).exists());
     }
 
     #[test]

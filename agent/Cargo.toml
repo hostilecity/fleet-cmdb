@@ -67,6 +67,13 @@ lto = true
 codegen-units = 1
 strip = true
 
+# Test builds only: the release tests make one real post-quantum (SLH-DSA) signature, to prove the agent
+# refuses it (#450). Its many SHA-256 calls take most of a minute unoptimised.
+[profile.dev.package.minisign]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+
 # `fleet_vm_fault` is set only by the VM test's fault build (src/vm_fault.rs, #180); never by a release.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fleet_vm_fault)"] }
