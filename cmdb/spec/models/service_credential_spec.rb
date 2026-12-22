@@ -160,11 +160,7 @@ RSpec.describe ServiceCredential do
     end
 
     context "with planner statistics for 2,000 hosts" do
-      # ANALYZE writes pg_class.reltuples and relpages in place, not transactionally, so the example's rollback leaves
-      # them at about 2,000 on an empty table. Analyse it again once the rows are gone, so no later plan spec in this
-      # process plans against them (review of #357, N6).
-      after(:all) { ActiveRecord::Base.connection.execute("ANALYZE hosts") } # rubocop:disable RSpec/BeforeAfterAll
-
+      # spec/support/analyzed_tables.rb analyses hosts again once these rows are gone (#414).
       it "finds a managed host by id with one index probe, however long the lineage" do
         credential = issue.record
         host = create(:host, created_by_service_credential: credential)
