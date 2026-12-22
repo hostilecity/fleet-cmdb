@@ -1,5 +1,5 @@
 # Deploy (P1-O03): builds and runs the server on its VM (docs/operations/install-server.md). On a self-hosted runner
-# on the LAN it connects to the VM over SSH, ships the commit's cmdb/, docs/api/, agent/trust/, agent/release-keys/, and ops/backup/ (tar), builds the image there, and replaces the
+# on the LAN it connects to the VM over SSH, ships the commit's server/, docs/api/, agent/trust/, agent/release-keys/, and ops/backup/ (tar), builds the image there, and replaces the
 # fleet-cmdb container, which joins the existing PostgreSQL container's Docker network and publishes port 443: HTTPS
 # with the server's Cloudflare Origin CA certificate, for agents and the Cloudflare tunnel (ADR 0024). Settings come
 # from the "production" environment; secret values travel only on SSH standard input into a mode-0600 env file for
@@ -122,7 +122,7 @@ jobs:
 
       - name: Ship the code
         run: |
-          tar -cf - cmdb docs/api agent/trust agent/release-keys ops/backup ops/deploy | ssh -F "$SSH_CONFIG" server \
+          tar -cf - server docs/api agent/trust agent/release-keys ops/backup ops/deploy | ssh -F "$SSH_CONFIG" server \
             "rm -rf '$DEPLOY_DIR/build-$DEPLOY_SHA' && mkdir -p '$DEPLOY_DIR/build-$DEPLOY_SHA' && tar -xf - -C '$DEPLOY_DIR/build-$DEPLOY_SHA'"
 
       - name: Write the app's env file on the server

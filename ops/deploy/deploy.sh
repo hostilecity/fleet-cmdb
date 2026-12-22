@@ -4,7 +4,7 @@
 #
 #   deploy.sh <dir> <sha> <database network> <jobs container: true|false>
 #
-# <dir> holds build-<sha>/ (cmdb, docs/api, agent/trust, agent/release-keys) and the app's env file fleet-cmdb.env,
+# <dir> holds build-<sha>/ (server, docs/api, agent/trust, agent/release-keys) and the app's env file fleet-cmdb.env,
 # which is deleted once the containers have started.
 #
 # The app's HTTPS listener is published on host port 443. DEPLOY_HTTPS_PORT changes that port, for Deploy CI only: a
@@ -50,7 +50,7 @@ docker network inspect "$network" >/dev/null \
 echo "==> storage volume"
 docker volume create fleet-cmdb_storage >/dev/null
 echo "==> build fleet-cmdb:$sha"
-docker build --pull -q --build-context api="build-$sha/docs/api" --build-context trust="build-$sha/agent/trust" --build-context release-keys="build-$sha/agent/release-keys" -t "fleet-cmdb:$sha" -t fleet-cmdb:latest "build-$sha/cmdb"
+docker build --pull -q --build-context api="build-$sha/docs/api" --build-context trust="build-$sha/agent/trust" --build-context release-keys="build-$sha/agent/release-keys" -t "fleet-cmdb:$sha" -t fleet-cmdb:latest "build-$sha/server"
 echo "==> replace the container"
 # The TCP listeners on the app's host port, on any address: "" when there are none (or no ss to ask).
 port_listeners() {

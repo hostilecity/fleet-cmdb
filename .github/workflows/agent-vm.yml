@@ -26,15 +26,15 @@ on:
   pull_request:
     paths:
       - 'agent/**'
-      - 'cmdb/config/fact_manifest.yml'
-      - 'cmdb/config/baselines/**'
+      - 'server/config/fact_manifest.yml'
+      - 'server/config/baselines/**'
       - '.github/workflows/agent-vm.yml'
   push:
     branches: [main]
     paths:
       - 'agent/**'
-      - 'cmdb/config/fact_manifest.yml'
-      - 'cmdb/config/baselines/**'
+      - 'server/config/fact_manifest.yml'
+      - 'server/config/baselines/**'
       - '.github/workflows/agent-vm.yml'
   workflow_dispatch:
     inputs:

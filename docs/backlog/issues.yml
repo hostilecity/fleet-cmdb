@@ -19,9 +19,9 @@
   milestone: 0
   labels: ["area:server", "area:ops"]
   covers: [NFR-4]
-  goal: "Every pull request touching `cmdb/` runs the server checks in GitHub Actions."
+  goal: "Every pull request touching `server/` runs the server checks in GitHub Actions."
   done:
-    - "A PR touching `cmdb/` runs rubocop, brakeman, bundler-audit, and RSpec against PostgreSQL and reports status."
+    - "A PR touching `server/` runs rubocop, brakeman, bundler-audit, and RSpec against PostgreSQL and reports status."
     - "A deliberately failing spec fails the check, and branch protection on `main` requires it once it is green."
   blocked_by: []
 
@@ -1014,10 +1014,10 @@
   milestone: 6
   labels: ["area:ops"]
   covers: [FR-S.7]
-  goal: "One operations document tells op-works exactly what its Ubuntu 26.04 image must do for fleet-cmdb (baseline B1 to B10, the agent's opt-in, egress) and what fleet-cmdb checks on its first host."
+  goal: "One operations document tells op-works exactly what its Ubuntu 26.04 image must do for Fleet Security (baseline B1 to B10, the agent's opt-in, egress) and what Fleet Security checks on its first host."
   done:
-    - "docs/operations/ubuntu-image.md lists each baseline item with the setting op-works applies, the evidence fleet-cmdb reads and the deviation it shows, from UB-SPIKE's names; Pro is optional, ESM only, attached at provision time (B4)."
-    - "It says whoever changes the op-works image opens the matching fleet-cmdb baseline PR, linked from the op-works PR (owner, 2026-12-07), and how to check a new image, with no real fleet hostnames."
+    - "docs/operations/ubuntu-image.md lists each baseline item with the setting op-works applies, the evidence Fleet Security reads and the deviation it shows, from UB-SPIKE's names; Pro is optional, ESM only, attached at provision time (B4)."
+    - "It says whoever changes the op-works image opens the matching Fleet Security baseline PR, linked from the op-works PR (owner, 2026-12-07), and how to check a new image, with no real fleet hostnames."
   blocked_by: [UB-SPIKE, UB-AGENT-EVIDENCE, UB-DEVIATIONS]
   decisions: [docs/decisions/0036-ubuntu-2604-lts.md, docs/decisions/0033-operator-api.md]
   questions: []

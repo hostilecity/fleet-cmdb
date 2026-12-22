@@ -22,7 +22,7 @@ Closes #
 
 ## Checklist
 
-- [ ] Tests added or updated, and the suite passes locally (`cmdb/bin/ci` and/or `cargo test` in `agent/`)
+- [ ] Tests added or updated, and the suite passes locally (`server/bin/ci` and/or `cargo test` in `agent/`)
 - [ ] Migrations run forward cleanly from the previous state
 - [ ] Documentation updated (setup, configuration, operator workflow) where behaviour changed
 - [ ] No secrets, real hostnames, or real addresses in code, fixtures, docs, or this description

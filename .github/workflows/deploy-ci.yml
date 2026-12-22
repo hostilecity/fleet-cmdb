@@ -41,7 +41,7 @@ jobs:
         with:
           filters: |
             deploy:
-              - 'cmdb/**'
+              - 'server/**'
               - 'docs/api/**'
               - 'ops/**'
               - 'agent/trust/**'
@@ -81,7 +81,7 @@ jobs:
         run: bash ops/test/package-backfill-test.sh
 
       - name: Build the image (as cd.yml does)
-        run: docker build -q --build-context api=docs/api --build-context trust=agent/trust --build-context release-keys=agent/release-keys -t fleet-cmdb:ci cmdb
+        run: docker build -q --build-context api=docs/api --build-context trust=agent/trust --build-context release-keys=agent/release-keys -t fleet-cmdb:ci server
 
       - name: Start PostgreSQL with the role cmdb and its four databases
         run: |
@@ -346,7 +346,7 @@ jobs:
 
           echo "== one lock: backup, drill, restore, and the deploy"
           mkdir -p "$deploy_dir/build-$GITHUB_SHA"
-          tar -cf - cmdb docs/api agent/trust agent/release-keys ops/backup ops/deploy | tar -xf - -C "$deploy_dir/build-$GITHUB_SHA"
+          tar -cf - server docs/api agent/trust agent/release-keys ops/backup ops/deploy | tar -xf - -C "$deploy_dir/build-$GITHUB_SHA"
           echo "-- a backup that waits for a deploy reads the app's settings and image only once it has the lock"
           # The review's reproduction: while a deploy holds the lock, it replaces the container with a new image and
           # removes the old tag (deploy.sh does both). A backup that read the image before waiting would then run the

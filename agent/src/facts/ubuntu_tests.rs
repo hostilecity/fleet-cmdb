@@ -369,7 +369,8 @@ fn the_servers_cis_spec_reads_the_facts_this_agent_reports() {
     let facts = facts_of(&FakeHost::ubuntu2604());
     let actual = serde_json::to_string_pretty(&facts).unwrap() + "\n";
     let root = env!("CARGO_MANIFEST_DIR");
-    let committed = format!("{root}/../cmdb/spec/fixtures/cis_rules/ubuntu-26.04-stock-facts.json");
+    let committed =
+        format!("{root}/../server/spec/fixtures/cis_rules/ubuntu-26.04-stock-facts.json");
     if std::fs::read_to_string(&committed).unwrap_or_default() != actual {
         let written = format!("{root}/target/ubuntu-26.04-stock-facts.json");
         std::fs::write(&written, actual).unwrap();

@@ -507,8 +507,8 @@ expect_one_version() {
 
 # --- The install page's commands (#181) ---------------------------------------------------------------
 
-# Exactly the text of the dashboard's commands (cmdb/app/helpers/agent_releases_helper.rb), for a server whose
-# certificate authority curl must be given, as with Cloudflare's Origin CA; cmdb/spec/requests/agent_installs_spec.rb
+# Exactly the text of the dashboard's commands (server/app/helpers/agent_releases_helper.rb), for a server whose
+# certificate authority curl must be given, as with Cloudflare's Origin CA; server/spec/requests/agent_installs_spec.rb
 # fails if they drift apart. INSTALL_TOOLS is the scripted install's tools line (install_tools_script, as in the
 # cloud-init snippet): as root, without sudo, waiting for dpkg's lock and trying apt-get update again, at most 10
 # times 30 s apart, while another apt run holds the lists lock (scenario 291).
@@ -1238,7 +1238,7 @@ ssh_facts_are() {
 # sshd itself is not restarted, so the options never apply.
 ssh_facts_in_the_sandbox() {
     trap ssh_facts_cleanup EXIT
-    python3 "$here/test-config-manifest.py" "$here/../../cmdb/config" "$VENDOR_REPO" vendor stable main > "$stub/config-manifest.json"
+    python3 "$here/test-config-manifest.py" "$here/../../server/config" "$VENDOR_REPO" vendor stable main > "$stub/config-manifest.json"
     ssh_facts_are "stock" ""
     local setting got want
     for setting in passwordauthentication usepam x11forwarding; do
@@ -1346,7 +1346,7 @@ config_report_before_login() {
     local_repository "$tmp/repo/other" fvt-other
     python3 -m http.server --bind 127.0.0.1 --directory "$tmp/repo" "$REPO_PORT" > "$tmp/repo.log" 2>&1 &
     repo_pid=$!
-    python3 "$here/test-config-manifest.py" "$here/../../cmdb/config" "$VENDOR_REPO" vendor stable main > "$stub/config-manifest.json"
+    python3 "$here/test-config-manifest.py" "$here/../../server/config" "$VENDOR_REPO" vendor stable main > "$stub/config-manifest.json"
     vm "printf 'Types: deb\nURIs: http://$VENDOR_REPO/vendor\nSuites: stable\nComponents: main\nTrusted: yes\n' > /etc/apt/sources.list.d/fvt-vendor.sources
         echo 'deb [trusted=yes] http://$OTHER_REPO/other stable main' > /etc/apt/sources.list.d/fvt-other.list
         export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l

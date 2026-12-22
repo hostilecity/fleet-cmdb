@@ -28,7 +28,7 @@ keep() { [ ! -f "$1" ] || { mkdir -p "$2$(dirname "$1")" && cp "$1" "$2$1"; }; }
 analyser() { python3 -I "$B/ubspike.py" "$@"; }
 
 # facts DIR: what the agent's config fact readers run and stat, with their own arguments (agent/src/facts/), for
-# every file and unit in the server's manifest (manifest-files and manifest-units, from cmdb/config/fact_manifest.yml).
+# every file and unit in the server's manifest (manifest-files and manifest-units, from server/config/fact_manifest.yml).
 facts() {
     local dir=$1 path units
     mapfile -t units < "$B/manifest-units"

@@ -13,5 +13,5 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## Acceptance criteria
 
-- [ ] A PR touching `cmdb/` runs the workflow and reports status
+- [ ] A PR touching `server/` runs the workflow and reports status
 - [ ] A deliberately failing spec fails the check (verified once, then reverted)

@@ -2,6 +2,8 @@
 
 One file per decision, numbered in the order decided. Copy `0000-template.md` to add one. An accepted ADR is not edited to reverse it; add a new ADR that supersedes it.
 
+ADRs before [0038](0038-fleet-security.md) use the project's old names: "Fleet CMDB" or "fleet-cmdb" is Fleet Security, and `cmdb/` is `server/`.
+
 | ADR | Decision | Issue |
 |---|---|---|
 | [0001](0001-fleet-profile.md) | Fleet profile: Debian 13, x86_64 (amended by 0036: Ubuntu 26.04 LTS too) | DEC-01 |
@@ -41,5 +43,6 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0035](0035-sentry-error-reporting.md) | Errors go to Sentry when `SENTRY_DSN` is set, without personal data or exception messages, capped per kind (decided by the owner 2026-12-06) | #366 |
 | [0036](0036-ubuntu-2604-lts.md) | Ubuntu 26.04 LTS on x86_64 joins the fleet profile with full parity, on a stated op-works baseline; OSV and Ubuntu's VEX data, per-ecosystem keys, deviations shown (accepted by the owner 2026-12-07; amended 2026-12-08, Amendment 1: Ubuntu Pro allowed, ESM only; amends 0001, extends 0011, 0016, 0018, 0022, 0028, 0032, 0034) | DEC-36 |
 | [0037](0037-per-rule-fleet-counts.md) | The rules list's per-rule fleet counts are kept by triggers as appended deltas, folded every minute and summed with the rest on read (proposed; amends 0026's rejection of incremental counters for this table) | #415 |
+| [0038](0038-fleet-security.md) | The project is called Fleet Security, its server is in `server/`, and the names production depends on stay (accepted by the owner 2026-12-22) | #500 |
 
 Not an ADR: [`phase-3-threat-model.md`](phase-3-threat-model.md) is the Phase 3 threat model ([P3-X01](../backlog/specs/p3-security.md)). It decides nothing by itself; its proposals become binding only through a spec or an ADR.

@@ -462,7 +462,7 @@ mod tests {
 
     #[test]
     fn the_protected_list_is_the_one_shared_with_the_server() {
-        // The server's spec (cmdb/spec/models/task_policy_spec.rb) reads the same file (DEC-15, #452).
+        // The server's spec (server/spec/models/task_policy_spec.rb) reads the same file (DEC-15, #452).
         let shared: serde_json::Value = serde_json::from_str(include_str!(
             "../../../docs/api/tasks/protected-services.json"
         ))

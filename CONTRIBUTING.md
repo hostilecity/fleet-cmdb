@@ -20,10 +20,10 @@ Work is tracked as GitHub Issues, grouped into milestones (Phase 0 to Phase 3). 
 
 ## Running things
 
-Server (`cmdb/`): see `cmdb/README.md`. The short version:
+Server (`server/`): see `server/README.md`. The short version:
 
 ```sh
-cd cmdb
+cd server
 bin/setup   # install gems, prepare the database
 bin/ci      # tests, rubocop, brakeman, bundler-audit
 bin/dev     # run the app and job worker

@@ -1,6 +1,6 @@
 # Security policy
 
-Fleet CMDB manages credentials for, and (in Phase 3) can run maintenance tasks on, the machines it monitors. Please report security problems privately.
+Fleet Security manages credentials for, and (in Phase 3) can run maintenance tasks on, the machines it monitors. Please report security problems privately.
 
 ## Reporting a vulnerability
 
@@ -10,7 +10,7 @@ Include what you found, how to reproduce it, and the version or commit. You can 
 
 ## Scope
 
-In scope: the Rails server and dashboard (`cmdb/`), the agent (`agent/`), the agent API, and the deployment configuration in this repository.
+In scope: the Rails server and dashboard (`server/`), the agent (`agent/`), the agent API, and the deployment configuration in this repository.
 
 Particularly interesting reports, given the design (`docs/requirements.md`):
 

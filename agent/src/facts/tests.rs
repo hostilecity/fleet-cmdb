@@ -1,5 +1,5 @@
 //! Whole-collection tests: the readers together, over a fake host built from the Debian 13 fixtures
-//! and the server's real manifest (`cmdb/config/fact_manifest.yml`), so a drift between the manifest
+//! and the server's real manifest (`server/config/fact_manifest.yml`), so a drift between the manifest
 //! and the agent's readers fails here.
 
 use std::io;

@@ -143,7 +143,7 @@ In a clone at the commit you accept, from its top directory:
 ```sh
 (cd agent && sh scripts/check-task-spawns.sh && sh scripts/check-task-spawns.sh --self-test)
 grep -rnE '"/bin/(ba)?sh"|"sh"|"bash"|"-c"|popen|libc::exec|libc::system' agent/src --include=*.rs | grep -v tests.rs
-grep -rnE '\bsystem\(|%x|Open3|IO\.popen|Process\.spawn|Kernel\.exec|\beval\(|instance_eval|class_eval' cmdb/app cmdb/lib cmdb/config
+grep -rnE '\bsystem\(|%x|Open3|IO\.popen|Process\.spawn|Kernel\.exec|\beval\(|instance_eval|class_eval' server/app server/lib server/config
 ```
 
 **Pass:** the routes that change anything are the 13 on `78047da`: the four agent endpoints under `/api/v1/tasks` (poll, start, progress, result), `POST /tasks`, the two cancels, the three task settings, and the three second-factor ones (setup, verify, recovery codes, which take only a code). The task ones are the review's section 3. None takes a command, script, path, or program name; the spawn check prints its "no shell" line and the self-test exits 0; the agent grep finds only lines inside `#[cfg(test)]` modules (in `facts/host.rs`, `facts/users.rs`, `main.rs`, and `tasks/wire.rs` on `78047da`); the server grep finds nothing. On a confirmation page, the folded "What the server sends each agent" shows only the type, parameters, `timeout_seconds`, and `catalog_version` (the poll adds the task's id). **Save:** the output, a screenshot of that block.
@@ -279,7 +279,7 @@ In a clone at the commit you accept, from its top directory. **Save:** the outpu
 4. **Nothing out of scope** (requirements, section 1):
 
    ```sh
-   git grep -niE 'esp32|firmware|\bota\b|tenant|kubernetes|hypervisor|auto.?remediat' -- cmdb/app cmdb/lib cmdb/config agent/src ':!cmdb/config/rules'
+   git grep -niE 'esp32|firmware|\bota\b|tenant|kubernetes|hypervisor|auto.?remediat' -- server/app server/lib server/config agent/src ':!server/config/rules'
    ```
 
    **Pass:** only test strings in `agent/src/report/envelope.rs` and `agent/src/report/heartbeat.rs` (`firmware` as a report type the agent ignores). CIS remediation guidance text, which Phase 2 shows and never applies, is left out of this search.

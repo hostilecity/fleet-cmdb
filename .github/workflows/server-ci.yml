@@ -1,9 +1,9 @@
 # Server CI (issue P0-SERVER-CI, NFR-4).
-# Runs cmdb/bin/ci (rubocop, bundler-audit, importmap audit, brakeman, RSpec in parallel processes) against PostgreSQL.
+# Runs server/bin/ci (rubocop, bundler-audit, importmap audit, brakeman, RSpec in parallel processes) against PostgreSQL.
 # Failures are reported as error annotations as well as in the log (#69).
 #
 # Branch protection should require the "Server CI" job only. It always runs and passes when
-# cmdb/ was not touched, so path filtering never leaves a required check pending.
+# server/ was not touched, so path filtering never leaves a required check pending.
 name: Server CI
 
 on:
@@ -24,17 +24,25 @@ jobs:
     name: Detect server changes
     runs-on: ubuntu-latest
     outputs:
-      # Pushes to main always run the full check; pull requests only when cmdb/, docs/api/, this workflow, or the release
+      # Pushes to main always run the full check; pull requests only when server/, docs/api/, this workflow, or the release
       # keys and the docs that print them changed.
       server: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.server }}
     steps:
+      # Here, and not in bin/ci, because this job runs on every pull request: the names are in the docs too (#500).
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Refuse the names retired by the rename to Fleet Security
+        run: script/check-names.sh --self-test && script/check-names.sh
+
       - uses: dorny/paths-filter@v4
         id: filter
         if: github.event_name == 'pull_request'
         with:
           filters: |
             server:
-              - 'cmdb/**'
+              - 'server/**'
               - '.github/workflows/server-ci.yml'
               - 'docs/api/**' # shared API contract (P0-CONTRACT)
               - 'agent/release-keys/**' # the install page and the docs' key tables check against them (#181)
@@ -49,7 +57,7 @@ jobs:
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: cmdb
+        working-directory: server
     services:
       postgres:
         image: postgres:18
@@ -76,7 +84,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          working-directory: cmdb # reads cmdb/.ruby-version
+          working-directory: server # reads server/.ruby-version
           bundler-cache: true
 
       # The install page's commands are run in the suite with the real minisign (#181).
@@ -87,7 +95,7 @@ jobs:
       # API can read when the log cannot (#69). The log and RSpec's JSON results are kept as artifacts.
       # RSpec runs in one process per CPU, each on its own test databases (bin/rspec-parallel, #288); its results
       # and annotations are merged across the processes, and each file's runtime here is kept too, to rebalance
-      # them (cmdb/README.md, "Parallel runs").
+      # them (server/README.md, "Parallel runs").
       - name: Run bin/ci
         shell: bash # explicit, so pipefail is on and bin/ci's exit status survives the tee
         run: |
@@ -100,10 +108,10 @@ jobs:
         with:
           name: bin-ci-log
           path: |
-            cmdb/tmp/ci/bin-ci.log
-            cmdb/tmp/rspec/results.json
-            cmdb/tmp/rspec/parallel_runtime_rspec.log
-            cmdb/tmp/rspec/lock-timeouts-*.log
+            server/tmp/ci/bin-ci.log
+            server/tmp/rspec/results.json
+            server/tmp/rspec/parallel_runtime_rspec.log
+            server/tmp/rspec/lock-timeouts-*.log
           if-no-files-found: ignore
           retention-days: 14
 
@@ -129,7 +137,7 @@ jobs:
           persist-credentials: false
 
       - name: Check the corpus against dpkg --compare-versions
-        run: sh cmdb/script/dpkg-corpus.sh --check
+        run: sh server/script/dpkg-corpus.sh --check
 
   gate:
     name: Server CI

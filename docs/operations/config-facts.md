@@ -1,6 +1,6 @@
 # Configuration facts: the manifest and how to add a fact
 
-The server publishes a versioned list of the configuration facts an agent may report (FR-2.1): `cmdb/config/fact_manifest.yml`, served at `GET /api/v1/manifest/config`. Config reports ([P2-S02](../backlog/specs/p2-config-reports.md)) carry a value for each fact, and CIS-aligned rules ([P2-S05](../backlog/specs/p2-cis-engine.md)) inspect those values. The manifest names fact keys only, never commands; an agent decides how to read a fact it knows and reports the rest as unsupported, so adding a fact never needs the agent to run anything the server names.
+The server publishes a versioned list of the configuration facts an agent may report (FR-2.1): `server/config/fact_manifest.yml`, served at `GET /api/v1/manifest/config`. Config reports ([P2-S02](../backlog/specs/p2-config-reports.md)) carry a value for each fact, and CIS-aligned rules ([P2-S05](../backlog/specs/p2-cis-engine.md)) inspect those values. The manifest names fact keys only, never commands; an agent decides how to read a fact it knows and reports the rest as unsupported, so adding a fact never needs the agent to run anything the server names.
 
 ## What a fact is
 
@@ -19,11 +19,11 @@ A report's value for a fact is checked against these rules by `ConfigManifest::F
 
 ## Adding a fact
 
-1. **Edit `cmdb/config/fact_manifest.yml`.** Raise `manifest_version` by one, if this change is the first since the last release of the manifest, and give the new fact that `since`. A version that has been deployed gets no more facts: agents report again at once only for a higher one. `versions` in `frozen_facts.yml` counts the facts of each version, so a branch that took the same version as another fails there; the one merged second takes the next number. For a file or a service, add an entry under `files` or `services` instead of a fact.
-2. **Add its line to `cmdb/spec/fixtures/config_manifest/frozen_facts.yml`**, with the same type, `since`, and limits. Never edit an existing line there.
+1. **Edit `server/config/fact_manifest.yml`.** Raise `manifest_version` by one, if this change is the first since the last release of the manifest, and give the new fact that `since`. A version that has been deployed gets no more facts: agents report again at once only for a higher one. `versions` in `frozen_facts.yml` counts the facts of each version, so a branch that took the same version as another fails there; the one merged second takes the next number. For a file or a service, add an entry under `files` or `services` instead of a fact.
+2. **Add its line to `server/spec/fixtures/config_manifest/frozen_facts.yml`**, with the same type, `since`, and limits. Never edit an existing line there.
 3. **Write the agent's reader** ([P2-AGENT-FACTS](../backlog/specs/p2-agent-facts.md); what the agent reads today is in [agent-config-facts.md](agent-config-facts.md),; the agent's tests fail only if a reader's key leaves the manifest or changes type). Until it exists, agents report the fact as `unsupported`, which the server accepts and shows.
 4. **Add a rule** that uses the fact, if one is wanted ([P2-CIS-RULES](../backlog/specs/p2-cis-rules.md)).
-5. Run `bin/ci` in `cmdb/`. The manifest spec loads the manifest, checks every example against its own fact's rules, checks it against the published schema, and compares it with the frozen list.
+5. Run `bin/ci` in `server/`. The manifest spec loads the manifest, checks every example against its own fact's rules, checks it against the published schema, and compares it with the frozen list.
 
 ## What is never done
 

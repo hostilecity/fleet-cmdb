@@ -18,7 +18,7 @@ Decided in [ADR 0017](../../decisions/0017-agent-onboarding.md) and [ADR 0018](.
 - **Idempotent.**
   - Re-running on an enrolled VM keeps the credential and repairs or upgrades the installation; this is also the manual upgrade (NFR-4).
   - `--reenroll` starts onboarding again, for a lost or revoked credential.
-  - The `reenrollment_required` log line from [P1-A02](p1-agent-core.md) points to `fleet-agent install --reenroll` or `--token`, and so does the server's message for that error (`cmdb/lib/agent_api.rb`).
+  - The `reenrollment_required` log line from [P1-A02](p1-agent-core.md) points to `fleet-agent install --reenroll` or `--token`, and so does the server's message for that error (`server/lib/agent_api.rb`).
 - **`fleet-agent uninstall`** stops and disables the unit, removes the unit, binaries, links, config, and state directory, and prints what it removed. `--keep-state` keeps the config and state for a reinstall. The host record on the server is untouched; retiring it is an operator action.
 - **Output** is plain, ordered, and copy-pasteable, with no colour when it is not a terminal. `--quiet` and `--json` exist for scripts.
 - **Exit codes** are documented: success, preflight failed, rejected, expired, server error. They are `0` success, `1` a step on the VM failed, `2` usage, `3` preflight failed, `4` rejected, `5` expired or invalid token, `6` server error, `130` interrupted (`agent/README.md`).

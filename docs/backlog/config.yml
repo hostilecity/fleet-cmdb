@@ -28,7 +28,7 @@ milestones:
     stub_extras: true
 
 labels:
-  - { name: "area:server",    color: "D93F0B", description: "Rails server (cmdb/)" }
+  - { name: "area:server",    color: "D93F0B", description: "Rails server (server/)" }
   - { name: "area:agent",     color: "B60205", description: "Rust agent (agent/)" }
   - { name: "area:dashboard", color: "F9D0C4", description: "Operator-facing web UI" }
   - { name: "area:api",       color: "5319E7", description: "Agent-to-server API contract" }

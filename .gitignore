@@ -1,4 +1,4 @@
-# Monorepo-level ignores. Each subproject (cmdb/, agent/) also has its own .gitignore.
+# Monorepo-level ignores. Each subproject (server/, agent/) also has its own .gitignore.
 
 # IDE and editor files
 .idea/
@@ -19,8 +19,8 @@
 *.crt
 *.p12
 master.key
-cmdb/config/master.key
-cmdb/config/credentials/*.key
+server/config/master.key
+server/config/credentials/*.key
 
 # Local CA / certificate material and tunnel credentials
 /ca/
@@ -28,16 +28,19 @@ cmdb/config/credentials/*.key
 *.cloudflared.json
 cloudflared/*.json
 
-# Rails (cmdb/)
-cmdb/log/*
-!cmdb/log/.keep
-cmdb/tmp/*
-!cmdb/tmp/.keep
-cmdb/storage/*
-!cmdb/storage/.keep
-cmdb/coverage/
-cmdb/node_modules/
-cmdb/public/assets/
+# Rails (server/)
+server/log/*
+!server/log/.keep
+server/tmp/*
+!server/tmp/.keep
+server/storage/*
+!server/storage/.keep
+server/coverage/
+server/node_modules/
+server/public/assets/
+
+# The server's folder before #500, left in a clone with its logs, storage and settings
+/cmdb/
 
 # Rust (agent/)
 agent/target/

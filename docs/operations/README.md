@@ -1,6 +1,6 @@
 # Installation and operations
 
-For whoever installs and runs a fleet-cmdb server. Read them in this order the first time.
+For whoever installs and runs a Fleet Security server. Read them in this order the first time.
 
 | Guide | What it covers |
 |---|---|

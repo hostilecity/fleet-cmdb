@@ -492,14 +492,14 @@ impl Host for FakeHost {
     }
 }
 
-/// The server's manifest (`cmdb/config/fact_manifest.yml`) as the JSON `GET /api/v1/manifest/config`
+/// The server's manifest (`server/config/fact_manifest.yml`) as the JSON `GET /api/v1/manifest/config`
 /// publishes it, read without a YAML parser (the agent has none): the file is regular enough to read
 /// line by line. A test that reads it fails if the server's manifest drifts from what the agent's
 /// readers answer.
 pub fn server_manifest() -> Value {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../cmdb/config/fact_manifest.yml"
+        "/../server/config/fact_manifest.yml"
     );
     let text = std::fs::read_to_string(path).expect("the server's fact manifest");
     let mut version = 0u64;
@@ -593,13 +593,13 @@ fn inline_list(text: &str) -> Vec<&str> {
     text.trim_matches(['[', ']']).split(", ").collect()
 }
 
-/// The vendor repositories of `cmdb/config/baselines/`, as the server publishes them with
+/// The vendor repositories of `server/config/baselines/`, as the server publishes them with
 /// `apt.vendor_packages`: one `- { name: ..., host: ... }` a line.
 fn vendor_repositories() -> Value {
     let mut all = Map::new();
     for (id, file) in [("debian", "debian-13"), ("ubuntu", "ubuntu-26.04")] {
         let path = format!(
-            "{}/../cmdb/config/baselines/{file}.yml",
+            "{}/../server/config/baselines/{file}.yml",
             env!("CARGO_MANIFEST_DIR")
         );
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
