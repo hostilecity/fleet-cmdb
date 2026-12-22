@@ -6,8 +6,9 @@
 #   script/check-names.sh --self-test          that it refuses each form below and accepts the names that stay
 #
 # The product's name is refused with any space between the words (a line break inside a comment or a paragraph
-# included), as "Fleet-CMDB" and as "FleetCMDB". The folder is refused as a path (cmdb/app, ../cmdb), and without a slash
-# where a command or a workflow names it (cd cmdb, working-directory: cmdb, tar ... cmdb docs/api, docker build ... cmdb).
+# included), as "Fleet-CMDB" or "fleet-CMDB", and as "FleetCMDB". The folder is refused as a path (cmdb/app, ../cmdb),
+# and without a slash where a command or a workflow names it (cd cmdb, working-directory: cmdb, tar ... cmdb docs/api,
+# docker build ... cmdb).
 #
 # These stay and are not refused: "fleet-cmdb" in lower case (the container, image, volume, backup units and folders, the
 # key derivation in server/config/initializers/encryption.rb), and the PostgreSQL role cmdb with its databases cmdb_*.
@@ -71,7 +72,7 @@ self_test() {
     rm -f "$dir/$file"
   }
   for text in 'Fleet CMDB' 'fleet  cmdb' 'the Fleet\nCMDB server' '# the Fleet\n# CMDB server' '  // Fleet\n  // CMDB' ' * Fleet\n * CMDB' \
-    'Fleet\tCMDB' 'Fleet&nbsp;CMDB' 'Fleet&#160;CMDB' 'Fleet\u00a0CMDB' 'Fleet%20CMDB' 'Fleet-CMDB' 'FleetCMDB' \
+    'Fleet\tCMDB' 'Fleet&nbsp;CMDB' 'Fleet&#160;CMDB' 'Fleet\u00a0CMDB' 'Fleet%20CMDB' 'Fleet-CMDB' 'fleet-CMDB' 'FleetCMDB' \
     'cmdb/app' '`cmdb/`' '../../cmdb/config' 'cd cmdb' 'cd cmdb && bin/ci' 'working-directory: cmdb' 'directory: /cmdb' \
     '"build-$sha/cmdb"' 'tar -cf - cmdb docs/api' 'docker build -t fleet-cmdb:ci cmdb'; do check refused "$text"; done
   for text in 'fleet-cmdb' 'docker exec fleet-cmdb bin/rails' '~/.config/fleet-cmdb/backup.env' 'hostilecity/fleet-cmdb/issues' \
