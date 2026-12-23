@@ -345,7 +345,7 @@ fn check_server(host: &Host, server_url: &str, ca: Option<&Path>) -> Result<(), 
         )),
         other => Err(fail(
             format!(
-                "{server_url} answered, but not as the Fleet CMDB agent API (HTTP {})",
+                "{server_url} answered, but not as the Fleet Security agent API (HTTP {})",
                 match &other {
                     Ok(response) => response.status,
                     Err(error) => error.status(),

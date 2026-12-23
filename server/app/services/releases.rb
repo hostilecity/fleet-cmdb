@@ -65,7 +65,7 @@ module Releases
   # authority are fetched from it on GitHub. A constant, not a setting (FLEET_RELEASE_REPOSITORY is only where imports
   # come from), so that the page can tell readers which repository to expect and no configuration can change it; a
   # fork changes it here, in reviewed code.
-  SOURCE_REPOSITORY = "hostilecity/fleet-cmdb".freeze
+  SOURCE_REPOSITORY = "hostilecity/fleet-security".freeze
 
   # A file of the repository at the release's own tag, on GitHub, not on this server. The release workflow signs with
   # exactly the key in agent/release-keys/current.pub of the commit it tags (docs/releases.md), so that file is the

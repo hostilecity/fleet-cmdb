@@ -54,10 +54,10 @@ Nothing in the manifest is used before its signature has verified. The updater a
 **Where it was built:** every release binary has GitHub build provenance (SLSA), showing the workflow run and commit that built it:
 
 ```sh
-gh attestation verify fleet-agent-1.2.0-x86_64-unknown-linux-musl --repo hostilecity/fleet-cmdb
+gh attestation verify fleet-agent-1.2.0-x86_64-unknown-linux-musl --repo hostilecity/fleet-security
 ```
 
-The provenance names the repository as it was called when the release was built, and `gh` compares the names. So releases built before the repository is renamed to `fleet-security` ([ADR 0038](decisions/0038-fleet-security.md)), 0.2.0 and older among them, always verify with `--repo hostilecity/fleet-cmdb`; releases built after it verify only with `--repo hostilecity/fleet-security`.
+The provenance names the repository as it was called when the release was built, and `gh` compares the names. **For releases up to 0.2.0 use `--repo hostilecity/fleet-cmdb`:** they were built before the repository was renamed ([ADR 0038](decisions/0038-fleet-security.md)), and always verify under that name only.
 
 
 With an agent you already trust (it checks against the keys built into it, and changes nothing):
@@ -72,7 +72,7 @@ fleet-agent verify-release \
 It exits `0` and prints the version, the key that signed it (`current` or `next`), and the binary's SHA-256; `1` with the reason if anything does not match; `2` on a usage error. Without an agent, use minisign and the public key from `agent/release-keys/current.pub` in this repository, at the release's tag, then the checksum in the manifest minisign has verified:
 
 ```sh
-curl -fsSL -o fleet-release-key.pub https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/agent-v1.2.0/agent/release-keys/current.pub
+curl -fsSL -o fleet-release-key.pub https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/agent-v1.2.0/agent/release-keys/current.pub
 minisign -V -p fleet-release-key.pub -m fleet-agent-1.2.0-x86_64-unknown-linux-musl.manifest.json -o \
   | sed -n 's/^{"format":"fleet-agent-release-manifest\/1","version":"1\.2\.0","target":"x86_64-unknown-linux-musl","sha256":"\([0-9a-f]\{64\}\)","size":[0-9]*}$/\1  fleet-agent-1.2.0-x86_64-unknown-linux-musl/p' | sha256sum -c
 ```

@@ -8,7 +8,7 @@ require "open3"
 # would serve for the key. agent/scripts/vm-test.sh runs the same commands on Debian 13 and Ubuntu 26.04 LTS VMs.
 RSpec.describe "Agent install page", :signed_in, type: :request do
   let(:agent_install_source) { Rails.root.join("../agent/src/install/mod.rs").read }
-  let(:key_url) { "https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/agent-v1.2.0/agent/release-keys/current.pub" }
+  let(:key_url) { "https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/agent-v1.2.0/agent/release-keys/current.pub" }
   let(:server) { "https://agent.fleet.example.lan" }
 
   before { trust_release_keys }
@@ -39,8 +39,8 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
   def web(commands, github_key: release_key.public_file, replace: {})
     commands.join("\n").scan(%r{^curl .* (https://\S+)$}).flatten.uniq.to_h do |url|
       body = case url
-      when %r{\Ahttps://raw\.githubusercontent\.com/hostilecity/fleet-cmdb/refs/tags/agent-v[^/]+/agent/release-keys/current\.pub\z} then github_key
-      when %r{\Ahttps://raw\.githubusercontent\.com/hostilecity/fleet-cmdb/refs/tags/agent-v[^/]+/agent/trust/([a-z-]+\.pem)\z} then Rails.root.join("../agent/trust", $1).read
+      when %r{\Ahttps://raw\.githubusercontent\.com/hostilecity/fleet-security/refs/tags/agent-v[^/]+/agent/release-keys/current\.pub\z} then github_key
+      when %r{\Ahttps://raw\.githubusercontent\.com/hostilecity/fleet-security/refs/tags/agent-v[^/]+/agent/trust/([a-z-]+\.pem)\z} then Rails.root.join("../agent/trust", $1).read
       else fetch(url)
       end
       [ url, replace.fetch(url, body) ]
@@ -150,7 +150,7 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
     expect(page.text).not_to match(/\b\h{64}\b/) # no checksum from this server to compare against
     docs = Rails.root.join("../docs/operations/install-agent.md").read
     expect(docs).to include(command("tools_command"), command("key_command"), command("check_command"), *command("check_output").lines.map(&:chomp)) # the guide shows the same
-    expect(command("compare_with_guide")).to include("open the install guide on GitHub yourself, not from a link here", "github.com/hostilecity/fleet-cmdb",
+    expect(command("compare_with_guide")).to include("open the install guide on GitHub yourself, not from a link here", "github.com/hostilecity/fleet-security",
                                                      "before you press Enter, check what you pasted in the terminal against the guide")
     expect(page.at_css("#compare_with_guide a")).to be_nil # no server-rendered link to the guide
     expect(command("check_failed")).to include("Do not run the agent: delete the files and start again. If it fails again, treat the server as suspect.")
@@ -162,7 +162,7 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
     get "/agents/install"
     expect(page.at_css("#release_key_warning")).to be_nil
     expect(command("release_key_line")).to eq(release_key.public_line)
-    expect(command("release_key")).to include("hostilecity/fleet-cmdb at the tag agent-v1.2.0 on GitHub", "signed with key #{release_key.id_hex}",
+    expect(command("release_key")).to include("hostilecity/fleet-security at the tag agent-v1.2.0 on GitHub", "signed with key #{release_key.id_hex}",
                                               "the repository's current key", "docs/releases.md")
   end
 
@@ -359,7 +359,7 @@ RSpec.describe "Agent install page", :signed_in, type: :request do
   end
 
   describe "with a server certificate from Cloudflare's Origin CA (ADR 0024)" do
-    let(:ca_url) { "https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/agent-v1.2.0/agent/trust/cloudflare-origin-ecc.pem" }
+    let(:ca_url) { "https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/agent-v1.2.0/agent/trust/cloudflare-origin-ecc.pem" }
 
     around do |example|
       saved = Rails.configuration.x.server_tls_root_file

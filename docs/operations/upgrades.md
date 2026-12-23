@@ -37,8 +37,11 @@ The owner does this once, after the change above is deployed. **Never create a n
    1. Make the release ([docs/releases.md](../releases.md#making-a-release)).
    2. Download its binary from GitHub and run `gh attestation verify fleet-agent-0.2.1-x86_64-unknown-linux-musl --repo hostilecity/fleet-security`. It must verify under the **new** name.
    3. Import 0.2.1 on the **Agents** page. If that fails, the page says why; if `FLEET_RELEASE_REPOSITORY` is set in the variable `FLEET_EXTRA_SETTINGS`, it must name the new repository.
-   4. Update one VM before the rest: start a rollout with that VM alone as the canary ([install-agent.md](install-agent.md#remotely-in-a-rollout)). The other VMs are offered it only after that one has confirmed, and a failure or a rollback stops the rollout.
-   5. On that VM, `fleet-agent --version` prints 0.2.1 and `systemctl show -p Description fleet-agent` says "Fleet Security agent". Its page in the dashboard shows it online.
+   4. Update one VM before the rest: start a rollout with that VM alone as the canary ([install-agent.md](install-agent.md#remotely-in-a-rollout)). Once it shows "Confirmed on 0.2.1", the next stage waits 30 minutes (`FLEET_ROLLOUT_STAGE_OBSERVE_MINUTES`, [configuration.md](configuration.md)) and then opens by itself. A failure or a rollback stops the rollout.
+   5. In those 30 minutes, check that VM: `fleet-agent --version` prints 0.2.1 and `systemctl show -p Description fleet-agent` says "Fleet Security agent". Its page in the dashboard shows it online.
+      - **All is well:** do nothing, or choose **Advance to the next stage** to go on at once.
+      - **You need longer:** choose **Halt**. No other VM is offered the release until you choose **Resume**, which starts the 30 minutes again. If the setting is 0 there is no wait, so choose **Halt** as soon as the VM shows "Offered 0.2.1, waiting for its result": it finishes its update, and a VM not yet offered it would not start.
+      - **Something is wrong:** choose **Cancel rollout**. The other VMs stay on their version.
 9. Optional: the name on Google's sign-in screen. In the Google Cloud console, open **Google Auth Platform > Branding** (it was "OAuth consent screen") of the project the server's client ID belongs to, and set **App name** to `Fleet Security`. Only the owner can: it is not in this repository, and sign-in works whatever it says.
 
 ## The baseline of each host, and its filter (#388)

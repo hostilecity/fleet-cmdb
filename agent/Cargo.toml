@@ -5,7 +5,7 @@ name = "fleet-agent"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
-description = "Fleet CMDB agent: reports host facts to the Fleet CMDB server"
+description = "Fleet Security agent: reports host facts to the Fleet Security server"
 license = "MIT"
 publish = false
 

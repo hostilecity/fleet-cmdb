@@ -6,7 +6,7 @@ RSpec.describe AgentReleaseImportJob, type: :job do
 
   let(:operator) { create(:operator) }
   let(:release) { signed_release(version: "1.2.0") }
-  let(:base) { "https://github.com/hostilecity/fleet-cmdb/releases/download/agent-v1.2.0/fleet-agent-1.2.0-#{Releases::TARGET}" }
+  let(:base) { "https://github.com/hostilecity/fleet-security/releases/download/agent-v1.2.0/fleet-agent-1.2.0-#{Releases::TARGET}" }
 
   before { trust_release_keys }
 
@@ -71,7 +71,7 @@ RSpec.describe AgentReleaseImportJob, type: :job do
   it "fails, without retrying, when GitHub has no such release" do
     stub_request(:get, /github\.com/).to_return(status: 404)
     import = run_import
-    expect(import).to have_attributes(state: "failed", reason: "GitHub has no release agent-v1.2.0 in hostilecity/fleet-cmdb with the file fleet-agent-1.2.0-#{Releases::TARGET}.manifest.json")
+    expect(import).to have_attributes(state: "failed", reason: "GitHub has no release agent-v1.2.0 in hostilecity/fleet-security with the file fleet-agent-1.2.0-#{Releases::TARGET}.manifest.json")
     expect(a_request(:get, /github\.com/)).to have_been_made.once
     expect(audit_entry).to have_attributes(action: "release.import_failed", actor_id: operator.id)
   end

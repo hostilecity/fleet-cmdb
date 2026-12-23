@@ -1,4 +1,4 @@
-# Example /etc/fleet-agent/config.toml for the Fleet CMDB agent (P1-PACKAGING). Placeholder values only.
+# Example /etc/fleet-agent/config.toml for the Fleet Security agent (P1-PACKAGING). Placeholder values only.
 #
 # You do not normally write this file: `fleet-agent install` writes it, with the server address and
 # the credential it receives at enrollment, and keeps your other settings when it is run again. This

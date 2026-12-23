@@ -107,7 +107,7 @@ fn unexpected(during: &str, response: &ApiResponse) -> InstallError {
             "the server sent an unexpected answer during {during} (HTTP {})",
             response.status
         ),
-        "Make sure --server is the Fleet CMDB agent hostname and the server is up to date, then run the same command again.",
+        "Make sure --server is the Fleet Security agent hostname and the server is up to date, then run the same command again.",
     )
 }
 

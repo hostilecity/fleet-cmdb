@@ -20,7 +20,7 @@
 # CAP_DAC_READ_SEARCH), home directories hidden, and no netlink socket (no interface list).
 
 [Unit]
-Description=Fleet CMDB agent recovery mode
+Description=Fleet Security agent recovery mode
 Wants=network-online.target
 After=network-online.target fleet-agent-rollback.service
 StartLimitIntervalSec=0
