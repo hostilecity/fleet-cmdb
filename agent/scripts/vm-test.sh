@@ -137,7 +137,8 @@
 #                            answers them.
 #   libc6 alone              the installed libc6 again with a higher version, its own files and maintainer scripts:
 #                            its script does not write /run/reboot-required in the task's unit, and the task's
-#                            result and the inventory still say that a reboot is required, until one (#487)
+#                            result and the inventory still say that a reboot is required, until one (#487); then
+#                            unpacked again before the agent runs in a boot: required too, unless the clock was set (#502)
 #
 # Last, recovery mode (#180, ADR 0030), with two more builds: fleet-agent-1.1.0, the VM fault build
 # (src/vm_fault.rs; `VM_FAULT=1 update-smoke-build.sh`), and fleet-agent-1.1.1, a normal build:
@@ -2048,6 +2049,46 @@ reboot_flag_scripts() {
         done; ls -l /etc/kernel/postinst.d/ 2> /dev/null | grep -i notif || true; ls -l /usr/share/update-notifier/notify-reboot-required 2>&1' || true
 }
 
+# libc_reboot_is WHEN ANSWER: a first report of an agent started now says that libc6 needs a reboot (true), or nothing (null).
+libc_reboot_is() {
+    local seen
+    fresh_reports
+    wait_until "an inventory report ($1)" 60 inventory_since_now
+    seen=$(jq -c '[.reboot_required, .reboot_required_packages]' "$stub/inventory.json")
+    echo "$1: $seen; $(vm "echo \"now \$(date +%s), \$(grep btime /proc/stat), /run made \$(stat -c %W /run), library changed \$(stat -c %Z /usr/lib/x86_64-linux-gnu/libc.so.6), package unpacked \$(stat -c %Y /var/lib/dpkg/info/libc6:amd64.list), kernel \$(stat -c %Z /boot/vmlinuz-\$(uname -r))\"; cat $STATE/libc-at-boot.json")"
+    case $2 in
+        true) [ "$seen" = '[true,["libc6"]]' ] ;;
+        null) [ "$seen" = '[null,null]' ] ;;
+    esac || fail "$1: the inventory says $seen, expected $2"
+}
+
+# Part of 379 (#502): libc6 is unpacked from a root shell after the boot and before the agent runs in it. The agent says
+# that a reboot is required, also when it has no record of an earlier boot, as one just installed. With the clock set since
+# the boot its times mean nothing, and it says nothing. After a reboot nothing is left of it.
+libc_upgraded_before_the_agent_ran() {
+    vm 'systemctl disable --quiet fleet-agent'
+    reboot_vm soft
+    ! vm_ok 'systemctl is-active --quiet fleet-agent' || fail "the agent runs after a boot with its unit disabled"
+    # NTP would undo the clock set below.
+    vm 'systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service systemd-timesyncd chrony 2> /dev/null || true'
+    wait_until "the VM to be up for more than a minute" 120 vm_ok "awk '{ exit !(\$1 > 65) }' /proc/uptime"
+    vm "NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive dpkg -i '/srv/fvt/debs/$1' > /dev/null"
+    # Written here on Ubuntu, since this is no unit of the task's: the agent has to find the library itself.
+    echo "/run/reboot-required after a root shell's upgrade: $(vm 'test -e /run/reboot-required && echo written || echo absent')"
+    vm 'rm -f /run/reboot-required /run/reboot-required.pkgs; systemctl enable --quiet fleet-agent'
+    libc_reboot_is "upgraded before the agent ran in this boot" true
+    vm "rm $STATE/libc-at-boot.json"
+    libc_reboot_is "the same, seen by an agent just installed" true
+    vm "rm $STATE/libc-at-boot.json; date -s '+10 minutes' > /dev/null"
+    libc_reboot_is "the same, with the clock set since the boot" null
+    vm "rm $STATE/libc-at-boot.json; date -s '-10 minutes' > /dev/null"
+    libc_reboot_is "the same, with the clock put back" true
+    reboot_vm soft
+    libc_reboot_is "after the reboot" null
+    vm "rm $STATE/libc-at-boot.json"
+    libc_reboot_is "after the reboot, seen by an agent just installed" null
+}
+
 # libc6 alone upgraded by the task (#487): the installed libc6 again, with its own files and maintainer scripts and a higher
 # version. Its script skips /run/reboot-required in the task's unit, whose mount namespace makes ischroot say yes, and
 # every running program still uses the old library: the task and the inventory say that a reboot is required, until one.
@@ -2103,7 +2144,8 @@ libc_upgrade_needs_reboot() {
     wait_until "an inventory report after the reboot" 60 inventory_since_now
     jq -e '.reboot_required == null and .reboot_required_packages == null' "$stub/inventory.json" > /dev/null || fail "the inventory still asks for a reboot after one: $(jq -c '{reboot_required, reboot_required_packages}' "$stub/inventory.json")"
     [ -z "$(documented_check)" ] || fail "the documented check says '$(documented_check)' after the reboot"
-    printf '%s' "libc6 upgraded alone, flag file $flag: reboot required in the task's result, the inventory and the documented check, gone after a reboot" > "$tmp/last-result"
+    libc_upgraded_before_the_agent_ran "$deb"
+    printf '%s' "libc6 upgraded alone, flag file $flag: reboot required in the task's result, the inventory and the documented check, gone after a reboot; upgraded before the agent ran: required too, but not with a clock set since the boot" > "$tmp/last-result"
 }
 
 # --- Memory and task limits (#182) -------------------------------------------------------------------

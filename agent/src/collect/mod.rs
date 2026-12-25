@@ -71,7 +71,7 @@ use serde::Serialize;
 
 use crate::libc_watch::LibcWatch;
 
-pub use sys::{FsStats, HostSystem, IfAddr, System};
+pub use sys::{FsStats, HostSystem, IfAddr, System, created};
 pub use system::parse_boot_id;
 pub(crate) use system::parse_os_release;
 
