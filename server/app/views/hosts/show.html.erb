@@ -38,6 +38,9 @@
           <%= inventory_fact(nil, warnings, "memory_available_bytes") %>
         <% end %>
         <dt>Uptime</dt><%= inventory_fact(human_duration(volatile["uptime_seconds"]), warnings, "uptime_seconds") %>
+        <% if @summary.reboot_unknown_reason %>
+          <dt>Reboot required</dt><dd class="unavailable" id="reboot_unknown">Not known<span class="why"><%= @summary.reboot_unknown_reason %></span></dd>
+        <% end %>
         <dt>Boot ID</dt><%= inventory_fact(stable["boot_id"], warnings, "boot_id", mono: true) %>
         <dt>Machine ID</dt><%= inventory_fact(stable["machine_id"], warnings, "machine_id", mono: true) %>
         <dt>Agent</dt><%= inventory_fact(stable["agent_version"], warnings, "agent_version", mono: true) %>

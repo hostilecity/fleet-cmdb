@@ -128,7 +128,7 @@ dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1.
 dl.facts dt { color: var(--ink-soft); }
 dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .unavailable { color: var(--ink-soft); font-style: italic; }
-.why { display: block; font-size: 0.875rem; color: var(--lamp-stale); font-style: normal; }
+.why { display: block; font-size: 0.875rem; color: #7a5410; font-style: normal; overflow-wrap: anywhere; }
 del { color: var(--lamp-offline); text-decoration-thickness: 1px; }
 ins { text-decoration: none; background: #dcefdf; color: #1d5a2b; padding: 0 0.1875rem; border-radius: 2px; }
 .change-list { margin: 0; padding-left: 1.125rem; }

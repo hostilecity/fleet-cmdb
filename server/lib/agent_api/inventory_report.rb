@@ -14,6 +14,7 @@ module AgentApi
     # they can neither create a snapshot nor carry unchecked keys into the database (review of #51).
     OS_FIELDS = %w[id version_id pretty_name].freeze
     WARNING_FIELDS = %w[field message].freeze
+    REASON_MAX = 1024 # host_applicability.reboot_unknown_reason
     CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/
 
     attr_reader :report_id, :schema_version, :collected_at, :stable, :volatile, :warnings, :applicability
@@ -51,11 +52,15 @@ module AgentApi
     end
 
     # FR-2.6 (#258): the reboot flag, true or nil (the schema refuses false), its packages, and the kernel build. Kept
-    # out of the stable fields, so they never make a snapshot; HostApplicability stores them.
+    # out of the stable fields, so they never make a snapshot; HostApplicability stores them. And why the agent could not
+    # tell whether a reboot is required (#503): its warnings for a flag that is not true. A flag that is true can carry one
+    # too, when only the packages that asked for the reboot could not be read. An older agent sends none.
     def build_applicability(data)
+      reasons = data["reboot_required"] ? [] : warnings.select { |w| w["field"] == "reboot_required" }.map { |w| w["message"] }
       {
         "reboot_required" => data["reboot_required"],
         "reboot_packages" => Array(data["reboot_required_packages"]).uniq.sort,
+        "reboot_unknown_reason" => reasons.join("; ").first(REASON_MAX).presence,
         "kernel_build" => data["kernel_build"]
       }
     end

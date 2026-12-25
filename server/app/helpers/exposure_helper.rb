@@ -29,12 +29,34 @@ module ExposureHelper
     parts.to_sentence(words_connector: ", ", two_words_connector: " and ", last_word_connector: ", ")
   end
 
+  # Where a host's agent could not tell whether it needs a reboot (#503; the words of a task's result, approved by the
+  # owner 2026-12-22), or nil when a reboot is among its work items anyway. A count of 0 work items is then "Not known".
+  REBOOT_UNKNOWN = "Reboot required: Not known".freeze
+  def reboot_unknown_words(scores, unknown) = (REBOOT_UNKNOWN if unknown && !scores.work_reboot)
+
+  # The fleet's work, from totals with work_items and reboot_unknown_hosts (#503): the work items on their hosts, then how
+  # many hosts' reboot state is not known (a batch's words, approved by the owner 2026-12-22). With no work item counted, only
+  # that: "0 work items" would read as if nothing were left. hosts: "3 scored hosts".
+  def fleet_work_words(totals, hosts)
+    known = "#{pluralize(number_with_delimiter(totals.work_items), 'work item')} on #{hosts}" if totals.work_items.positive? || totals.reboot_unknown_hosts.zero?
+    [ known, reboot_unknown_hosts_words(totals) ].compact.join(" · ")
+  end
+
+  # "Not known whether 2 hosts need a reboot", or nil when it is known of every scored host.
+  def reboot_unknown_hosts_words(totals)
+    count = totals.reboot_unknown_hosts
+    "Not known whether #{pluralize(number_with_delimiter(count), 'host')} #{count == 1 ? 'needs' : 'need'} a reboot" if count.positive?
+  end
+
   # "9 findings need attention", "1 finding needs attention", "0 need attention".
   def attention_words(count)
     return "0 need attention" if count.zero?
 
     "#{pluralize(number_with_delimiter(count), 'finding')} #{count == 1 ? 'needs' : 'need'} attention"
   end
+
+  # "1 finding needs attention, no fix yet" for a host with no work item, or nil with no such finding.
+  def attention_unfixed_words(scores) = ("#{attention_words(scores.vuln_attention)}, no fix yet" if scores.vuln_attention.positive?)
 
   # Whether the host's package report is older than the badge setting (VT-M5 rule 2).
   def scores_stale?(scores, badges, now: Time.current)
@@ -87,14 +109,18 @@ module ExposureHelper
     as_of = scores_as_of(scores, package_interval)
     tracker = row_tracker(row, sources)
     qualifier = VulnerabilityExposure.qualifiers(signals: [], tracker:)
+    reboot = reboot_unknown_words(scores, row.reboot_unknown)
+    if scores.work_items.zero? && reboot
+      return safe_join([ tag.span("Not known", class: "not-eval"), *[ reboot, attention_unfixed_words(scores), *qualifier, as_of ].compact.map { |line| tag.span(line, class: "rate-detail") } ])
+    end
     if scores.work_items.zero?
-      lines = [ ("#{attention_words(scores.vuln_attention)}, no fix yet" if scores.vuln_attention.positive?), *qualifier, as_of ].compact
+      lines = [ attention_unfixed_words(scores), *qualifier, as_of ].compact
       return safe_join([ tag.span("Nothing to install", class: "none-open"), *lines.map { |line| tag.span(line, class: "rate-detail") },
                          run_badge(scores, badges:, advisories_stale:, tracker_stale: tracker&.stale, tracker: tracker&.tracker) ].compact)
     end
 
     safe_join([ link_to(pluralize(number_with_delimiter(scores.work_items), "work item"), vulnerabilities_host_path(host, anchor: "work")),
-                *[ work_words(scores), *qualifier, as_of ].compact.map { |line| tag.span(line, class: "rate-detail") } ])
+                *[ work_words(scores), reboot, *qualifier, as_of ].compact.map { |line| tag.span(line, class: "rate-detail") } ])
   end
 
   # A host outside the fleet profile (UB-DASH; approved mockups ubuntu/fleet.html and states.html#off-profile): "Not
@@ -236,16 +262,20 @@ module ExposureHelper
   # [big, detail] of Work remaining for a scored host: work items, what they are and the findings they clear, and the
   # progress of the last 30 days (withheld when the package report is old, VT-M5 rule 2).
   # qualifiers: the tracker's (VulnerabilityExposure.qualifiers with no signals), which can leave fixes uncounted.
-  def work_tile_parts(scores, done:, badges:, qualifiers: [], now: Time.current)
+  # reboot_unknown: HostSummary#reboot_unknown_reason; with no other work, there is no count and no progress to show.
+  def work_tile_parts(scores, done:, badges:, qualifiers: [], reboot_unknown: nil, now: Time.current)
     stale = scores_stale?(scores, badges, now:)
     return [ tag.span("Not known", class: "not-eval"), "Last package report #{seen_ago(scores.packages_received_at)}" ] if stale && scores.work_items.zero?
 
     items = scores.work_items
+    reboot = reboot_unknown_words(scores, reboot_unknown)
+    return [ tag.span("Not known", class: "not-eval"), [ reboot, attention_unfixed_words(scores), *qualifiers ].compact.join(" · ") ] if items.zero? && reboot
+
     big = safe_join([ number_with_delimiter(items), " ", tag.small(items == 1 ? "work item" : "work items") ])
     what = if items.zero?
-      [ "Nothing to install", ("#{attention_words(scores.vuln_attention)}, no fix yet" if scores.vuln_attention.positive?), *qualifiers ].compact.join(" · ")
+      [ "Nothing to install", attention_unfixed_words(scores), *qualifiers ].compact.join(" · ")
     else
-      [ "#{work_words(scores)} · clears #{pluralize(number_with_delimiter(scores.vuln_fix), 'finding')}", *qualifiers ].join(" · ")
+      [ "#{work_words(scores)} · clears #{pluralize(number_with_delimiter(scores.vuln_fix), 'finding')}", *reboot, *qualifiers ].join(" · ")
     end
     progress = if stale then "progress withheld: last package report #{seen_ago(scores.packages_received_at)}"
     elsif (total = done + items).zero? then nil

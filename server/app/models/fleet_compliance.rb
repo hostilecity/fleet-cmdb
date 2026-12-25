@@ -79,9 +79,10 @@ class FleetCompliance
   }.transform_values { |keys| (keys + [ NAME, ID ]).freeze }.freeze
 
   # One host's compliance, as the fleet list and the Risk page show it. cis and vulns are { severity => open count };
-  # buckets { bucket => open count }; scores its VulnerabilityExposure::Scores.
+  # buckets { bucket => open count }; scores its VulnerabilityExposure::Scores. reboot_unknown: whether its agent could not
+  # tell if a reboot is required (#503).
   Row = Data.define(:host, :cis_passed, :cis_counted, :cis, :vulns, :vulns_evaluated, :vuln_reason, :vuln_ecosystem,
-                    :config_received_at, :packages_received_at, :kept_from_at, :kernel_not_matched, :buckets, :scores, :reenrolled) do
+                    :config_received_at, :packages_received_at, :kept_from_at, :kernel_not_matched, :buckets, :scores, :reboot_unknown, :reenrolled) do
     def cis_evaluated? = cis_counted.positive?
     def pass_rate = cis_evaluated? ? cis_passed.fdiv(cis_counted) : nil
     def cis_failed = cis.values.sum
@@ -101,10 +102,12 @@ class FleetCompliance
   # Fleet-wide open counts over every active host, whatever the filters, so they equal the sum of the unfiltered table.
   # buckets: open findings per bucket (kept findings of hosts not evaluated now included, as the severity counts);
   # work_items: the work items of the hosts_scored hosts (evaluated, every open finding triaged). The fleet list's panel.
+  # reboot_unknown_hosts: the scored hosts whose agent could not tell whether a reboot is required, with none among their
+  # work items: they may have one more than is counted (#503).
   # off_profile_hosts and off_profile_kept: the active hosts outside the fleet profile that have open findings, and those
   # findings, which are kept from their last evaluation and not re-checked (UB-DASH; approved mockup ubuntu/fleet.html).
   Totals = Data.define(:hosts, :cis_evaluated, :cis_passed, :cis_counted, :cis, :vulns_evaluated, :vulns, :buckets, :work_items, :hosts_scored,
-                       :off_profile_hosts, :off_profile_kept) do
+                       :reboot_unknown_hosts, :off_profile_hosts, :off_profile_kept) do
     def cis_failed = cis.values.sum
     def vulns_open = vulns.values.sum
     def pass_rate = cis_counted.positive? ? cis_passed.fdiv(cis_counted) : nil
@@ -142,7 +145,7 @@ class FleetCompliance
 
     ActiveRecord::Associations::Preloader.new(records: hosts, associations: :liveness).call # the status lamps
     details = Host.where(id: hosts.map(&:id)).joins(DETAILS)
-                  .pluck(:id, "hve.state", "hve.reason", "hve.ecosystem", "hc.received_at", "hps.received_at", KEPT_FROM_AT, "hve.kernel_not_matched", Arel.sql(HostEvidence::FLEET_LIST)).to_h { |id, *rest| [ id, rest ] }
+                  .pluck(:id, "hve.state", "hve.reason", "hve.ecosystem", "hc.received_at", "hps.received_at", KEPT_FROM_AT, "hve.kernel_not_matched", REBOOT_UNKNOWN, Arel.sql(HostEvidence::FLEET_LIST)).to_h { |id, *rest| [ id, rest ] }
     unmatched = hosts.reject { |host| details.dig(host.id, 0) }.map(&:id)
     contexts = unmatched.empty? ? {} : HostContext.load(unmatched).index_by(&:host_id)
     hosts.to_h { |host| [ host.id, row(host, details.fetch(host.id), contexts[host.id]) ] }
@@ -153,36 +156,41 @@ class FleetCompliance
     LEFT JOIN host_package_sets hps ON hps.host_id = hosts.id
   SQL
   KEPT_FROM_AT = Arel.sql(HostVulnerabilityEvaluation.kept_from_sql("hve").fetch(:at)).freeze # #447: when the findings of a host not evaluated now were last checked
+  REBOOT_UNKNOWN = Arel.sql("EXISTS (SELECT 1 FROM host_applicability a WHERE a.host_id = hosts.id AND a.reboot_unknown_reason IS NOT NULL)").freeze
   # The fleet list's and the Risk page's rows, and the Compliance page's: with the last value read, whether the host was
   # re-enrolled and waits for its new machine's reports (HostEvidence, #430), which is why its checks are not evaluated.
   DETAILS = "LEFT JOIN host_vulnerability_evaluations hve ON hve.host_id = hosts.id #{REPORTS}".freeze
   CIS_DETAILS = "LEFT JOIN host_inventories inv ON inv.host_id = hosts.id #{REPORTS}".freeze
 
   def self.row(host, details, context)
-    vuln_state, vuln_reason, vuln_ecosystem, config_received_at, packages_received_at, kept_from_at, kernel_not_matched, reenrolled = details
+    vuln_state, vuln_reason, vuln_ecosystem, config_received_at, packages_received_at, kept_from_at, kernel_not_matched, reboot_unknown, reenrolled = details
     cis = CIS_SEVERITIES.index_with { |s| host.public_send(:"cis_#{s}") }
     vulns = VULN_SEVERITIES.index_with { |s| host.public_send(:"vuln_#{s}") }
     Row.new(host:, cis_passed: host.cis_passed, cis_counted: host.cis_passed + host.cis_failed + host.cis_not_readable, cis:, vulns:,
             vulns_evaluated: host.vuln_evaluated, vuln_reason: vuln_state ? vuln_reason : context&.reason,
             vuln_ecosystem: vuln_ecosystem || context&.ecosystem, config_received_at:, packages_received_at:, kept_from_at:, kernel_not_matched:,
             buckets: BUCKETS.transform_values { |column| host.public_send(column) },
-            scores: VulnerabilityExposure::Scores.from(host, packages_received_at:), reenrolled:)
+            scores: VulnerabilityExposure::Scores.from(host, packages_received_at:), reboot_unknown:, reenrolled:)
   end
 
   CIS_SUMS = [ "count(*)", "count(*) FILTER (WHERE cis_counted > 0)", "sum(cis_passed)", "sum(cis_counted)", *CIS_SEVERITIES.map { |s| "sum(cis_#{s})" } ].freeze
 
+  # Read from the partial index of the hosts whose reboot state is not known, not from every summary.
+  REBOOT_UNKNOWN_HOSTS = "(SELECT count(*) FROM host_applicability a JOIN host_compliance_summaries s ON s.host_id = a.host_id WHERE a.reboot_unknown_reason IS NOT NULL " \
+                         "AND s.enrollment_state = 'active' AND s.exposure_tier IS NOT NULL AND NOT s.work_reboot)".freeze
+
   # One sum over the active hosts' summaries, every count: the fleet list's panel.
   def self.totals
     sums = [ *CIS_SUMS, "count(*) FILTER (WHERE vuln_evaluated)", *VULN_SEVERITIES.map { |s| "sum(vuln_#{s})" },
-             *BUCKETS.values.map { |column| "sum(#{column})" }, "sum(work_items)", "count(*) FILTER (WHERE exposure_tier IS NOT NULL)",
+             *BUCKETS.values.map { |column| "sum(#{column})" }, "sum(work_items)", "count(*) FILTER (WHERE exposure_tier IS NOT NULL)", REBOOT_UNKNOWN_HOSTS,
              "count(*) FILTER (WHERE #{OFF_PROFILE} AND vuln_open > 0)", "sum(vuln_open) FILTER (WHERE #{OFF_PROFILE})" ]
     values = active_sums(sums)
     cis = cis_totals_from(values)
     vulns_evaluated = values.shift
     vulns = VULN_SEVERITIES.zip(values.shift(VULN_SEVERITIES.size)).to_h
     buckets = BUCKETS.keys.zip(values.shift(BUCKETS.size)).to_h
-    work_items, hosts_scored, off_profile_hosts, off_profile_kept = values
-    Totals.new(**cis.to_h.except(:by_distribution), vulns_evaluated:, vulns:, buckets:, work_items:, hosts_scored:, off_profile_hosts:, off_profile_kept:)
+    work_items, hosts_scored, reboot_unknown_hosts, off_profile_hosts, off_profile_kept = values
+    Totals.new(**cis.to_h.except(:by_distribution), vulns_evaluated:, vulns:, buckets:, work_items:, hosts_scored:, reboot_unknown_hosts:, off_profile_hosts:, off_profile_kept:)
   end
 
   OFF_PROFILE = "distribution = '#{Ecosystems::DISTRIBUTION_OTHER}'".freeze

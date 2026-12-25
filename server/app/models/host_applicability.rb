@@ -3,6 +3,8 @@
 #
 # - from the inventory: reboot_required (true when /run/reboot-required exists or the agent found libc6 replaced since the
 #   VM started, #487; NULL otherwise: never false, Debian bug #1010699), the packages that asked for it, and the kernel build string;
+#   and reboot_unknown_reason, the agent's own words when it could not tell (#503): then the pages say "Not known", never
+#   that nothing is left to do. NULL with a NULL flag is an agent that found no flag, or one that never sent it;
 # - from the package report: what is in use. in_use_reported is false when there is no in-use report: an agent that
 #   does not send one, one that could not read it whole (in_use null), or a host whose package manager is not
 #   supported, or one whose dpkg database could not be listed (unreadable: its in-use data cannot be confirmed, review

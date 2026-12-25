@@ -13,6 +13,9 @@ class HostSummary
                                                times: [ "host_inventories.received_at", "(SELECT c.received_at FROM host_configs c WHERE c.host_id = host_inventories.host_id)" ]) ]
                  .map { |sql| Arel.sql(sql) }.freeze
 
+  # Why the agent could not tell whether a reboot is required (#503), read in the same statement.
+  REBOOT_UNKNOWN = Arel.sql("(SELECT a.reboot_unknown_reason FROM host_applicability a WHERE a.host_id = host_inventories.host_id)").freeze
+
   attr_reader :cis, :package_set, :vulnerability_evaluation, :open_by_severity, :open_by_bucket, :received, :open_tasks,
               :intervals, :now, :scores, :work_done, :work_cleared, :badges, :pro_fix_count, :baseline
 
@@ -27,8 +30,8 @@ class HostSummary
     by_bucket = VulnerabilityFinding.active.where(host_id: host.id).joins(:advisory).group("advisories.severity", :bucket).count
     @open_by_severity = by_bucket.group_by { |(severity, _), _| severity }.transform_values { |rows| rows.sum(&:last) }
     @open_by_bucket = by_bucket.group_by { |(_, bucket), _| VulnerabilityTriage.bucket_for(bucket) }.transform_values { |rows| rows.sum(&:last) }
-    inventory_at, @inventory_distribution, kernel_not_matched, inventoried, *@inventory_os, @reenrolled = HostInventory.where(host_id: host.id)
-      .pick(:received_at, INVENTORY_OS.first, Arel.sql(BaselineEvaluation.kernel_sql("host_inventories")), Arel.sql(BaselineEvaluation.current_sql("host_inventories")), *INVENTORY_OS.drop(1))
+    inventory_at, @inventory_distribution, kernel_not_matched, inventoried, @reboot_unknown_reason, *@inventory_os, @reenrolled = HostInventory.where(host_id: host.id)
+      .pick(:received_at, INVENTORY_OS.first, Arel.sql(BaselineEvaluation.kernel_sql("host_inventories")), Arel.sql(BaselineEvaluation.current_sql("host_inventories")), REBOOT_UNKNOWN, *INVENTORY_OS.drop(1))
     config_at, facts, current, dated_at = HostConfig.where(host_id: host.id).pick(:received_at, *BaselineEvaluation.columns("host_configs").map { |sql| Arel.sql(sql) })
     @baseline = baseline_of((facts || {} if current), dated_at:, waiting: host.enrollment_state == "pending" || !inventoried, kernel_not_matched:)
     @received = { "config" => config_at, "packages" => @package_set&.received_at,
@@ -121,6 +124,10 @@ class HostSummary
   # When a report changed the host's running kernel or listener evidence and queued its re-triage, which has not run
   # since (#364, the evaluation row's marker; no query), or nil. Kernel and listener re-triages only.
   def retriage_requested_at = vulnerability_evaluation&.retriage_requested_at
+
+  # Why it is not known whether the host needs a reboot, in its agent's words (#503), or nil. nil too when a reboot is
+  # work already (a newer kernel is installed): then it is known.
+  def reboot_unknown_reason = (@reboot_unknown_reason unless scores&.work_reboot)
 
   # Whether any report has arrived.
   def any_received? = received.values.any?

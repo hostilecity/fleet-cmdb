@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_388002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_503001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -477,6 +477,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_388002) do
     t.datetime "library_scanned_at"
     t.datetime "library_scan_received_at"
     t.datetime "in_use_changed_at"
+    t.string "reboot_unknown_reason", limit: 1024
+    t.index ["host_id"], name: "index_host_applicability_reboot_unknown", where: "(reboot_unknown_reason IS NOT NULL)"
     t.index ["library_scan_received_at"], name: "index_host_applicability_listener_expiry", where: "(((library_scan)::text = 'ran'::text) AND (jsonb_array_length(loaded_by_listeners) > 0))"
     t.check_constraint "in_use_reported = (library_scan IS NOT NULL)", name: "host_applicability_in_use_reported"
     t.check_constraint "loaded_by_listeners IS NULL OR jsonb_typeof(loaded_by_listeners) = 'array'::text", name: "host_applicability_loaded_by_listeners_array"

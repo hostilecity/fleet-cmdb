@@ -229,6 +229,21 @@ RSpec.describe "POST /api/v1/reports/inventory", type: :request do
       expect(row.reload).to have_attributes(reboot_required: nil, reboot_packages: [])
     end
 
+    it "keeps why the agent could not tell whether a reboot is required, until it can (#503)" do
+      warning = ->(field, message) { { field:, message: } }
+      send_report(report(report_id: SecureRandom.uuid, reboot_required: nil, warnings: [ warning.("reboot_required", "/run/reboot-required: permission denied"), warning.("kernel_build", "timed out"),
+                                                                                        warning.("reboot_required", "libc-at-boot.json was damaged") ]))
+      row = HostApplicability.find_by!(host_id: host.id)
+      expect(row).to have_attributes(reboot_required: nil, reboot_unknown_reason: "/run/reboot-required: permission denied; libc-at-boot.json was damaged")
+      # The flag is there, and only the list of packages that asked for it cannot be read: a reboot is required.
+      send_report(report(report_id: SecureRandom.uuid, reboot_required: true, reboot_required_packages: nil, warnings: [ warning.("reboot_required", "/run/reboot-required.pkgs: permission denied") ]))
+      expect(row.reload).to have_attributes(reboot_required: true, reboot_unknown_reason: nil)
+      send_report(report(report_id: SecureRandom.uuid, reboot_required: nil, warnings: Array.new(3) { |i| warning.("reboot_required", i.to_s * 512) }))
+      expect(row.reload.reboot_unknown_reason).to have_attributes(size: 1024).and start_with("0" * 512)
+      send_report(report(report_id: SecureRandom.uuid, reboot_required: nil, warnings: []))
+      expect(row.reload.reboot_unknown_reason).to be_nil
+    end
+
     it "refuses a reboot flag of false: a missing flag is unknown, never no reboot" do
       expect { send_report(report(reboot_required: false)) }.not_to change(HostApplicability, :count)
       expect_error(:bad_request, "validation_failed")

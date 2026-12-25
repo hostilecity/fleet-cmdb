@@ -7,16 +7,20 @@
     (Signals::Freshness::Status, read once for the page), for the "No known exploited exposure" badge (#300); ecosystem: the
     host's profile, to name the running kernel's modules package (UB-KERNEL #384). %>
 <% shown = HostVulnerabilitiesHelper::UPGRADES_LISTED %>
+<%# Why it is not known whether a reboot is required (#503), unless one is work already. With no other work, no count is shown. %>
+<% reboot_unknown = (summary.reboot_unknown_reason unless work.reboot) %>
 <div class="work" id="work">
   <section class="sheet" aria-labelledby="work_heading">
     <% if untriaged.positive? && untriaged == open %>
     <h2 id="work_heading">Work remaining: not counted yet</h2>
       <p id="work_not_triaged">No open finding on this host is triaged yet, so its work cannot be counted. The re-triage that runs in the background after an upgrade reaches it soon.</p>
     <% else %>
-    <h2 id="work_heading">Work remaining: <%= pluralize(work.remaining, "work item") %></h2>
+    <h2 id="work_heading">Work remaining: <%= reboot_unknown && work.remaining.zero? ? "not known" : pluralize(work.remaining, "work item") %></h2>
     <% if untriaged.positive? %><p class="state-note" id="work_partial"><%= pluralize(number_with_delimiter(untriaged), "finding") %> not triaged yet <%= untriaged == 1 ? "is" : "are" %> not counted here.</p><% end %>
     <% if work.remaining.zero? %>
-      <p id="work_none">Nothing to install<%= "; #{pluralize(number_with_delimiter(attention), 'finding')} still #{attention == 1 ? 'needs' : 'need'} attention (below)" if attention.positive? %>.</p>
+      <% still = ("#{pluralize(number_with_delimiter(attention), 'finding')} still #{attention == 1 ? 'needs' : 'need'} attention (below)" if attention.positive?) %>
+      <% none = [ ("Nothing to install" unless reboot_unknown), still ].compact %>
+      <% if none.any? %><p id="work_none"><%= none.join("; ") %>.</p><% end %>
     <% else %>
       <ul id="work_items">
         <% if work.upgrades.any? %>
@@ -34,6 +38,7 @@
         <% end %>
       </ul>
     <% end %>
+    <% if reboot_unknown %><p id="reboot_unknown">Reboot required: Not known<span class="why"><%= reboot_unknown %></span></p><% end %>
     <% if work.decisions_due.positive? || work.accepted.positive? %>
       <p id="decisions_due"><% if work.decisions_due.positive? %><strong><%= pluralize(work.decisions_due, "advisory", plural: "advisories") %> <%= work.decisions_due == 1 ? "needs" : "need" %> a decision</strong><%= " (#{work.accepted} more #{work.accepted == 1 ? 'has' : 'have'} an accepted risk)" if work.accepted.positive? %><% else %>No decision is due; <%= pluralize(work.accepted, "advisory", plural: "advisories") %> in Needs attention <%= work.accepted == 1 ? "has" : "have" %> an accepted risk<% end %>. A decision is not work: there may be nothing to do. In Needs attention: record a control, or accept the risk until a date.</p>
     <% end %>
@@ -45,7 +50,7 @@
   </section>
   <section class="sheet" aria-labelledby="progress_heading" id="progress">
     <h2 id="progress_heading">Progress, last 30 days</h2>
-    <% if (why = progress_withheld(summary, max_age: summary.badges[:report_max_age]) || ("no open finding is triaged yet, so work remaining is not known." if untriaged.positive? && untriaged == open)) %>
+    <% if (why = progress_withheld(summary, max_age: summary.badges[:report_max_age]) || ("no open finding is triaged yet, so work remaining is not known." if untriaged.positive? && untriaged == open) || ("it is not known whether a reboot is required." if reboot_unknown && work.remaining.zero?)) %>
       <p id="progress_withheld">Withheld: <%= why %></p>
     <% elsif work.nothing? %>
       <p id="progress_none">Nothing to install, and nothing done in the last 30 days.<%= " #{pluralize(number_with_delimiter(attention), 'finding')} still #{attention == 1 ? 'needs' : 'need'} attention." if attention.positive? %></p>

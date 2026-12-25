@@ -83,14 +83,14 @@ module ComplianceHelper
 
   # The fleet list panel's line of bucket totals (VT-SCORES #262, VT-D06; on the Compliance page until #335):
   # "412 fix available (61 work items) · 47 need attention · 11,280 low risk · 23,173 ignorable", each count a link
-  # (link: bucket => path, the fleet list's filter), the current filter marked. Findings, so they add up to the open count.
+  # (with the hosts whose reboot state is not known: fleet_work_words; link: bucket => path, the fleet list's filter), the current filter marked. Findings, so they add up to the open count.
   BUCKET_WORDS = { "fix" => "fix available", "attention" => "need attention", "low_risk" => "low risk", "ignorable" => "ignorable" }.freeze
   def bucket_totals_line(totals, link, current: nil)
     parts = FleetCompliance::BUCKETS.keys.map do |bucket|
       words = "#{number_with_delimiter(totals.buckets[bucket])} #{BUCKET_WORDS.fetch(bucket)}"
       words = "#{totals.buckets[bucket] == 1 ? '1 needs' : "#{number_with_delimiter(totals.buckets[bucket])} need"} attention" if bucket == "attention"
       item = link_to(words, link.call(bucket), "aria-current": (current == bucket ? "true" : nil))
-      bucket == "fix" ? safe_join([ item, " (#{pluralize(number_with_delimiter(totals.work_items), 'work item')} on #{totals.hosts_scored} scored #{'host'.pluralize(totals.hosts_scored)})" ]) : item
+      bucket == "fix" ? safe_join([ item, " (#{fleet_work_words(totals, "#{totals.hosts_scored} scored #{'host'.pluralize(totals.hosts_scored)}")})" ]) : item
     end
     # Which hosts each number covers (review of #305, S6): the findings are every active host's open ones, kept findings
     # of hosts not evaluated now included, as the severity counts above; the work items only scored hosts'.

@@ -287,6 +287,37 @@ RSpec.describe "Risk page", :signed_in, type: :request do
     expect(words(page.at_css("#no_work"))).to eq("None of the 1 scored host has a work item now. 1 finding still needs attention, with no fix yet.")
   end
 
+  # #503: with no work item counted, no sentence may read as if nothing were left while some agent could not tell. The words
+  # are a batch's (#501). The fleet list's panel reads the same.
+  it "says how many scored hosts' reboot state is not known, on the Risk page and the fleet list's panel" do
+    unknown = ->(host) { HostApplicability.create!(host:, reboot_unknown_reason: "permission denied") }
+    read = lambda do
+      get "/"
+      panel = words(page.at_css("#fleet_buckets"))[/\(.*?\)/]
+      get "/risk"
+      [ panel, words(page.at_css("#fleet_buckets a.fix .what")), words(page.at_css("#no_work")), words(page.at_css("#reboot_unknown")) ]
+    end
+    # Not counted: a reboot is its work already; not scored; retired.
+    unknown.(scored_host("Rebooting", "low", rule: "K1"))
+    unknown.(enrolled_host(name: "Not evaluated").first)
+    unknown.(scored_host("Gone").tap { |host| host.retire!(actor: Audit::SYSTEM) })
+    expect(read.call).to eq([ "(1 work item on 1 scored host)", "on 1 host · 1 work item on 1 scored host", nil, nil ])
+
+    unknown.(scored_host("Web A"))
+    expect(read.call).to eq([ "(1 work item on 2 scored hosts · Not known whether 1 host needs a reboot)", "on 1 host · 1 work item on 1 scored host · Not known whether 1 host needs a reboot",
+                              nil, "Not known whether 1 host needs a reboot." ])
+
+    VulnerabilityFinding.delete_all
+    unknown.(ubuntu = scored_host("Web B", "medium", rule: "N4"))
+    record_inventory(ubuntu, os: { "id" => "ubuntu", "version_id" => "26.04", "pretty_name" => "Ubuntu 26.04 LTS" }, warnings: [ { "field" => "reboot_required", "message" => "permission denied" } ], reboot_required: nil)
+    # The host whose kernel finding went is not known either now: three, of two distributions.
+    expect(read.call).to eq([ "(Not known whether 3 hosts need a reboot)", "on 0 hosts · Not known whether 3 hosts need a reboot",
+                              "Not known whether 3 hosts need a reboot. 1 finding still needs attention, with no fix yet.", nil ])
+    HostApplicability.update_all(reboot_unknown_reason: nil)
+    expect(read.call).to eq([ "(0 work items on 3 scored hosts)", "on 0 hosts · 0 work items on 0 scored hosts",
+                              "None of the 3 scored hosts has a work item now. 1 finding still needs attention, with no fix yet.", nil ])
+  end
+
   # #355, owner decision 2026-12-06: while a re-triage waits, runs, or failed, the known exploited count can read lower
   # than the stored data makes it, so the page says so beside it, from KEV's Status#retriage in the statement it already
   # runs: the same statements with the note and without, and the freshness read once, as before #355 (review of #362,
