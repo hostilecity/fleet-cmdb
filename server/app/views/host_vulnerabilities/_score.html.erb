@@ -27,7 +27,7 @@
   </table></div>
   <details class="score-table" id="score_rules">
     <summary>Points per open advisory on a host</summary>
-    <div class="table-wrap"><table>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Points by worst bucket and severity"><table>
       <caption class="visually-hidden">Points by worst bucket and severity</caption>
       <thead><tr><th scope="col">Worst bucket of its findings</th><% %w[Critical High Medium].each do |s| %><th scope="col" class="num"><%= s %></th><% end %><th scope="col" class="num">Low or unknown</th></tr></thead>
       <tbody>

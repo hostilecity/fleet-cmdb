@@ -44,6 +44,13 @@ The owner does this once, after the change above is deployed. **Never create a n
       - **Something is wrong:** choose **Cancel rollout**. The other VMs stay on their version.
 9. Optional: the name on Google's sign-in screen. In the Google Cloud console, open **Google Auth Platform > Branding** (it was "OAuth consent screen") of the project the server's client ID belongs to, and set **App name** to `Fleet Security`. Only the owner can: it is not in this repository, and sign-in works whatever it says.
 
+## Hosts whose reboot state isn't known (#503)
+
+**No step.** Migration `20261224503001` adds `host_applicability.reboot_unknown_reason`, fills it from the warnings of the inventories already stored, and builds a small partial index concurrently. No table is rewritten. If it gives up because a lock was not granted within 3 s, run the deploy again: it starts over safely.
+
+- **After it, some hosts may read "Not known" where they read "0 work items" or "Nothing to install".** Their agent could not tell whether a reboot is required, and had said so before; the host's page now shows the reason.
+- **Rolling back.** The older code ignores the column. To drop it, run `bin/rails db:migrate:down VERSION=20261224503001` before deploying the older image.
+
 ## The baseline of each host, and its filter (#388)
 
 **No step.** Migration `20261222388001` adds `host_configs.baseline_state` and `host_compliance_summaries.baseline_state` with a constant default, so no row is rewritten, and the triggers that keep them; `20261222388002` builds two partial indexes concurrently. Each table is changed in a transaction of its own, which gives up if its lock is not granted within 3 s, for example while a long matching transaction is open. **If the migration gives up, run the deploy again**: it starts over safely, and builds an index again that a stopped run left unusable.

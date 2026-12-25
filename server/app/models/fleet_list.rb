@@ -88,6 +88,10 @@ class FleetList
   # badge setting, which reads "Not known" (review of #305, S6).
   FRESH_REPORT = "EXISTS (SELECT 1 FROM host_package_sets p WHERE p.host_id = summaries.host_id AND p.received_at >= ?)".freeze
 
+  # Nor where the agent could not tell whether a reboot is required, which reads "Not known" too (#503; a partial index
+  # holds those hosts).
+  REBOOT_KNOWN = "NOT EXISTS (SELECT 1 FROM host_applicability a WHERE a.host_id = summaries.host_id AND a.reboot_unknown_reason IS NOT NULL)".freeze
+
   # The Baseline filter (UB-DEVIATIONS #388, approved mockup ubuntu/fleet.html): active hosts with any deviation code, "not
   # known" included, and those outside the fleet profile; not a host whose only note is vendor_packages_untracked. The
   # partial index host_compliance_summaries_baseline, in name order.
@@ -152,7 +156,7 @@ class FleetList
     scope = scope.where(FleetDistributions.condition(distribution)) if distribution
     scope = scope.where(OFF_BASELINE) if baseline
     scope = scope.where(VULN_FILTERS.fetch(vulns).last) if vulns
-    scope = scope.where(FRESH_REPORT, Time.current - Setting.vulnerability_badges[:report_max_age]) if vulns == "nothing_to_install"
+    scope = scope.where(FRESH_REPORT, Time.current - Setting.vulnerability_badges[:report_max_age]).where(REBOOT_KNOWN) if vulns == "nothing_to_install"
     scope = scope.where(LikelyTerminated::FILTER_SQL, cutoff: @terminated_cutoff) if terminated
     scope
   end

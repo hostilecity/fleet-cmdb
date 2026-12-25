@@ -463,6 +463,88 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
     expect(words(page.at_css("#glance_work"))).to eq("Work remaining 1 work item a reboot · clears 0 findings 0 of 1 0 of 1 done in 30 days")
   end
 
+  # #503: the agent sent null with a warning, so it could not tell. The words are a task result's (#501).
+  describe "a host whose agent could not tell whether a reboot is required" do
+    let(:reason) { "libc-at-boot.json was damaged; <b>a reboot clears this</b>" }
+    let(:row) { "tr#row_host_#{host.id}" }
+    let(:work_cell) { words(page.at_css("#{row} td:nth-child(7)")) }
+
+    def inventory(warnings: [ { "field" => "reboot_required", "message" => reason } ], **fields)
+      record_inventory(host, warnings:, reboot_required: nil, reboot_required_packages: nil, **fields)
+    end
+
+    it "says so with the agent's reason, and shows no count of 0, Nothing to install or progress" do
+      VulnerabilityWorkEvent.create!(host:, kind: "reboot", subject: "6.12.57", findings_cleared: 3, occurred_at: 2.days.ago)
+      inventory
+      get "/hosts/#{host.id}"
+      expect(words(page.at_css("dd#reboot_unknown"))).to eq("Not known #{reason}")
+      expect(page.at_css("dd#reboot_unknown").previous_element.text).to eq("Reboot required")
+      expect(page.at_css("#reboot_unknown b")).to be_nil # escaped
+      expect(words(page.at_css("#glance_work"))).to eq("Work remaining Not known Reboot required: Not known")
+      get tab
+      expect(words(page.at_css("#work_heading"))).to eq("Work remaining: not known")
+      expect(words(page.at_css("#reboot_unknown"))).to eq("Reboot required: Not known #{reason}")
+      expect(words(page.at_css("#progress_withheld"))).to eq("Withheld: it is not known whether a reboot is required.")
+      expect(page.at_css("#progress_meter")).to be_nil # it would read 1 of 1
+      get "/"
+      expect(work_cell).to eq("Not known Reboot required: Not known")
+    end
+
+    it "says so beside the work that is known" do
+      findings!(host, "high", rule: "F1", source: "openssl")
+      inventory
+      get tab
+      expect(words(page.at_css("#work_heading"))).to eq("Work remaining: 1 work item")
+      expect(words(page.at_css("#reboot_unknown"))).to eq("Reboot required: Not known #{reason}")
+      expect(words(page.at_css("#progress_text"))).to eq("0 of 1 work item done. 1 is left.")
+      expect(words(page.at_css("#glance_work"))).to eq("Work remaining 1 work item 1 upgrade · clears 1 finding · Reboot required: Not known 0 of 1 0 of 1 done in 30 days")
+      get "/"
+      expect(work_cell).to eq("1 work item 1 upgrade Reboot required: Not known")
+    end
+
+    it "says nothing of it when a reboot is work already: a newer kernel is installed" do
+      findings!(host, "high", rule: "K1", source: "linux")
+      inventory
+      [ "/hosts/#{host.id}", tab, "/" ].each do |path|
+        get path
+        expect(words(page.at_css("main"))).not_to include("Reboot required"), path
+      end
+      expect(work_cell).to eq("1 work item a reboot")
+    end
+
+    it "leaves the host out of the fleet list's Nothing to install filter until its agent can tell" do
+      listed = -> { get("/", params: { vulns: "nothing_to_install" }) && !page.at_css(row).nil? }
+      inventory(warnings: [])
+      expect(listed.call).to be(true)
+      inventory
+      expect(listed.call).to be(false)
+      inventory(warnings: [])
+      expect(listed.call).to be(true)
+    end
+
+    # An older agent sends neither the value nor a warning about it. A flag that is not set is null too, with no warning.
+    it "leaves a host whose agent sent no warning as it was" do
+      record_inventory(host, warnings: [ { "field" => "kernel_build", "message" => "timed out" } ])
+      get "/hosts/#{host.id}"
+      expect(words(page.at_css("main"))).not_to include("Reboot required")
+      expect(words(page.at_css("#glance_work"))).to start_with("Work remaining 0 work items Nothing to install")
+      get tab
+      expect(words(page.at_css("#work"))).to include("Work remaining: 0 work items Nothing to install.").and include("Nothing to install, and nothing done in the last 30 days.")
+      get "/"
+      expect(work_cell).to start_with("Nothing to install")
+    end
+
+    it "keeps every page's statements" do
+      paths = [ "/hosts/#{host.id}", tab, "/" ]
+      inventory(warnings: [])
+      statements = -> { paths.map { |path| count_queries { get path } } }
+      statements.call # warm up
+      known = statements.call
+      inventory
+      expect(statements.call.zip(known)).to all(satisfy { |now, before| now <= before })
+    end
+  end
+
   it "reads the fleet list sorted by exposure or work in a fixed number of statements" do
     sort = ->(name) { count_queries { get "/", params: { sort: name } } }
     3.times { |i| enrolled_host.first.tap { |h| package_set!(h) && vulns_evaluated!(h) && findings!(h, "high", rule: i.even? ? "N4" : "F1") } }
