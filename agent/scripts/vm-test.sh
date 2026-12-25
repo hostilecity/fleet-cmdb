@@ -1221,6 +1221,7 @@ in_use_reported() {
 ssh_facts_cleanup() {
     rm -f "$stub/config-manifest.json"
     vm 'if [ -e /root/vm-test-default-ssh ]; then mv /root/vm-test-default-ssh /etc/default/ssh; fi
+        systemctl stop vm-test-sshd vm-test-connection 2> /dev/null; rm -f /etc/systemd/system/vm-test-sshd.service
         rm -f /etc/systemd/system/ssh.service.d/vm-test.conf /tmp/vm-test-ssh.env /root/vm-test-ssh.env; systemctl daemon-reload' || true
 }
 
@@ -1238,7 +1239,8 @@ ssh_facts_are() {
 
 # Part of 310: the stock image's SSH settings are read under the unit's sandbox, and are sshd's own; an option outside
 # sshd_config makes them unreadable, also from a file the sandbox hides (/tmp) and from one it does not (/root).
-# sshd itself is not restarted, so the options never apply.
+# sshd itself is not restarted, so the options never apply. Another unit that starts sshd makes them unreadable too (#506),
+# but not sshd for one connection, which both systems start for a local socket from a template of their own.
 ssh_facts_in_the_sandbox() {
     trap ssh_facts_cleanup EXIT
     python3 "$here/test-config-manifest.py" "$here/../../server/config" "$VENDOR_REPO" vendor stable main > "$stub/config-manifest.json"
@@ -1249,6 +1251,20 @@ ssh_facts_in_the_sandbox() {
         want=$(vm "/usr/sbin/sshd -T" | awk -v name="$setting" '$1 == name { print ($2 == "yes") ? "true" : "false" }')
         [ "$got" = "$want" ] || fail "sshd.$setting is $got in the config report, but sshd -T says $want"
     done
+    services_with_sshd() { vm "systemctl show --property=Id,ExecStart -- '*.service' | grep -E '^Id=.*ssh|/sshd ' | sort -u"; }
+    # shellcheck disable=SC2016 # expanded in the guest
+    vm 'echo "every service: $(systemctl show --property=Id,ExecStart -- "*.service" | wc -lc) (lines, bytes)"; bash -c "time systemctl show --property=Id,ExecStart -- \"*.service\" > /dev/null" 2>&1 | grep real'
+    vm "systemd-run --quiet --unit=vm-test-connection python3 -c 'import socket, time; s = socket.socket(socket.AF_UNIX); s.connect(\"/run/ssh-unix-local/socket\"); time.sleep(600)'"
+    wait_until "sshd for one connection to the local socket" 30 vm_ok "systemctl list-units --no-legend --state=active 'ssh*@*.service' | grep -q ."
+    services_with_sshd
+    ssh_facts_are "stock, with a connection over the local socket" ""
+    vm_ok "systemctl list-units --no-legend --state=active 'ssh*@*.service' | grep -q ." || fail "sshd for the one connection ended before the report"
+    vm "systemctl stop vm-test-connection
+        printf '[Service]\nExecStart=/usr/sbin/sshd -D -p 2222 -o PermitRootLogin=yes\n' > /etc/systemd/system/vm-test-sshd.service; systemctl daemon-reload; systemctl start vm-test-sshd"
+    services_with_sshd
+    ssh_facts_are "another unit's sshd" "another unit starts sshd: vm-test-sshd.service"
+    vm "systemctl stop vm-test-sshd; rm /etc/systemd/system/vm-test-sshd.service; systemctl daemon-reload"
+    ssh_facts_are "that unit removed" ""
     vm "cp -p /etc/default/ssh /root/vm-test-default-ssh; echo 'SSHD_OPTS=-o PermitRootLogin=yes' >> /etc/default/ssh"
     ssh_facts_are "SSHD_OPTS" "sshd is started with options from SSHD_OPTS in /etc/default/ssh, which this agent does not apply; move them to sshd_config"
     vm 'sed -i "s/^SSHD_OPTS=.*/SSHD_OPTS=-p 2222/" /etc/default/ssh'

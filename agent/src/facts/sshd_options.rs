@@ -17,10 +17,17 @@
 //! plain `NAME=value`. None of these is ever run or expanded, and **no reason gives a value**, since an
 //! environment can hold a secret: a reason names the unit, the variable, the file and the line only.
 //!
+//! # An sshd that another unit starts (#506)
+//!
+//! Its options and its configuration file are its own, so the facts are not known then, whether or not it runs now
+//! and whatever its options are. [`other_unit`] asks systemd once for the command of every service it has loaded, and
+//! looks for the full path of an sshd in it, also behind another program (`sh -c`): sshd refuses to run by any other
+//! name. The instances of the packaged templates, one for each connection that a socket hands over, are not another
+//! unit as long as they run what their template does.
+//!
 //! # What is not seen
 //!
-//! - An sshd that another unit starts, or that somebody started by hand: the packaged units are then fine, and
-//!   the facts can be wrong for the sshd that listens. The same goes for a masked `ssh.service`.
+//! - An sshd that somebody started by hand, or that a unit starts through a script of its own or under another name.
 //! - Options that were taken away while sshd kept running with them: like an edited `sshd_config`, the facts
 //!   say what sshd starts with next. The running process's own command line would tell, but the agent's unit
 //!   may not see it (`ProtectProc=invisible`, no `CAP_SYS_PTRACE`).
@@ -43,6 +50,18 @@ const UNITS: &[&str] = &[
 ];
 /// The instance asked about, which a reason leaves out: `sshd@.service`.
 const INSTANCE: &str = "@fleet-agent.";
+/// What is asked of every loaded service, in one query. The environment is not: it can hold a secret.
+const EVERY_SERVICE: &[&str] = &[
+    "show",
+    "--no-pager",
+    "--property=Id,ExecStart",
+    "--",
+    "*.service",
+];
+/// Far above a thousand services with long commands.
+const MAX_SERVICES: usize = 4 * 1024 * 1024;
+/// Where a path that ends in `/sshd` is not a program: PAM's and fail2ban's files, and sshd's own directory.
+const NOT_PROGRAMS: &[&str] = &["/etc", "/run", "/var"];
 const PROPERTIES: &str =
     "--property=Id,LoadState,ExecStart,Environment,EnvironmentFiles,PassEnvironment";
 const MAX_OUTPUT: usize = 256 * 1024;
@@ -73,12 +92,13 @@ const HIDDEN: &[&str] = &[
 /// `sshd@.service` (Ubuntu 26.04) adds a file to it.
 const KEYS_FILE: &str = "AuthorizedKeysFile";
 
-/// `Ok` when sshd gets no option that could change a reported setting; otherwise why its settings are not
+/// `Ok` when only the packaged units start sshd, with no option that could change a reported setting; otherwise why its settings are not
 /// known.
 pub fn check(ctx: &Ctx) -> Result<(), String> {
     let mut args = vec!["show", "--no-pager", PROPERTIES, "--"];
     args.extend(UNITS);
-    let output = systemctl(ctx, &args, "systemctl show")?;
+    let output = systemctl(ctx, &args, MAX_OUTPUT, "systemctl show")?;
+    let output = utf8(output, "systemctl show")?;
     let units = parse_show(&output)?;
     // The templates serve single connections and are installed beside the service: only the service says how
     // the sshd that listens is started. A masked one starts nothing.
@@ -90,16 +110,93 @@ pub fn check(ctx: &Ctx) -> Result<(), String> {
     let masked = units[0].one("LoadState") == Some("masked");
     units
         .iter()
-        .try_for_each(|unit| check_unit(ctx, unit, masked))
+        .try_for_each(|unit| check_unit(ctx, unit, masked))?;
+    // Another service's command may be no UTF-8, which is no reason to give up.
+    let services = systemctl(ctx, EVERY_SERVICE, MAX_SERVICES, "systemctl show")?;
+    match other_unit(&String::from_utf8_lossy(&services), &units) {
+        Ok(None) => Ok(()),
+        Ok(Some(id)) => Err(format!(
+            "another unit starts sshd: {}",
+            crate::logging::sanitize(&id, 100)
+        )),
+        Err(()) => Err(
+            "how sshd is started is not known: systemctl show did not describe the services".into(),
+        ),
+    }
 }
 
-fn systemctl(ctx: &Ctx, args: &[&str], what: &str) -> Result<String, String> {
+/// The first service in `systemctl show` of all of them, by name, that starts an sshd and is none of `packaged`, which
+/// have been checked. A template stands for its instances, whose names can hold a client's address.
+fn other_unit(output: &str, packaged: &[Unit]) -> Result<Option<String>, ()> {
+    let lines: Vec<&str> = output.lines().collect();
+    let ids: Vec<(usize, &str)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(at, line)| Some((at, line.strip_prefix("Id=")?)))
+        .collect();
+    // systemd 259 prints the name before the command and 257 after it. Nothing else tells whose line it is when an
+    // argument holds an empty line.
+    let id_first = output.split("\n\n").find_map(|block| {
+        let id = block.lines().position(|line| line.starts_with("Id="))?;
+        let command = block
+            .lines()
+            .position(|line| line.starts_with("ExecStart="))?;
+        Some(id < command)
+    });
+    let id_first = id_first.ok_or(())?;
+    let mut found = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        if !runs_sshd(line) {
+            continue;
+        }
+        let next = ids.partition_point(|(id_at, _)| *id_at < at);
+        let id = match id_first {
+            true => next.checked_sub(1).and_then(|last| ids.get(last)),
+            false => ids.get(next),
+        };
+        let (_, id) = id.ok_or(())?;
+        let known = packaged.iter().any(|unit| {
+            let checked = unit.one("Id").unwrap_or_default();
+            checked == *id
+                || (checked.contains(INSTANCE)
+                    && template(checked) == template(id)
+                    && unit.one("ExecStart").and_then(arguments)
+                        == line.strip_prefix("ExecStart=").and_then(arguments))
+        });
+        if !known {
+            found.push(template(id));
+        }
+    }
+    Ok(found.into_iter().min())
+}
+
+/// `sshd@.service` for `sshd@1-2.service`; any other name as it is.
+fn template(id: &str) -> String {
+    match (id.split_once('@'), id.rsplit_once('.')) {
+        (Some((name, _)), Some((_, suffix))) => format!("{name}@.{suffix}"),
+        _ => id.to_owned(),
+    }
+}
+
+/// Whether a line of a command has the full path of an sshd in it.
+fn runs_sshd(line: &str) -> bool {
+    line.split(|c: char| c.is_whitespace() || "'\"`;&|(){}=,".contains(c))
+        .any(|word| {
+            word.starts_with('/')
+                && word.ends_with("/sshd")
+                && !NOT_PROGRAMS.iter().any(|dir| within(word, dir))
+        })
+}
+
+fn systemctl(ctx: &Ctx, args: &[&str], max_output: usize, what: &str) -> Result<Vec<u8>, String> {
     let mut command = Command::new(systemd::PROGRAMS, args);
     command.timeout = systemd::TIMEOUT;
-    command.max_output = MAX_OUTPUT;
-    let output = ctx
-        .run(command)
-        .map_err(|e| format!("how sshd is started is not known: {}", e.reason(what)))?;
+    command.max_output = max_output;
+    ctx.run(command)
+        .map_err(|e| format!("how sshd is started is not known: {}", e.reason(what)))
+}
+
+fn utf8(output: Vec<u8>, what: &str) -> Result<String, String> {
     String::from_utf8(output).map_err(|_| {
         format!("how sshd is started is not known: {what} printed something that is not UTF-8")
     })
@@ -209,16 +306,22 @@ fn all_harmless(value: &str) -> bool {
     true
 }
 
-/// The words after the program in `{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D $SSHD_OPTS ;
-/// ignore_errors=no ; ... }`, or `None` when it is not one command that runs sshd. systemd prints the
-/// arguments unquoted, so a word may be part of one: it is then no word the caller allows.
-fn command_line(value: &str) -> Option<impl Iterator<Item = &str>> {
+/// The program and the arguments, both as systemd prints them, without what it adds of the last run.
+fn arguments(value: &str) -> Option<(&str, &str)> {
     let (path, rest) = value
         .strip_prefix("{ path=")?
         .strip_suffix(" }")?
         .split_once(" ; argv[]=")?;
     // The last one: an argument that holds the same text stays among the words.
     let (arguments, _) = rest.rsplit_once(" ; ignore_errors=")?;
+    Some((path, arguments))
+}
+
+/// The words after the program in `{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D $SSHD_OPTS ;
+/// ignore_errors=no ; ... }`, or `None` when it is not one command that runs sshd. systemd prints the
+/// arguments unquoted, so a word may be part of one: it is then no word the caller allows.
+fn command_line(value: &str) -> Option<impl Iterator<Item = &str>> {
+    let (path, arguments) = arguments(value)?;
     let mut words = arguments.split_ascii_whitespace();
     (sshd::PROGRAMS.contains(&path) && words.next() == Some(path)).then_some(words)
 }
@@ -315,8 +418,10 @@ fn check_variable(ctx: &Ctx, unit: &Unit, id: &str, name: &str) -> Result<(), St
     let manager = systemctl(
         ctx,
         &["show-environment", "--no-pager"],
+        MAX_OUTPUT,
         "systemctl show-environment",
     )?;
+    let manager = utf8(manager, "systemctl show-environment")?;
     let place = "systemd's own environment";
     match in_environment(manager.lines(), name) {
         Some(Some(false)) => Err(outside(&format!("{name} in {place}"))),
@@ -477,8 +582,12 @@ mod tests {
     fn a_stock_host_has_no_options() {
         for host in both() {
             assert_eq!(result(&host), Ok(()));
-            // One question to systemd, and the file that it names, once for each unit that has it.
-            let log = host.log();
+            // Two questions to systemd, and the file that the first names, once for each unit that has it.
+            let mut log = host.log();
+            assert_eq!(
+                log.pop().unwrap(),
+                "run /usr/bin/systemctl show --no-pager --property=Id,ExecStart -- *.service"
+            );
             assert!(log[0].starts_with("run /usr/bin/systemctl show --no-pager --property=Id,LoadState,ExecStart,Environment,EnvironmentFiles,PassEnvironment -- ssh.service "));
             assert!(
                 log[1..].iter().all(|e| e == "read /etc/default/ssh"),
@@ -961,6 +1070,153 @@ mod tests {
         assert_eq!(
             result(&host),
             options_from("the command line of sshd@.service")
+        );
+    }
+
+    fn another(id: &str) -> Result<(), String> {
+        Err(format!("another unit starts sshd: {id}"))
+    }
+
+    #[test]
+    fn an_sshd_that_another_unit_starts() {
+        for command in [
+            // Whatever its options, and also none that matters: its configuration may be another.
+            "/usr/sbin/sshd -D",
+            "/usr/sbin/sshd -D -o Banner=hunter2 -f /etc/ssh/other",
+            "/opt/openssh/sbin/sshd -D",
+            "/opt/sshd/sshd -D",
+            "/bin/sh -c exec /usr/sbin/sshd -D -o Banner=hunter2",
+            "/bin/sh -c mkdir -p /run/sshd; /usr/sbin/sshd -D",
+            "/bin/sh -c PORT=2222;/usr/sbin/sshd -D",
+            "/usr/bin/env -i /usr/local/sbin/sshd",
+            "/usr/sbin/ip netns exec blue /usr/sbin/sshd -D",
+            "/bin/sh -c '/usr/sbin/sshd' -D",
+            "/bin/sh -c first\n\n/usr/sbin/sshd -D",
+            "/bin/sh -c first\n\nExecStart=\n/usr/sbin/sshd -D\n\nlast",
+        ] {
+            for host in both() {
+                let host = host.with_service("tunnel.service", command);
+                assert_eq!(result(&host), another("tunnel.service"), "{command}");
+            }
+        }
+        for command in [
+            "/usr/bin/ssh-keygen -A",
+            "/usr/bin/tool /etc/pam.d/sshd /etc/fail2ban/filter.d/sshd /var/lib/sshd",
+            "/usr/bin/mkdir -p /run/sshd",
+            "/usr/bin/logger -t sshd sshd",
+            "/usr/sbin/sshd-keygen",
+            "/usr/sbin/mysshd",
+            "/usr/lib/openssh/sshd-session",
+            "etc/sshd",
+        ] {
+            for host in both() {
+                let host = host.with_service("other.service", command);
+                assert_eq!(result(&host), Ok(()), "{command}");
+            }
+        }
+        // The first by name, whatever the order of the answer; an instance's own name is left out.
+        for host in both() {
+            let host = host
+                .with_service("b.service", "/usr/sbin/sshd -D")
+                .with_service("a@192.0.2.7.service", "/usr/sbin/sshd -i")
+                .with_service("c.service", "/usr/sbin/sshd -D");
+            assert_eq!(result(&host), another("a@.service"));
+        }
+    }
+
+    #[test]
+    fn another_sshd_makes_every_ssh_fact_unreadable() {
+        let manifest = server_manifest_parsed();
+        for host in both() {
+            let host =
+                host.with_service("tunnel.service", "/usr/sbin/sshd -D -o PermitRootLogin=yes");
+            let facts = collect(&host, &manifest);
+            let ssh = facts.iter().filter(|(key, _)| key.starts_with("sshd."));
+            let reasons: Vec<_> = ssh.map(|(_, fact)| fact.clone()).collect();
+            assert_eq!(
+                reasons,
+                vec![Fact::Unreadable("another unit starts sshd: tunnel.service".into()); 20]
+            );
+        }
+    }
+
+    #[test]
+    fn an_sshd_for_one_connection_is_its_templates() {
+        type Stock = fn() -> FakeHost;
+        let hosts: [(Stock, &str); 2] = [
+            (FakeHost::debian13, ""),
+            (
+                FakeHost::ubuntu2604,
+                " -o AuthorizedKeysFile ${CREDENTIALS_DIRECTORY}/ssh.ephemeral-authorized_keys-all .ssh/authorized_keys",
+            ),
+        ];
+        for (host, options) in hosts {
+            let stock = format!("/usr/sbin/sshd -i $SSHD_OPTS{options}");
+            let host = || {
+                host()
+                    .with_service("sshd@0-192.0.2.1:22-192.0.2.7:50000.service", &stock)
+                    .with_service("sshd@1-4711-0.service", &stock)
+            };
+            assert_eq!(result(&host()), Ok(()));
+            // Another template with the same command, and an instance with a command of its own.
+            for (id, command) in [
+                ("tunnel@1.service", stock.clone()),
+                ("sshd@2.service", format!("{stock} -o Banner=x")),
+                ("sshd@2.service", "/opt/sshd -i $SSHD_OPTS".to_owned()),
+                ("ssh@2.service", stock.clone()),
+            ] {
+                let host = host().with_service(id, &command);
+                assert_eq!(result(&host), another(&template(id)), "{id} {command}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_masked_ssh_service_beside_another_sshd() {
+        for host in both() {
+            let host = host
+                .with_ssh_command(
+                    "Id=ssh.service\nLoadState=loaded",
+                    "Id=ssh.service\nLoadState=masked",
+                )
+                .with_service("tunnel.service", "/usr/sbin/sshd -D");
+            assert_eq!(result(&host), another("tunnel.service"));
+        }
+    }
+
+    #[test]
+    fn services_that_cannot_be_read() {
+        let services =
+            |output| result(&FakeHost::debian13().with_output("systemctl show *.service", output));
+        for output in [
+            "",
+            "Id=a.service\n\nId=b.service\n",
+            "ExecStart={ path=/a }\n",
+        ] {
+            assert_eq!(
+                services(Ok(output.into())),
+                Err("how sshd is started is not known: systemctl show did not describe the services".into()),
+                "{output:?}"
+            );
+        }
+        // The name of the unit that starts sshd was cut off.
+        assert!(
+            services(Ok(
+                b"ExecStart={ path=/a }\nId=a.service\n\nExecStart={ path=/sshd }\n".to_vec()
+            ))
+            .is_err()
+        );
+        assert!(
+            services(Err(RunError::OutOfTime))
+                .unwrap_err()
+                .starts_with("how sshd is started is not known: ")
+        );
+        // Bytes that are no text, in a command that has nothing to do with sshd.
+        assert_eq!(
+            services(Ok(
+                b"ExecStart={ path=/a ; argv[]=/a \xff }\nId=a.service\n".to_vec()
+            )),
+            Ok(())
         );
     }
 

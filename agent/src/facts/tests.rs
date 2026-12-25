@@ -354,6 +354,7 @@ fn readers_run_only_their_own_fixed_commands() {
         "/usr/bin/dpkg-query --show --showformat=",
         "/usr/bin/systemctl show --no-pager --property=LoadState,ActiveState,UnitFileState -- ",
         "/usr/bin/systemctl show --no-pager --property=Id,LoadState,ExecStart,Environment,EnvironmentFiles,PassEnvironment -- ssh.service sshd.service ssh@fleet-agent.service sshd@fleet-agent.service",
+        "/usr/bin/systemctl show --no-pager --property=Id,ExecStart -- *.service",
         "/usr/bin/systemctl list-units --type=service --state=running --plain --no-legend --no-pager --full",
         "/usr/bin/systemctl list-unit-files --type=service --state=enabled --plain --no-legend --no-pager --full",
     ];
