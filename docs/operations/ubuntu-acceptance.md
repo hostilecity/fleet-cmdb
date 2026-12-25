@@ -1,183 +1,165 @@
 # Runbook: turn on Ubuntu 26.04 LTS and check it
 
-For the owner. Everything to do by hand to configure Ubuntu support and to gather the evidence for acceptance ([#393](https://github.com/hostilecity/fleet-security/issues/393), [UB-ACCEPT](../backlog/specs/ub-accept.md)). Do the steps in order. Each says what you should see, and what to do if you don't. The [table at the end](#which-step-shows-what) maps AC-4.1 to AC-4.6 to steps. Only you accept.
+For the owner: the manual steps to configure Ubuntu support and collect the evidence for [#393](https://github.com/hostilecity/fleet-security/issues/393). Do them in order. Only you accept ([UB-ACCEPT](../backlog/specs/ub-accept.md)).
 
-**What you can do today:** steps 1 to 6. Steps 7 to 17 need a VM from op-works' Ubuntu image, which is not built yet. Step 14 also needs agent 0.2.1, which is not released yet; it says what you can try before.
-
-| Name here | Yours |
+| When | Steps |
 |---|---|
-| `fleet.example.lan` | The dashboard |
-| `fleet-vm.example.lan`, `192.0.2.10` | The server VM: the agent hostname and its address |
-| `ub-a.example.lan` | Ubuntu VM A, from the op-works image. You keep it as built |
-| `ub-b.example.lan` | Ubuntu VM B, from the same image. You break it on purpose, then delete it |
-| `ub-c.example.lan` | Ubuntu VM C, from the same image, for Ubuntu Pro. Delete it afterwards |
-| `ub-2610.example.lan` | A VM from Ubuntu's own 26.10 server image. Delete it afterwards |
-| `deb-x.example.lan` | A Debian 13 VM you can throw away, enrolled |
+| **Possible today** | 1 to 5; the Debian rehearsal in 14; the Debian half of 17 |
+| **Waits for op-works' Ubuntu image** | 6 to 13, 15, 16 and the rest of 17 |
+| **Waits for the image and agent 0.2.1** | 14 on Ubuntu |
+| **May not be possible** | The expired Pro contract in 16 |
 
-"On the server" means a shell on the server VM as the deploy user. "Code" means the 6 digits from your authenticator app.
+| VM | What it is |
+|---|---|
+| **A** | From the op-works image. You keep it |
+| **B**, **C** | From the same image. You change them, then delete them. C is for Ubuntu Pro |
+| **D** | A Debian 13 VM to throw away, enrolled |
+| **E** | Ubuntu's own 26.10 server image, to throw away |
 
-**Asking for a report:** a host sends its reports every 6 hours. To get one now, open the host and choose **Request fresh config report** on its **Configuration** tab, or **Request fresh package report** on its **Packages** tab. It arrives in about a minute. Each can be asked for once every 5 minutes.
-
-**Evidence:** make one folder per criterion, and save the pages and outputs the steps name. Before you share any of it, take out real hostnames and addresses.
+- "On the server" is a shell on the server VM. "Code" is from your authenticator app.
+- **A fresh report:** the host's **Configuration** or **Packages** tab, **Request fresh … report**. About a minute; once every 5 minutes each.
+- **Evidence:** #393 is public. **Paste text, not screenshots.** Paste only what a step marks **Evidence**. Replace hostnames, addresses and your name. Never paste a machine ID, an approval link or code, your email address ("Signed in as …") or a page header.
 
 ## The server
 
 ### 1. Note where you start
 
-1. On the server: `docker exec fleet-cmdb curl -s http://localhost:3000/health`
-2. In the dashboard, save the **Risk**, **Compliance** and **Data sources** pages, and the **Configuration** and **Vulnerabilities** tabs of one Debian host. Step 18 compares with them.
-3. Check that **Settings > Your second factor** is set up.
+On the server: `docker exec fleet-cmdb curl -s http://localhost:3000/health`. In the dashboard, save the **Risk** and **Compliance** pages and one Debian host's **Configuration** tab, for step 18.
 
-**You should see** `"status":"ok"`, and on the **Agents** page release 0.2.0.
-**If not:** [health-and-jobs.md](health-and-jobs.md#get-health) says what each check means. `failed_jobs` can be the Ubuntu download itself: its address is set by default, so it has been failing every 6 hours if the firewall blocks it. Step 3 fixes that, and the check clears 24 hours after the last failure.
+**See:** `"status":"ok"`, and release 0.2.0 on the **Agents** page.
+**Otherwise:** [health-and-jobs.md](health-and-jobs.md#get-health). `failed_jobs` can be the Ubuntu download failing at the firewall. Step 3 fixes that, and the check clears a day later.
 
-### 2. Give the background jobs a container of their own
+### 2. Give background jobs their own container
 
-Do this **before** the firewall rule. The Ubuntu import is the largest job there is. Inside the app container, an import that runs out of memory takes the dashboard down with it.
+Do this before step 3: imports start by themselves once the firewall is open, and a large one could take the dashboard down.
 
-1. In GitHub: **Settings > Environments > production > Environment variables**. Add `FLEET_JOBS_CONTAINER` with the value `true`.
-2. **Actions > Deploy > Run workflow**, on `main`. Wait until it is green.
-3. On the server, set the memory limit and read it back:
+1. In GitHub, **Settings > Environments > production**, add the variable `FLEET_JOBS_CONTAINER` = `true`. Then **Actions > Deploy > Run workflow** on `main`.
+2. On the server, now and **after every deploy**, which resets the limit:
 
    ```sh
    docker update --memory 1536m --memory-swap 1536m fleet-cmdb-jobs
    docker inspect -f '{{.HostConfig.Memory}}' fleet-cmdb-jobs
    ```
 
-**You should see** `1610612736`, and both `fleet-cmdb` and `fleet-cmdb-jobs` in `docker ps`.
-**If not:** when the deploy says the workers did not start, read `docker logs fleet-cmdb-jobs`. To go back, set the variable to `false` and run Deploy again.
-
-**The limit is lost at every deploy,** because the container is made anew, and every merge to `main` deploys. No setting keeps it today. Run step 2.3 again after every deploy.
+**See:** `1610612736`.
+**Otherwise:** `docker logs fleet-cmdb-jobs`. To go back, set the variable to `false` and deploy.
 
 ### 3. Let the server reach Canonical
 
-The server needs HTTPS to one new host, `security-metadata.canonical.com`. No VM needs it.
-
-1. In OPNsense, **Firewall > Aliases**: add an alias of type **Host(s)**, for example `fleet_ubuntu_feeds`, with the content `security-metadata.canonical.com`. Save and apply.
-2. Allow the server VM (`192.0.2.10`) to reach that alias on TCP 443, above any rule that blocks it. **If op-works manages your firewall rules,** add this as outbound access of the server's VM in op-works. Otherwise add it under **Firewall > Rules**, on the server VM's interface, and apply.
+1. OPNsense, **Firewall > Aliases**: a **Host(s)** alias with `security-metadata.canonical.com`.
+2. Allow the server VM to reach that alias on TCP 443, in op-works if it manages your rules, otherwise under **Firewall > Rules**. If the server can already reach the whole web, skip this.
 3. On the server:
 
    ```sh
    docker exec fleet-cmdb-jobs curl -sSI --max-time 20 https://security-metadata.canonical.com/osv/osv-all.tar.xz | head -n 1
    ```
 
-**You should see** a line with `200`.
-**If not:** `Could not resolve host` is DNS. A timeout is the firewall: look for the server's address in OPNsense's live log. If the server may already reach the whole web, you need no rule.
+**See:** `200`.
+**Otherwise:** "Could not resolve host" is DNS; a timeout is the firewall.
 
-### 4. First import of Ubuntu's advisories
+### 4. Import Ubuntu's advisories
 
-There is nothing to turn on: both Ubuntu addresses are set by default.
+The feeds are on by default. **Data sources > Ubuntu advisories (Canonical OSV) > Refresh now**. It takes several minutes.
 
-1. On the server: `docker exec fleet-cmdb bin/rails advisories:status`. The line "Ubuntu feed" must say `from security-metadata.canonical.com/…`. If it says "turned off", take `FLEET_UBUNTU_ADVISORY_FEED_URL` and `FLEET_UBUNTU_TRIAGE_URL` out of the variable `FLEET_EXTRA_SETTINGS` and deploy.
-2. In the dashboard: **Data sources**, the panel **Ubuntu advisories (Canonical OSV)**, **Refresh now**, and confirm. It takes several minutes.
-
-**You should see,** on **Data sources**:
-
-- under **Freshness**, `Ubuntu:26.04:LTS` and `Ubuntu:Pro:26.04:LTS`, both **Fresh**;
-- on the panel, "Last full import" with more than 20,000 advisories, 0 malformed and 0 oversized;
-- no red notice that records "could not be read".
-
-**Ubuntu's triage stays empty for now.** It downloads nothing until an Ubuntu host has reported. Step 9 fetches it.
-
-**If not:** **Recent imports** gives the reason. For a job that stopped without one, run `docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' fleet-cmdb-jobs` and read `docker logs fleet-cmdb-jobs`.
+**See:** `Ubuntu:26.04:LTS` and `Ubuntu:Pro:26.04:LTS` **Fresh**, over 20,000 advisories, 0 malformed, 0 oversized. Ubuntu's triage stays empty until step 8. **Evidence:** those lines.
+**Otherwise:** if the panel says that the refresh is off, remove `FLEET_UBUNTU_ADVISORY_FEED_URL` and `FLEET_UBUNTU_TRIAGE_URL` from `FLEET_EXTRA_SETTINGS` and deploy. Else read **Recent imports**, then `docker logs fleet-cmdb-jobs`.
 
 ### 5. Import the CIS-aligned rules
 
-On the server:
+**An import replaces any edit you made to these rules in the dashboard.** So preview first. Copy `debian-13.yml` and `ubuntu-26.04.yml` from `server/config/rules/` in the repository to your computer. For each, **Rules > Import rules file**, tick **Disable rules this file does not list**, **Check file and preview**:
+
+- **Changed** shows what would be replaced. Note any edit of yours, to make it again afterwards.
+- "Outside the platforms this file covers, left enabled:" must list the other distribution's rules, if they are imported already.
+- Choose **Cancel** each time.
+
+Then, on the server:
 
 ```sh
 docker exec fleet-cmdb bin/rails rules:import FILE=config/rules/debian-13.yml
 docker exec fleet-cmdb bin/rails rules:import FILE=config/rules/ubuntu-26.04.yml
 ```
 
-**You should see** for the Ubuntu file `Created: 73` the first time, or `Unchanged: 73` if it was imported before. The Debian file has 71 rules: some may be "Versioned", because their check changed since your last import.
-**If not:** the command names the problem, and nothing was imported.
+**See:** for Ubuntu, `Created: 73`, or `Unchanged: 73` if you had them. If the preview could not show the other file's rules before, preview both again now and **Cancel**. **Evidence:** the command's output and both "left enabled" lines.
+**Otherwise:** the command names the problem, and nothing was imported.
 
-Then check that one file never turns off the other's rules. Copy `server/config/rules/ubuntu-26.04.yml` from the repository to your computer. Choose **Rules > Import rules file**, pick that file, tick **Disable rules this file does not list**, and **Check file and preview**.
-
-**You should see** "Outside the platforms this file covers, left enabled:" and the Debian rules. Save the page, then choose **Cancel**. Nothing was changed.
-
-### 6. Make a credential for the operator API
-
-1. **Settings > Service credentials > New service credential**. Name it `Ubuntu acceptance`, tick only `compliance:read` and `hosts:read`, choose 90 days, and enter a code. Copy the secret.
-2. On your computer, get the certificate authority and read one Debian host. The number in the host page's address is its id:
-
-   ```sh
-   curl -fsSLo fleet-server-ca.pem https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/agent-v0.2.0/agent/trust/cloudflare-origin-ecc.pem
-   read -rs SECRET
-   ```
-
-   Paste the secret and press Enter; it is not shown. Then, in the same shell:
-
-   ```sh
-   compliance() {
-     printf 'Authorization: Bearer %s\n' "$SECRET" | curl -sS --cacert fleet-server-ca.pem -H @- "https://fleet-vm.example.lan/api/operator/v1/hosts/$1/compliance" |
-       python3 -c 'import json, sys; d = json.load(sys.stdin); print(json.dumps({"distribution": d["distribution"], "cis": d["cis"]["caveats"], "vulnerabilities": d["vulnerabilities"]["caveats"]}, indent=1))'
-   }
-   compliance 1
-   ```
-
-**You should see** `debian`, `13`, `"in_fleet_profile": true`, and the lists of caveats.
-**If not:** for a certificate error, use `cloudflare-origin-rsa.pem`. A `KeyError` means that the server answered with an error, such as a wrong secret or id.
+The op-works image uses nftables, not ufw. Disable `ubuntu-2604-firewall-ufw` and `ubuntu-2604-ufw-service` on their rule pages.
 
 ## A VM as built
 
-### 7. Build VMs A and B from the op-works image
+### 6. Build A and B from the op-works image
 
-In op-works, create two VMs from its Ubuntu 26.04 image, **without** its fleet agent service: AC-4.1 is about the install command and your approval. On each:
+Create them in op-works **without** its fleet agent service. On each:
 
 ```sh
-. /etc/os-release; echo "$ID $VERSION_ID"; uname -m; timedatectl show -p NTPSynchronized
+. /etc/os-release; echo "$ID $VERSION_ID $(uname -m)"; timedatectl show -p NTPSynchronized
+dpkg-query -W linux-generic; dpkg-query -W snapd
+apt-config dump | grep -E 'Origins-Pattern::|Allowed-Origins::|Automatic-Reboot '
 ```
 
-**You should see** `ubuntu 26.04`, `x86_64` and `NTPSynchronized=yes`.
-**If the image is not there yet,** stop here. A VM from Ubuntu's own cloud image is good for a rehearsal: it enrolls, but it always shows deviations, so it is no evidence for acceptance.
+**See:** `ubuntu 26.04 x86_64`; `NTPSynchronized=yes`; a version of `linux-generic`; no `snapd`; origins with `-security`; `Automatic-Reboot "false"`. The dashboard does not check the last four ([ubuntu-image.md](ubuntu-image.md#the-baseline)). **Evidence:** the output.
+**Otherwise:** the image is wrong. Fix it in op-works and start again.
 
-### 8. Install and approve the agent
+### 7. Install and approve the agent
 
-Do this on both VMs. Follow **Agents > Install an agent**, checking what you paste against [install-agent.md](install-agent.md#install-one-vm-approved-in-the-dashboard). Then open the printed link, compare the code, and choose **Approve**. If the page says that the machine ID matches another host, choose **A new host** and read [VMs cloned from one template](troubleshooting.md#vms-cloned-from-one-template).
+On both: **Agents > Install an agent**, checked against [install-agent.md](install-agent.md#install-one-vm-approved-in-the-dashboard). Open the link, compare the code, **Approve**. If the page finds the same machine ID on another host, choose **A new host** ([why](troubleshooting.md#vms-cloned-from-one-template)).
 
-**You should see** "Done. fleet-agent is installed, enrolled, and running." and the host **Online** within a minute. Save the terminal output and the host page.
-**If not:** the installer says what failed and what to do next.
+**See:** "Done. fleet-agent is installed, enrolled, and running." and **Online**. **Evidence:** that line.
+**Otherwise:** the installer says what to do.
 
-### 9. Fetch Ubuntu's triage
+### 8. Fetch Ubuntu's triage
 
-Now that an Ubuntu host has reported:
+It could not be fetched before a Ubuntu host had reported. Choose **Refresh now** as in step 4. When **Ubuntu Security (VEX)** shows `resolute` as **Fresh**, on the server:
 
-1. **Data sources**, the Ubuntu panel, **Refresh now**. The advisories may say "Not modified". The triage is fetched right after them.
-2. When **Ubuntu Security (VEX)** shows `resolute` as **Fresh**, sort the findings into their buckets now rather than at the daily run (15:37 UTC). On the server:
+```sh
+docker exec fleet-cmdb bin/rails vulnerabilities:triage
+```
 
-   ```sh
-   docker exec fleet-cmdb bin/rails vulnerabilities:triage
-   ```
+**See:** the re-triage on **Data sources** finish. **Evidence:** the `resolute` row.
+**Otherwise:** [health-and-jobs.md](health-and-jobs.md#ubuntu-triage).
 
-**You should see** `resolute` with entries by status and your two hosts, and later the re-triage line on **Data sources** finish.
-**If it is held back,** the panel says why, and [health-and-jobs.md](health-and-jobs.md#ubuntu-triage) what to do.
+### 9. Make a credential for the operator API
 
-### 10. Look at every page for VM A
+**Settings > Service credentials > New service credential**: only `compliance:read`, 90 days. Keep the secret in your password manager until step 18. In each new shell on your computer:
 
-If its **Baseline** panel still says "Not known", ask for a config and a package report and wait a few minutes.
+```sh
+curl -fsSLo fleet-server-ca.pem https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/agent-v0.2.0/agent/trust/cloudflare-origin-ecc.pem
+compliance() {
+  printf 'Authorization: Bearer %s\n' "$SECRET" | curl -sS --cacert fleet-server-ca.pem -H @- "https://fleet-vm.example.lan/api/operator/v1/hosts/$1/compliance" |
+    python3 -c 'import json, sys; d = json.load(sys.stdin); print(json.dumps({"distribution": d["distribution"], "cis": d["cis"]["caveats"], "vulnerabilities": d["vulnerabilities"]["caveats"]}))'
+}
+```
 
-| Page | You should see |
+Then this line alone. Paste the secret once it says `Secret:`.
+
+```sh
+printf 'Secret: '; read -rs SECRET
+```
+
+Run `compliance ID`, with the number from a host page's address.
+
+**See:** its distribution and caveats.
+**Otherwise:** for a certificate error, use `cloudflare-origin-rsa.pem`. A `KeyError` is a wrong secret or id.
+
+### 10. Look at every page for A
+
+First ask for both reports and wait a few minutes.
+
+| Page | See |
 |---|---|
-| Fleet | "Ubuntu 26.04 LTS" under Distribution, with no "Deviates from the baseline" under it. The **Distribution** filter lists either distribution alone |
-| Host, Overview | Distribution "Ubuntu 26.04 LTS in the fleet profile". **Baseline**: "Ubuntu Pro: not attached." and "Matches the op-works baseline (as of …)." |
-| Configuration | Checks that pass and checks that fail, and "71 rules for other systems are not counted or listed here" (more if you added Debian rules). With nftables and no ufw, the two ufw checks fail. "Not readable" only where the setting is absent, such as `UMASK` or `pwquality` |
-| Packages | A count that equals `dpkg-query --show --showformat='${db:Status-Abbrev}\n' \| grep -c '^.i'` on the VM |
-| Vulnerabilities | Findings in four buckets, with Ubuntu's own status beside them. No "Not evaluated", and no notice about the kernel |
-| Compliance | Both distributions counted. The **Distribution** filter works |
-| Risk | **By distribution** has a row for each, with its own data date. This page has no filter |
-| Data sources | Each Ubuntu source with your Ubuntu hosts beside it |
+| Fleet | "Ubuntu 26.04 LTS", without "Deviates from the baseline". The **Distribution** filter works |
+| Overview | "Ubuntu Pro: not attached." and "Matches the op-works baseline (as of …)." |
+| Configuration | "71 rules for other systems", more if you added some. Nothing "not readable" |
+| Packages | The count that `dpkg-query --show --showformat='${db:Status-Abbrev}\n' \| grep -c '^.i'` gives on A |
+| Vulnerabilities | Four buckets, Ubuntu's status beside the findings, no notice about the kernel |
+| Compliance, Risk | Both distributions. Compliance filters by it; Risk has a row for each |
+| A Debian host's Configuration | "73 rules for other systems", and the results of step 1 |
 
-Then run `compliance ID` for VM A (step 6). **You should see** `ubuntu`, `26.04`, `true`, and no `host` caveat from the baseline ([the list](../api/operator/README.md#compliance-get-hostsidcompliance)).
-
-Also open a Debian host's **Configuration** tab: "73 rules for other systems", and the same results as in step 1.
-
-**If the panel shows a deviation,** it names what differs. Fix the image, not the VM: that is op-works' work (#404). A mirror goes into `FLEET_UBUNTU_APT_HOSTS` ([configuration.md](configuration.md#the-baseline)).
+`compliance ID` for A: `ubuntu`, `26.04`, `true`, and no [baseline code](ubuntu-image.md#the-baseline). **Evidence:** the panel's text, both package counts, the pass line, the `compliance` output.
+**Otherwise:** the panel names what differs. Fix the image by [ubuntu-image.md](ubuntu-image.md), not the VM.
 
 ### 11. A finding opens, and an upgrade closes it
 
-On VM A, go back to an older `tar` with a known flaw, and add a package whose fixes are only in Ubuntu Pro:
+On A, go back to an older `tar`, and add a package with fixes only in Ubuntu Pro:
 
 ```sh
 sudo apt-get update
@@ -185,58 +167,51 @@ sudo apt-get install -y --allow-downgrades tar="$(apt-cache madison tar | awk '/
 sudo apt-get install -y imagemagick
 ```
 
-1. Ask for a package report. **You should see,** on **Vulnerabilities**, `tar` under **Fix available** with `USN-8477-1` among its findings. You should also see the line "Pro-only fix: N", whose findings are in **Needs attention** and never in Fix available. Save the page.
-2. Allow the update task on this VM. Add this to `/etc/fleet-agent/config.toml`, then run `sudo fleet-agent check-config && sudo systemctl restart fleet-agent`:
+Ask for a package report. **See,** on **Vulnerabilities**: `tar` with `USN-8477-1` in **Fix available**; "Pro-only fix: N", in **Needs attention**. **Evidence:** both lines.
 
-   ```toml
-   [tasks]
-   enabled = ["refresh_reports", "apply_package_updates"]
-   ```
+Allow the update task: add this to `/etc/fleet-agent/config.toml`, then `sudo fleet-agent check-config && sudo systemctl restart fleet-agent`.
 
-3. A minute later: **Tasks > New task**, **Apply package updates**, pick VM A, confirm with a code.
+```toml
+[tasks]
+enabled = ["refresh_reports", "apply_package_updates"]
+```
 
-**You should see** the task **Succeeded**, and a few minutes later the `tar` findings under **Resolved**. Save both.
-**If `tar` was already upgraded,** the VM's own daily update got there first: start again. **If a task type is not offered,** the host's **Tasks** tab says what the VM allows. For anything else, see [Package updates succeed, but vulnerabilities stay open](troubleshooting.md#package-updates-succeed-but-vulnerabilities-stay-open).
+After a minute, **Tasks > New task > Apply package updates** on A.
 
-When you have saved the pages, remove the test package: `sudo apt-get purge -y --autoremove imagemagick`.
+**See:** **Succeeded**, then `tar` under **Resolved**. **Evidence:** both.
+**Otherwise:** if the VM's daily update got there first, start again. Else see [troubleshooting.md](troubleshooting.md#package-updates-succeed-but-vulnerabilities-stay-open).
+
+Afterwards: `sudo apt-get purge -y --autoremove imagemagick`.
 
 ## A VM that deviates
 
-### 12. Break VM B on purpose
-
-To try one deviation alone, run the first block only.
+### 12. Break B on purpose
 
 ```sh
-# needrestart back in Ubuntu's default mode
-sudo grep -rlF 'nrconf{restart}' /etc/needrestart/conf.d | xargs -r sudo rm
-```
-
-```sh
-# automatic updates off
-sudo systemctl disable --now apt-daily-upgrade.timer
-# the proposed suite on
-echo 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu resolute-proposed main' | sudo tee /etc/apt/sources.list.d/proposed.list
-# snaps: first take out the rule that keeps snapd away
-sudo grep -rl snapd /etc/apt/preferences.d | xargs -r sudo rm
+sudo grep -rlF 'nrconf{restart}' /etc/needrestart/conf.d | xargs -r sudo rm      # needrestart's default mode
+sudo systemctl disable --now apt-daily-upgrade.timer                             # automatic updates off
+for suite in proposed backports; do
+  echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu resolute-$suite main"
+done | sudo tee /etc/apt/sources.list.d/outside.list
+sudo grep -rl snapd /etc/apt/preferences.d | xargs -r sudo rm                    # the pin that keeps snapd away
 sudo apt-get update && sudo apt-get install -y snapd && sudo snap install hello-world
 ```
 
-Ask for a config report. **You should see** on VM B's **Baseline** panel:
+Ask for a config report. **See,** on the **Baseline** panel and in `compliance ID`:
 
 | Text | Code |
 |---|---|
 | "needrestart is not in list mode (effective mode: ubuntu_auto)." | `needrestart_not_list` |
 | "Automatic security updates are off." | `auto_updates_off` |
-| "Package sources outside the baseline (1 entry)." with `archive.ubuntu.com resolute-proposed main` | `apt_sources_outside_baseline` |
-| "3 snaps installed." (`hello-world` brings two more) | `snaps_installed` |
+| "Package sources outside the baseline (2 entries)." | `apt_sources_outside_baseline` |
+| "3 snaps installed." | `snaps_installed` |
 
-The fleet list says "Deviates from the baseline" under its distribution, and the filter **Baseline > Deviates or not known** lists it. `compliance ID` for VM B lists the four codes. Save all three.
-
-**If a snap cannot be installed,** the VM cannot reach Canonical's snap store. Allow it for this VM, or leave the snap out and note it.
+The fleet list says "Deviates from the baseline". **Evidence:** the panel's text and the `compliance` output.
+**Otherwise:** a snap that does not install means that B cannot reach the snap store. Allow it, or leave it out and say so.
 
 ### 13. Package updates, and the reboot notice
 
-VM B is now in needrestart's default mode, which is what AC-4.5 asks for. Real updates seldom need a reboot on the day you test, so this uses small test packages, the ones the VM tests use. On VM B, as root (`sudo -i`):
+This uses the VM tests' small packages, since a real update seldom needs a reboot that day. On B, run `sudo -i`, then:
 
 ```sh
 cd /root && curl -fsSLO https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/agent-v0.2.0/agent/scripts/vm-test-packages.sh
@@ -251,35 +226,25 @@ p publish fvt-demo_1.1_all.deb fvt-lib_1.1_all.deb fvt-held_1.1_all.deb fvt-phas
 echo 'deb [trusted=yes] file:/srv/fvt/repo ./' > /etc/apt/sources.list.d/fvt.list
 printf '%s\n' '[Service]' 'ExecStart=/usr/libexec/fvt-loadlib /usr/lib/fvt/libfvt-lib.so.1' > /etc/systemd/system/fvt-loadlib.service
 systemctl daemon-reload && systemctl start fvt-loadlib
-systemctl show -p MainPID fvt-loadlib; cat /proc/sys/kernel/random/boot_id
+systemctl show -p MainPID fvt-loadlib; uptime -s
 ```
 
-Allow the update task on VM B as in step 11.2, then run **Apply package updates** on it.
+Allow the update task on B as in step 11 and run it.
 
-**You should see** on the task's page:
+**See,** on the task's page: **Succeeded**; "Reboot required."; `fvt-loadlib.service` under "Services using old libraries"; `fvt-held` and `fvt-phased (phased)` under "Held back". The block's last line prints the same as before. **Work remaining** on **Vulnerabilities** lists a reboot. **Evidence:** those lines and both outputs.
+**Otherwise:** if it failed at `apt-get update`, run that on B and fix what it names.
 
-- **Succeeded**, with "Reboot required. The task never reboots; reboot … when it suits you.";
-- "Services using old libraries" with `fvt-loadlib.service`;
-- "Held back" with `fvt-held` and `fvt-phased (phased)`.
-
-On the VM, run the block's last line again: the PID and the boot id are the same as before. On the host's **Vulnerabilities** tab, **Work remaining** lists a reboot, and the **Tasks** tab says that a reboot is required.
-
-Then run `reboot`. Once the VM is back and has sent a package report, the reboot is gone from **Work remaining**, unless a new kernel asks for one too.
-
-**If the task fails at `apt-get update`,** one of the VM's package sources does not answer: run `apt-get update` on the VM and fix what it names. Save the task page and the two outputs.
+Run `reboot`. After the next package report, the reboot is gone, unless a new kernel needs one too.
 
 ### 14. An agent update, and a forced rollback
 
-**Before 0.2.1 exists,** an Ubuntu VM can't be updated: earlier installers refuse Ubuntu, so 0.2.0 is the first version it can have. What you can test today is the same procedure on Debian. That rehearses the server and the commands below, but it is no evidence for AC-4.5, which asks for Ubuntu:
+> **A rollout does not stop at the VM you picked.** 30 minutes after it confirms, every other host on an older version is updated too. Once your VM shows "Confirmed", choose **Halt** or **Cancel rollout** before then.
 
-1. On a fresh `deb-x`, install the older release from the install page with `?version=0.1.1` at the end of its address. If the page is not found, import 0.1.1 on the **Agents** page first. The commands below also need `nft`: `sudo apt-get install -y nftables`.
-2. Do both parts below on `deb-x` instead of VM B, with 0.2.0 instead of 0.2.1: first the rollback to 0.1.1, then the update.
+**Rehearsal, today, on D.** Install 0.1.1 on it: add `?version=0.1.1` to the install page's address, after importing 0.1.1 on **Agents** if needed. Run `sudo apt-get install -y nftables`. Then do both parts with D and 0.2.0. The warning above holds here too. This is no evidence for AC-4.5, which needs Ubuntu.
 
-The VM tests also run updates and rollbacks on Ubuntu for every change to the agent (scenarios 301 to 308).
+**For acceptance, on B:** import 0.2.1, before it goes to any other host. Agents before 0.2.0 refuse Ubuntu, so there is no earlier update to test.
 
-**When 0.2.1 is released,** do both parts on VM B, **before** you roll 0.2.1 out to the other VMs. Import it on the **Agents** page first ([upgrades.md](upgrades.md#rename-the-github-repository), item 8).
-
-**The rollback first.** On VM B as root, start this. It waits, then cuts the VM off from the server for 7 minutes at the moment the new version is put in place:
+**Part 1, the rollback.** On the VM as root. It waits, then cuts the VM off for 7 minutes as the new version starts:
 
 ```sh
 grep -m1 'switched `current`' <(journalctl -fu fleet-agent-update -n0) &&
@@ -287,143 +252,137 @@ grep -m1 'switched `current`' <(journalctl -fu fleet-agent-update -n0) &&
   sleep 420; nft delete table inet fvt_block
 ```
 
-On the **Agents** page, start a rollout of 0.2.1 with **only VM B** as the canary.
+On **Agents**, start a rollout with **only this VM** as the canary.
 
-**You should see,** after 5 minutes, the VM go back to 0.2.0 (`fleet-agent --version`). Once the block ends, the rollout is **halted** and VM B shows **Rolled back**, with "no acknowledged heartbeat from the new version within 300 seconds of the switch". No other VM was offered the release. Choose **Cancel rollout**.
+**See:** within 10 minutes, the rollout **halted**, the VM **Rolled back** with "no acknowledged heartbeat from the new version within 300 seconds of the switch", and `fleet-agent --version` with the old version. Choose **Cancel rollout**. **Evidence:** the reason and the version.
+**Otherwise:** if it says "Confirmed", the block came too late. **Choose Cancel rollout within 30 minutes.** There is no newer release to try again with, so note it.
 
-**Then the update.** Start the same rollout again with VM B alone, without the block. **You should see** "Confirmed on 0.2.1". Go on from there as [upgrades.md](upgrades.md#rename-the-github-repository) says for the other VMs.
+**Part 2, the update.** Start the same rollout without the block.
 
-**Two fixes are to be part of 0.2.1,** and neither is built yet: a libc6 upgrade made before the agent's first run in a boot ([#502](https://github.com/hostilecity/fleet-security/issues/502)), and an sshd that another unit starts ([#506](https://github.com/hostilecity/fleet-security/issues/506)). Once 0.2.1 is on VM B, check what the release says about them. Until then, don't expect either to be reported.
-
-**If VM B confirms in the first run,** the block came too late, and there is no newer release to try with. Note it: the VM tests force the same rollback on Ubuntu (scenarios 301 to 306).
+**See:** "Confirmed on" the new version. **Choose Halt within 30 minutes.** Later, **Resume** updates the other hosts ([upgrades.md](upgrades.md#rename-the-github-repository), item 8). **Evidence:** the "Confirmed" line.
+**Otherwise:** [troubleshooting.md](troubleshooting.md#an-update-was-rolled-back).
 
 ### 15. Releases outside the profile
 
-**A clean 26.10 VM.** On `ub-2610`, follow the install page to its last step, the installer. **You should see** it refuse, naming Ubuntu 26.10 and saying "fleet-agent supports Debian 13 and Ubuntu 26.04 LTS on x86_64". Then:
+**E, a clean 26.10.** Follow the install page to the installer, then run `ls -d /etc/fleet-agent /usr/lib/fleet-agent /var/lib/fleet-agent`.
+
+**See:** a refusal that names Ubuntu 26.10, and none of the three folders. **Evidence:** both outputs.
+
+**B, upgraded in place.** This is B's last use.
 
 ```sh
-ls -d /etc/fleet-agent /usr/lib/fleet-agent /var/lib/fleet-agent; systemctl status fleet-agent
-```
-
-None of them exists. Save both outputs.
-
-**VM B, upgraded in place.** This is the last use of VM B, and it takes a while. If op-works removed the upgrade tool, install `ubuntu-release-upgrader-core` first.
-
-```sh
+sudo rm -f /etc/apt/sources.list.d/fvt.list /etc/apt/sources.list.d/outside.list
+sudo apt-get update && sudo apt-get install -y ubuntu-release-upgrader-core && sudo apt-get full-upgrade -y
 sudo sed -i 's/^Prompt=.*/Prompt=normal/' /etc/update-manager/release-upgrades
-sudo rm -f /etc/apt/sources.list.d/fvt.list /etc/apt/sources.list.d/proposed.list
-sudo apt-get update && sudo apt-get full-upgrade -y && sudo reboot
-sudo do-release-upgrade     # after the reboot
+sudo reboot
 ```
 
-Once it runs 26.10, add `restart_service` to `enabled` and `allowed_services = ["fvt-loadlib.service"]` under it in `/etc/fleet-agent/config.toml`, restart the agent, and add the same service under **Settings > Tasks**. Then run **Apply package updates** and **Restart a service** on it.
+Then `sudo do-release-upgrade`. On 26.10, add `"restart_service"` to `enabled` and the line `allowed_services = ["fvt-loadlib.service"]`, and restart the agent. Add that service under **Settings > Tasks**. Run **Apply package updates** and **Restart a service** on B.
 
-**You should see:**
-
-- both tasks **Refused**, "outside the fleet profile", `not_in_fleet_profile`, nothing ran;
-- its reports still arriving;
-- "Ubuntu 26.10: not in the fleet profile" in the fleet list;
-- `compliance ID` with `"in_fleet_profile": false`.
-
-Remove the service from **Settings > Tasks** again.
+**See:** both **Refused**, `not_in_fleet_profile`; "Ubuntu 26.10: not in the fleet profile" on the fleet list; reports still arriving; `"in_fleet_profile": false`. **Evidence:** those. Remove the service from **Settings > Tasks**.
+**Otherwise:** if no new release is found, B cannot reach `changelogs.ubuntu.com`.
 
 ## Ubuntu Pro
 
 ### 16. The four Pro captures
 
-No attached VM has ever been measured, so the agent's reading of one is built on assumptions ([UB-SPIKE](ub-spike-results.md#what-is-still-open)). Use VM C: build it as in step 7, enroll it as in step 8, and install `imagemagick` on it.
+Build and enroll C as in steps 6 and 7, and install `imagemagick`. It needs 443 to `contracts.canonical.com` and `esm.ubuntu.com`. Never paste the output of plain `pro attach` or `pro status`, `status.json` or the Pro client's log: they name your account.
 
-**Before you start:** the VM needs 443 to `contracts.canonical.com` and `esm.ubuntu.com`. Have your token ready from your Ubuntu Pro dashboard. The commands below take it at a hidden prompt, put it in a file that only root can read, and delete that file. It is never on a command line, and nothing they print holds the token, a contract id or your account's name. Don't share the output of plain `pro attach` or `pro status`, `status.json`, or `/var/log/ubuntu-advantage.log`.
+1. Run `sudo -i`, and wait for the root prompt.
+2. Then this line alone. Paste your token **only once you see `Token:`**.
 
-On VM C:
+   ```sh
+   ( umask 077; read -rsp 'Token: ' T; printf 'token: %s\nenable_services: [esm-infra, esm-apps]\n' "$T" > /run/pro-attach.yaml )
+   ```
 
-```sh
-show() {
-  sudo pro status > /dev/null 2>&1
-  python3 -c '
-import json
-s = json.load(open("/var/lib/ubuntu-advantage/status.json"))
-print("attached", s["attached"], "| expires", s.get("expires"))
-for v in s["services"]: print(v["name"], v.get("status"), v.get("entitled"), v.get("available"))'
-}
-sudo -v
-( read -rsp 'Token: ' T; printf 'token: %s\nenable_services: [esm-infra, esm-apps]\n' "$T" | sudo sh -c 'umask 077; cat > /run/pro-attach.yaml' ); echo
-```
+3. Attach, and delete the file:
 
-Paste the token at the prompt and press Enter. Only then run the rest, which attaches and deletes the file:
+   ```sh
+   pro attach --attach-config /run/pro-attach.yaml --format json 2> /dev/null |
+     python3 -c 'import json, sys; d = json.load(sys.stdin); print(d["result"], [e["message_code"] for e in d["errors"]])'
+   rm -f /run/pro-attach.yaml; ls /run/pro-attach.yaml
+   show() {
+     pro status > /dev/null 2>&1
+     python3 -c '
+   import json
+   s = json.load(open("/var/lib/ubuntu-advantage/status.json"))
+   print("attached", s["attached"], "| expires", s.get("expires"))
+   for v in s["services"]: print(v["name"], v.get("status"), v.get("entitled"), v.get("available"))'
+   }
+   ```
 
-```sh
-sudo pro attach --attach-config /run/pro-attach.yaml --format json 2> /dev/null |
-  python3 -c 'import json, sys; d = json.load(sys.stdin); print(d["result"], [e["message_code"] for e in d["errors"]])'
-sudo rm -f /run/pro-attach.yaml; ls /run/pro-attach.yaml
-```
+**See:** `success []`, and that the file is gone.
+**Otherwise:** `attach-failure` is the network or the token. Start again at 2.
 
-**You should see** `success []`, and then that the file does not exist. The file lists the two ESM services, so the default ones, Livepatch among them, stay off.
+Take the captures in this order. After each, ask for a config report and read the **Baseline** panel:
 
-Take the captures in this order. After each one ask for a config report and look at the host's page:
+| Run | See |
+|---|---|
+| `show` | "attached, esm-infra and esm-apps." and "Matches the op-works baseline". On **Vulnerabilities**, `imagemagick` fixes in **Fix available**, marked "(Pro)" |
+| `pro disable esm-apps --assume-yes; show` | "attached, esm-infra only.", `pro_services_incomplete` |
+| `pro disable esm-infra --assume-yes; show` | "attached, no ESM service.", `pro_services_incomplete` |
+| `show`, on a VM whose contract has ended | `pro_contract_expired` |
 
-| # | Run | Baseline panel |
-|---|---|---|
-| 1. Both | `show` | "Ubuntu Pro: attached, esm-infra and esm-apps." and "Matches the op-works baseline" |
-| 2. One | `sudo pro disable esm-apps --assume-yes; show` | "attached, esm-infra only." and `pro_services_incomplete`, "without esm-apps" |
-| 3. None | `sudo pro disable esm-infra --assume-yes; show` | "attached, no ESM service." and `pro_services_incomplete`, "without esm-infra and esm-apps" |
-| 4. Expired | `show` on a VM whose contract has ended | "contract expired …" and `pro_contract_expired` |
+**Evidence:** the outputs of `show`, on [#379](https://github.com/hostilecity/fleet-security/issues/379); the panel's text and `compliance ID` for the first two.
+**Otherwise:** a state that differs is a finding: keep it. Without an ended contract, leave the last one open. Don't edit `status.json`.
 
-In state 1, **Vulnerabilities** moves the `imagemagick` findings that have a Pro fix from Needs attention to **Fix available**, marked "(Pro)". Look at that before you go on to state 2. Also save `compliance ID` in states 1 and 2.
-
-**The expired one may not be possible.** It needs a contract that has really ended, such as an old trial, and a free personal subscription may never end. If you have none, leave it open and say so in #393. Don't edit `status.json` to fake one: that shows nothing about what the real client writes.
-
-**If attaching says `failure`,** the list names why. `attach-failure` can be the network or the token: check the two hosts above, then start again at `sudo -v`. **If a state differs from the table,** for example an `esm.ubuntu.com` entry outside the baseline or a fact that could not be read, that is the finding this step is for: keep the capture.
-
-Paste the four outputs of `show`, and nothing else, as a comment on [#379](https://github.com/hostilecity/fleet-security/issues/379). Then free the machine and delete the VM: `sudo pro detach --assume-yes`.
+Finally: `pro detach --assume-yes`.
 
 ## Both distributions
 
 ### 17. Vendor packages, and the running kernel
 
-**Vendor packages.** On VM A and on `deb-x`:
+**Vendor packages,** on A and D:
 
 ```sh
 . /etc/os-release
 sudo install -m 0755 -d /etc/apt/keyrings
 sudo curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
 echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" | sudo tee /etc/apt/sources.list.d/docker.list
-sudo apt-get update && sudo apt-get install -y docker-ce-cli
+sudo apt-get update && sudo apt-get install -y --no-install-recommends docker-ce-cli
 ```
 
-Ask for both reports. **You should see** `docker-ce-cli` marked "vendor, not tracked" on **Packages**, and `vendor_packages_untracked` on the panel ("This is a note, not a deviation."). VM A still says that it matches. On Debian the panel is called **Package sources**.
+Ask for both reports. **See:** "vendor, not tracked" on **Packages**, `vendor_packages_untracked` on the panel and in `compliance ID`, and A still matching. **Evidence:** those.
 
-Then, on `deb-x` only, add a source outside the list, and ask for a config report:
+On D only, then a config report:
 
 ```sh
-echo 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian trixie-proposed-updates main' | sudo tee /etc/apt/sources.list.d/proposed.list
+echo 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian trixie-proposed-updates main' | sudo tee /etc/apt/sources.list.d/outside.list
 ```
 
-**You should see** `apt_sources_outside_baseline` with `deb.debian.org trixie-proposed-updates main`.
+**See:** `apt_sources_outside_baseline` on the panel and in `compliance ID`. **Evidence:** both.
 
-**The running kernel.** This needs an Ubuntu kernel update that VM A does not have yet, so it may have to wait for the next one. On its **Vulnerabilities** tab:
+**The kernel,** on A, once Ubuntu has a newer one than A runs:
 
-1. Before: **Work remaining** says "Install the new kernel package", as **one** item, and the kernel is one row together with its modules package.
-2. Run `sudo apt-get update && sudo apt-get full-upgrade -y` and ask for a package report. It now says "Reboot into the newer kernel", still one item. If the VM's daily update installed the kernel by itself, start here.
-3. Reboot, then ask for the reports. The item is gone.
+1. **See** "Install the new kernel package" under **Work remaining**, as one item.
+2. `sudo apt-get update && sudo apt-get full-upgrade -y`, then a package report. **See** "Reboot into the newer kernel", one item. Start here if A installed it by itself.
+3. Reboot, then both reports. **See** the item gone.
 
-**If you see "This host runs a kernel this server does not recognise",** report it with the output of `uname -r`.
+**Evidence:** the three texts.
+**Otherwise:** if the server does not recognise the kernel, report `uname -r`.
 
 ### 18. Compare, and clean up
 
-1. Compare the Debian host's tabs and the pages with what you saved in step 1. Nothing on Debian hosts may have changed because of Ubuntu. Debian's own new advisories, and the rules step 5 gave a new version, do change numbers.
-2. Delete VMs B and C, `ub-2610` and `deb-x`, and **Retire** their hosts in the dashboard. On VM A, remove Docker: `sudo apt-get purge -y docker-ce-cli && sudo rm /etc/apt/sources.list.d/docker.list && sudo apt-get update`.
-3. **Settings > Service credentials**: revoke `Ubuntu acceptance`. Close the shell that holds `SECRET`.
+1. Compare with what you saved in step 1. Debian hosts may differ only by new Debian advisories and by rules step 5 changed.
+2. Delete B, C, D and E, and **Retire** their hosts.
+3. On A, remove the `[tasks]` lines of step 11, restart the agent, and run:
+
+   ```sh
+   sudo apt-get purge -y --autoremove docker-ce-cli
+   sudo rm /etc/apt/sources.list.d/docker.list /etc/apt/keyrings/docker.asc && sudo apt-get update
+   ```
+
+4. Revoke the credential of step 9.
 
 ## Which step shows what
 
-| Criterion | Steps | What CI shows as well |
+| Criterion | Steps | Shown only by tests |
 |---|---|---|
-| **AC-4.1** Install, approve; refused on other releases | 8, 15 | The VM tests install on Ubuntu's cloud image |
-| **AC-4.2** Packages match, a finding opens and closes, Pro-only fixes | 4, 10, 11 | `spec/services/ubuntu_matching_spec.rb` |
-| **AC-4.3** Every triage status in its bucket; the kernel's work item | 9, 10, 17 | Each status and K1, K2: `ubuntu_triage_rules_spec.rb`, `host_ubuntu_kernel_spec.rb` |
-| **AC-4.4** The CIS-aligned set, and neither file touching the other | 5, 10 | `spec/rules/ubuntu_2604_rules_spec.rb` |
-| **AC-4.5** The update task, no restart, no reboot, held and phased; agent update and rollback; tasks refused on 26.10 | 13, 14, 15 | The VM tests on Ubuntu, scenarios 301 to 308, 370 and 377 |
-| **AC-4.6** Each deviation on the page and in the API; Pro; vendor packages; nothing "matches" without evidence | 10, 12, 16, 17 | HWE, Livepatch and an unknown kernel, which no step here makes: `spec/models/baseline_evaluation_spec.rb`, `host_baseline_spec.rb` |
+| **AC-4.1** | 7, 15 | The refusal on 24.04: `agent/src/install/tests.rs` |
+| **AC-4.2** | 4, 10, 11 | |
+| **AC-4.3** | 8, 10, 17 | Every status, K1 and K2: `ubuntu_triage_rules_spec.rb`, `host_ubuntu_kernel_spec.rb` |
+| **AC-4.4** | 5, 10 | "Not readable", which a good image doesn't show: `ubuntu_2604_rules_spec.rb` |
+| **AC-4.5** | 13, 14, 15 | More ways an update can fail: `agent/scripts/vm-test.sh`, scenarios 301 to 308 |
+| **AC-4.6** | 10, 12, 16, 17 | HWE, an unknown kernel, Livepatch: `baseline_evaluation_spec.rb`, `host_baseline_spec.rb` |
 
-Attach what you saved to #393. **You** decide whether each criterion passes and tick it there. A step you skipped, or one that could not be done, stays open and is named as such.
+Paste the evidence on #393, as text, with the names, addresses, machine IDs, links and codes taken out. **You** decide and tick each criterion. What you skipped stays open.
