@@ -112,7 +112,7 @@ Two defects of `collect.sh`, found by this first run on a VM and fixed with test
 
 ## What is still open
 
-Each needs the owner. Nothing here can be had from a stock cloud image without an Ubuntu Pro account. **For the Pro captures use the commands in [the runbook, step 16](ubuntu-acceptance.md#16-the-four-pro-captures):** they attach with a browser code instead of a token, leave Livepatch off, and print no account name.
+Each needs the owner. Nothing here can be had from a stock cloud image without an Ubuntu Pro account. **For the Pro captures use the commands in [the runbook, step 16](ubuntu-acceptance.md#16-the-four-pro-captures):** they take the token from a file only root can read, never from a command line, leave Livepatch off, and print no account name.
 
 - [ ] **Pro attached with both `esm-infra` and `esm-apps`**: the public `status.json`, on a test machine (never a fleet VM; no script here takes a token)
 - [ ] **Pro attached with only one** of the two

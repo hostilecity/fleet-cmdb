@@ -104,7 +104,12 @@ Then check that one file never turns off the other's rules. Copy `server/config/
 
    ```sh
    curl -fsSLo fleet-server-ca.pem https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/agent-v0.2.0/agent/trust/cloudflare-origin-ecc.pem
-   read -rs SECRET      # paste the secret, then Enter; it is not shown
+   read -rs SECRET
+   ```
+
+   Paste the secret and press Enter; it is not shown. Then, in the same shell:
+
+   ```sh
    compliance() {
      printf 'Authorization: Bearer %s\n' "$SECRET" | curl -sS --cacert fleet-server-ca.pem -H @- "https://fleet-vm.example.lan/api/operator/v1/hosts/$1/compliance" |
        python3 -c 'import json, sys; d = json.load(sys.stdin); print(json.dumps({"distribution": d["distribution"], "cis": d["cis"]["caveats"], "vulnerabilities": d["vulnerabilities"]["caveats"]}, indent=1))'
@@ -328,7 +333,7 @@ Remove the service from **Settings > Tasks** again.
 
 No attached VM has ever been measured, so the agent's reading of one is built on assumptions ([UB-SPIKE](ub-spike-results.md#what-is-still-open)). Use VM C: build it as in step 7, enroll it as in step 8, and install `imagemagick` on it.
 
-**Before you start:** the VM needs 443 to `contracts.canonical.com` and `esm.ubuntu.com`. Never paste a token anywhere. `pro attach` below needs none: it shows a short code that you enter in your browser. Its usual output also names your account, so these commands print only the link and the code. Don't share `/var/log/ubuntu-advantage.log`, `status.json` or the output of `pro status`.
+**Before you start:** the VM needs 443 to `contracts.canonical.com` and `esm.ubuntu.com`. Have your token ready from your Ubuntu Pro dashboard. The commands below take it at a hidden prompt, put it in a file that only root can read, and delete that file. It is never on a command line, and nothing they print holds the token, a contract id or your account's name. Don't share the output of plain `pro attach` or `pro status`, `status.json`, or `/var/log/ubuntu-advantage.log`.
 
 On VM C:
 
@@ -342,23 +347,33 @@ print("attached", s["attached"], "| expires", s.get("expires"))
 for v in s["services"]: print(v["name"], v.get("status"), v.get("entitled"), v.get("available"))'
 }
 sudo -v
-sudo script -qec 'pro attach --no-auto-enable' /dev/null | grep --line-buffered -oE 'https://ubuntu.com/pro/attach|code: .*'
+( read -rsp 'Token: ' T; printf 'token: %s\nenable_services: [esm-infra, esm-apps]\n' "$T" | sudo sh -c 'umask 077; cat > /run/pro-attach.yaml' ); echo
 ```
 
-`--no-auto-enable` matters: without it, Livepatch may be turned on, which brings in snaps. Then take each capture, and after each one ask for a config report and look at the host's page:
+Paste the token at the prompt and press Enter. Only then run the rest, which attaches and deletes the file:
+
+```sh
+sudo pro attach --attach-config /run/pro-attach.yaml --format json 2> /dev/null |
+  python3 -c 'import json, sys; d = json.load(sys.stdin); print(d["result"], [e["message_code"] for e in d["errors"]])'
+sudo rm -f /run/pro-attach.yaml; ls /run/pro-attach.yaml
+```
+
+**You should see** `success []`, and then that the file does not exist. The file lists the two ESM services, so the default ones, Livepatch among them, stay off.
+
+Take the captures in this order. After each one ask for a config report and look at the host's page:
 
 | # | Run | Baseline panel |
 |---|---|---|
-| 1. None | `show` | "Ubuntu Pro: attached, no ESM service." and `pro_services_incomplete`, "attached without esm-infra and esm-apps" |
-| 2. One | `sudo pro enable esm-infra --assume-yes; show` | "attached, esm-infra only." and `pro_services_incomplete`, "without esm-apps" |
-| 3. Both | `sudo pro enable esm-apps --assume-yes; show` | "attached, esm-infra and esm-apps." and "Matches the op-works baseline" |
+| 1. Both | `show` | "Ubuntu Pro: attached, esm-infra and esm-apps." and "Matches the op-works baseline" |
+| 2. One | `sudo pro disable esm-apps --assume-yes; show` | "attached, esm-infra only." and `pro_services_incomplete`, "without esm-apps" |
+| 3. None | `sudo pro disable esm-infra --assume-yes; show` | "attached, no ESM service." and `pro_services_incomplete`, "without esm-infra and esm-apps" |
 | 4. Expired | `show` on a VM whose contract has ended | "contract expired …" and `pro_contract_expired` |
 
-With both services on, **Vulnerabilities** moves the `imagemagick` findings that have a Pro fix from Needs attention to **Fix available**, marked "(Pro)". Also save `compliance ID` in states 2 and 3.
+In state 1, **Vulnerabilities** moves the `imagemagick` findings that have a Pro fix from Needs attention to **Fix available**, marked "(Pro)". Look at that before you go on to state 2. Also save `compliance ID` in states 1 and 2.
 
 **The expired one may not be possible.** It needs a contract that has really ended, such as an old trial, and a free personal subscription may never end. If you have none, leave it open and say so in #393. Don't edit `status.json` to fake one: that shows nothing about what the real client writes.
 
-**If the first `show` says `attached False`,** the attach did not finish: check the two hosts above, then run the `script` line again. **If a state differs from the table,** for example an `esm.ubuntu.com` entry outside the baseline or a fact that could not be read, that is the finding this step is for: keep the capture.
+**If attaching says `failure`,** the list names why. `attach-failure` can be the network or the token: check the two hosts above, then start again at `sudo -v`. **If a state differs from the table,** for example an `esm.ubuntu.com` entry outside the baseline or a fact that could not be read, that is the finding this step is for: keep the capture.
 
 Paste the four outputs of `show`, and nothing else, as a comment on [#379](https://github.com/hostilecity/fleet-security/issues/379). Then free the machine and delete the VM: `sudo pro detach --assume-yes`.
 
