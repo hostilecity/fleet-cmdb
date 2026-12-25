@@ -114,7 +114,7 @@ RSpec.describe HostFindingGroups do
     plain, = loading { described_class.new(open, host_id: host.id) }
     expect(plain.groups.find { |g| g.package == "bash" }.witnesses).to be_empty
 
-    groups, loaded = loading { described_class.new(open, host_id: host.id, witnesses: true) }
+    groups, loaded = loading { described_class.new(open, host_id: host.id, witnesses: :fixes) }
     group = groups.groups.find { |g| g.package == "bash" }
     all = VulnerabilityFinding.where(host:, package: "bash").preload(:advisory).to_a
     expect(group.findings.map(&:id)).to eq(ordered(all).first(3).map(&:id))
@@ -126,6 +126,21 @@ RSpec.describe HostFindingGroups do
     expect(group.loaded.filter_map(&:last_fixed_version).uniq).to match_array(all.filter_map(&:last_fixed_version).uniq)
     expect(loaded.sum).to eq(1 + group.loaded.size)
     expect(group.loaded.size).to be < all.size
+    expect(counts(group)).to eq(expected(all))
+  end
+
+  it "loads a kernel row's witnesses past load_max: one finding of each rule, in the same two statements (#508)" do
+    import
+    kernel = VulnerabilityTriage::RULE_IDS.values_at("K1", "K2")
+    scope.update_all(bucket: 1, bucket_rule: kernel.first)
+    all = ordered(VulnerabilityFinding.where(host:, package: "bash").preload(:advisory).to_a)
+    all.last(2).each { |finding| finding.update_columns(bucket_rule: kernel.last) }
+    groups, loaded = loading { described_class.new(scope, host_id: host.id, witnesses: :steps) }
+    group = groups.groups.find { |g| g.package == "bash" }
+    expect(group.findings.map(&:id)).to eq(all.first(3).map(&:id))
+    expect(group.witnesses.map(&:id)).to eq([ all.last(2).map(&:id).min ]) # K1's first is among the first three
+    expect(group.shown).to eq(group.findings.first(2)) # a witness is never drawn
+    expect(loaded.sum).to eq(1 + 3 + 1)
     expect(counts(group)).to eq(expected(all))
   end
 
