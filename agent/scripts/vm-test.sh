@@ -1222,6 +1222,8 @@ in_use_reported() {
 ssh_facts_cleanup() {
     rm -f "$stub/config-manifest.json"
     vm 'if [ -e /root/vm-test-default-ssh ]; then mv /root/vm-test-default-ssh /etc/default/ssh; fi
+        systemctl stop vm-test-sshd.socket vm-test-sshd.timer vm-test-sshd vm-test-connection vm-test-many.target 2> /dev/null
+        systemctl disable --quiet vm-test-sshd 2> /dev/null; rm -f /etc/systemd/system/vm-test-*
         rm -f /etc/systemd/system/ssh.service.d/vm-test.conf /tmp/vm-test-ssh.env /root/vm-test-ssh.env; systemctl daemon-reload' || true
 }
 
@@ -1239,7 +1241,8 @@ ssh_facts_are() {
 
 # Part of 310: the stock image's SSH settings are read under the unit's sandbox, and are sshd's own; an option outside
 # sshd_config makes them unreadable, also from a file the sandbox hides (/tmp) and from one it does not (/root).
-# sshd itself is not restarted, so the options never apply.
+# sshd itself is not restarted, so the options never apply. Another unit that starts sshd makes them unreadable too (#506),
+# but not sshd for one connection, which both systems start for a local socket from a template of their own.
 ssh_facts_in_the_sandbox() {
     trap ssh_facts_cleanup EXIT
     python3 "$here/test-config-manifest.py" "$here/../../server/config" "$VENDOR_REPO" vendor stable main > "$stub/config-manifest.json"
@@ -1250,6 +1253,43 @@ ssh_facts_in_the_sandbox() {
         want=$(vm "/usr/sbin/sshd -T" | awk -v name="$setting" '$1 == name { print ($2 == "yes") ? "true" : "false" }')
         [ "$got" = "$want" ] || fail "sshd.$setting is $got in the config report, but sshd -T says $want"
     done
+    # The agent's own query (sshd_options.rs, EVERY_SERVICE).
+    local every_service='systemctl show --no-pager --all --property=Id,ExecStart,ExecCondition,ExecStartPre,ExecStartPost,ExecReload,ExecReloadPost,ExecStop,ExecStopPost -- "*.service"'
+    services_with_sshd() { vm "$every_service | grep -E '^Id=.*ssh|/sshd ' | sort -u"; }
+    query_cost() { echo "every service ($1): $(vm "$every_service > /tmp/vm-test-services; echo \"\$(grep -c ^Id= /tmp/vm-test-services) services, \$(wc -c < /tmp/vm-test-services) bytes\"; rm /tmp/vm-test-services; for i in 1 2 3; do bash -c 'time $every_service > /dev/null' 2>&1 | grep real; done" | tr '\n\t' '  ')"; }
+    echo "the packaged units:"
+    vm 'systemctl show --property=Id,ExecStart,ExecCondition,ExecStartPre,ExecStartPost,ExecReload,ExecReloadPost,ExecStop,ExecStopPost -- ssh.service sshd@fleet-agent.service'
+    query_cost "stock"
+    # A thousand more, loaded and idle: what orders itself after a unit loads it.
+    # shellcheck disable=SC2016 # expanded in the guest
+    vm 'cd /etc/systemd/system && for n in $(seq 1000); do printf "[Service]\nExecStartPre=/bin/true\nExecStart=/usr/bin/podman run --name many-$n --env-file /srv/many/$n.env registry.example.lan/many:$n\n" > vm-test-many-$n.service; done
+        printf "[Unit]\nAfter=%s\n" "$(seq -f "vm-test-many-%g.service" -s " " 1000)" > vm-test-many.target; systemctl daemon-reload; systemctl start vm-test-many.target'
+    query_cost "with 1,000 more"
+    ssh_facts_are "with 1,000 more services" ""
+    vm 'systemctl stop vm-test-many.target; rm -f /etc/systemd/system/vm-test-many*; systemctl daemon-reload'
+    vm "systemd-run --quiet --unit=vm-test-connection python3 -c 'import socket, time; s = socket.socket(socket.AF_UNIX); s.connect(\"/run/ssh-unix-local/socket\"); time.sleep(600)'"
+    wait_until "sshd for one connection to the local socket" 30 vm_ok "systemctl list-units --no-legend --state=active 'ssh*@*.service' | grep -q ."
+    services_with_sshd
+    ssh_facts_are "stock, with a connection over the local socket" ""
+    vm_ok "systemctl list-units --no-legend --state=active 'ssh*@*.service' | grep -q ." || fail "sshd for the one connection ended before the report"
+    vm "systemctl stop vm-test-connection
+        printf '[Service]\nExecStart=/usr/sbin/sshd -D -p 2222 -o PermitRootLogin=yes\n' > /etc/systemd/system/vm-test-sshd.service; systemctl daemon-reload; systemctl start vm-test-sshd"
+    services_with_sshd
+    ssh_facts_are "another unit's sshd" "another unit starts sshd: vm-test-sshd.service"
+    vm "printf '\n[Install]\nWantedBy=multi-user.target\n' >> /etc/systemd/system/vm-test-sshd.service; systemctl daemon-reload; systemctl enable --quiet vm-test-sshd; systemctl stop vm-test-sshd"
+    [ "$(vm 'systemctl is-active vm-test-sshd')" = inactive ] || fail "vm-test-sshd.service did not stop"
+    ssh_facts_are "another unit's sshd, stopped" "another unit starts sshd: vm-test-sshd.service"
+    vm "systemctl disable --quiet vm-test-sshd
+        printf '[Socket]\nListenStream=2222\n' > /etc/systemd/system/vm-test-sshd.socket; systemctl daemon-reload; systemctl start vm-test-sshd.socket"
+    ssh_facts_are "another unit's sshd, behind an idle socket" "another unit starts sshd: vm-test-sshd.service"
+    vm "systemctl stop vm-test-sshd.socket; rm /etc/systemd/system/vm-test-sshd.socket
+        printf '[Timer]\nOnActiveSec=1d\n' > /etc/systemd/system/vm-test-sshd.timer; systemctl daemon-reload; systemctl start vm-test-sshd.timer"
+    ssh_facts_are "another unit's sshd, waiting for a timer" "another unit starts sshd: vm-test-sshd.service"
+    vm "systemctl stop vm-test-sshd.timer; rm /etc/systemd/system/vm-test-sshd.*; systemctl daemon-reload"
+    ssh_facts_are "that unit removed" ""
+    vm "mkdir -p /etc/systemd/system/ssh.service.d; printf '[Service]\nExecStartPost=/usr/sbin/sshd -p 2222 -o PermitRootLogin=yes\n' > /etc/systemd/system/ssh.service.d/vm-test.conf; systemctl daemon-reload"
+    ssh_facts_are "a second sshd in ssh.service" "ssh.service does not start sshd with one plain command"
+    vm "rm /etc/systemd/system/ssh.service.d/vm-test.conf; systemctl daemon-reload"
     vm "cp -p /etc/default/ssh /root/vm-test-default-ssh; echo 'SSHD_OPTS=-o PermitRootLogin=yes' >> /etc/default/ssh"
     ssh_facts_are "SSHD_OPTS" "sshd is started with options from SSHD_OPTS in /etc/default/ssh, which this agent does not apply; move them to sshd_config"
     vm 'sed -i "s/^SSHD_OPTS=.*/SSHD_OPTS=-p 2222/" /etc/default/ssh'

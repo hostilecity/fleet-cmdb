@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
@@ -64,6 +65,14 @@ pub fn package_fixture(name: &str) -> Vec<u8> {
 /// What a fake unit looks like to `systemctl show`: load state, active state, unit file state.
 type Unit = (String, String, String);
 
+struct Service {
+    name: String,
+    active: bool,
+    /// The property that holds the command (`ExecStart`), and its words as systemd prints them.
+    property: String,
+    command: String,
+}
+
 #[derive(Default)]
 pub struct FakeHost {
     files: HashMap<String, Vec<u8>>,
@@ -75,6 +84,10 @@ pub struct FakeHost {
     units: HashMap<String, Unit>,
     /// What `systemctl show` says of the units that start sshd, for `sshd_options`.
     ssh_command: String,
+    /// The other services with a command.
+    services: Vec<Service>,
+    /// How long systemd takes to describe every service.
+    services_take: Duration,
     /// Command output by `"<program> <first argument>"`, for example `"sshd -T"`.
     outputs: HashMap<String, Result<Vec<u8>, RunError>>,
     /// Commands that fail, by the same key: the exit status and everything printed to standard error.
@@ -360,6 +373,34 @@ impl FakeHost {
         self
     }
 
+    pub fn with_slow_services(mut self, take: Duration) -> Self {
+        self.services_take = take;
+        self
+    }
+
+    /// Another service that runs, with this as its command line.
+    pub fn with_service(self, name: &str, command: &str) -> Self {
+        self.with_command(name, "ExecStart", command)
+    }
+
+    /// Another service that systemd has loaded and that does not run.
+    pub fn with_idle_service(self, name: &str, command: &str) -> Self {
+        let mut host = self.with_service(name, command);
+        host.services.last_mut().unwrap().active = false;
+        host
+    }
+
+    /// Another service that runs, with this in one of its properties.
+    pub fn with_command(mut self, name: &str, property: &str, command: &str) -> Self {
+        self.services.push(Service {
+            name: name.into(),
+            active: true,
+            property: property.into(),
+            command: command.into(),
+        });
+        self
+    }
+
     /// Everything the readers asked for, in order: `stat PATH`, `read PATH`, `list DIR`, `run LINE`.
     pub fn log(&self) -> Vec<String> {
         self.log.lock().unwrap().clone()
@@ -369,9 +410,60 @@ impl FakeHost {
         self.log.lock().unwrap().push(entry);
     }
 
+    /// `systemctl show --property=Id,Exec... -- *.service`: each service once, and the name before or after the commands,
+    /// as this host's systemd prints the units that start sshd. With a pattern, systemd leaves out what does not run
+    /// unless `all`.
+    fn every_service(&self, all: bool) -> String {
+        let id_first = self.ssh_command.starts_with("Id=");
+        let mut blocks: Vec<String> = Vec::new();
+        for block in self.ssh_command.split("\n\n") {
+            let wanted = |line: &&str| line.starts_with("Id=") || line.starts_with("Exec");
+            let block: Vec<&str> = block.lines().filter(wanted).collect();
+            // The instance asked about before is still loaded, and does not run.
+            if all || !block.iter().any(|line| line.contains("@fleet-agent.")) {
+                blocks.push(block.join("\n"));
+            }
+        }
+        blocks.dedup();
+        let stock = [
+            ("cron.service", "/usr/sbin/cron -f $EXTRA_OPTS"),
+            (
+                "fleet-agent.service",
+                "/usr/lib/fleet-agent/current/fleet-agent run",
+            ),
+        ]
+        .map(|(name, command)| (name, "ExecStart", command));
+        let services = self
+            .services
+            .iter()
+            .filter(|service| all || service.active)
+            .map(|s| (s.name.as_str(), s.property.as_str(), s.command.as_str()));
+        for (id, property, command) in stock.into_iter().chain(services) {
+            let path = command.split(' ').next().unwrap();
+            let command = format!(
+                "{property}={{ path={path} ; argv[]={command} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }}"
+            );
+            blocks.push(match id_first {
+                true => format!("Id={id}\n{command}"),
+                false => format!("{command}\nId={id}"),
+            });
+        }
+        if all {
+            // A service without a command, and one that is only named by another.
+            blocks.insert(0, "Id=systemd-hibernate-clear.service".into());
+            blocks.push("Id=display-manager.service\n".into());
+        }
+        blocks.join("\n\n")
+    }
+
     fn systemctl_show(&self, args: &[String]) -> Vec<u8> {
         if args.iter().any(|a| a.contains("EnvironmentFiles")) {
             return self.ssh_command.clone().into_bytes();
+        }
+        if args.iter().any(|a| a == "*.service") {
+            return self
+                .every_service(args.iter().any(|a| a == "--all"))
+                .into_bytes();
         }
         let names: &[String] = match args.iter().position(|a| a == "--") {
             Some(at) => &args[at + 1..],
@@ -472,7 +564,13 @@ impl Host for FakeHost {
         self.record(format!("run {}", command.line()));
         let program = command.programs.first().copied().unwrap_or("");
         let base = program.rsplit('/').next().unwrap_or(program);
-        let key = format!("{base} {}", command.args.first().map_or("", String::as_str));
+        let mut key = format!("{base} {}", command.args.first().map_or("", String::as_str));
+        if command.args.last().is_some_and(|arg| arg == "*.service") {
+            if self.services_take > command.timeout {
+                return Err(RunError::TimedOut(command.timeout));
+            }
+            key.push_str(" *.service");
+        }
         if let Some((code, stderr)) = self.failures.get(&key) {
             return Err(RunError::Failed {
                 status: format!("exit status {code}"),
@@ -483,7 +581,12 @@ impl Host for FakeHost {
             return output.clone();
         }
         match (base, command.args.first().map(String::as_str)) {
-            ("systemctl", Some("show")) => Ok(self.systemctl_show(&command.args)),
+            ("systemctl", Some("show")) => match self.systemctl_show(&command.args) {
+                output if output.len() > command.max_output => {
+                    Err(RunError::TooMuchOutput(command.max_output))
+                }
+                output => Ok(output),
+            },
             ("systemctl", Some("show-environment")) => {
                 Ok(b"LANG=C.UTF-8\nPATH=/usr/bin\n".to_vec())
             }
