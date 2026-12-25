@@ -1,5 +1,5 @@
-//! The syscalls the collectors need that `std` does not expose: `uname(2)`, `statvfs(3)`, and
-//! `getifaddrs(3)`, called through `libc`. Everything unsafe in the collectors is in this file.
+//! The syscalls the collectors need that `std` does not expose: `uname(2)`, `statvfs(3)`, `getifaddrs(3)`,
+//! and `statx(2)` for the C library's watch, called through `libc`. Everything unsafe in the collectors is in this file.
 //!
 //! The [`System`] trait lets tests replace these calls with fixture data.
 
@@ -40,6 +40,33 @@ pub trait System: Send + Sync + 'static {
     fn statvfs(&self, path: &Path) -> io::Result<FsStats>;
     /// Every IPv4 and IPv6 interface address.
     fn interface_addresses(&self) -> io::Result<Vec<IfAddr>>;
+}
+
+/// When `path` was made, in whole seconds, from `statx(2)`; an error where the file system does not keep it. Asked of the
+/// kernel itself, so that it does not depend on which C library `std` offers this for.
+pub fn created(path: &Path) -> io::Result<i64> {
+    let path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
+    // SAFETY: `statx` is a struct of integers (and padding), for which all zero bytes is valid.
+    let mut st: libc::statx = unsafe { std::mem::zeroed() };
+    // SAFETY: `path` is a NUL-terminated string and `st` a valid, writable `statx`; both outlive the call.
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_statx,
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            0,
+            libc::STATX_BTIME,
+            &mut st,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if st.stx_mask & libc::STATX_BTIME == 0 {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(st.stx_btime.tv_sec)
 }
 
 /// The running host.

@@ -138,13 +138,23 @@ From that release on, no unit whose name starts with `sshd-` can be in a VM's `a
 
 ### After the first release that reports a replaced libc6 (#487)
 
-From that release on, a host says that a reboot is required once its libc6 is replaced, until it is rebooted. The agent compares with the library it found when it first ran in the current boot. **So a VM whose libc6 was upgraded earlier in that boot shows nothing** until its next libc6 upgrade or reboot. That includes the boot in which the agent is updated to that release, or installed.
+From that release on, a host says that a reboot is required once its libc6 is replaced, until it is rebooted. The agent compares with the library it found when it first ran in the current boot.
 
-**After the rollout, reboot each such VM once.** To see whether a VM is one of them, run this on it. It prints `reboot` when libc6 was unpacked after the VM started:
+**From 0.2.1 on, an upgrade earlier in that boot counts too** (#502), also when it was made before the agent was installed or updated to 0.2.1. The agent knows it by the library's change time, so only where the VM's clock can be trusted. It says nothing about such an upgrade when:
+
+- it was made in the first minute after the boot;
+- the clock was set by more than a minute since the boot;
+- the running kernel's image (`/boot/vmlinuz-…`) is missing, or newer than the boot, as in an image built with a wrong clock.
+
+A wrong notice is possible in one case: libc6 was upgraded in an earlier boot without the agent seeing it, the clock was then ahead of what it is in this boot, and the agent is installed or updated later in this boot. A reboot clears it.
+
+**In these cases, and on 0.2.0, reboot a VM once if its libc6 was upgraded earlier in its current boot.** To see whether a VM is one of them, run this on it. It prints `reboot` when libc6 was unpacked after the VM started:
 
 ```sh
 [ "$(stat -c %Z /usr/lib/x86_64-linux-gnu/libc.so.6)" -gt "$(date -d "$(uptime -s)" +%s)" ] && echo reboot
 ```
+
+If the clock was set after the upgrade, this cannot tell either: reboot the VM if you are not sure.
 
 ### Remotely, in a rollout
 
