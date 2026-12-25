@@ -34,12 +34,29 @@ module ExposureHelper
   REBOOT_UNKNOWN = "Reboot required: Not known".freeze
   def reboot_unknown_words(scores, unknown) = (REBOOT_UNKNOWN if unknown && !scores.work_reboot)
 
+  # The fleet's work, from totals with work_items and reboot_unknown_hosts (#503): the work items on their hosts, then how
+  # many hosts' reboot state is not known (a batch's words, approved by the owner 2026-12-22). With no work item counted, only
+  # that: "0 work items" would read as if nothing were left. hosts: "3 scored hosts".
+  def fleet_work_words(totals, hosts)
+    known = "#{pluralize(number_with_delimiter(totals.work_items), 'work item')} on #{hosts}" if totals.work_items.positive? || totals.reboot_unknown_hosts.zero?
+    [ known, reboot_unknown_hosts_words(totals) ].compact.join(" · ")
+  end
+
+  # "Not known whether 2 hosts need a reboot", or nil when it is known of every scored host.
+  def reboot_unknown_hosts_words(totals)
+    count = totals.reboot_unknown_hosts
+    "Not known whether #{pluralize(number_with_delimiter(count), 'host')} #{count == 1 ? 'needs' : 'need'} a reboot" if count.positive?
+  end
+
   # "9 findings need attention", "1 finding needs attention", "0 need attention".
   def attention_words(count)
     return "0 need attention" if count.zero?
 
     "#{pluralize(number_with_delimiter(count), 'finding')} #{count == 1 ? 'needs' : 'need'} attention"
   end
+
+  # "1 finding needs attention, no fix yet" for a host with no work item, or nil with no such finding.
+  def attention_unfixed_words(scores) = ("#{attention_words(scores.vuln_attention)}, no fix yet" if scores.vuln_attention.positive?)
 
   # Whether the host's package report is older than the badge setting (VT-M5 rule 2).
   def scores_stale?(scores, badges, now: Time.current)
@@ -94,10 +111,10 @@ module ExposureHelper
     qualifier = VulnerabilityExposure.qualifiers(signals: [], tracker:)
     reboot = reboot_unknown_words(scores, row.reboot_unknown)
     if scores.work_items.zero? && reboot
-      return safe_join([ tag.span("Not known", class: "not-eval"), *[ reboot, *qualifier, as_of ].compact.map { |line| tag.span(line, class: "rate-detail") } ])
+      return safe_join([ tag.span("Not known", class: "not-eval"), *[ reboot, attention_unfixed_words(scores), *qualifier, as_of ].compact.map { |line| tag.span(line, class: "rate-detail") } ])
     end
     if scores.work_items.zero?
-      lines = [ ("#{attention_words(scores.vuln_attention)}, no fix yet" if scores.vuln_attention.positive?), *qualifier, as_of ].compact
+      lines = [ attention_unfixed_words(scores), *qualifier, as_of ].compact
       return safe_join([ tag.span("Nothing to install", class: "none-open"), *lines.map { |line| tag.span(line, class: "rate-detail") },
                          run_badge(scores, badges:, advisories_stale:, tracker_stale: tracker&.stale, tracker: tracker&.tracker) ].compact)
     end
@@ -252,11 +269,11 @@ module ExposureHelper
 
     items = scores.work_items
     reboot = reboot_unknown_words(scores, reboot_unknown)
-    return [ tag.span("Not known", class: "not-eval"), [ reboot, *qualifiers ].join(" · ") ] if items.zero? && reboot
+    return [ tag.span("Not known", class: "not-eval"), [ reboot, attention_unfixed_words(scores), *qualifiers ].compact.join(" · ") ] if items.zero? && reboot
 
     big = safe_join([ number_with_delimiter(items), " ", tag.small(items == 1 ? "work item" : "work items") ])
     what = if items.zero?
-      [ "Nothing to install", ("#{attention_words(scores.vuln_attention)}, no fix yet" if scores.vuln_attention.positive?), *qualifiers ].compact.join(" · ")
+      [ "Nothing to install", attention_unfixed_words(scores), *qualifiers ].compact.join(" · ")
     else
       [ "#{work_words(scores)} · clears #{pluralize(number_with_delimiter(scores.vuln_fix), 'finding')}", *reboot, *qualifiers ].join(" · ")
     end

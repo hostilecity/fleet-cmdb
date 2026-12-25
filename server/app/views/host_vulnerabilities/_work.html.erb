@@ -18,7 +18,9 @@
     <h2 id="work_heading">Work remaining: <%= reboot_unknown && work.remaining.zero? ? "not known" : pluralize(work.remaining, "work item") %></h2>
     <% if untriaged.positive? %><p class="state-note" id="work_partial"><%= pluralize(number_with_delimiter(untriaged), "finding") %> not triaged yet <%= untriaged == 1 ? "is" : "are" %> not counted here.</p><% end %>
     <% if work.remaining.zero? %>
-      <p id="work_none">Nothing to install<%= "; #{pluralize(number_with_delimiter(attention), 'finding')} still #{attention == 1 ? 'needs' : 'need'} attention (below)" if attention.positive? %>.</p>
+      <% still = ("#{pluralize(number_with_delimiter(attention), 'finding')} still #{attention == 1 ? 'needs' : 'need'} attention (below)" if attention.positive?) %>
+      <% none = [ ("Nothing to install" unless reboot_unknown), still ].compact %>
+      <% if none.any? %><p id="work_none"><%= none.join("; ") %>.</p><% end %>
     <% else %>
       <ul id="work_items">
         <% if work.upgrades.any? %>

@@ -49,7 +49,7 @@ The owner does this once, after the change above is deployed. **Never create a n
 **No step.** Migration `20261224503001` adds `host_applicability.reboot_unknown_reason`, fills it from the warnings of the inventories already stored, and builds a small partial index concurrently. No table is rewritten. If it gives up because a lock was not granted within 3 s, run the deploy again: it starts over safely.
 
 - **After it, some hosts may read "Not known" where they read "0 work items" or "Nothing to install".** Their agent could not tell whether a reboot is required, and had said so before; the host's page now shows the reason.
-- **Rolling back.** The older code ignores the column. To drop it, run `bin/rails db:migrate:down VERSION=20261224503001` before deploying the older image.
+- **Rolling back.** The older code ignores the column. To drop it, run `bin/rails db:migrate:down:primary VERSION=20261224503001` before deploying the older image.
 
 ## The baseline of each host, and its filter (#388)
 

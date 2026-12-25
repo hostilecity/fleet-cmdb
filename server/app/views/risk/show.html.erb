@@ -21,7 +21,7 @@
   <h2 class="mt0" id="fleet_buckets_h"><%= pluralize(number_with_delimiter(totals.open), "open finding") %> on <%= pluralize(number_with_delimiter(totals.hosts), "active host") %></h2>
   <div class="bucket-strip" role="group" aria-labelledby="fleet_buckets_h" id="fleet_buckets">
     <a class="fix" href="#quick"><span class="bk fix">Fix available</span><span class="count"><%= number_with_delimiter(totals.fix) %></span>
-      <span class="what">on <%= pluralize(number_with_delimiter(totals.fix_hosts), "host") %> · <%= pluralize(number_with_delimiter(totals.work_items), "work item") %> on <%= pluralize(number_with_delimiter(totals.work_hosts), "scored host") %></span><span class="act">See quick wins</span></a>
+      <span class="what">on <%= pluralize(number_with_delimiter(totals.fix_hosts), "host") %> · <%= fleet_work_words(totals, pluralize(number_with_delimiter(totals.work_hosts), "scored host")) %></span><span class="act">See quick wins</span></a>
     <a class="attn" href="#decisions"><span class="bk attn">Needs attention</span><span class="count"><%= number_with_delimiter(totals.attention) %></span>
       <span class="what">on <%= pluralize(number_with_delimiter(totals.attention_hosts), "host") %> · <%= pluralize(number_with_delimiter(totals.kev_hosts), "host") %> with a known exploited advisory<% if (note = retriage_note(@signal_statuses.find { |status| status.signal == Signals::KEV })) %> <span id="kev_retriage">(<%= note %>)</span><% end %><% if latest %> · <%= pluralize(number_with_delimiter(latest.attention_accepted), "finding") %> with an accepted risk on <%= latest.day.iso8601 %>, still counted here<% end %></span>
       <span class="act"><%= pluralize(number_with_delimiter(risk.due_counts.total), "decision") %> due</span></a>
@@ -110,8 +110,9 @@
             <li><%= link_to host.name, vulnerabilities_host_path(host, anchor: "work") %> · <%= fleet_work_cell(host, risk.rows.fetch(host.id), badges: @badges, package_interval: @package_interval, advisories_stale: advisories_stale[risk.rows.fetch(host.id).vuln_ecosystem], sources:) %></li>
           <% end %>
         </ol>
+        <% if (unknown = reboot_unknown_hosts_words(totals)) %><p id="reboot_unknown"><%= unknown %>.</p><% end %>
       <% else %>
-        <p id="no_work">None of the <%= pluralize(number_with_delimiter(totals.scored), "scored host") %> has a work item now.<% if totals.attention.positive? %> <%= pluralize(number_with_delimiter(totals.attention), "finding") %> still <%= totals.attention == 1 ? "needs" : "need" %> attention, with no fix yet.<% end %></p>
+        <p id="no_work"><% if (unknown = reboot_unknown_hosts_words(totals)) %><%= unknown %>.<% else %>None of the <%= pluralize(number_with_delimiter(totals.scored), "scored host") %> has a work item now.<% end %><% if totals.attention.positive? %> <%= pluralize(number_with_delimiter(totals.attention), "finding") %> still <%= totals.attention == 1 ? "needs" : "need" %> attention, with no fix yet.<% end %></p>
       <% end %>
       <p class="state-note">Work items: an upgrade, a new kernel to install, or a reboot. Progress is per host, on its page.</p><%= link_to "All hosts by work", root_path(sort: "work"), class: "more" %>
     </section>

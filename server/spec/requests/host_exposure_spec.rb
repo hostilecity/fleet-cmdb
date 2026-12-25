@@ -484,10 +484,21 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
       get tab
       expect(words(page.at_css("#work_heading"))).to eq("Work remaining: not known")
       expect(words(page.at_css("#reboot_unknown"))).to eq("Reboot required: Not known #{reason}")
+      expect(page.at_css("#work").text).not_to include("Nothing to install")
       expect(words(page.at_css("#progress_withheld"))).to eq("Withheld: it is not known whether a reboot is required.")
       expect(page.at_css("#progress_meter")).to be_nil # it would read 1 of 1
       get "/"
       expect(work_cell).to eq("Not known Reboot required: Not known")
+    end
+
+    it "keeps what still needs attention beside it, with no other work" do
+      findings!(host, "medium", rule: "N4")
+      inventory
+      get tab
+      expect(words(page.at_css("#work_none"))).to eq("1 finding still needs attention (below).")
+      expect(words(page.at_css("#glance_work"))).to eq("Work remaining Not known Reboot required: Not known · 1 finding needs attention, no fix yet")
+      get "/"
+      expect(work_cell).to eq("Not known Reboot required: Not known 1 finding needs attention, no fix yet")
     end
 
     it "says so beside the work that is known" do
