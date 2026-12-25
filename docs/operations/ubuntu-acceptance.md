@@ -4,7 +4,7 @@ For the owner: the manual steps to configure Ubuntu support and collect the evid
 
 | When | Steps |
 |---|---|
-| **Possible today** | 1 to 5; the Debian rehearsal in 14; the Debian half of 17 |
+| **Possible today** | 1 to 5; the Debian rehearsal in 14; the Debian half of 17 (do step 9 first) |
 | **Waits for op-works' Ubuntu image** | 6 to 13, 15, 16 and the rest of 17 |
 | **Waits for the image and agent 0.2.1** | 14 on Ubuntu |
 | **May not be possible** | The expired Pro contract in 16 |
@@ -92,11 +92,11 @@ Create them in op-works **without** its fleet agent service. On each:
 
 ```sh
 . /etc/os-release; echo "$ID $VERSION_ID $(uname -m)"; timedatectl show -p NTPSynchronized
-dpkg-query -W linux-generic; dpkg-query -W snapd
+dpkg-query -W 'linux-generic' 'linux-virtual'; dpkg-query -W snapd
 apt-config dump | grep -E 'Origins-Pattern::|Allowed-Origins::|Automatic-Reboot '
 ```
 
-**See:** `ubuntu 26.04 x86_64`; `NTPSynchronized=yes`; a version of `linux-generic`; no `snapd`; origins with `-security`; `Automatic-Reboot "false"`. The dashboard does not check the last four ([ubuntu-image.md](ubuntu-image.md#the-baseline)). **Evidence:** the output.
+**See:** `ubuntu 26.04 x86_64`; `NTPSynchronized=yes`; a version of `linux-generic` or `linux-virtual` (the other is not found); no `snapd`; origins with `-security`; `Automatic-Reboot "false"`. The dashboard does not check the last four ([ubuntu-image.md](ubuntu-image.md#the-baseline)). **Evidence:** the output.
 **Otherwise:** the image is wrong. Fix it in op-works and start again.
 
 ### 7. Install and approve the agent
@@ -119,7 +119,7 @@ docker exec fleet-cmdb bin/rails vulnerabilities:triage
 
 ### 9. Make a credential for the operator API
 
-**Settings > Service credentials > New service credential**: only `compliance:read`, 90 days. Keep the secret in your password manager until step 18. In each new shell on your computer:
+**Settings > Service credentials > New service credential**: only `compliance:read`, 90 days. Keep the secret in your password manager until step 18. In each new shell on your computer, with the agent hostname from your install commands in place of `fleet-vm.example.lan`:
 
 ```sh
 curl -fsSLo fleet-server-ca.pem https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/agent-v0.2.0/agent/trust/cloudflare-origin-ecc.pem
@@ -231,7 +231,7 @@ systemctl show -p MainPID fvt-loadlib; uptime -s
 
 Allow the update task on B as in step 11 and run it.
 
-**See,** on the task's page: **Succeeded**; "Reboot required."; `fvt-loadlib.service` under "Services using old libraries"; `fvt-held` and `fvt-phased (phased)` under "Held back". The block's last line prints the same as before. **Work remaining** on **Vulnerabilities** lists a reboot. **Evidence:** those lines and both outputs.
+**See,** on the task's page: **Succeeded**; "Reboot required."; `fvt-loadlib.service` under "Services using old libraries"; `fvt-held` and `fvt-phased (phased)` under "Held back". Run the block's last line again: it prints the same as before (a second's difference in the time is fine). **Work remaining** on **Vulnerabilities** lists a reboot. **Evidence:** those lines and both outputs.
 **Otherwise:** if it failed at `apt-get update`, run that on B and fix what it names.
 
 Run `reboot`. After the next package report, the reboot is gone, unless a new kernel needs one too.
@@ -240,7 +240,7 @@ Run `reboot`. After the next package report, the reboot is gone, unless a new ke
 
 > **A rollout does not stop at the VM you picked.** 30 minutes after it confirms, every other host on an older version is updated too. Once your VM shows "Confirmed", choose **Halt** or **Cancel rollout** before then.
 
-**Rehearsal, today, on D.** Install 0.1.1 on it: add `?version=0.1.1` to the install page's address, after importing 0.1.1 on **Agents** if needed. Run `sudo apt-get install -y nftables`. Then do both parts with D and 0.2.0. The warning above holds here too. This is no evidence for AC-4.5, which needs Ubuntu.
+**Rehearsal, today, on D.** Install 0.1.1 on it: add `?version=0.1.1` to the install page's address, after importing 0.1.1 on **Agents** if needed. Run `sudo apt-get install -y nftables`. Then do both parts with D and 0.2.0. The warning above holds here too, but choose only **Cancel rollout**: a halted 0.2.0 rollout blocks the one for 0.2.1. This is no evidence for AC-4.5, which needs Ubuntu.
 
 **For acceptance, on B:** import 0.2.1, before it goes to any other host. Agents before 0.2.0 refuse Ubuntu, so there is no earlier update to test.
 
@@ -254,7 +254,7 @@ grep -m1 'switched `current`' <(journalctl -fu fleet-agent-update -n0) &&
 
 On **Agents**, start a rollout with **only this VM** as the canary.
 
-**See:** within 10 minutes, the rollout **halted**, the VM **Rolled back** with "no acknowledged heartbeat from the new version within 300 seconds of the switch", and `fleet-agent --version` with the old version. Choose **Cancel rollout**. **Evidence:** the reason and the version.
+**See:** within 15 minutes, the rollout **halted**, the VM **Rolled back** with "no acknowledged heartbeat from the new version within 300 seconds of the switch", and `fleet-agent --version` with the old version. Choose **Cancel rollout**. **Evidence:** the reason and the version.
 **Otherwise:** if it says "Confirmed", the block came too late. **Choose Cancel rollout within 30 minutes.** There is no newer release to try again with, so note it.
 
 **Part 2, the update.** Start the same rollout without the block.
