@@ -26,10 +26,11 @@
 #   the row draws them (worst severity, first seen, advisory id in "C" collation: the package page's key), by a window
 #   over the page's rows in the same query. The row's figures (total, severities, fixes, states, resolutions, first
 #   seen) are window aggregates over every finding of the row in that same query, so a row counts exactly the
-#   findings its load saw, as S2 requires, whatever commits between the two queries (review of #321, S1). witnesses: also load, past the first load_max, one finding of each fixed version and every
-#   finding with none, which Fix available's "Upgrade to" needs from every finding of the row (re-check of #281, N3):
-#   its highest fix is a stored fixed version or F2's, read from Debian's tracker for the findings with none. They
-#   are not drawn.
+#   findings its load saw, as S2 requires, whatever commits between the two queries (review of #321, S1).
+# - Witnesses: findings past the first load_max that a row's action needs, loaded but not drawn. :fixes (the package
+#   rows of Fix available): one finding of each fixed version and every finding with none, for "Upgrade to" (re-check
+#   of #281, N3): the highest fix is a stored fixed version or F2's, read from Debian's tracker for the findings with
+#   none. :steps (the kernel's rows): one finding of each rule, so the action names every step the row needs (#508).
 class HostFindingGroups
   PER_PAGE = 50
   CURSOR_MAX = 300
@@ -59,6 +60,12 @@ class HostFindingGroups
   # without the id: a row's findings are of distinct advisories, index_vulnerability_findings_unique).
   ROW_ORDER = "#{HostPackageFindings::RANK_SQL}, vulnerability_findings.first_seen_at, advisories.advisory_id COLLATE \"C\"".freeze
   ROW = "vulnerability_findings.package, vulnerability_findings.architecture".freeze
+
+  # Whether a finding is a witness (see above), SQL: for :fixes, the first (by id) of its row and fixed version, or one with
+  # no fixed version; for :steps, the first of its row and rule.
+  FIX_WITNESS = "vulnerability_findings.last_fixed_version IS NULL OR " \
+                "row_number() OVER (PARTITION BY #{ROW}, vulnerability_findings.last_fixed_version ORDER BY vulnerability_findings.id) = 1".freeze
+  STEP_WITNESS = "row_number() OVER (PARTITION BY #{ROW}, vulnerability_findings.bucket_rule ORDER BY vulnerability_findings.id) = 1".freeze
 
   # The sort key of each rank, SQL over the aggregated groups (g), every part ascending, so a page boundary is one row
   # comparison; and the cursor's values in the same shape.
@@ -102,9 +109,9 @@ class HostFindingGroups
   # scope: the findings shown, a relation of findings joined to advisories: the plain table, or with details when a
   # filter reads one (VulnerabilityFinding.with_host_details). host_id: the host they are of. after, before:
   # cursors from HostFindingGroups.cursor for this rank (before wins).
-  # witnesses: load each row's witnesses (Fix available's package rows). drawn_max: the most findings the tab draws
+  # witnesses: the witnesses each row loads, :fixes or :steps, or nil for none. drawn_max: the most findings the tab draws
   # under a row (HostTriageSections::NESTED_MAX, or RESOLVED_NESTED_MAX for the resolved list, #319).
-  def initialize(scope, host_id:, rank: :offenders, after: nil, before: nil, per_page: PER_PAGE, witnesses: false, drawn_max: HostTriageSections::NESTED_MAX)
+  def initialize(scope, host_id:, rank: :offenders, after: nil, before: nil, per_page: PER_PAGE, witnesses: nil, drawn_max: HostTriageSections::NESTED_MAX)
     @scope = scope
     @host_id = host_id
     @witnesses = witnesses
@@ -204,9 +211,8 @@ class HostFindingGroups
     ranks = [ Arel.sql("vulnerability_findings.id"), Arel.sql("row_number() OVER (PARTITION BY #{ROW} ORDER BY #{ROW_ORDER}) AS row_rank"),
               Arel.sql("min(vulnerability_findings.first_seen_at) #{whole} AS row_first_seen_at"),
               *FIGURES.map { |name, condition| Arel.sql(VulnerabilityFinding.sanitize_sql([ "count(*) FILTER (WHERE #{condition.first}) #{whole} AS #{name}", *condition.drop(1) ])) } ]
-    # A witness: the first finding (by id) of its row and fixed version, or one with no fixed version.
-    ranks << Arel.sql("vulnerability_findings.last_fixed_version IS NULL OR row_number() OVER (PARTITION BY #{ROW}, vulnerability_findings.last_fixed_version " \
-                      "ORDER BY vulnerability_findings.id) = 1 AS witness") if @witnesses
+    ranks << Arel.sql("#{FIX_WITNESS} AS witness") if @witnesses == :fixes
+    ranks << Arel.sql("#{STEP_WITNESS} AS witness") if @witnesses == :steps
     ranked = VulnerabilityFinding.unscoped.from(page.select(*ranks), :vulnerability_findings)
     kept = @witnesses ? ranked.where("vulnerability_findings.row_rank <= ? OR vulnerability_findings.witness", limit) : ranked.where("vulnerability_findings.row_rank <= ?", limit)
     VulnerabilityFinding.with_details_of(kept, host_id: @host_id, carry: [ "row_first_seen_at", *FIGURES.keys ]).preload(:advisory).to_a

@@ -69,11 +69,11 @@ class HostTriageSections
     end
   end
 
-  # Every finding on the page, and every finding a Fix available package row loads: its "Upgrade to" is the highest
-  # fix of all its findings, which F2's needs their inputs for (re-check of #281, N3), so a row past NESTED_MAX loads
-  # its witnesses too (HostFindingGroups, #318): one finding of each fixed version, and every one with none. And a
-  # merged kernel row's witnesses, for its steps (HostKernelGroups; another kernel row has none).
-  def findings = (Array(packages&.groups).flat_map(&:loaded) + Array(kernel&.groups).flat_map(&:witnesses) + drawn).uniq
+  # Every finding on the page, and every finding a Fix available row loads, drawn or not, since its action speaks for all
+  # its findings: a package row's "Upgrade to" is their highest fix, which F2's needs their inputs for (re-check of
+  # #281, N3), and a kernel row's steps are all they need (#508). So a row past NESTED_MAX loads its witnesses too
+  # (HostFindingGroups, #318; HostKernelGroups).
+  def findings = ([ packages, kernel ].compact.flat_map { |list| list.groups.flat_map(&:loaded) } + drawn).uniq
 
   # The findings drawn on the page: what Debian's triage lines are read for (FindingTriage, review of #321, N3).
   def drawn
@@ -87,12 +87,15 @@ class HostTriageSections
 
   def cursor(section) = @cursors.fetch(section, [])
 
+  # The witnesses of the sections whose rows have an action (HostFindingGroups).
+  WITNESSES = { "kernel" => :steps, "fix" => :fixes }.freeze
+
   # companions: the applicability table whose kernel releases are the rows, or nil for a row per package.
   def groups(scope, section, companions: nil)
     after, before = cursor(section).map { |value| HostFindingGroups.cursor(value, :offenders) }
     return HostKernelGroups.new(scope, table: companions, host_id: @host_id, after:, before:) if companions
 
-    HostFindingGroups.new(scope, host_id: @host_id, rank: :offenders, after:, before:, witnesses: section == "fix")
+    HostFindingGroups.new(scope, host_id: @host_id, rank: :offenders, after:, before:, witnesses: WITNESSES[section])
   end
 
   def advisory_groups(scope)

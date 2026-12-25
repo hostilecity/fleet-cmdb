@@ -469,14 +469,14 @@ module HostVulnerabilitiesHelper
   # (K2). The update task does neither (DEC-16). The image to reboot into is named only while today's data still gives
   # K1; once it no longer does (the host rebooted, or the newer image was purged, and its re-triage has not run), the
   # row says "the newer kernel" with the pending note, never a kernel that is running or gone (re-check of #281, S1).
-  # A merged row names it from its first K1 finding, which need not be its worst (review of #507).
+  # Both are read from every finding the row loads, drawn or not, which holds one of each step it needs (#508); the image
+  # is named from its first K1 finding, which need not be its worst (review of #507).
   def kernel_action(group, sections)
-    shown = group.shown + group.witnesses # a merged row's witnesses: a step only findings past the drawn ones need
-    rules = shown.map { |f| VulnerabilityTriage.rule_for(f.bucket_rule) }
-    stale = shown.any? { |f| (inputs = sections.inputs[f.id]) && VulnerabilityTriage.classify(inputs).rule != VulnerabilityTriage.rule_for(f.bucket_rule) }
-    named = group.merged? ? shown.select { |f| VulnerabilityTriage.rule_for(f.bucket_rule) == "K1" } : shown
-    inputs = named.filter_map { |f| sections.inputs[f.id] }.first
-    target = kernel_target(inputs) if !stale && inputs && VulnerabilityTriage.classify(inputs).rule == "K1"
+    loaded = group.loaded
+    rules = loaded.map { |f| VulnerabilityTriage.rule_for(f.bucket_rule) }
+    stale = loaded.any? { |f| (inputs = sections.inputs[f.id]) && VulnerabilityTriage.classify(inputs).rule != VulnerabilityTriage.rule_for(f.bucket_rule) }
+    inputs = loaded.zip(rules).filter_map { |f, rule| sections.inputs[f.id] if rule == "K1" }.first
+    target = kernel_target(inputs) if !stale && inputs # not stale, so today's data gives K1 too
     reboot = target ? safe_join([ tag.strong("Reboot"), " into ", tag.span(target, class: "mono"), " (installed)" ]) : safe_join([ tag.strong("Reboot"), " into the newer kernel" ])
     install = safe_join([ tag.strong("Install the new kernel package"), " (", tag.code("apt full-upgrade"), "), then reboot" ])
     parts = [ (reboot if rules.include?("K1")), (install if rules.include?("K2")) ].compact
