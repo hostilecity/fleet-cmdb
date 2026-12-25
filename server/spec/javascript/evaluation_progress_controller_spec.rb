@@ -5,7 +5,7 @@ require "open3"
 # the line's next URL, so only the frame is requested; a disconnected line sets nothing. Run under Node with stand-ins
 # for Stimulus, the frame, and the timer, loading the controller source as served.
 RSpec.describe "evaluation-progress controller" do
-  HARNESS_197 = <<~JS.freeze
+  let(:harness) { <<~JS }
     const source = process.argv[1].replace(/^import \\{ Controller \\}.*$/m, "class Controller {}")
     const timers = []
     globalThis.setTimeout = (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length - 1 }
@@ -31,7 +31,7 @@ RSpec.describe "evaluation-progress controller" do
   before { skip "node is not installed" unless system("node", "--version", out: File::NULL, err: File::NULL) }
 
   it "loads the next line into its frame after the delay, and nothing once disconnected" do
-    out, err, status = Open3.capture3("node", "--input-type=module", "-e", HARNESS_197, Rails.root.join("app/javascript/controllers/evaluation_progress_controller.js").read)
+    out, err, status = Open3.capture3("node", "--input-type=module", "-e", harness, Rails.root.join("app/javascript/controllers/evaluation_progress_controller.js").read)
     raise "node failed: #{err}" unless status.success?
 
     expect(JSON.parse(out)).to eq([ { "ms" => 6000, "src" => "/evaluation-runs/7/progress?tick=2" }, { "ms" => 0, "src" => "/evaluation-runs/7/progress?tick=2" },

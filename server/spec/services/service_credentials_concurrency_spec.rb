@@ -13,7 +13,7 @@ require "rails_helper"
 RSpec.describe ServiceCredentials::Replace, "against operator API writes" do
   self.use_transactional_tests = false
 
-  SHAPES = %i[preregister reenroll retire].freeze
+  shapes = %i[preregister reenroll retire].freeze
 
   before do
     @old = ServiceCredentials.create!(name: "VM console", scopes: %w[hosts:preregister hosts:reenroll hosts:retire], expiry: "90d", actor: Audit::SYSTEM).record
@@ -77,7 +77,7 @@ RSpec.describe ServiceCredentials::Replace, "against operator API writes" do
     session&.disconnect!
   end
 
-  SHAPES.each do |shape|
+  shapes.each do |shape|
     it "#{shape}: an old credential's write that holds its share lock first commits, and the successor manages its host" do
       written = Concurrent::CountDownLatch.new(1)
       release = Concurrent::CountDownLatch.new(1)

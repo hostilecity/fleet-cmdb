@@ -4,7 +4,7 @@ require "open3"
 # The refresh-after Stimulus controller (P2-D02, owner decision Q7): a rate-limited request button comes back by
 # itself. Run under Node with stand-ins for Stimulus, Turbo, and the timer, loading the controller source as served.
 RSpec.describe "refresh-after controller" do
-  HARNESS = <<~JS.freeze
+  let(:harness) { <<~JS }
     const source = process.argv[1]
       .replace(/^import \\{ Controller \\}.*$/m, "class Controller {}")
       .replace(/^import \\{ Turbo \\}.*$/m, "const Turbo = globalThis.Turbo")
@@ -42,14 +42,14 @@ RSpec.describe "refresh-after controller" do
   before { skip "node is not installed" unless system("node", "--version", out: File::NULL, err: File::NULL) }
 
   it "refreshes the page in place just after the rate limit ends, and not at all once disconnected" do
-    out, err, status = Open3.capture3("node", "--input-type=module", "-e", HARNESS, Rails.root.join("app/javascript/controllers/refresh_after_controller.js").read)
+    out, err, status = Open3.capture3("node", "--input-type=module", "-e", harness, Rails.root.join("app/javascript/controllers/refresh_after_controller.js").read)
     raise "node failed: #{err}" unless status.success?
 
     expect(JSON.parse(out)).to include("delays" => [ 180_500, 500, 60_500 ], "visits" => [ [ "/hosts/1/config", "replace" ], [ "/hosts/1/config", "replace" ] ])
   end
 
   it "sets the timer again when a morph gives it the next deadline (review of #118)" do
-    out, err, status = Open3.capture3("node", "--input-type=module", "-e", HARNESS, Rails.root.join("app/javascript/controllers/refresh_after_controller.js").read)
+    out, err, status = Open3.capture3("node", "--input-type=module", "-e", harness, Rails.root.join("app/javascript/controllers/refresh_after_controller.js").read)
     raise "node failed: #{err}" unless status.success?
 
     expect(JSON.parse(out)["rescheduled"]).to eq("oldCleared" => true, "newTimer" => 240_500)

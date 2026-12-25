@@ -3,7 +3,7 @@ require "rails_helper"
 # FR-S.4, P1-S01: no dashboard route is reachable without an allowlisted, signed-in operator.
 RSpec.describe "Dashboard access", type: :request do
   # Routes that must work signed out: the sign-in page, the OAuth callback and failure, and sign-out.
-  PUBLIC = %w[sessions#new sessions#create sessions#failure sessions#destroy pages#privacy].freeze
+  let(:public_actions) { %w[sessions#new sessions#create sessions#failure sessions#destroy pages#privacy] }
 
   def dashboard_routes
     Rails.application.routes.routes.filter_map do |route|
@@ -19,11 +19,11 @@ RSpec.describe "Dashboard access", type: :request do
   end
 
   it "finds the dashboard routes" do
-    expect(dashboard_routes.pluck(:name)).to include("hosts#index", "hosts#show", "audit_entries#index", "settings#edit", "settings#update", *PUBLIC)
+    expect(dashboard_routes.pluck(:name)).to include("hosts#index", "hosts#show", "audit_entries#index", "settings#edit", "settings#update", *public_actions)
   end
 
   it "redirects anonymous requests for every non-public dashboard route to sign-in" do
-    protected = dashboard_routes.reject { |route| PUBLIC.include?(route[:name]) }
+    protected = dashboard_routes.reject { |route| public_actions.include?(route[:name]) }
     expect(protected).not_to be_empty
     protected.each do |route|
       public_send(route[:verb], route[:path])
@@ -35,7 +35,7 @@ RSpec.describe "Dashboard access", type: :request do
     allow_operator("operator@example.com")
     sign_in_with_google
     OperatorAllowlistEntry.disallow!("operator@example.com", actor: Audit::SYSTEM)
-    dashboard_routes.reject { |route| PUBLIC.include?(route[:name]) }.each do |route|
+    dashboard_routes.reject { |route| public_actions.include?(route[:name]) }.each do |route|
       public_send(route[:verb], route[:path])
       expect(response).to redirect_to(sign_in_path), "#{route[:name]} is reachable after removal from the allowlist"
     end
@@ -47,7 +47,7 @@ RSpec.describe "Dashboard access", type: :request do
       next if controller.abstract?
 
       controller.action_methods.each do |action|
-        next if PUBLIC.include?("#{controller.controller_path}##{action}")
+        next if public_actions.include?("#{controller.controller_path}##{action}")
 
         callbacks = controller._process_action_callbacks.select { |cb| cb.kind == :before && cb.filter == :require_operator! }
         applies = callbacks.any? { |cb| cb.instance_variable_get(:@if).empty? && cb.instance_variable_get(:@unless).empty? }

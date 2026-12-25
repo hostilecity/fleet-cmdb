@@ -62,32 +62,34 @@ RSpec.describe "Debian's triage in the dashboard", :signed_in, type: :request do
   end
 
   # Every kind of tracker entry for a trixie host, one source package each (host-vulns.html#triage-states).
-  STATES = {
-    "nodsa-npu" => { "nodsa" => "Minor issue", "nodsa_reason" => "", "next_point_update" => true },
-    "nodsa" => { "nodsa" => "Minor issue" },
-    "postponed" => { "nodsa" => "Minor issue", "nodsa_reason" => "postponed" },
-    "ignored" => { "nodsa" => "Example: too intrusive to backport", "nodsa_reason" => "ignored" },
-    "unimportant" => { "urgency" => "unimportant" },
-    "urgent" => { "urgency" => "high" },
-    "nodsa-low" => { "nodsa" => "Minor issue", "urgency" => "low" },
-    "untriaged" => {},
-    "undetermined" => { "status" => "undetermined" },
-    "resolved" => { "status" => "resolved", "fixed_version" => "2.0-1" },
-    "resolved-zero" => { "status" => "resolved", "fixed_version" => "0" }
-  }.freeze
+  let(:tracker_states) do
+    {
+      "nodsa-npu" => { "nodsa" => "Minor issue", "nodsa_reason" => "", "next_point_update" => true },
+      "nodsa" => { "nodsa" => "Minor issue" },
+      "postponed" => { "nodsa" => "Minor issue", "nodsa_reason" => "postponed" },
+      "ignored" => { "nodsa" => "Example: too intrusive to backport", "nodsa_reason" => "ignored" },
+      "unimportant" => { "urgency" => "unimportant" },
+      "urgent" => { "urgency" => "high" },
+      "nodsa-low" => { "nodsa" => "Minor issue", "urgency" => "low" },
+      "untriaged" => {},
+      "undetermined" => { "status" => "undetermined" },
+      "resolved" => { "status" => "resolved", "fixed_version" => "2.0-1" },
+      "resolved-zero" => { "status" => "resolved", "fixed_version" => "0" }
+    }
+  end
 
   def cve(index) = "CVE-2026-#{99_100 + index}"
 
   def state_catalogue
-    names = STATES.keys + %w[no-entry no-cve named]
+    names = tracker_states.keys + %w[no-entry no-cve named]
     host = debian_host(name: "Media server", packages: names.map { |name| [ "bin-#{name}", "1.0-1", "src-#{name}" ] })
-    records = STATES.keys.each_with_index.map { |name, i| osv_record(id: "DEBIAN-#{cve(i)}", package: "src-#{name}", fixed: nil, database_specific: { "severity" => "medium" }) }
+    records = tracker_states.keys.each_with_index.map { |name, i| osv_record(id: "DEBIAN-#{cve(i)}", package: "src-#{name}", fixed: nil, database_specific: { "severity" => "medium" }) }
     records << osv_record(id: "DEBIAN-CVE-2026-99211", package: "src-no-entry", fixed: nil)
     records << osv_record(id: "DSA-9112-1", package: "src-no-cve", fixed: nil, database_specific: { "severity" => "high" })
     records << osv_record(id: "DSA-9113-1", package: "src-named", fixed: "1.0-2", upstream: [ "CVE-2026-99113", "CVE-2026-99114" ])
     import_advisories(*records, full: true, origin: "feed")
     match(host)
-    document = STATES.each_with_index.to_h do |(name, extra), i|
+    document = tracker_states.each_with_index.to_h do |(name, extra), i|
       release = tracker_release(status: extra.fetch("status", "open"), urgency: extra.fetch("urgency", "not yet assigned"), **extra.except("status", "urgency").transform_keys(&:to_sym))
       [ "src-#{name}", { cve(i) => { "trixie" => release } } ]
     end
@@ -229,7 +231,7 @@ RSpec.describe "Debian's triage in the dashboard", :signed_in, type: :request do
     it "shows the triage on open and reopened rows only; the package page shows it on every row, as today's note (T5)" do
       host, document = state_catalogue
       import_triage(document)
-      report_packages(host, (STATES.keys + %w[no-entry no-cve named]).reject { |n| n == "resolved" }.map { |name| [ "bin-#{name}", "1.0-1", "src-#{name}" ] })
+      report_packages(host, (tracker_states.keys + %w[no-entry no-cve named]).reject { |n| n == "resolved" }.map { |name| [ "bin-#{name}", "1.0-1", "src-#{name}" ] })
       match(host)
       get "/hosts/#{host.id}/vulnerabilities", params: { state: "all" }
       expect(page.css("#resolved_list tr.nested").size).to eq(1)

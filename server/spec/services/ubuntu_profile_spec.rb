@@ -132,31 +132,35 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
 
   # Test notes: a Debian-only fleet's results, counts and Data sources rows are identical before and after (review of #420).
   # The same Debian-only scenario is run twice from an empty database, each run in a savepoint rolled back afterwards: once
-  # with the shipped tables and once with the tables as they were before Ubuntu was added (DEBIAN_ONLY), each importing
+  # with the shipped tables and once with the tables as they were before Ubuntu was added (debian_only), each importing
   # and matching on its own. Their pages, findings, evaluations, freshness and Data sources rows must be equal, and the
-  # data must equal what the same scenario gave on ub-spike (5a881821), before this change (BEFORE, pinned literally).
+  # data must equal what the same scenario gave on ub-spike (5a881821), before this change (before_ubuntu, pinned literally).
   describe "a Debian-only fleet, before and after", :signed_in, type: :request do
-    DEBIAN_ONLY = {
-      "Ecosystems::TABLE" => { [ "debian", "13" ] => "Debian:13" },
-      "Ecosystems::PROFILES" => Ecosystems::PROFILES.slice("Debian:13"),
-      "Ecosystems::MANAGERS" => Ecosystems::MANAGERS.slice("Debian:13", "Debian:14", "Debian:15"),
-      "Ecosystems::NAMES" => Ecosystems::NAMES.slice("Debian:13", "Debian:14", "Debian:15")
-    }.freeze
+    let(:debian_only) do
+      {
+        "Ecosystems::TABLE" => { [ "debian", "13" ] => "Debian:13" },
+        "Ecosystems::PROFILES" => Ecosystems::PROFILES.slice("Debian:13"),
+        "Ecosystems::MANAGERS" => Ecosystems::MANAGERS.slice("Debian:13", "Debian:14", "Debian:15"),
+        "Ecosystems::NAMES" => Ecosystems::NAMES.slice("Debian:13", "Debian:14", "Debian:15")
+      }
+    end
 
-    BEFORE = {
-      findings: [
-        [ "Debian A", "Debian:13", "linux-image-6.12.48+deb13-amd64", "linux", "open", "6.12.57-1" ],
-        [ "Debian A", "Debian:13", "linux-image-7.0.9+bpo-amd64", "linux", "open", nil ], # a backport: no fix counted from Debian:13's data
-        [ "Debian A", "Debian:13", "openssl", "openssl", "open", "3.5.1-1+deb13u1" ]
-      ],
-      evaluations: [ [ "Debian A", "evaluated", "Debian:13", nil ], [ "Debian B", "evaluated", "Debian:13", nil ],
-                     [ "Ubuntu 24.04", "not_evaluated", nil, "unmapped_distribution" ] ],
-      freshness: [ [ "Debian:13", true, false ] ],
-      sources: [ [ "Debian:13", "Debian 13 (trixie)", 3, 0, 2 ] ],
-      backports: [ [ "Debian:13", "Debian:14", true ], [ "Debian:13", "Debian:15", false ] ],
-      imported: %w[Debian:13 Debian:14 Debian:15],
-      releases: { [ "debian", "12" ] => "bookworm", [ "debian", "13" ] => "trixie", [ "debian", "14" ] => "forky", [ "debian", nil ] => "sid" }
-    }.freeze
+    let(:before_ubuntu) do
+      {
+        findings: [
+          [ "Debian A", "Debian:13", "linux-image-6.12.48+deb13-amd64", "linux", "open", "6.12.57-1" ],
+          [ "Debian A", "Debian:13", "linux-image-7.0.9+bpo-amd64", "linux", "open", nil ], # a backport: no fix counted from Debian:13's data
+          [ "Debian A", "Debian:13", "openssl", "openssl", "open", "3.5.1-1+deb13u1" ]
+        ],
+        evaluations: [ [ "Debian A", "evaluated", "Debian:13", nil ], [ "Debian B", "evaluated", "Debian:13", nil ],
+                       [ "Ubuntu 24.04", "not_evaluated", nil, "unmapped_distribution" ] ],
+        freshness: [ [ "Debian:13", true, false ] ],
+        sources: [ [ "Debian:13", "Debian 13 (trixie)", 3, 0, 2 ] ],
+        backports: [ [ "Debian:13", "Debian:14", true ], [ "Debian:13", "Debian:15", false ] ],
+        imported: %w[Debian:13 Debian:14 Debian:15],
+        releases: { [ "debian", "12" ] => "bookworm", [ "debian", "13" ] => "trixie", [ "debian", "14" ] => "forky", [ "debian", nil ] => "sid" }
+      }
+    end
 
     # A page's main element, with every record id in an attribute (a number of two or more digits, or one digit after _, /
     # or =) replaced by its order of first appearance among those after the same words, since ids differ between the two
@@ -176,20 +180,20 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
       doc.at_css("main").to_html
     end
 
-    DEBIAN_TABS = 4..5 # of scenario's pages: the Vulnerabilities tabs of Debian A and Debian B
+    let(:debian_tabs) { 4..5 } # of scenario's pages: the Vulnerabilities tabs of Debian A and Debian B
 
     # What only a server that lists Ubuntu says on the fleet pages: the notice that its data was never refreshed (Debian's own
     # line is then a paragraph of its own), its filter options and table rows, and these phrases in sentences about both.
-    UBUNTU_NODES = "div#advisory_freshness"
-    UBUNTU_PHRASES = [ " or Ubuntu 26.04 LTS (resolute)", " Ubuntu's triage for resolute: not imported yet.", "; not checked against Ubuntu's triage (resolute)" ].freeze
+    let(:ubuntu_nodes) { "div#advisory_freshness" }
+    let(:ubuntu_phrases) { [ " or Ubuntu 26.04 LTS (resolute)", " Ubuntu's triage for resolute: not imported yet.", "; not checked against Ubuntu's triage (resolute)" ] }
 
     # A page's text, one entry a text node, without the above: what it says of Debian and of the fleet, headings and cards
     # included. A phrase or node that is not named above and differs fails the comparison.
     def debian_text(html)
       doc = Nokogiri::HTML(html)
-      doc.css(UBUNTU_NODES).each(&:remove)
+      doc.css(ubuntu_nodes).each(&:remove)
       doc.css("tr, option").each { |node| node.remove if node.text.include?("Ubuntu") && !node.text.include?("Ubuntu 24.04") }
-      doc.xpath("//text()").map { |node| UBUNTU_PHRASES.reduce(node.text.squish) { |text, phrase| text.sub(phrase, "").sub(phrase.strip, "") } }.reject(&:empty?)
+      doc.xpath("//text()").map { |node| ubuntu_phrases.reduce(node.text.squish) { |text, phrase| text.sub(phrase, "").sub(phrase.strip, "") } }.reject(&:empty?)
     end
 
     # The table rows that do not speak of Ubuntu, as HTML: a class or link that changes in one is not in the text.
@@ -238,22 +242,22 @@ RSpec.describe "Ubuntu 26.04 LTS in the fleet profile" do
     it "gives the same pages, findings, evaluations and Data sources rows with and without the Ubuntu rows, as before this change" do
       travel_to(now) do
         after = run
-        before = run(DEBIAN_ONLY)
+        before = run(debian_only)
         # UB-OSV lists Ubuntu's feed unconditionally (review of #420): a Debian-only fleet's pages also say Ubuntu's data was
         # never refreshed, and freshness and Data sources gain its row. Findings, evaluations and Debian's rows are unchanged.
         same = %i[imported pages freshness sources]
         expect(after.except(*same)).to eq(before.except(*same))
         # The pages, since then compared for what is Debian's (#431): the two Debian hosts' tabs whole, and all the
         # text of the four fleet pages but what debian_text names as Ubuntu's, with their other table rows as HTML. The last page is the Ubuntu 24.04 host's.
-        expect(after[:pages][DEBIAN_TABS]).to eq(before[:pages][DEBIAN_TABS])
+        expect(after[:pages][debian_tabs]).to eq(before[:pages][debian_tabs])
         after[:pages].first(4).zip(before[:pages]).each { |with, without| expect(debian_text(with)).to eq(debian_text(without)) }
         expect(after[:pages].map { |html| debian_rows(html) }).to eq(before[:pages].map { |html| debian_rows(html) })
         expect(before[:pages].first(4).map { |html| debian_rows(html) }).to all(be_present)
         expect(before[:pages].first(4).map { |html| debian_text(html).size }).to all(be > 40) # the pages' text, not what is left of it
-        expect(after[:imported]).to eq(BEFORE[:imported] + %w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS])
+        expect(after[:imported]).to eq(before_ubuntu[:imported] + %w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS])
         expect(after[:freshness]).to eq(before[:freshness] + [ [ "Ubuntu:26.04:LTS", false, true ] ])
         expect(after[:sources]).to eq(before[:sources] + [ [ "Ubuntu:26.04:LTS", "Ubuntu 26.04 LTS (resolute)", 0, 0, 0 ] ])
-        expect(before.except(:pages)).to eq(BEFORE)
+        expect(before.except(:pages)).to eq(before_ubuntu)
         expect(Nokogiri::HTML(after[:pages].first).text.squish).to include("Ubuntu 26.04 LTS advisory data has never been updated")
       end
     end

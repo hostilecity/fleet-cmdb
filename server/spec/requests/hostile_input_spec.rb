@@ -5,7 +5,7 @@ require "rails_helper"
 # operator-supplied field, skipping the validations that normally reject most of them, so these specs prove the
 # views escape on their own. Then every dashboard view that can show them is rendered and checked.
 RSpec.describe "Hostile input in every view", :signed_in, type: :request do
-  VARIANTS = {
+  variants = {
     "script element and event handler" => HOSTILE,
     "attribute-breaking quotes" => %(" onmouseover="alert(1)" autofocus onfocus="alert(2)" x=' onclick='alert(3)),
     "tag-closing markup" => %("></td></tr></table><svg/onload=alert(1)><iframe src="javascript:alert(1)"></iframe><a href="javascript:alert(1)">x</a>),
@@ -54,7 +54,7 @@ RSpec.describe "Hostile input in every view", :signed_in, type: :request do
     config["action_dispatch.show_detailed_exceptions"] = true
   end
 
-  VARIANTS.each do |label, value|
+  variants.each do |label, value|
     context "with #{label}" do
       let(:text) { value }
 

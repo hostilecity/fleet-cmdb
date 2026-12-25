@@ -6,3 +6,8 @@ inherit_gem: { rubocop-rails-omakase: rubocop.yml }
 # # Use `[a, [b, c]]` not `[ a, [ b, c ] ]`
 # Layout/SpaceInsideArrayLiteralBrackets:
 #   Enabled: false
+
+# A constant assigned inside a describe block is defined on Object, so two specs that use one name overwrite each other when
+# they run in one process (#409). Use a let, a method, or a local variable where the examples are generated.
+Lint/ConstantDefinitionInBlock:
+  Enabled: true

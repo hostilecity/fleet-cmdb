@@ -4,7 +4,7 @@ require "rails_helper"
 # before, and on the direct database's connection when DIRECT_DATABASE_URL is set, so a transaction-mode pooler in
 # front of the primary cannot split a lock from its unlock.
 RSpec.describe SessionLock do
-  KEY = "1234567, 89".freeze
+  let(:lock_key) { "1234567, 89" }
 
   def holders = ApplicationRecord.uncached do
     ApplicationRecord.connection.select_values(<<~SQL.squish)
@@ -23,24 +23,24 @@ RSpec.describe SessionLock do
     it "takes the lock on the primary's connection, runs the block, and releases it" do
       expect(described_class.pool).to eq(ApplicationRecord.connection_pool)
       pid = ApplicationRecord.connection.select_value("SELECT pg_backend_pid()")
-      expect(described_class.hold(KEY) { holders }).to eq([ pid ])
+      expect(described_class.hold(lock_key) { holders }).to eq([ pid ])
       expect(holders).to be_empty
     end
 
     it "checks the lock with one uncached statement on its own connection, and raises Lost once the session changed" do
       sql = statements do
-        described_class.hold(KEY) do |still_held|
+        described_class.hold(lock_key) do |still_held|
           2.times { still_held.call }
         end
       end
-      expect(sql).to eq([ "SELECT pg_try_advisory_lock(#{KEY}), pg_backend_pid()", "SELECT pg_backend_pid()", "SELECT pg_backend_pid()",
-                          "SELECT pg_advisory_unlock(#{KEY})" ])
+      expect(sql).to eq([ "SELECT pg_try_advisory_lock(#{lock_key}), pg_backend_pid()", "SELECT pg_backend_pid()", "SELECT pg_backend_pid()",
+                          "SELECT pg_advisory_unlock(#{lock_key})" ])
 
       # The homelab's path too (the owner's decision, 2026-11-18): the connection was reopened at the next transaction,
       # so the server process differs and the lock is gone.
       connection = ApplicationRecord.connection
       expect do
-        described_class.hold(KEY) do |still_held|
+        described_class.hold(lock_key) do |still_held|
           allow(connection).to receive(:select_value).and_call_original
           allow(connection).to receive(:select_value).with("SELECT pg_backend_pid()").and_return(-1)
           still_held.call
@@ -54,7 +54,7 @@ RSpec.describe SessionLock do
       Rails.application.executor.wrap do
         expect(ApplicationRecord.connection.query_cache_enabled).to be(true)
         2.times do
-          expect(described_class.hold(KEY) { holders.size }).to eq(1)
+          expect(described_class.hold(lock_key) { holders.size }).to eq(1)
           expect(holders).to be_empty
         end
       end
@@ -67,7 +67,7 @@ RSpec.describe SessionLock do
     it "takes the lock on the direct connection, not the one the block's work uses" do
       expect(described_class.pool).to eq(DirectRecord.connection_pool)
       work = ApplicationRecord.connection.select_value("SELECT pg_backend_pid()")
-      seen = described_class.hold(KEY) do |still_held|
+      seen = described_class.hold(lock_key) do |still_held|
         still_held.call
         holders
       end
@@ -78,9 +78,9 @@ RSpec.describe SessionLock do
 
     it "does not run the block while another session holds the lock" do
       other = separate_session
-      expect(other.select_value("SELECT pg_try_advisory_lock(#{KEY})")).to be(true) # never blocks: a lock left held fails here
+      expect(other.select_value("SELECT pg_try_advisory_lock(#{lock_key})")).to be(true) # never blocks: a lock left held fails here
       ran = false
-      expect(described_class.hold(KEY) { ran = true }).to be_nil
+      expect(described_class.hold(lock_key) { ran = true }).to be_nil
       expect(ran).to be(false)
     ensure
       other&.disconnect!
@@ -94,11 +94,11 @@ RSpec.describe SessionLock do
       # still reach the server (re-review of #237).
       expect do
         Rails.application.executor.wrap do
-          described_class.hold(KEY) do |still_held|
+          described_class.hold(lock_key) do |still_held|
             expect(DirectRecord.connection_pool.query_cache_enabled).to be(true)
             still_held.call
             expect(end_lock_holder(1_234_567, 89)).to eq(1)
-            expect(other.select_value("SELECT pg_try_advisory_lock(#{KEY})")).to be(true) # the lock is free
+            expect(other.select_value("SELECT pg_try_advisory_lock(#{lock_key})")).to be(true) # the lock is free
             still_held.call
           end
         end
@@ -110,7 +110,7 @@ RSpec.describe SessionLock do
     it "raises Lost when the lock's connection was reopened without a word" do
       expect do
         Rails.application.executor.wrap do
-          described_class.hold(KEY) do |still_held|
+          described_class.hold(lock_key) do |still_held|
             still_held.call
             DirectRecord.connection_pool.with_connection(&:disconnect!)
             still_held.call
@@ -122,7 +122,7 @@ RSpec.describe SessionLock do
 
     it "raises Lost when the check itself fails" do
       expect do
-        described_class.hold(KEY) do |still_held|
+        described_class.hold(lock_key) do |still_held|
           allow(DirectRecord.connection_pool.lease_connection).to receive(:select_value).and_call_original
           allow(DirectRecord.connection_pool.lease_connection).to receive(:select_value).with("SELECT pg_backend_pid()").and_raise(ActiveRecord::ConnectionFailed)
           still_held.call

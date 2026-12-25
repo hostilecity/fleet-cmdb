@@ -3,7 +3,7 @@ require "ripper"
 
 # The rule evaluator (P2-S05, FR-2.2, DEC-12, AC-2.5, AC-2.6).
 RSpec.describe CisRules::Evaluator do
-  DEBIAN13 = { "id" => "debian", "version_id" => "13" }.freeze
+  let(:debian13) { { "id" => "debian", "version_id" => "13" } }
 
   def rule(fact, condition, applies_to: [ { "distribution" => "debian", "versions" => [ "13" ] } ])
     CisRules::Definition.new(key: "r", reference: "x", title: "t", severity: "low", applies_to:, fact:, condition:, remediation: "r")
@@ -11,13 +11,13 @@ RSpec.describe CisRules::Evaluator do
 
   def ok(value) = { "state" => "ok", "value" => value, "reason" => nil }
 
-  def evaluate(fact, condition, value, os: DEBIAN13, **options) = described_class.call(rule(fact, condition, **options), { fact => ok(value) }, os)
+  def evaluate(fact, condition, value, os: debian13, **options) = described_class.call(rule(fact, condition, **options), { fact => ok(value) }, os)
 
   def result(...) = evaluate(...).result
 
   # Every operator, for a value that passes and one that fails (AC-2.6). Each is also checked for not applicable
   # and not readable below.
-  CASES = {
+  cases = {
     "eq string" => [ "sshd.permitrootlogin", { "eq" => "no" }, "no", "yes" ],
     "eq integer" => [ "sshd.maxauthtries", { "eq" => 4 }, 4, 5 ],
     "eq boolean" => [ "sshd.x11forwarding", { "eq" => false }, false, true ],
@@ -44,7 +44,7 @@ RSpec.describe CisRules::Evaluator do
     "not" => [ "sshd.permitrootlogin", { "not" => { "eq" => "yes" } }, "no", "yes" ]
   }.freeze
 
-  CASES.each do |name, (fact, condition, passing, failing)|
+  cases.each do |name, (fact, condition, passing, failing)|
     describe name do
       it "passes and fails, observing the value" do
         expect(evaluate(fact, condition, passing)).to eq(described_class::Outcome.new(result: "pass", observed: passing, reason: nil))
@@ -58,7 +58,7 @@ RSpec.describe CisRules::Evaluator do
 
       it "is not readable, with the agent's reason, when the fact is unreadable" do
         facts = { fact => { "state" => "unreadable", "value" => nil, "reason" => "permission denied reading the file" } }
-        expect(described_class.call(rule(fact, condition), facts, DEBIAN13))
+        expect(described_class.call(rule(fact, condition), facts, debian13))
           .to eq(described_class::Outcome.new(result: "not_readable", observed: nil, reason: "permission denied reading the file"))
       end
     end
@@ -104,7 +104,7 @@ RSpec.describe CisRules::Evaluator do
   end
 
   describe "not readable (AC-2.5)" do
-    def outcome(facts) = described_class.call(rule("sshd.permitrootlogin", { "eq" => "no" }), facts, DEBIAN13)
+    def outcome(facts) = described_class.call(rule("sshd.permitrootlogin", { "eq" => "no" }), facts, debian13)
 
     it "carries the agent's reason for an unsupported fact, or says what the agent reported" do
       expect(outcome("sshd.permitrootlogin" => { "state" => "unsupported", "value" => nil, "reason" => "sshd is not installed" }).reason).to eq("sshd is not installed")
@@ -174,7 +174,7 @@ RSpec.describe CisRules::Evaluator do
   end
 
   it "returns only the four results" do
-    outcomes = CASES.values.flat_map { |fact, condition, passing, _| [ evaluate(fact, condition, passing), evaluate(fact, condition, passing, os: nil) ] }
+    outcomes = cases.values.flat_map { |fact, condition, passing, _| [ evaluate(fact, condition, passing), evaluate(fact, condition, passing, os: nil) ] }
     expect(outcomes.map(&:result).uniq - described_class::RESULTS).to eq([])
   end
 
@@ -184,7 +184,7 @@ RSpec.describe CisRules::Evaluator do
 
   it "evaluates stored versions as well as definitions" do
     CisRules::Import.call({ "format_version" => 1, "rules" => [ rule("sshd.permitrootlogin", { "eq" => "no" }).fields.merge("key" => "r") ] }.to_yaml, actor: Audit::SYSTEM)
-    expect(described_class.call(CisRuleVersion.sole, { "sshd.permitrootlogin" => ok("no") }, DEBIAN13).result).to eq("pass")
+    expect(described_class.call(CisRuleVersion.sole, { "sshd.permitrootlogin" => ok("no") }, debian13).result).to eq("pass")
   end
 
   # The SQL readers (CisEvaluation::StaleRows, CisPlatformCounts, and 20261208406001's copy) must call the same ids
