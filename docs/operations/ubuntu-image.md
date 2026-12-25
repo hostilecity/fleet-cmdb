@@ -50,6 +50,8 @@ apt:
   preserve_sources_list: true
 ```
 
+If the VM's user-data or vendor-data, or a later file in that folder, has an `apt:` block of its own, repeat `preserve_sources_list: true` there: it replaces this one.
+
 **A mirror** is outside the baseline until the server knows it: name it in `FLEET_UBUNTU_APT_HOSTS` ([configuration.md](configuration.md#the-baseline)), for example `mirror.example.lan`. The same goes for a country mirror.
 
 **Debian images too.** A Debian 13 VM is compared for its package sources only, with [`debian-13.yml`](../../server/config/baselines/debian-13.yml): `trixie`, `-updates`, `-security` and `-backports`, from Debian's own hosts, plus Docker (`linux/debian`, suite `trixie`, `stable`) and PGDG (suite `trixie-pgdg`, `main`). Its panel is called "Package sources".
