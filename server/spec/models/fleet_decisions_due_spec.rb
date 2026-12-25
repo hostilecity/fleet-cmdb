@@ -197,6 +197,7 @@ RSpec.describe FleetDecisionsDue do
 
   # The rows each alias's index scans returned or read (returned plus filtered out), over every loop, in sql's plan.
   def rows_by_alias(sql)
+    settle_indexes!("host_compliance_summaries", "finding_decisions")
     ApplicationRecord.connection.execute("SET LOCAL enable_seqscan = off")
     ApplicationRecord.connection.execute("SET LOCAL enable_bitmapscan = off")
     # On a tiny test table the planner may still prefer another index plus a sort over every host, depending on the

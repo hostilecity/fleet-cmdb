@@ -121,6 +121,7 @@ RSpec.describe FleetRisk do
   # The rows each table's scans returned in the plan of sql (EXPLAIN ANALYZE, JSON), by alias: returned, and read
   # (returned plus removed by a filter), over every loop.
   def rows_by_alias(sql)
+    settle_indexes!("host_compliance_summaries", "finding_decisions")
     ApplicationRecord.connection.execute("SET LOCAL enable_seqscan = off")
     ApplicationRecord.connection.execute("SET LOCAL enable_bitmapscan = off")
     plan = JSON.parse(ApplicationRecord.connection.select_value("EXPLAIN (ANALYZE, FORMAT JSON) #{sql}")).first.fetch("Plan")

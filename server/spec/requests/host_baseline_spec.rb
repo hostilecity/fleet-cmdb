@@ -276,6 +276,7 @@ RSpec.describe "Host baseline", :signed_in, type: :request do
 
     it "reads a filtered page in the index's order" do
       scope = FleetList.new({ baseline: "deviates" })
+      settle_indexes!("hosts", "host_compliance_summaries") # the name index has the same order
       plan = ApplicationRecord.transaction do
         ApplicationRecord.connection.execute("SET LOCAL enable_seqscan = off")
         ApplicationRecord.connection.execute("SET LOCAL enable_sort = off")
