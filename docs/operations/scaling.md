@@ -70,9 +70,58 @@ On one VM the two containers share the same cores, so this alone adds no capacit
 - Jobs can be held to fewer cores than requests: `docker update --cpus 1 fleet-cmdb-jobs` keeps a fleet-wide matching run from taking cores the agents' requests need (until the next deploy, which recreates the container).
 - Each has its own log (`docker logs fleet-cmdb-jobs`) and its own restart.
 - It is the shape the next step needs, where jobs run on their own VM.
-- An advisory import that runs out of memory takes down only the jobs, not the dashboard or the agent API. Since UB-OSV (#423) the Ubuntu advisory import is the largest single job: its memory is bounded whatever the archive, and the worst archive found under every cap peaked at 402 MiB in the job process ([configuration.md](configuration.md#advisory-data)). The recommendation, pending the owner's decision, is this container with a memory limit of about 1.5 GiB, which leaves room for the other jobs it runs at the same time (`docker update --memory 1536m --memory-swap 1536m fleet-cmdb-jobs`, until the next deploy recreates it); no limit is set by the deploy today.
+- An advisory import that runs out of memory takes down only the jobs, not the dashboard or the agent API. The largest single import is Ubuntu's triage (VEX), then Ubuntu's advisories (OSV); their peaks are in [configuration.md](configuration.md#advisory-data). The container's memory limit, below, leaves room for the other jobs it runs at the same time.
 
 `/health` and the dashboard read job state from the queue database, so they work the same either way.
+
+#### Its memory limit: `FLEET_JOBS_MEMORY_MB`
+
+Every deploy limits the jobs container to 1536 MiB, with no swap on top (owner decision 2026-12-24). To change it, set the GitHub variable `FLEET_JOBS_MEMORY_MB` and run the workflow. The least it accepts is 1024: idle, the container holds about 350 MiB (Deploy CI), and the largest real import adds about 310 (Ubuntu's VEX import and its `xz`), which leaves about 360 for everything else. The app container has no limit, and neither do jobs that run inside it.
+
+**The default suits a fleet of up to about 100 hosts.** There, matching is one batch at a time. Beyond that, it reads up to 100 hosts' findings at once in each thread, and that takes more than any import. Measured in the review of #525 (1,101 hosts with 4,450 findings each, PostgreSQL 16, jemalloc):
+
+| | Peak |
+|---|---|
+| One process, 1 thread, a batch of 100 hosts | 677 to 715 MiB |
+| 2 threads (`EVALUATION_THREADS`' default) | 1,129 MiB |
+| 3 threads (`JOB_THREADS`' default) | 1,211 MiB |
+| The whole container, one re-match of the 1,101 hosts and nothing else | 1,077 MiB |
+| The same, with the three default threads matching those hosts too | 1,536 MiB: both workers killed, 4 jobs failed |
+
+**Raise it** for several hundred hosts, and whenever you raise `EVALUATION_THREADS`, `JOB_THREADS` or `JOB_CONCURRENCY` (here the second matching thread in a process added about 430 MiB, the third about 80). Then watch `docker stats` during a re-match. Smaller batches are [#528](https://github.com/hostilecity/fleet-security/issues/528).
+
+**See it** on the server: `docker stats --no-stream fleet-cmdb-jobs` shows what is used and the limit (`1.5GiB`).
+
+**When the limit is reached,** the kernel kills the largest process in the container, normally the worker with the large job.
+
+- **The container keeps running.** Solid Queue starts a new worker within seconds, and the every-minute jobs have a worker of their own. The dashboard and the agent API are not touched. If the kernel picks Solid Queue's supervisor instead, the whole container restarts by itself.
+- **The jobs that worker was running are marked failed, not retried:** the kill leaves nobody to retry them. They are on the **Failed jobs** page as `SolidQueue::Processes::ProcessExitError` ("Received unhandled signal 9"), and `/health` has `failed_jobs` failing for 24 hours. After a restart of the whole container it can take up to ten minutes until they are marked, as `ProcessPrunedError`.
+- **An import stays all or nothing.** The advisories, or the triage, are as they were before.
+- **If it happens again,** raise the limit. The kernel's own line is in `journalctl -k | grep -i 'memory cgroup out of memory'` on the server.
+
+Every job of the killed worker is lost, not only the large one. What comes back:
+
+| Lost job | Comes back |
+|---|---|
+| A refresh of advisories, triage, KEV or EPSS | at its next scheduled time: within 6 hours, EPSS within a day. Or **Refresh now** on **Data sources** |
+| A fleet-wide run after an import, a rule change or a signal | by itself, within about 20 minutes (`EvaluationRunWatchJob`). After three resumes with no progress it is shown as failed, with a button |
+| Every other scheduled job (retention, partitions, expiries, totals), a rollout's next stage, live updates | at its next scheduled time |
+| Counts an import or an accepted risk changed | with the next import or accepted risk. Which KEV and EPSS entries match: with their next import, or `bin/rails signals:recount` |
+| **An uploaded advisory file** | **no:** given up after an hour. Upload it again |
+| **An agent release import** | **no:** shown as stopped after 30 minutes. Import it again |
+| **One host's matching** (`VulnerabilityMatchJob`) **or CIS checks** (`CisEvaluationJob`) after its report | **no:** a later report with the same content queues nothing. For matching, the host's page says that its latest package report is not evaluated yet. For CIS checks it says nothing and keeps showing the old results, so run the command below |
+
+**For the last row,** run the lost jobs again, once **Failed jobs** lists them:
+
+```sh
+docker exec fleet-cmdb bin/rails runner 'SolidQueue::FailedExecution.find_each { |f| f.retry if f.job.class_name.in?(%w[VulnerabilityMatchJob CisEvaluationJob]) }'
+```
+
+It queues the failed matching and CIS jobs again, for exactly their hosts, and takes them off **Failed jobs**. There is no page action or `bin/rails` task for CIS checks. For matching there is also `docker exec fleet-cmdb bin/rails vulnerabilities:match`, which matches the whole fleet at once, in the app container and so outside this limit.
+
+**A server that cannot apply the limit** (a kernel without the memory or the swap cgroup) deploys all the same. The Deploy run then has a warning with what Docker reports, and jobs run without the part that is missing: with no swap cgroup, the memory limit still holds.
+
+**To go back** to no limit, set `FLEET_JOBS_MEMORY_MB` to more than the server's memory, or re-run the Deploy run of an earlier commit.
 
 ### Connection budget
 

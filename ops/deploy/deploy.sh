@@ -2,7 +2,7 @@
 # Builds and runs the server on its VM (P1-O03): the "Build and run" step of .github/workflows/cd.yml, run there over
 # SSH from the shipped code, and by Deploy CI in its recovery check (#138).
 #
-#   deploy.sh <dir> <sha> <database network> <jobs container: true|false>
+#   deploy.sh <dir> <sha> <database network> <jobs container: true|false> [<jobs container's memory in MiB, default 1536>]
 #
 # <dir> holds build-<sha>/ (server, docs/api, agent/trust, agent/release-keys) and the app's env file fleet-cmdb.env,
 # which is deleted once the containers have started.
@@ -18,8 +18,16 @@
 # the deploy.
 set -euo pipefail
 
-[ "$#" -eq 4 ] || { echo "usage: deploy.sh <dir> <sha> <database network> <jobs container: true|false>" >&2; exit 2; }
-dir="$1" sha="$2" network="$3" jobs_container="$4"
+if [ "$#" -lt 4 ] || [ "$#" -gt 5 ]; then
+  echo "usage: deploy.sh <dir> <sha> <database network> <jobs container: true|false> [<jobs container's memory in MiB>]" >&2
+  exit 2
+fi
+dir="$1" sha="$2" network="$3" jobs_container="$4" jobs_memory="${5:-1536}"
+if ! [[ "$jobs_memory" =~ ^[1-9][0-9]{2,6}$ ]] || (( jobs_memory < 1024 )); then
+  # An idle jobs container holds about 350 MiB and the largest real import adds about 310, so less would stop every import.
+  echo "FLEET_JOBS_MEMORY_MB must be a whole number of MiB, at least 1024, not '$jobs_memory': the app was not replaced" >&2
+  exit 2
+fi
 https_port="${DEPLOY_HTTPS_PORT:-443}"
 if ! [[ "$https_port" =~ ^[1-9][0-9]{0,4}$ ]] || (( https_port > 65535 )); then
   echo "DEPLOY_HTTPS_PORT must be a port number from 1 to 65535, not '$https_port'" >&2
@@ -118,14 +126,25 @@ if [ "$jobs_container" = true ]; then
   # without the TLS certificate and key (FLEET_TLS_*): only Puma serves HTTPS, and this is the container that
   # parses downloaded feeds, uploads, and release archives. The env files are deleted below, and by the
   # clean-up step if this fails.
+  # Its memory is limited (FLEET_JOBS_MEMORY_MB), with no swap on top (--memory-swap counts both), so a job that takes
+  # too much is killed here, and not PostgreSQL or the app by the VM's own OOM killer (docs/operations/scaling.md).
   echo "==> start the jobs container"
   (umask 077 && grep -v '^FLEET_TLS_' fleet-cmdb.env > fleet-cmdb-jobs.env)
   if ! err="$(docker run -d --init --name fleet-cmdb-jobs --network "$network" --restart unless-stopped \
+    --memory "${jobs_memory}m" --memory-swap "${jobs_memory}m" \
     --cap-drop ALL --security-opt no-new-privileges \
     -v fleet-cmdb_storage:/rails/storage --env-file fleet-cmdb-jobs.env "fleet-cmdb:$sha" ./bin/jobs 2>&1 >/dev/null)"; then
     rm -f fleet-cmdb-jobs.env
     echo "starting the jobs container failed (docker run): $err" >&2
     exit 1
+  fi
+  # A kernel that cannot limit memory, or swap, makes Docker drop the limit with a warning and start the container all the
+  # same. The deploy goes on too, as it did before there was a limit, but says so (an annotation on the workflow run).
+  if [ -n "$err" ]; then echo "::warning::Docker, starting the jobs container: ${err//$'\n'/ }"; fi
+  limit=$(( jobs_memory * 1024 * 1024 ))
+  has="$(docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' fleet-cmdb-jobs 2>/dev/null || true)"
+  if [ "$has" != "$limit $limit" ]; then
+    echo "::warning::the jobs container is not limited to $jobs_memory MiB of memory with no swap on top: Docker reports '${has:-nothing}' (memory, memory with swap), expected '$limit $limit'. Background jobs run, but a large one can take the server's memory (docs/operations/scaling.md)"
   fi
   rm -f fleet-cmdb-jobs.env
   # Up when its three workers (realtime, default, evaluation) have registered in the queue database.

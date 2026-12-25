@@ -34,14 +34,9 @@ On the server: `docker exec fleet-cmdb curl -s http://localhost:3000/health`. In
 Do this before step 3: imports start by themselves once the firewall is open, and a large one could take the dashboard down.
 
 1. In GitHub, **Settings > Environments > production**, add the variable `FLEET_JOBS_CONTAINER` = `true`. Then **Actions > Deploy > Run workflow** on `main`.
-2. On the server, now and **after every deploy**, which resets the limit:
+2. On the server: `docker stats --no-stream fleet-cmdb-jobs`. Every deploy sets the limit.
 
-   ```sh
-   docker update --memory 1536m --memory-swap 1536m fleet-cmdb-jobs
-   docker inspect -f '{{.HostConfig.Memory}}' fleet-cmdb-jobs
-   ```
-
-**See:** `1610612736`.
+**See:** `1.5GiB` after the slash under **MEM USAGE / LIMIT**.
 **Otherwise:** `docker logs fleet-cmdb-jobs`. To go back, set the variable to `false` and deploy.
 
 ### 3. Let the server reach Canonical

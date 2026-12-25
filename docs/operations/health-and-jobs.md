@@ -23,7 +23,7 @@ The app's jobs use three queues (`server/config/queue.yml`), each with a worker 
 
 ## Failed jobs
 
-Every job is retried 5 times with a growing delay (about 3 s, 18 s, 83 s, 4 min). After the last failure the job is kept as failed. Signed in, the dashboard shows a red banner with the count of jobs that failed in the last 24 hours, linking to **Failed jobs** (`/jobs/failed`): the time, job, queue, and error of each, newest first (the newest 100). The page is read-only. Retrying or discarding a failed job is done from the server console for now.
+Every job is retried 5 times with a growing delay (about 3 s, 18 s, 83 s, 4 min). The exception is a job whose worker was killed, for example at the jobs container's memory limit: it is marked failed at once ([scaling.md](scaling.md#its-memory-limit-fleet_jobs_memory_mb)). After the last failure the job is kept as failed. Signed in, the dashboard shows a red banner with the count of jobs that failed in the last 24 hours, linking to **Failed jobs** (`/jobs/failed`): the time, job, queue, and error of each, newest first (the newest 100). The page is read-only. Retrying or discarding a failed job is done from the server console for now. To run the matching and CIS jobs of a killed worker again: [scaling.md](scaling.md#its-memory-limit-fleet_jobs_memory_mb).
 
 ## Fleet-wide evaluation
 
