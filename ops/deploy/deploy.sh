@@ -23,8 +23,9 @@ if [ "$#" -lt 4 ] || [ "$#" -gt 5 ]; then
   exit 2
 fi
 dir="$1" sha="$2" network="$3" jobs_container="$4" jobs_memory="${5:-1536}"
-if ! [[ "$jobs_memory" =~ ^[1-9][0-9]{2,6}$ ]] || (( jobs_memory < 512 )); then
-  echo "FLEET_JOBS_MEMORY_MB must be a whole number of MiB, at least 512, not '$jobs_memory': the app was not replaced" >&2
+if ! [[ "$jobs_memory" =~ ^[1-9][0-9]{2,6}$ ]] || (( jobs_memory < 1024 )); then
+  # An idle jobs container holds about 350 MiB and the largest real import adds about 310, so less would stop every import.
+  echo "FLEET_JOBS_MEMORY_MB must be a whole number of MiB, at least 1024, not '$jobs_memory': the app was not replaced" >&2
   exit 2
 fi
 https_port="${DEPLOY_HTTPS_PORT:-443}"
@@ -136,6 +137,14 @@ if [ "$jobs_container" = true ]; then
     rm -f fleet-cmdb-jobs.env
     echo "starting the jobs container failed (docker run): $err" >&2
     exit 1
+  fi
+  # A kernel that cannot limit memory, or swap, makes Docker drop the limit with a warning and start the container all the
+  # same. The deploy goes on too, as it did before there was a limit, but says so (an annotation on the workflow run).
+  if [ -n "$err" ]; then echo "::warning::Docker, starting the jobs container: ${err//$'\n'/ }"; fi
+  limit=$(( jobs_memory * 1024 * 1024 ))
+  has="$(docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' fleet-cmdb-jobs 2>/dev/null || true)"
+  if [ "$has" != "$limit $limit" ]; then
+    echo "::warning::the jobs container is not limited to $jobs_memory MiB of memory with no swap on top: Docker reports '${has:-nothing}' (memory, memory with swap), expected '$limit $limit'. Background jobs run, but a large one can take the server's memory (docs/operations/scaling.md)"
   fi
   rm -f fleet-cmdb-jobs.env
   # Up when its three workers (realtime, default, evaluation) have registered in the queue database.

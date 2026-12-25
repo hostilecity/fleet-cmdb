@@ -87,8 +87,8 @@ jobs:
           [[ "$DB_NETWORK" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "::error::set the variable FLEET_DB_NETWORK"; exit 1; }
           [[ "$JOBS_CONTAINER" =~ ^(true|false)$ ]] || { echo "::error::FLEET_JOBS_CONTAINER must be true, false, or unset"; exit 1; }
           # As ops/deploy/deploy.sh checks it, before anything is shipped.
-          if ! [[ "$JOBS_MEMORY_MB" =~ ^[1-9][0-9]{2,6}$ ]] || (( JOBS_MEMORY_MB < 512 )); then
-            echo "::error::FLEET_JOBS_MEMORY_MB must be a whole number of MiB, at least 512, or unset"; exit 1
+          if ! [[ "$JOBS_MEMORY_MB" =~ ^[1-9][0-9]{2,6}$ ]] || (( JOBS_MEMORY_MB < 1024 )); then
+            echo "::error::FLEET_JOBS_MEMORY_MB must be a whole number of MiB, at least 1024, or unset"; exit 1
           fi
           [[ "$BACKUP_DIR" =~ ^/[A-Za-z0-9._/-]+$ && "$BACKUP_DIR" != *..* ]] || { echo "::error::FLEET_BACKUP_DIR must be an absolute plain path"; exit 1; }
           [[ "$BACKUP_ALLOW_LOCAL" =~ ^(true|false)$ ]] || { echo "::error::FLEET_BACKUP_ALLOW_LOCAL must be true, false, or unset"; exit 1; }

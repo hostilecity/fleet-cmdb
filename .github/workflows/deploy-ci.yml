@@ -80,6 +80,9 @@ jobs:
       - name: Test #196's upgrade step against a stub docker (the paths the real app below does not reach)
         run: bash ops/test/package-backfill-test.sh
 
+      - name: Test the jobs container's memory limit in deploy.sh against a stub docker (servers that cannot apply it)
+        run: bash ops/test/jobs-memory-test.sh
+
       - name: Build the image (as cd.yml does)
         run: docker build -q --build-context api=docs/api --build-context trust=agent/trust --build-context release-keys=agent/release-keys -t fleet-cmdb:ci server
 
@@ -509,9 +512,9 @@ jobs:
           SQL
           echo "-- a memory limit that is no number of MiB, or too small, is refused before anything is replaced"
           docker run -d --name fleet-cmdb-jobs postgres:17 sleep 300 > /dev/null
-          for bad in 1.5g 1536m 0 511 -1 99999999; do
+          for bad in 1.5g 1536m 0 1023 -1 99999999; do
             out="$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db true "$bad" 2>&1)" && rc=0 || rc=$?
-            expect "$bad is refused" "2 FLEET_JOBS_MEMORY_MB must be a whole number of MiB, at least 512, not '$bad': the app was not replaced" "$rc $out"
+            expect "$bad is refused" "2 FLEET_JOBS_MEMORY_MB must be a whole number of MiB, at least 1024, not '$bad': the app was not replaced" "$rc $out"
           done
           expect "the running container was left alone" true "$(docker inspect -f '{{.State.Running}}' fleet-cmdb-jobs)"
           docker rm -f fleet-cmdb-jobs > /dev/null
@@ -543,7 +546,7 @@ jobs:
           sleep 2
           # With the jobs container, as cd.yml runs it with FLEET_JOBS_CONTAINER=true, so both of deploy.sh's docker runs
           # are exercised (third review of #423).
-          out="$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db true 2>&1)" && rc=0 || rc=$?
+          out="$(bash "$deploy_dir/build-$GITHUB_SHA/ops/deploy/deploy.sh" "$deploy_dir" "$GITHUB_SHA" fleet-db true 2048 2>&1)" && rc=0 || rc=$?
           wait "$holder" 2> /dev/null || true
           echo "$out" | grep '==>'
           expect "the deploy succeeds" 0 "$rc"
@@ -553,10 +556,11 @@ jobs:
           expect "PID 1 is Docker's init in the app container" docker-init "$(docker exec fleet-cmdb cat /proc/1/comm)"
           expect "PID 1 is Docker's init in the jobs container" docker-init "$(docker exec fleet-cmdb-jobs cat /proc/1/comm)"
           limits() { docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' "$1"; }
-          expect "the jobs container may use 1536 MiB, and no swap on top" "1610612736 1610612736" "$(limits fleet-cmdb-jobs)"
-          expect "the kernel holds it to that" 1610612736 "$(docker exec fleet-cmdb-jobs cat /sys/fs/cgroup/memory.max)"
+          expect "the jobs container may use the 2048 MiB given, and no swap on top" "2147483648 2147483648" "$(limits fleet-cmdb-jobs)"
+          expect "the kernel holds it to that" 2147483648 "$(docker exec fleet-cmdb-jobs cat /sys/fs/cgroup/memory.max)"
           expect "with no swap" 0 "$(docker exec fleet-cmdb-jobs cat /sys/fs/cgroup/memory.swap.max)"
           expect "the app container has no limit" "0 0" "$(limits fleet-cmdb)"
+          expect "and the deploy has nothing to warn about" 0 "$(grep -c '::warning::' <<< "$out" || true)"
           # The rest of the recovery runs on one container (its env file has SOLID_QUEUE_IN_PUMA=1), as before.
           docker stop -t 30 fleet-cmdb-jobs > /dev/null && docker rm fleet-cmdb-jobs > /dev/null
           expect "its env file is deleted" no "$([ -e "$deploy_dir/fleet-cmdb.env" ] && echo yes || echo no)"
