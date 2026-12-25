@@ -18,9 +18,12 @@
 //! one. When something does not, nothing is said, as before #502. Not seen are then a replacement in the first
 //! [`MARGIN`] after the boot, and one on a VM whose clock was set since it started.
 //!
-//! What the times cannot show: a library replaced in an earlier boot while the clock was ahead, with no
-//! agent to see it, on a kernel installed before that, when the clock was right again before this boot. It looks like one of
-//! this boot once the time it was stamped with has passed.
+//! One false notice is left: the library was replaced in an earlier boot without the agent seeing it, the clock was then
+//! ahead of what it is in this boot, and the agent's first look comes late in this boot, once the time that the library was
+//! stamped with has passed. An agent that starts with the VM looks too early for that. A reboot clears it.
+//!
+//! dpkg puts the library in place first and writes its list of files last, so a look between the two leaves the question
+//! open, for at most [`UNPACK`].
 //!
 //! A damaged record leaves the question open for the rest of the boot unless the times answer it with yes, and every
 //! look says so; it cannot say which boot it was from, so one damaged by a crash leaves the whole next boot open.
@@ -53,6 +56,8 @@ const MAX_STAT_BYTES: u64 = 1024 * 1024;
 
 /// How far the clock may have moved in this boot, in seconds, and how long after the boot a change has to be to count.
 const MARGIN: i64 = 60;
+/// How long after the library's change dpkg may still be at work on the package, in seconds.
+const UNPACK: i64 = 600;
 
 /// One file: an unpacked package's is another inode, and a rebuilt library has another time and size.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +81,44 @@ impl Identity {
     }
 }
 
+/// The times of a file, in seconds of the wall clock.
+#[derive(Debug, Clone, Copy)]
+struct Stamps {
+    /// Set by the kernel at every change; no program can choose it.
+    changed: i64,
+    modified: i64,
+}
+
+impl Stamps {
+    fn of(path: &Path) -> io::Result<Self> {
+        let meta = std::fs::metadata(path)?;
+        Ok(Self {
+            changed: meta.ctime(),
+            modified: meta.mtime(),
+        })
+    }
+}
+
+/// How the times of files are read; tests choose them.
+#[derive(Debug, Clone, Copy)]
+struct Clock {
+    stamps: fn(&Path) -> io::Result<Stamps>,
+    made: fn(&Path) -> io::Result<i64>,
+}
+
+const REAL: Clock = Clock {
+    stamps: Stamps::of,
+    made: crate::collect::created,
+};
+
+/// Whose record there is while the times are asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Of {
+    EarlierBoot,
+    /// Made at the agent's first look in this boot, of the library that is still there.
+    ThisBoot,
+}
+
 /// When things happened, in seconds of the wall clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Times {
@@ -91,14 +134,14 @@ struct Times {
     /// The change time of the running kernel's image. It was there before the boot, so a later time shows a clock that
     /// was wrong then: an image built with a clock ahead, since images get their kernel after their C library.
     kernel: i64,
-    /// When the agent last wrote its record in an earlier boot, if it did.
-    record: Option<i64>,
+    /// When the agent wrote its record, if there is one.
+    record: Option<(Of, i64)>,
 }
 
 impl Times {
     /// `None` when one of them cannot be read.
-    fn read(root: &Path, library: &std::fs::Metadata, record: Option<&Path>) -> Option<Self> {
-        let changed = |path: &Path| Some(std::fs::metadata(path).ok()?.ctime());
+    fn read(root: &Path, state_dir: &Path, clock: Clock, record: Option<Of>) -> Option<Self> {
+        let stamps = |path: PathBuf| (clock.stamps)(&path).ok();
         let stat = read_small(&root.join(STAT), MAX_STAT_BYTES)?;
         let release = read_small(&root.join(KERNEL_RELEASE), 256)?;
         Some(Self {
@@ -109,27 +152,39 @@ impl Times {
                 .trim()
                 .parse()
                 .ok()?,
-            run_made: crate::collect::created(&root.join("run")).ok()?,
-            library: library.ctime(),
-            unpacked: std::fs::metadata(root.join(FILE_LIST)).ok()?.mtime(),
-            kernel: changed(&root.join(format!("boot/vmlinuz-{}", release.trim())))?,
+            run_made: (clock.made)(&root.join("run")).ok()?,
+            library: stamps(root.join(LIBRARY))?.changed,
+            unpacked: stamps(root.join(FILE_LIST))?.modified,
+            kernel: stamps(root.join(format!("boot/vmlinuz-{}", release.trim())))?.changed,
             record: match record {
-                Some(path) => Some(changed(path)?),
+                Some(of) => Some((of, stamps(state_dir.join(RECORD_NAME))?.changed)),
                 None => None,
             },
         })
     }
 
-    /// Whether they show, without contradiction, that the library was unpacked in this boot.
-    fn in_this_boot(&self) -> bool {
+    /// Whether they show, without contradiction, that the library was unpacked in this boot. `None` while dpkg may still
+    /// be unpacking it: to be asked again.
+    fn in_this_boot(&self) -> Option<bool> {
         let clock_was_not_set = (self.run_made - self.boot).abs() <= MARGIN;
         let before = |time: i64| time < self.boot;
         let since = |time: i64| time > self.boot + MARGIN && time <= self.now;
-        clock_was_not_set
-            && before(self.kernel)
-            && self.record.is_none_or(before)
-            && since(self.library)
-            && since(self.unpacked)
+        let record_agrees = match self.record {
+            Some((Of::EarlierBoot, made)) => before(made),
+            // The library was there when the record was made.
+            Some((Of::ThisBoot, made)) => self.library <= made,
+            None => true,
+        };
+        let library_is_new =
+            clock_was_not_set && before(self.kernel) && record_agrees && since(self.library);
+        if !library_is_new {
+            return Some(false);
+        }
+        if since(self.unpacked) {
+            return Some(true);
+        }
+        let may_be_unpacking = self.unpacked < self.library && self.now - self.library <= UNPACK;
+        (!may_be_unpacking).then_some(false)
     }
 }
 
@@ -155,7 +210,7 @@ struct Record {
     #[serde(default)]
     earlier_unknown: bool,
     /// Whether the times said that the library was replaced in this boot before this record. `None` in a record of an
-    /// agent that did not ask (0.2.0): the next look does.
+    /// agent that did not ask (0.2.0), and while dpkg may be unpacking the library: the next look asks.
     #[serde(default)]
     earlier: Option<bool>,
     /// The library as last seen, when that is another than `library`.
@@ -190,6 +245,7 @@ enum Kept {
 pub struct LibcWatch {
     root: PathBuf,
     state_dir: PathBuf,
+    clock: Clock,
 }
 
 impl LibcWatch {
@@ -202,6 +258,7 @@ impl LibcWatch {
         Self {
             root: root.to_owned(),
             state_dir: state_dir.to_owned(),
+            clock: REAL,
         }
     }
 
@@ -210,14 +267,11 @@ impl LibcWatch {
     /// something cannot be read or written, or the record was damaged in this boot and nothing shows a replacement.
     /// A host without the library (no glibc) has nothing to say.
     pub fn replaced(&self) -> Result<bool, String> {
-        self.replaced_by(|library, record| Times::read(&self.root, library, record))
+        self.replaced_by(|record| Times::read(&self.root, &self.state_dir, self.clock, record))
     }
 
-    /// As [`Self::replaced`], with what reads the times: given the library, and the record when it is of an earlier boot.
-    fn replaced_by(
-        &self,
-        times: impl Fn(&std::fs::Metadata, Option<&Path>) -> Option<Times>,
-    ) -> Result<bool, String> {
+    /// As [`Self::replaced`], with what reads the times, given whose record there is.
+    fn replaced_by(&self, times: impl Fn(Option<Of>) -> Option<Times>) -> Result<bool, String> {
         let path = self.root.join(LIBRARY);
         let meta = match std::fs::metadata(&path) {
             Ok(meta) => meta,
@@ -235,8 +289,9 @@ impl LibcWatch {
             .map_err(|e| e.to_string())
             .and_then(|bytes| crate::collect::parse_boot_id(&bytes))
             .map_err(|e| format!("/{BOOT_ID}: {e}"))?;
+        // Times that cannot be read say nothing, now or later.
         let in_this_boot =
-            |record: Option<&Path>| times(&meta, record).is_some_and(|times| times.in_this_boot());
+            |record: Option<Of>| times(record).map_or(Some(false), |times| times.in_this_boot());
         let mut record = Record {
             boot_id,
             library,
@@ -250,12 +305,18 @@ impl LibcWatch {
                 if kept.earlier.is_some() && *kept.last_seen() == record.library {
                     return kept.answer(replaced);
                 }
+                // Another file than the recorded one has its answer already.
+                let earlier = kept.earlier.or_else(|| match replaced {
+                    true => Some(false),
+                    false => in_this_boot(Some(Of::ThisBoot)),
+                });
+                if earlier.is_none() {
+                    // The record stays as it is, with the time it was made.
+                    return kept.answer(replaced);
+                }
                 record = Record {
                     latest: replaced.then_some(record.library),
-                    // Another file than the recorded one has its answer already.
-                    earlier: kept
-                        .earlier
-                        .or_else(|| Some(!replaced && in_this_boot(None))),
+                    earlier,
                     ..kept
                 };
                 let answer = record.answer(replaced);
@@ -270,16 +331,16 @@ impl LibcWatch {
                 };
             }
             Kept::Record(kept) => {
-                record.earlier = Some(
-                    !kept.last_seen().same_file(&record.library)
-                        && in_this_boot(Some(&self.state_dir.join(RECORD_NAME))),
-                );
+                record.earlier = match kept.last_seen().same_file(&record.library) {
+                    true => Some(false),
+                    false => in_this_boot(Some(Of::EarlierBoot)),
+                };
             }
-            Kept::Nothing => record.earlier = Some(in_this_boot(None)),
+            Kept::Nothing => record.earlier = in_this_boot(None),
             Kept::Damaged(error) => {
                 tracing::warn!(record = RECORD_NAME, %error, "the record of the C library this boot started with is damaged; starting again from the one there is");
                 record.earlier_unknown = true;
-                record.earlier = Some(in_this_boot(None));
+                record.earlier = in_this_boot(None);
             }
         }
         self.write(&record)?;
@@ -467,11 +528,14 @@ pub mod tests {
 
     #[test]
     fn the_times_count_only_when_all_of_them_agree() {
-        assert!(UPGRADED.in_this_boot());
+        assert_eq!(UPGRADED.in_this_boot(), Some(true));
         type Change = fn(&mut Times);
-        let agree: [(&str, Change); 5] = [
+        let agree: [(&str, Change); 6] = [
             ("the agent ran in an earlier boot", |t| {
-                t.record = Some(9_999)
+                t.record = Some((Of::EarlierBoot, 9_999))
+            }),
+            ("the agent recorded the upgraded library", |t| {
+                t.record = Some((Of::ThisBoot, 10_100))
             }),
             ("the agent looks at once", |t| t.now = 10_101),
             ("the agent looks much later", |t| t.now = 9_000_000),
@@ -481,9 +545,9 @@ pub mod tests {
         for (why, change) in agree {
             let mut times = UPGRADED;
             change(&mut times);
-            assert!(times.in_this_boot(), "{why}");
+            assert_eq!(times.in_this_boot(), Some(true), "{why}");
         }
-        let disagree: [(&str, Change); 13] = [
+        let disagree: [(&str, Change); 15] = [
             ("not upgraded", |t| (t.library, t.unpacked) = (4_000, 4_000)),
             (
                 "upgraded just before a reboot, by a clock a little ahead",
@@ -503,27 +567,45 @@ pub mod tests {
             ("an image newer than its first boot", |t| t.kernel = 10_110),
             ("a kernel as old as the boot", |t| t.kernel = 10_000),
             ("the agent's own record is newer than the boot", |t| {
-                t.record = Some(10_050)
+                t.record = Some((Of::EarlierBoot, 10_050))
+            }),
+            ("the library is newer than the record made of it", |t| {
+                t.record = Some((Of::ThisBoot, 10_099))
             }),
             // Copied, restored from a backup, or given another mode: the package was not unpacked.
-            ("only the file changed", |t| t.unpacked = 4_000),
+            ("only the file changed", |t| {
+                (t.unpacked, t.now) = (4_000, 10_701)
+            }),
+            (
+                "only the file changed, by a clock ahead of the list's",
+                |t| (t.library, t.unpacked) = (10_100, 10_300),
+            ),
             ("only the package list changed", |t| t.library = 4_000),
-            ("unpacked in the first minute", |t| t.unpacked = 10_060),
+            ("unpacked in the first minute", |t| {
+                (t.library, t.unpacked) = (10_059, 10_060)
+            }),
         ];
         for (why, change) in disagree {
             let mut times = UPGRADED;
             change(&mut times);
-            assert!(!times.in_this_boot(), "{why}");
+            assert_eq!(times.in_this_boot(), Some(false), "{why}");
+        }
+        // The library is in place and dpkg's list is not yet: asked again, for ten minutes.
+        for now in [10_100, 10_700] {
+            let times = Times {
+                now,
+                unpacked: 4_000,
+                ..UPGRADED
+            };
+            assert_eq!(times.in_this_boot(), None, "{now}");
         }
     }
 
     #[test]
     fn an_upgrade_before_the_first_look_is_replaced_until_the_next_boot() {
         let host = Host::new();
-        let upgraded = |_: &fs::Metadata, _: Option<&Path>| Some(UPGRADED);
-        let never = |_: &fs::Metadata, _: Option<&Path>| -> Option<Times> {
-            panic!("the times were read again")
-        };
+        let upgraded = |_: Option<Of>| Some(UPGRADED);
+        let never = |_: Option<Of>| -> Option<Times> { panic!("the times were read again") };
         assert_eq!(host.watch().replaced_by(upgraded), Ok(true));
         // The answer is kept: the clock may be set later.
         assert_eq!(host.watch().replaced_by(never), Ok(true));
@@ -546,7 +628,7 @@ pub mod tests {
             (None, false),
         ] {
             fs::remove_file(host.state().join(RECORD_NAME)).unwrap();
-            let read = |_: &fs::Metadata, _: Option<&Path>| times.clone();
+            let read = |_: Option<Of>| times.clone();
             assert_eq!(host.watch().replaced_by(read), Ok(replaced));
             assert_eq!(host.watch().replaced_by(never), Ok(replaced));
         }
@@ -565,51 +647,165 @@ pub mod tests {
         record.latest.as_mut().unwrap().device += 1;
         fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
         host.boot(BOOT_2);
-        let ahead = |_: &fs::Metadata, _: Option<&Path>| Some(UPGRADED);
+        let ahead = |_: Option<Of>| Some(UPGRADED);
         assert_eq!(host.watch().replaced_by(ahead), Ok(false));
         // Another file is not, and the record's own time is asked for only in another boot than its own.
         let _older = host.upgrade("2.43-3");
         host.boot(BOOT_1);
-        let asked = |_: &fs::Metadata, record: Option<&Path>| {
-            assert_eq!(record, Some(path.as_path()));
+        let asked = |record: Option<Of>| {
+            assert_eq!(record, Some(Of::EarlierBoot));
             Some(UPGRADED)
         };
         assert_eq!(host.watch().replaced_by(asked), Ok(true));
     }
 
+    /// The record as 0.2.0 writes it at its first look in a boot, of the library that is there.
+    fn write_as_0_2_0(host: &Host) {
+        let library = fs::metadata(host.root().join(LIBRARY)).unwrap();
+        let record = format!(
+            r#"{{"boot_id":"{BOOT_1}","library":{{"device":{},"inode":{},"size":{},"modified":{},"modified_nanos":{}}},"earlier_unknown":false}}"#,
+            library.dev(),
+            library.ino(),
+            library.size(),
+            library.mtime(),
+            library.mtime_nsec()
+        );
+        fs::write(host.state().join(RECORD_NAME), record).unwrap();
+    }
+
+    /// A host that runs since `boot`, and a watch that takes every file's time from its modification time, which a test
+    /// can set. The times are seconds since that boot.
+    struct Timed {
+        host: Host,
+        boot: i64,
+    }
+
+    impl Timed {
+        fn up_for(seconds_up: i64) -> Self {
+            let host = Host::new();
+            let boot = seconds(SystemTime::now()).unwrap() - seconds_up;
+            for (name, contents) in [
+                (STAT, format!("cpu 1\nbtime {boot}\n")),
+                (KERNEL_RELEASE, "7.0.0-48-generic\n".into()),
+                ("boot/vmlinuz-7.0.0-48-generic", "kernel".into()),
+                (FILE_LIST, "/.\n".into()),
+            ] {
+                let path = host.root().join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, contents).unwrap();
+            }
+            fs::create_dir(host.root().join("run")).unwrap();
+            let timed = Self { host, boot };
+            timed.set("run", 2);
+            timed.set("boot/vmlinuz-7.0.0-48-generic", -5_000);
+            timed
+        }
+
+        fn set(&self, name: &str, time: i64) {
+            let time = UNIX_EPOCH
+                + std::time::Duration::from_secs(u64::try_from(self.boot + time).unwrap());
+            let file = fs::File::open(self.host.root().join(name)).unwrap();
+            file.set_modified(time).unwrap();
+        }
+
+        fn set_record(&self, time: i64) {
+            self.set(&format!("state/{RECORD_NAME}"), time);
+        }
+
+        fn replaced(&self) -> Result<bool, String> {
+            fn modified(path: &Path) -> io::Result<i64> {
+                Ok(fs::metadata(path)?.mtime())
+            }
+            let clock = Clock {
+                stamps: |path| {
+                    let time = modified(path)?;
+                    Ok(Stamps {
+                        changed: time,
+                        modified: time,
+                    })
+                },
+                made: modified,
+            };
+            LibcWatch {
+                clock,
+                ..self.host.watch()
+            }
+            .replaced()
+        }
+    }
+
+    #[test]
+    fn the_answer_comes_from_the_hosts_own_times() {
+        for (library, replaced) in [(3_000, true), (-3_000, false)] {
+            let timed = Timed::up_for(10_000);
+            timed.set(LIBRARY, library);
+            timed.set(FILE_LIST, library + 1);
+            assert_eq!(timed.replaced(), Ok(replaced));
+            assert_eq!(timed.replaced(), Ok(replaced));
+        }
+    }
+
+    #[test]
+    fn a_library_newer_than_the_record_0_2_0_made_of_it_is_no_upgrade_of_this_boot() {
+        // Upgraded in the boot before by a clock that was ahead, recorded by 0.2.0 as this boot started, and looked at by
+        // the next version once the clock has passed that time. Or upgraded in this boot, before 0.2.0 first ran in it.
+        for (library, recorded, replaced) in [(3_000, 15, false), (300, 400, true)] {
+            let timed = Timed::up_for(10_000);
+            timed.set(LIBRARY, library);
+            timed.set(FILE_LIST, library + 1);
+            write_as_0_2_0(&timed.host);
+            timed.set_record(recorded);
+            assert_eq!(timed.replaced(), Ok(replaced));
+            assert_eq!(timed.replaced(), Ok(replaced));
+        }
+    }
+
+    #[test]
+    fn a_first_look_while_dpkg_unpacks_is_not_the_last_word() {
+        // The list is written after the look, however much later the next one is.
+        let timed = Timed::up_for(10_000);
+        timed.set(LIBRARY, 9_990);
+        timed.set(FILE_LIST, -3_000);
+        assert_eq!(timed.replaced(), Ok(false));
+        timed.set_record(9_991);
+        assert_eq!(timed.replaced(), Ok(false));
+        let record = fs::metadata(timed.host.state().join(RECORD_NAME)).unwrap();
+        assert_eq!(record.mtime(), timed.boot + 9_991, "written once");
+        timed.set(FILE_LIST, 9_995);
+        assert_eq!(timed.replaced(), Ok(true));
+        // It never is: after ten minutes the answer is no, and stays.
+        let timed = Timed::up_for(10_000);
+        timed.set(LIBRARY, 9_990);
+        timed.set(FILE_LIST, -3_000);
+        assert_eq!(timed.replaced(), Ok(false));
+        timed.set(LIBRARY, 9_300);
+        write_as_0_2_0(&timed.host);
+        timed.set_record(9_301);
+        assert_eq!(timed.replaced(), Ok(false));
+        timed.set(FILE_LIST, 9_995);
+        assert_eq!(timed.replaced(), Ok(false));
+    }
+
     #[test]
     fn a_record_of_an_agent_that_did_not_ask_is_completed_once() {
         let host = Host::new();
-        let path = host.state().join(RECORD_NAME);
-        let as_of_0_2_0 = || {
-            let _ = fs::remove_file(&path);
-            assert_eq!(host.watch().replaced_by(|_, _| None), Ok(false));
-            let mut record: serde_json::Value =
-                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            for field in ["earlier", "latest"] {
-                record.as_object_mut().unwrap().remove(field).unwrap();
-            }
-            fs::write(&path, record.to_string()).unwrap();
-        };
-        let upgraded = |_: &fs::Metadata, record: Option<&Path>| {
-            assert_eq!(record, None);
+        let as_of_0_2_0 = || write_as_0_2_0(&host);
+        let upgraded = |record: Option<Of>| {
+            assert_eq!(record, Some(Of::ThisBoot));
             Some(UPGRADED)
         };
         for (times, replaced) in [(Some(UPGRADED), true), (None, false)] {
             as_of_0_2_0();
-            assert_eq!(host.watch().replaced_by(|_, _| times.clone()), Ok(replaced));
-            assert_eq!(
-                host.watch().replaced_by(|_, _| Some(UPGRADED)),
-                Ok(replaced)
-            );
+            assert_eq!(host.watch().replaced_by(|_| times.clone()), Ok(replaced));
+            assert_eq!(host.watch().replaced_by(|_| Some(UPGRADED)), Ok(replaced));
         }
         as_of_0_2_0();
         assert_eq!(host.watch().replaced_by(upgraded), Ok(true));
         // One that has seen a replacement needs no times.
         as_of_0_2_0();
         let _old = host.upgrade("2.43-2");
-        assert_eq!(host.watch().replaced_by(|_, _| panic!()), Ok(true));
-        assert_eq!(host.watch().replaced_by(|_, _| panic!()), Ok(true));
+        assert_eq!(host.watch().replaced_by(|_| panic!()), Ok(true));
+        assert_eq!(host.watch().replaced_by(|_| panic!()), Ok(true));
     }
 
     #[test]
@@ -617,15 +813,15 @@ pub mod tests {
         let host = Host::new();
         let damage = || fs::write(host.state().join(RECORD_NAME), "{").unwrap();
         damage();
-        assert_eq!(host.watch().replaced_by(|_, _| Some(UPGRADED)), Ok(true));
-        assert_eq!(host.watch().replaced_by(|_, _| panic!()), Ok(true));
+        assert_eq!(host.watch().replaced_by(|_| Some(UPGRADED)), Ok(true));
+        assert_eq!(host.watch().replaced_by(|_| panic!()), Ok(true));
         damage();
         let before = Times {
             library: 9_000,
             ..UPGRADED
         };
         assert_eq!(
-            host.watch().replaced_by(|_, _| Some(before.clone())),
+            host.watch().replaced_by(|_| Some(before.clone())),
             Err(DAMAGED.to_owned())
         );
     }
@@ -652,8 +848,9 @@ pub mod tests {
     #[test]
     fn the_times_are_read_from_the_host() {
         let host = Host::new();
-        let library = fs::metadata(host.root().join(LIBRARY)).unwrap();
-        let read = |record: Option<&Path>| Times::read(host.root(), &library, record);
+        let watch = host.watch();
+        let read =
+            |record: Option<Of>| Times::read(host.root(), &host.state(), watch.clock, record);
         let files = [
             (
                 STAT,
@@ -680,20 +877,20 @@ pub mod tests {
         for name in ["run", "boot/vmlinuz-7.0.0-48-generic", LIBRARY] {
             set(name, 5);
         }
-        let record = host.root().join("record");
-        assert_eq!(read(Some(&record)), None, "without the record");
-        fs::write(&record, "").unwrap();
-        set("record", 5);
+        assert_eq!(read(Some(Of::ThisBoot)), None, "without the record");
+        let record = format!("state/{RECORD_NAME}");
+        fs::write(host.root().join(&record), "").unwrap();
+        set(&record, 5);
 
-        let start = library.ctime();
-        let library = fs::metadata(host.root().join(LIBRARY)).unwrap();
-        let times = Times::read(host.root(), &library, Some(&record)).unwrap();
+        let start = fs::metadata(host.root().join(BOOT_ID)).unwrap().ctime();
+        let times = read(Some(Of::EarlierBoot)).unwrap();
         assert_eq!((times.boot, times.unpacked), (1_700_000_000, 1_700_000_100));
         let made_now = start..=start + 60;
         for time in [times.now, times.run_made, times.library, times.kernel] {
             assert!(made_now.contains(&time), "{times:?}");
         }
-        assert!(made_now.contains(&times.record.unwrap()));
+        let (of, made) = times.record.unwrap();
+        assert!(of == Of::EarlierBoot && made_now.contains(&made));
         assert_eq!(read(None).unwrap().record, None);
 
         for (name, contents) in [

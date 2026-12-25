@@ -2079,6 +2079,9 @@ libc_upgraded_before_the_agent_ran() {
     libc_reboot_is "upgraded before the agent ran in this boot" true
     vm "rm $STATE/libc-at-boot.json"
     libc_reboot_is "the same, seen by an agent just installed" true
+    # As after an update from 0.2.0, which recorded the library in this boot and did not ask (#502).
+    vm "systemctl stop fleet-agent && python3 -c 'import json; p = \"$STATE/libc-at-boot.json\"; r = json.load(open(p)); json.dump({k: r[k] for k in (\"boot_id\", \"library\", \"earlier_unknown\")}, open(p, \"w\"))' && cat $STATE/libc-at-boot.json && echo"
+    libc_reboot_is "the same, with the record that 0.2.0 made in this boot" true
     vm "rm $STATE/libc-at-boot.json; date -s '+10 minutes' > /dev/null"
     libc_reboot_is "the same, with the clock set since the boot" null
     vm "rm $STATE/libc-at-boot.json; date -s '-10 minutes' > /dev/null"

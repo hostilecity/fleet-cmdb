@@ -146,13 +146,15 @@ From that release on, a host says that a reboot is required once its libc6 is re
 - the clock was set by more than a minute since the boot;
 - the running kernel's image (`/boot/vmlinuz-…`) is missing, or newer than the boot, as in an image built with a wrong clock.
 
-A wrong notice is possible in one case: libc6 was upgraded in an earlier boot, with no agent there to see it and with the clock ahead, and the clock was right again when the VM next started. A reboot clears it.
+A wrong notice is possible in one case: libc6 was upgraded in an earlier boot without the agent seeing it, the clock was then ahead of what it is in this boot, and the agent is installed or updated later in this boot. A reboot clears it.
 
 **In these cases, and on 0.2.0, reboot a VM once if its libc6 was upgraded earlier in its current boot.** To see whether a VM is one of them, run this on it. It prints `reboot` when libc6 was unpacked after the VM started:
 
 ```sh
 [ "$(stat -c %Z /usr/lib/x86_64-linux-gnu/libc.so.6)" -gt "$(date -d "$(uptime -s)" +%s)" ] && echo reboot
 ```
+
+If the clock was set after the upgrade, this cannot tell either: reboot the VM if you are not sure.
 
 ### Remotely, in a rollout
 
