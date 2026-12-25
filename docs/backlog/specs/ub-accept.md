@@ -4,7 +4,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 **Decided by the owner 2026-12-07; design accepted** in [ADR 0036](../../decisions/0036-ubuntu-2604-lts.md) (DEC-36, [FR-S.7](../../requirements.md#fr-s7-supported-distributions-and-the-op-works-baseline-dec-36)). Milestone "Ubuntu 26.04 LTS", no gate. The owner took ADR 0036's decisions 1 to 16 and approved its 11 defaults and the plan once-over's on 2026-12-07, so nothing in it awaits the owner's OK.
 
-The owner runs this, as for the phases. The builder prepares the checklist and the consolidated delivery note.
+The owner runs this, as for the phases. The builder prepares the checklist and the consolidated delivery note. The commands, in order, with what each should show, are in the runbook, [ubuntu-acceptance.md](../../operations/ubuntu-acceptance.md).
 
 ## UB-X01: Checklist
 
