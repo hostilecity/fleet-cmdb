@@ -109,7 +109,7 @@ Every job of the killed worker is lost, not only the large one. What comes back:
 | Counts an import or an accepted risk changed | with the next import or accepted risk. Which KEV and EPSS entries match: with their next import, or `bin/rails signals:recount` |
 | **An uploaded advisory file** | **no:** given up after an hour. Upload it again |
 | **An agent release import** | **no:** shown as stopped after 30 minutes. Import it again |
-| **One host's matching** (`VulnerabilityMatchJob`) **or CIS checks** (`CisEvaluationJob`) after its report | **no:** a later report with the same content queues nothing. The host's page says that its latest report is not evaluated yet |
+| **One host's matching** (`VulnerabilityMatchJob`) **or CIS checks** (`CisEvaluationJob`) after its report | **no:** a later report with the same content queues nothing. For matching, the host's page says that its latest package report is not evaluated yet. For CIS checks it says nothing and keeps showing the old results, so run the command below |
 
 **For the last row,** run the lost jobs again, once **Failed jobs** lists them:
 
@@ -119,7 +119,7 @@ docker exec fleet-cmdb bin/rails runner 'SolidQueue::FailedExecution.find_each {
 
 It queues the failed matching and CIS jobs again, for exactly their hosts, and takes them off **Failed jobs**. There is no page action or `bin/rails` task for CIS checks. For matching there is also `docker exec fleet-cmdb bin/rails vulnerabilities:match`, which matches the whole fleet at once, in the app container and so outside this limit.
 
-**A server that cannot apply the limit** (a kernel without the memory or the swap cgroup) deploys all the same. The Deploy run then has a warning with what Docker reports, and jobs run without the limit.
+**A server that cannot apply the limit** (a kernel without the memory or the swap cgroup) deploys all the same. The Deploy run then has a warning with what Docker reports, and jobs run without the part that is missing: with no swap cgroup, the memory limit still holds.
 
 **To go back** to no limit, set `FLEET_JOBS_MEMORY_MB` to more than the server's memory, or re-run the Deploy run of an earlier commit.
 
