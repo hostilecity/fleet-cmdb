@@ -658,7 +658,10 @@ config_sum=$(vm 'sha256sum /etc/fleet-agent/config.toml')
 # during a heartbeat's write once listed one, and every later check failed on it (#419's run 48066811738).
 # Nor is last-stop.json (src/process.rs LAST_STOP): the unit's ExecStopPost= writes it when the agent stops, and the
 # next process deletes it once it has read it, so a snapshot taken just after the restart above could list it (#451).
-SNAPSHOT_SKIP="! -name 'update*' ! -name '*.fleet-agent-tmp-*' ! -name 'last-stop.json'"
+# Nor are the other files the agent deletes by itself: write-probe (src/state.rs WRITE_PROBE), made and removed at every
+# start; task-result.json (src/tasks/ledger.rs RESULT_FILE), until the server has the result; and recovery.json and
+# last-failure.json (src/recovery.rs), until normal mode has run for a while. Whole names, so nothing else is skipped.
+SNAPSHOT_SKIP="! -name 'update*' ! -name '*.fleet-agent-tmp-*' ! -name last-stop.json ! -name write-probe ! -name task-result.json ! -name recovery.json ! -name last-failure.json"
 state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -size +0 $SNAPSHOT_SKIP -printf '%f '")
 empty_state_files=$(vm "cd $STATE && find . -maxdepth 1 -type f -empty $SNAPSHOT_SKIP -printf '%f '")
 echo "vm-test: installed; state files: $state_files; empty: $empty_state_files"
