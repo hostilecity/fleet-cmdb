@@ -315,7 +315,7 @@ A second API for provisioning tools on the LAN, on the agent hostname. Specs: [O
 
 ### 6.12 Ubuntu 26.04 LTS (ADR 0036)
 
-Proposed with [ADR 0036](0036-ubuntu-2604-lts.md); nothing is built yet. Specs: [UB-OSV](../backlog/specs/ub-osv.md), [UB-TRIAGE-SOURCE](../backlog/specs/ub-triage-source.md), [UB-KERNEL](../backlog/specs/ub-kernel.md), [UB-AGENT-EVIDENCE](../backlog/specs/ub-agent-evidence.md), [UB-DEVIATIONS](../backlog/specs/ub-deviations.md), [UB-TASKS](../backlog/specs/ub-tasks.md), [UB-CVE-IDS](../backlog/specs/ub-cve-ids.md). U10 and U11 were added by the plan once-over (2026-12-07); [UB-API](../backlog/specs/ub-api.md) extends U6.
+Proposed with [ADR 0036](0036-ubuntu-2604-lts.md), which the owner accepted on 2026-12-07, and built since in the milestone "Ubuntu 26.04 LTS". Specs: [UB-OSV](../backlog/specs/ub-osv.md), [UB-TRIAGE-SOURCE](../backlog/specs/ub-triage-source.md), [UB-KERNEL](../backlog/specs/ub-kernel.md), [UB-AGENT-EVIDENCE](../backlog/specs/ub-agent-evidence.md), [UB-DEVIATIONS](../backlog/specs/ub-deviations.md), [UB-TASKS](../backlog/specs/ub-tasks.md), [UB-CVE-IDS](../backlog/specs/ub-cve-ids.md). U10 and U11 were added by the plan once-over (2026-12-07); [UB-API](../backlog/specs/ub-api.md) extends U6.
 
 | ID | Threat | Mitigation | Source | Status | Proven by |
 |---|---|---|---|---|---|

@@ -2,7 +2,7 @@
 
 For the owner. Everything to do by hand to configure Ubuntu support and to gather the evidence for acceptance ([#393](https://github.com/hostilecity/fleet-security/issues/393), [UB-ACCEPT](../backlog/specs/ub-accept.md)). Do the steps in order. Each says what you should see, and what to do if you don't. The [table at the end](#which-step-shows-what) maps AC-4.1 to AC-4.6 to steps. Only you accept.
 
-**What you can do today:** steps 1 to 6. Steps 7 to 17 need a VM from op-works' Ubuntu image, which is not built yet. Step 14 also needs agent 0.2.1, which is not released yet.
+**What you can do today:** steps 1 to 6. Steps 7 to 17 need a VM from op-works' Ubuntu image, which is not built yet. Step 14 also needs agent 0.2.1, which is not released yet; it says what you can try before.
 
 | Name here | Yours |
 |---|---|
@@ -47,7 +47,7 @@ Do this **before** the firewall rule. The Ubuntu import is the largest job there
 **You should see** `1610612736`, and both `fleet-cmdb` and `fleet-cmdb-jobs` in `docker ps`.
 **If not:** when the deploy says the workers did not start, read `docker logs fleet-cmdb-jobs`. To go back, set the variable to `false` and run Deploy again.
 
-**The limit is lost at every deploy,** because the container is made anew, and every merge to `main` deploys. No setting keeps it. Run step 2.3 again after a deploy, at least until step 4 is done.
+**The limit is lost at every deploy,** because the container is made anew, and every merge to `main` deploys. No setting keeps it today. Run step 2.3 again after every deploy.
 
 ### 3. Let the server reach Canonical
 
@@ -265,7 +265,14 @@ Then run `reboot`. Once the VM is back and has sent a package report, the reboot
 
 ### 14. An agent update, and a forced rollback
 
-**Wait for agent 0.2.1.** 0.2.0 is the first release that runs on Ubuntu, so there is nothing to update from or to until then. Do this **before** you roll 0.2.1 out to the other VMs, and import it on the **Agents** page first ([upgrades.md](upgrades.md#rename-the-github-repository), item 8).
+**Before 0.2.1 exists,** an Ubuntu VM can't be updated: earlier installers refuse Ubuntu, so 0.2.0 is the first version it can have. What you can test today is the same procedure on Debian. That rehearses the server and the commands below, but it is no evidence for AC-4.5, which asks for Ubuntu:
+
+1. On a fresh `deb-x`, install the older release from the install page with `?version=0.1.1` at the end of its address. If the page is not found, import 0.1.1 on the **Agents** page first. The commands below also need `nft`: `sudo apt-get install -y nftables`.
+2. Do both parts below on `deb-x` instead of VM B, with 0.2.0 instead of 0.2.1: first the rollback to 0.1.1, then the update.
+
+The VM tests also run updates and rollbacks on Ubuntu for every change to the agent (scenarios 301 to 308).
+
+**When 0.2.1 is released,** do both parts on VM B, **before** you roll 0.2.1 out to the other VMs. Import it on the **Agents** page first ([upgrades.md](upgrades.md#rename-the-github-repository), item 8).
 
 **The rollback first.** On VM B as root, start this. It waits, then cuts the VM off from the server for 7 minutes at the moment the new version is put in place:
 
@@ -280,6 +287,8 @@ On the **Agents** page, start a rollout of 0.2.1 with **only VM B** as the canar
 **You should see,** after 5 minutes, the VM go back to 0.2.0 (`fleet-agent --version`). Once the block ends, the rollout is **halted** and VM B shows **Rolled back**, with "no acknowledged heartbeat from the new version within 300 seconds of the switch". No other VM was offered the release. Choose **Cancel rollout**.
 
 **Then the update.** Start the same rollout again with VM B alone, without the block. **You should see** "Confirmed on 0.2.1". Go on from there as [upgrades.md](upgrades.md#rename-the-github-repository) says for the other VMs.
+
+**Two fixes are to be part of 0.2.1,** and neither is built yet: a libc6 upgrade made before the agent's first run in a boot ([#502](https://github.com/hostilecity/fleet-security/issues/502)), and an sshd that another unit starts ([#506](https://github.com/hostilecity/fleet-security/issues/506)). Once 0.2.1 is on VM B, check what the release says about them. Until then, don't expect either to be reported.
 
 **If VM B confirms in the first run,** the block came too late, and there is no newer release to try with. Note it: the VM tests force the same rollback on Ubuntu (scenarios 301 to 306).
 
