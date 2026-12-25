@@ -7,8 +7,10 @@ require Rails.root.join("db/migrate/20261203337001_drop_nothing_evaluated_from_c
 # migration's own transaction becomes a savepoint), so whatever it adds or drops is rolled back.
 RSpec.describe DropNothingEvaluatedFromComplianceSummaries do
   # The column's expression as db/schema.rb held it before #337, as PostgreSQL prints it back.
-  SCHEMA_EXPRESSION = "((((cis_passed + cis_failed) + cis_not_readable) = 0) AND (NOT (vuln_evaluated OR " \
-                      "(((((vuln_critical + vuln_high) + vuln_medium) + vuln_low) + vuln_unknown) > 0))))".freeze
+  let(:schema_expression) do
+    "((((cis_passed + cis_failed) + cis_not_readable) = 0) AND (NOT (vuln_evaluated OR " \
+      "(((((vuln_critical + vuln_high) + vuln_medium) + vuln_low) + vuln_unknown) > 0))))"
+  end
 
   let(:connection) { ActiveRecord::Base.connection }
   let(:migration) { described_class.new }
@@ -42,7 +44,7 @@ RSpec.describe DropNothingEvaluatedFromComplianceSummaries do
 
     quiet { migration.down }
     expect(column?).to be(true)
-    expect(expression).to eq(SCHEMA_EXPRESSION)
+    expect(expression).to eq(schema_expression)
     values = HostComplianceSummary.where(host_id: [ pending_host.id, evaluated.id ]).order(:host_id).pluck(:host_id, Arel.sql("nothing_evaluated")).to_h
     expect(values).to eq(pending_host.id => true, evaluated.id => false)
     quiet { migration.down } # IF NOT EXISTS: running it again changes nothing

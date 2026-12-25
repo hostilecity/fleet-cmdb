@@ -5,10 +5,12 @@ require "rails_helper"
 # skipped and counted, severity and CVE ids follow ADR 0011 and UB-CVE-IDS, refused records are counted per ecosystem,
 # and a Ubuntu import never changes a Debian advisory, nor the reverse.
 RSpec.describe "Advisories::Import of the Ubuntu feed" do
-  FIXTURES = %w[USN-8477-1 UBUNTU-CVE-2016-9843 UBUNTU-CVE-2011-2896 USN-9386-1 UBUNTU-CVE-2015-7837 UBUNTU-CVE-2022-50999 LSN-0122-1
-                UBUNTU-CVE-2014-1686].freeze
+  let(:fixture_ids) do
+    %w[USN-8477-1 UBUNTU-CVE-2016-9843 UBUNTU-CVE-2011-2896 USN-9386-1 UBUNTU-CVE-2015-7837 UBUNTU-CVE-2022-50999 LSN-0122-1
+       UBUNTU-CVE-2014-1686]
+  end
 
-  def archive(ids = FIXTURES, extra = {})
+  def archive(ids = fixture_ids, extra = {})
     ubuntu_archive(ids.to_h { |id| [ "osv/#{id.start_with?('USN') ? 'usn' : id.start_with?('LSN') ? 'lsn' : 'cve'}/#{id}.json", ubuntu_fixture(id) ] }.merge(extra))
   end
 
@@ -28,7 +30,7 @@ RSpec.describe "Advisories::Import of the Ubuntu feed" do
     expect(import).to have_attributes(feed: "ubuntu", state: "succeeded", ecosystems: %w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS])
     expect(import.counts).to include("records" => 8, "created" => 7, "skipped_lsn" => 1, "malformed" => 0, "oversized" => 0,
                                      "by_ecosystem" => { "Ubuntu:26.04:LTS" => 6, "Ubuntu:Pro:26.04:LTS" => 1 })
-    expect(Advisory.pluck(:advisory_id)).to match_array(FIXTURES - %w[LSN-0122-1])
+    expect(Advisory.pluck(:advisory_id)).to match_array(fixture_ids - %w[LSN-0122-1])
     expect(AdvisoryPackage.distinct.pluck(:ecosystem)).to match_array(%w[Ubuntu:26.04:LTS Ubuntu:Pro:26.04:LTS]) # no 24.04 or 20.04 entry
     expect(AdvisoryPackage.where(ecosystem: "Ubuntu:26.04:LTS", package: "tar").sole.fixed_version).to eq("1.35+dfsg-4ubuntu0.1")
     expect(AdvisoryPackage.where(advisory_id: Advisory.find_by(advisory_id: "USN-9386-1")).pluck(:ecosystem, :package, :fixed_version))
@@ -66,7 +68,7 @@ RSpec.describe "Advisories::Import of the Ubuntu feed" do
     # A Ubuntu archive that carries a record with a Debian advisory's id and Debian's ecosystem changes nothing of it.
     hostile = ubuntu_fixture("USN-8477-1").merge("id" => "DSA-7-1", "modified" => "2026-12-07T00:00:00Z")
     hostile["affected"] += [ { "package" => { "ecosystem" => "Debian:13", "name" => "openssl" }, "ranges" => [ { "type" => "ECOSYSTEM", "events" => [ { "introduced" => "0" } ] } ] } ]
-    result = import_ubuntu(archive(FIXTURES, "osv/usn/DSA-7-1.json" => hostile))
+    result = import_ubuntu(archive(fixture_ids, "osv/usn/DSA-7-1.json" => hostile))
     expect(result.import.counts["other_feed"]).to eq(1)
     expect(Advisory.find_by(advisory_id: "DSA-7-1").attributes).to eq(stored)
     expect(AdvisoryPackage.where(ecosystem: "Debian:13").count).to eq(1)

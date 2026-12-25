@@ -136,7 +136,7 @@ RSpec.describe "Ubuntu's statuses in the triage rules", :signed_in, type: :reque
     expect(VulnerabilityTriage.rule_for(finding("matanza").bucket_rule)).not_to eq("I3")
   end
 
-  POSTCSS_CVES = %w[CVE-2023-44270 CVE-2024-55565 CVE-2026-45623].freeze # every CVE of USN-9386-1
+  let(:postcss_cves) { %w[CVE-2023-44270 CVE-2024-55565 CVE-2026-45623] } # every CVE of USN-9386-1
 
   # The host is on this profile, everywhere its os is read (UB-PRO #389 is what sets a Pro one).
   def on_profile(ecosystem) = allow(Ecosystems).to(receive(:for_os).and_wrap_original { |original, os| original.call(os) && ecosystem })
@@ -154,28 +154,28 @@ RSpec.describe "Ubuntu's statuses in the triage rules", :signed_in, type: :reque
       match
       expect(pro_state).to eq([ "N3", true, 1 ])
 
-      TriageEntry.create!(tracker: "ubuntu", release: "resolute", package: "node-postcss", cve_id: POSTCSS_CVES.first, status: "needed", priority: "medium")
-      EpssScore.create!(cve_id: POSTCSS_CVES.first, score: 0.01, percentile: 0.2, band: "normal", score_date: Date.current)
-      TriageSignalChange.record!(:tracker, cve_ids: POSTCSS_CVES.first(1), tracker: "ubuntu")
-      TriageSignalChange.record!(:epss, cve_ids: POSTCSS_CVES.first(1))
+      TriageEntry.create!(tracker: "ubuntu", release: "resolute", package: "node-postcss", cve_id: postcss_cves.first, status: "needed", priority: "medium")
+      EpssScore.create!(cve_id: postcss_cves.first, score: 0.01, percentile: 0.2, band: "normal", score_date: Date.current)
+      TriageSignalChange.record!(:tracker, cve_ids: postcss_cves.first(1), tracker: "ubuntu")
+      TriageSignalChange.record!(:epss, cve_ids: postcss_cves.first(1))
       triage_run("daily")
       expect(TriageSignalChange.count).to eq(0) # the run read both changes
       expect(pro_state).to eq([ "N3", true, 1 ])
 
-      listed = list_in_kev(POSTCSS_CVES.last)
-      TriageSignalChange.record!(:kev, cve_ids: POSTCSS_CVES.last(1))
+      listed = list_in_kev(postcss_cves.last)
+      TriageSignalChange.record!(:kev, cve_ids: postcss_cves.last(1))
       triage_run("kev")
       expect(pro_state).to eq([ "N1", true, 1 ])
 
       listed.destroy!
-      TriageSignalChange.record!(:kev, cve_ids: POSTCSS_CVES.last(1))
+      TriageSignalChange.record!(:kev, cve_ids: postcss_cves.last(1))
       triage_run("kev")
       expect(pro_state).to eq([ "N3", true, 1 ])
     end
   end
 
   describe "the pro_fix flag and its count, as a finding changes" do
-    def tracker_change = TriageSignalChange.record!(:tracker, cve_ids: POSTCSS_CVES, tracker: "ubuntu")
+    def tracker_change = TriageSignalChange.record!(:tracker, cve_ids: postcss_cves, tracker: "ubuntu")
 
     # USN-9386-1 as an advisory of the archive with no fix there, with or without its Ubuntu Pro entries.
     def usn(pro:, modified:)
@@ -190,7 +190,7 @@ RSpec.describe "Ubuntu's statuses in the triage rules", :signed_in, type: :reque
     it "clears when Ubuntu releases the fix in resolute (F2), and returns when it is withdrawn" do
       match
       expect(pro_state).to eq([ "N3", true, 1 ])
-      POSTCSS_CVES.each do |cve_id|
+      postcss_cves.each do |cve_id|
         TriageEntry.create!(tracker: "ubuntu", release: "resolute", package: "node-postcss", cve_id:, status: "released", fixed_version: "8.5.8+~cs9.3.30-1ubuntu0.2")
       end
       tracker_change
@@ -203,7 +203,7 @@ RSpec.describe "Ubuntu's statuses in the triage rules", :signed_in, type: :reque
     end
 
     it "follows the advisory's Pro fix while the bucket and rule stay as they are" do
-      TriageEntry.create!(tracker: "ubuntu", release: "resolute", package: "node-postcss", cve_id: POSTCSS_CVES.first, status: "ignored") # N3 without a Pro fix too
+      TriageEntry.create!(tracker: "ubuntu", release: "resolute", package: "node-postcss", cve_id: postcss_cves.first, status: "ignored") # N3 without a Pro fix too
       { "2026-12-03T00:00:00Z" => false, "2026-12-04T00:00:00Z" => true, "2026-12-05T00:00:00Z" => false }.each do |modified, pro|
         import_advisories(usn(pro:, modified:))
         match
@@ -297,13 +297,13 @@ RSpec.describe "Ubuntu's statuses in the triage rules", :signed_in, type: :reque
     end
 
     it "adds the Pro control on a standard host, and drops only N2's wait for a fix" do
-      listed = list_in_kev(POSTCSS_CVES.first)
+      listed = list_in_kev(postcss_cves.first)
       match
       expect(pro_state.first).to eq("N1")
       expect(controls).to eq([ n1, "#{pro_only} (N1)" ])
 
       listed.destroy!
-      score_high(POSTCSS_CVES.first)
+      score_high(postcss_cves.first)
       VulnerabilityMatcher.match_again!
       expect(pro_state.first).to eq("N2")
       expect(controls).to eq([ "#{n2_start}. (N2)", "#{pro_only} (N2)" ])
@@ -314,13 +314,13 @@ RSpec.describe "Ubuntu's statuses in the triage rules", :signed_in, type: :reque
 
     it "adds the missing service's control on a host with only the other ESM service" do
       on_profile("Ubuntu:26.04:LTS+pro-infra")
-      listed = list_in_kev(POSTCSS_CVES.first)
+      listed = list_in_kev(postcss_cves.first)
       match
       expect(pro_state.first).to eq("N1")
       expect(controls).to eq([ n1, "#{pro_service} (N1)" ])
 
       listed.destroy!
-      score_high(POSTCSS_CVES.first)
+      score_high(postcss_cves.first)
       VulnerabilityMatcher.match_again!
       expect(pro_state.first).to eq("N2")
       expect(controls).to eq([ "#{n2_start}. (N2)", "#{pro_service} (N2)" ])
@@ -345,7 +345,7 @@ RSpec.describe "Ubuntu's statuses in the triage rules", :signed_in, type: :reque
     end
 
     it "keeps N2's wait for a fix while another N2 finding listed has none, and names only the rules each control is for" do
-      score_high(POSTCSS_CVES.first)
+      score_high(postcss_cves.first)
       score_high("CVE-2009-3560")
       match
       expect([ pro_state.first, pro_state("matanza").first ]).to eq(%w[N2 N2])
@@ -372,7 +372,7 @@ RSpec.describe "Ubuntu's statuses in the triage rules", :signed_in, type: :reque
         end
 
         it "shows every kind of Pro control for a flagged N2, and Ubuntu's own without the flag" do
-          score_high(POSTCSS_CVES.first)
+          score_high(postcss_cves.first)
           match
           move(matched)
           expect(controls).to eq([ "#{n2_start}. (N2)", "#{pro_only} (N2)", "#{pro_service} (N2)", "#{pro_other} (N2)" ])

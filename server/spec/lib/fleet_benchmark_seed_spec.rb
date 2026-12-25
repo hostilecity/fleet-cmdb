@@ -5,7 +5,7 @@ require Rails.root.join("script/benchmark/fleet_benchmark").to_s
 # template of their own, built through the API, and a seed with no share is exactly what it was before. script/ is
 # development tooling outside the coverage gate (spec_helper.rb); this spec runs the real seed at a small size.
 RSpec.describe FleetBenchmark::Seed do
-  SMALL = { hosts: 10, package_hosts: 6, task_hosts: 4, queued_tasks: 2 }.freeze
+  let(:small) { { hosts: 10, package_hosts: 6, task_hosts: 4, queued_tasks: 2 } }
 
   # Rows in every table (a partitioned table with its partitions), as the seed leaves them. The per-rule fleet counts'
   # deltas and folded counts (UB-CIS-COUNTS, #415) are left out: how many rows they hold depends on how the writes were
@@ -20,7 +20,7 @@ RSpec.describe FleetBenchmark::Seed do
           .reject { |_, count| count.zero? }
   end
 
-  def seed(**options) = expect { described_class.new(**SMALL, **options).call }.to output(/\[seed\] database:/).to_stdout
+  def seed(**options) = expect { described_class.new(**small, **options).call }.to output(/\[seed\] database:/).to_stdout
 
   def os_of(host_id) = HostInventory.find_by!(host_id:).stable.dig("os", "id")
 

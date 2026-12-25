@@ -7,7 +7,7 @@ require "open3"
 # without withdrawing" submits as partial. Run under Node with a stand-in for Stimulus and the form, loading the
 # controller source as served.
 RSpec.describe "confirm-full controller" do
-  CONFIRM_FULL_HARNESS = <<~JS.freeze
+  let(:harness) { <<~JS }
     const source = process.argv[1].replace(/^import \\{ Controller \\}.*$/m, "class Controller {}")
     const { default: ConfirmFull } = await import("data:text/javascript," + encodeURIComponent(source))
 
@@ -41,7 +41,7 @@ RSpec.describe "confirm-full controller" do
   before { skip "node is not installed" unless system("node", "--version", out: File::NULL, err: File::NULL) }
 
   it "opens the confirmation for a full import every time, letting only the dialog's own button submit it as full" do
-    out, err, status = Open3.capture3("node", "--input-type=module", "-e", CONFIRM_FULL_HARNESS, Rails.root.join("app/javascript/controllers/confirm_full_controller.js").read)
+    out, err, status = Open3.capture3("node", "--input-type=module", "-e", harness, Rails.root.join("app/javascript/controllers/confirm_full_controller.js").read)
     raise "node failed: #{err}" unless status.success?
 
     expect(JSON.parse(out)).to eq("partialPrevented" => false, "fullPrevented" => true, "byConfirmButton" => false, "againPrevented" => true,

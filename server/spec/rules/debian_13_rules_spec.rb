@@ -155,14 +155,14 @@ end
 # The product says "CIS-aligned", never "CIS compliant" (DEC-10): any line in the docs, the dashboard, or the rule
 # files that names CIS compliance must be saying that it is not. A "compliance view" is a page, not a claim.
 RSpec.describe "CIS wording across the repository (DEC-10)" do
-  CLAIM = /\bCIS[- ]complian(t|ce)\b|\bcomplian(t|ce) (with|to) (the )?CIS\b/i
+  let(:claim) { /\bCIS[- ]complian(t|ce)\b|\bcomplian(t|ce) (with|to) (the )?CIS\b/i }
   root = Rails.root.join("..")
   globs = %w[docs/**/*.md docs/**/*.html server/app/**/*.{rb,erb} server/config/rules/**/*.yml server/README.md README.md]
 
   it "never claims CIS compliance" do
     offenders = globs.flat_map { |glob| Dir.glob(root.join(glob).to_s) }.uniq.flat_map do |name|
       File.readlines(name).each_with_index.filter_map do |line, index|
-        next unless line.match?(CLAIM)
+        next unless line.match?(claim)
         next if line.match?(/\b(never|not)\b/i)
 
         "#{Pathname(name).relative_path_from(root)}:#{index + 1}: #{line.strip}"
@@ -172,7 +172,7 @@ RSpec.describe "CIS wording across the repository (DEC-10)" do
   end
 
   it "recognises a claim, and a denial of one" do
-    expect([ "The fleet is CIS compliant.", "CIS-compliance report", "compliant with the CIS benchmark" ]).to all(match(CLAIM))
-    expect([ "A fleet compliance view lists every host with its CIS pass rate.", "CIS-aligned checks" ].grep(CLAIM)).to eq([])
+    expect([ "The fleet is CIS compliant.", "CIS-compliance report", "compliant with the CIS benchmark" ]).to all(match(claim))
+    expect([ "A fleet compliance view lists every host with its CIS pass rate.", "CIS-aligned checks" ].grep(claim)).to eq([])
   end
 end

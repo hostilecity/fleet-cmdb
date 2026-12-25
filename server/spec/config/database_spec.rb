@@ -17,11 +17,11 @@ end
 # pooler turns off prepared statements and the migration lock on the pooled databases only; a direct database and a
 # replica appear only when their URLs are set, and neither is ever migrated on its own.
 RSpec.describe "config/database.yml with the scale settings (#198)" do
-  KEYS = %w[FLEET_DB_POOLER DIRECT_DATABASE_URL REPLICA_DATABASE_URL FLEET_REPLICA_CONNECT_TIMEOUT_SECONDS].freeze
+  let(:setting_names) { %w[FLEET_DB_POOLER DIRECT_DATABASE_URL REPLICA_DATABASE_URL FLEET_REPLICA_CONNECT_TIMEOUT_SECONDS] }
 
   def production(env = {})
-    saved = KEYS.to_h { |key| [ key, ENV.fetch(key, nil) ] }
-    KEYS.each { |key| ENV.delete(key) }
+    saved = setting_names.to_h { |key| [ key, ENV.fetch(key, nil) ] }
+    setting_names.each { |key| ENV.delete(key) }
     env.each { |key, value| ENV[key] = value }
     Rails.application.config.database_configuration.fetch("production").transform_values(&:symbolize_keys)
   ensure

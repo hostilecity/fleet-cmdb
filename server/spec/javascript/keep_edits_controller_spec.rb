@@ -4,7 +4,7 @@ require "open3"
 # The keep-edits Stimulus controller (P1-D05, review of #53 and #63), run under Node with a minimal DOM
 # stand-in. The app has no JavaScript toolchain, so this loads the controller source as it is served.
 RSpec.describe "keep-edits controller" do
-  KEEP_EDITS_HARNESS = <<~JS.freeze
+  let(:harness) { <<~JS }
     const source = process.argv[1].replace(/^import .*$/m, "class Controller {}") // with -e, argv[1] is the first argument
     const { default: KeepEdits } = await import("data:text/javascript," + encodeURIComponent(source))
     globalThis.HTMLSelectElement = class {}
@@ -36,7 +36,7 @@ RSpec.describe "keep-edits controller" do
   JS
 
   def results
-    out, err, status = Open3.capture3("node", "--input-type=module", "-e", KEEP_EDITS_HARNESS, Rails.root.join("app/javascript/controllers/keep_edits_controller.js").read)
+    out, err, status = Open3.capture3("node", "--input-type=module", "-e", harness, Rails.root.join("app/javascript/controllers/keep_edits_controller.js").read)
     raise "node failed: #{err}" unless status.success?
 
     JSON.parse(out)

@@ -3,9 +3,9 @@ require "rails_helper"
 # P1-S13, DEC-05: the dashboard and the agent API answer only on their own hostnames, and a forged Host or
 # X-Forwarded-Host cannot cross the boundary.
 RSpec.describe "Host-based separation", type: :request do
-  UNTRUSTED = "203.0.113.9".freeze # a client reaching the app directly, not through a trusted proxy
+  let(:untrusted) { "203.0.113.9" } # a client reaching the app directly, not through a trusted proxy
 
-  def request_as(method, path, host:, forwarded_host: nil, remote_addr: UNTRUSTED)
+  def request_as(method, path, host:, forwarded_host: nil, remote_addr: untrusted)
     host! host
     headers = forwarded_host ? { "X-Forwarded-Host" => forwarded_host } : {}
     public_send(method, path, headers:, env: { "REMOTE_ADDR" => remote_addr })
@@ -149,7 +149,7 @@ RSpec.describe "Host-based separation", type: :request do
         post "/api/v1/enroll", params: body,
              headers: { "CONTENT_TYPE" => "application/json", "X-Forwarded-For" => "198.51.100.#{i}", "Client-IP" => "198.51.100.#{i}",
                         "Forwarded" => "for=198.51.100.#{i}" },
-             env: { "REMOTE_ADDR" => UNTRUSTED }
+             env: { "REMOTE_ADDR" => untrusted }
       end
       expect(response).to have_http_status(:too_many_requests)
     end

@@ -7,12 +7,12 @@ require "rails_helper"
 RSpec.describe "Advisory data sources", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
-  DATA_SOURCES_FEED = "https://feeds.example.lan/osv/Debian/all.zip".freeze
+  let(:data_sources_feed) { "https://feeds.example.lan/osv/Debian/all.zip" }
 
   around do |example|
     config = Advisories.config
     saved = config.to_h.slice(:feed_url, :feed_token, :refresh_cooldown, :ubuntu_feed_url)
-    config.feed_url = DATA_SOURCES_FEED
+    config.feed_url = data_sources_feed
     config.feed_token = nil
     config.refresh_cooldown = 300.seconds
     # UB-OSV: the Ubuntu feed is turned off unless an example turns it on, so these Debian examples read as before.

@@ -78,15 +78,17 @@ RSpec.describe AgentApi::RateLimiter do
   # before it is put back). Without the mutex, another thread then finds no window and starts a new count, so counts
   # are lost; with it, the other thread waits. Plain threads would not show this: under the GVL these few hash
   # operations do not interleave by themselves (review of #211).
-  class SwitchingHash < Hash
-    def delete(key)
-      super.tap { Thread.pass }
+  let(:switching_hash) do
+    Class.new(Hash) do
+      def delete(key)
+        super.tap { Thread.pass }
+      end
     end
   end
 
   it "loses no count when threads switch inside the critical section" do
     shared = described_class.new(max_keys: 500)
-    shared.instance_variable_set(:@windows, SwitchingHash.new)
+    shared.instance_variable_set(:@windows, switching_hash.new)
     Array.new(8) { Thread.new { 200.times { shared.increment("shared", 1, expires_in: 60) } } }.each(&:join)
     expect(shared.count("shared")).to eq(1_600)
   end

@@ -32,13 +32,13 @@ RSpec.describe "A host with Ubuntu Pro", :signed_in, type: :request do
     perform_enqueued_jobs(only: ProProfileMoveJob)
   end
 
-  F1_PRO = "Ubuntu fixed it for 26.04 in Ubuntu Pro (%<service>s) in 8.5.8+~cs9.3.30-1ubuntu0.1~esm1; this host has %<service>s and 8.5.8+~cs9.3.30-1.".freeze
-  NO_PRO = "No security fix for this host without Ubuntu Pro (fixed in 8.5.8+~cs9.3.30-1ubuntu0.1~esm1 for Ubuntu Pro).".freeze
-  NO_APPS = "No security fix for this host without esm-apps (fixed in 8.5.8+~cs9.3.30-1ubuntu0.1~esm1 in esm-apps).".freeze
-  ATTACH = "Its fix is only in Ubuntu Pro. Attach Ubuntu Pro".freeze
-  ENABLE = "Its fix is in an ESM service this host does not have enabled.".freeze
-  WITHOUT_PRO = "a security fix only in Ubuntu Pro, which this host does not have.".freeze
-  WITHOUT_APPS = "a security fix in esm-apps, which this host does not have enabled.".freeze
+  let(:f1_pro) { "Ubuntu fixed it for 26.04 in Ubuntu Pro (%<service>s) in 8.5.8+~cs9.3.30-1ubuntu0.1~esm1; this host has %<service>s and 8.5.8+~cs9.3.30-1." }
+  let(:no_pro) { "No security fix for this host without Ubuntu Pro (fixed in 8.5.8+~cs9.3.30-1ubuntu0.1~esm1 for Ubuntu Pro)." }
+  let(:no_apps) { "No security fix for this host without esm-apps (fixed in 8.5.8+~cs9.3.30-1ubuntu0.1~esm1 in esm-apps)." }
+  let(:attach) { "Its fix is only in Ubuntu Pro. Attach Ubuntu Pro" }
+  let(:enable) { "Its fix is in an ESM service this host does not have enabled." }
+  let(:without_pro) { "a security fix only in Ubuntu Pro, which this host does not have." }
+  let(:without_apps) { "a security fix in esm-apps, which this host does not have enabled." }
 
   # Every Pro sentence the tab and the package page can say, and which of them each state must say.
   def said
@@ -47,8 +47,8 @@ RSpec.describe "A host with Ubuntu Pro", :signed_in, type: :request do
     controls = page.css("#controls li").map { |li| words(li) }.join(" ")
     package_page
     text = page.text.squish
-    { reason: [ format(F1_PRO, service: "esm-apps"), NO_PRO, NO_APPS ].select { |s| open.include?(s) && text.include?(s) },
-      control: [ ATTACH, ENABLE ].select { |s| controls.include?(s) }, count: [ WITHOUT_PRO, WITHOUT_APPS ].select { |s| open.include?(s) },
+    { reason: [ format(f1_pro, service: "esm-apps"), no_pro, no_apps ].select { |s| open.include?(s) && text.include?(s) },
+      control: [ attach, enable ].select { |s| controls.include?(s) }, count: [ without_pro, without_apps ].select { |s| open.include?(s) },
       pending: [ open, text ].any? { |t| t.include?("Re-triage pending") } }
   end
 
@@ -91,9 +91,9 @@ RSpec.describe "A host with Ubuntu Pro", :signed_in, type: :request do
 
   it "gets the right text through every attach and detach after its findings were created" do
     match
-    plain = { reason: [ NO_PRO ], control: [ ATTACH ], count: [ WITHOUT_PRO ], pending: false }
-    fixed = { reason: [ format(F1_PRO, service: "esm-apps") ], control: [], count: [], pending: false }
-    lacking = { reason: [ NO_APPS ], control: [ ENABLE ], count: [ WITHOUT_APPS ], pending: false }
+    plain = { reason: [ no_pro ], control: [ attach ], count: [ without_pro ], pending: false }
+    fixed = { reason: [ format(f1_pro, service: "esm-apps") ], control: [], count: [], pending: false }
+    lacking = { reason: [ no_apps ], control: [ enable ], count: [ without_apps ], pending: false }
     expect(said).to eq(plain)
     [ [ %w[esm-apps esm-infra], fixed ], [ nil, plain ], [ %w[esm-infra], lacking ], [ nil, plain ], [ %w[esm-apps], fixed ], [ %w[esm-infra], lacking ],
       [ %w[esm-apps esm-infra], fixed ], [ nil, plain ] ].each do |services, expected|
@@ -110,7 +110,7 @@ RSpec.describe "A host with Ubuntu Pro", :signed_in, type: :request do
     2.times do
       match
       tab
-      expect(words(page.at_css("#pro_fix_count"))).to include(WITHOUT_APPS)
+      expect(words(page.at_css("#pro_fix_count"))).to include(without_apps)
       expect(page.at_css("#pro_state")).to be_nil # its services are not read on a release outside the profile
     end
   end

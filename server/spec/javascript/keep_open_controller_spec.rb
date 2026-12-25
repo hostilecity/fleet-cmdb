@@ -6,18 +6,18 @@ require "open3"
 # morph's attribute pass (Idiomorph's morphAttributes and what it calls), Turbo's beforeAttributeUpdated callback,
 # and its dispatch, cut from the turbo.js this app ships, so the event and its mutationType are Turbo's, not the spec's.
 RSpec.describe "keep-open controller" do
-  TURBO_JS = Pathname(Gem.loaded_specs.fetch("turbo-rails").full_gem_path).join("app/assets/javascripts/turbo.js")
+  let(:turbo_js) { Pathname(Gem.loaded_specs.fetch("turbo-rails").full_gem_path).join("app/assets/javascripts/turbo.js") }
 
   # The parts of turbo.js the harness runs, cut at their first and last lines.
   def turbo_parts
-    source = TURBO_JS.read
+    source = turbo_js.read
     cut = ->(from, to) { source[source.index(from)...(source.index(to, source.index(from)) + to.length)] }
     [ cut.call("function dispatch(eventName", "\n  return event;\n}"),
       cut.call("function morphAttributes(oldNode, newNode, ctx) {", "function ignoreValueOfActiveElement(possibleActiveElement, ctx) {") + "\n return false }",
       "const beforeAttributeUpdated = " + cut.call("beforeAttributeUpdated=(attributeName, target, mutationType) => {", "\n  };").delete_prefix("beforeAttributeUpdated=") ].join("\n")
   end
 
-  HARNESS_KEEP_OPEN = <<~JS.freeze
+  let(:harness) { <<~JS }
     const [controller, turbo] = [process.argv[1], process.argv[2]]
     class FakeElement extends EventTarget {
       constructor(attributes = {}) { super(); this.nodeType = 1; this.isConnected = true; this.map = new Map(Object.entries(attributes)) }
@@ -55,7 +55,7 @@ RSpec.describe "keep-open controller" do
 
   it "stops Turbo's morph from removing open from a details element, and nothing else" do
     controller = Rails.root.join("app/javascript/controllers/keep_open_controller.js").read
-    out, err, status = Open3.capture3("node", "--input-type=module", "-e", HARNESS_KEEP_OPEN, controller, turbo_parts)
+    out, err, status = Open3.capture3("node", "--input-type=module", "-e", harness, controller, turbo_parts)
     raise "node failed: #{err}" unless status.success?
 
     expect(JSON.parse(out)).to eq(

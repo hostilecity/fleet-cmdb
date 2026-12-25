@@ -3,7 +3,7 @@ require "open3"
 
 # The select-all Stimulus controller (#343): the bulk retire's "every host on this page" box.
 RSpec.describe "select-all controller" do
-  HARNESS_SELECT_ALL = <<~JS.freeze
+  let(:harness) { <<~JS }
     const source = process.argv[1].replace(/^import \\{ Controller \\}.*$/m, "class Controller {}")
     const { default: SelectAll } = await import("data:text/javascript," + encodeURIComponent(source))
     const listeners = {}
@@ -35,7 +35,7 @@ RSpec.describe "select-all controller" do
   before { skip "node is not installed" unless system("node", "--version", out: File::NULL, err: File::NULL) }
 
   it "shows the page box, then ticks, clears, and reports a mixed selection, and shows it again after a live refresh" do
-    out, err, status = Open3.capture3("node", "--input-type=module", "-e", HARNESS_SELECT_ALL, Rails.root.join("app/javascript/controllers/select_all_controller.js").read)
+    out, err, status = Open3.capture3("node", "--input-type=module", "-e", harness, Rails.root.join("app/javascript/controllers/select_all_controller.js").read)
     raise "node failed: #{err}" unless status.success?
 
     expect(JSON.parse(out)).to eq([
