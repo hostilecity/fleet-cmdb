@@ -254,7 +254,7 @@ UB-SPIKE commits a fixture for each case.
 
 ### 9. The op-works baseline
 
-op-works builds the hardened Ubuntu image. These are the assumptions this design makes about it. Each has evidence and a deviation code, so a host built otherwise, or changed after first boot, says so. The baseline lives in a file, `config/baselines/ubuntu-26.04.yml`, which the server checks at boot, so changing it is a reviewed data change.
+op-works builds the hardened Ubuntu image. These are the assumptions this design makes about it. Each has evidence and a deviation code, so a host built otherwise, or changed after first boot, says so. What op-works sets for each, with the facts and codes as built, is in [ubuntu-image.md](../operations/ubuntu-image.md) (UB-HANDOFF, #404). The baseline lives in a file, `config/baselines/ubuntu-26.04.yml`, which the server checks at boot, so changing it is a reviewed data change.
 
 | # | Baseline | Why | Evidence | Deviation code |
 |---|---|---|---|---|

@@ -10,6 +10,7 @@ For whoever installs and runs a Fleet Security server. Read them in this order t
 | [scaling.md](scaling.md) | Sizing Puma and the job workers, running jobs in their own container, the connection budget, PgBouncer, and the steps past the homelab |
 | [backup-and-restore.md](backup-and-restore.md) | What is backed up, scheduling, restore, and the restore drill |
 | [install-agent.md](install-agent.md) | Installing the agent with approval or a one-time token, remote and manual updates, rollback, uninstall |
+| [ubuntu-image.md](ubuntu-image.md) | What op-works' Ubuntu 26.04 image must have to match the baseline (B1 to B10), what Fleet Security reads and shows for each, Ubuntu Pro, egress, and checking a new image |
 | [fleet-operations.md](fleet-operations.md) | Revoke, re-enroll, retire, lost credentials, liveness thresholds, operators; remote tasks: turning task types on for a VM, the server's allowlist and limits, the second-factor step-up, running and cancelling a task, and what each result and reason means; the audit log |
 | [compliance-summaries.md](compliance-summaries.md) | The per-host summaries behind the fleet list and the compliance page: what keeps them right, checking, and rebuilding |
 | [health-and-jobs.md](health-and-jobs.md) | `/health`, failed jobs, the server log format, data retention, advisory data, and how Debian triage and Ubuntu triage work |
