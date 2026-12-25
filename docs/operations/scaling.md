@@ -70,9 +70,24 @@ On one VM the two containers share the same cores, so this alone adds no capacit
 - Jobs can be held to fewer cores than requests: `docker update --cpus 1 fleet-cmdb-jobs` keeps a fleet-wide matching run from taking cores the agents' requests need (until the next deploy, which recreates the container).
 - Each has its own log (`docker logs fleet-cmdb-jobs`) and its own restart.
 - It is the shape the next step needs, where jobs run on their own VM.
-- An advisory import that runs out of memory takes down only the jobs, not the dashboard or the agent API. Since UB-OSV (#423) the Ubuntu advisory import is the largest single job: its memory is bounded whatever the archive, and the worst archive found under every cap peaked at 402 MiB in the job process ([configuration.md](configuration.md#advisory-data)). The recommendation, pending the owner's decision, is this container with a memory limit of about 1.5 GiB, which leaves room for the other jobs it runs at the same time (`docker update --memory 1536m --memory-swap 1536m fleet-cmdb-jobs`, until the next deploy recreates it); no limit is set by the deploy today.
+- An advisory import that runs out of memory takes down only the jobs, not the dashboard or the agent API. Since UB-OSV (#423) the Ubuntu advisory import is the largest single job: its memory is bounded whatever the archive, and the worst archive found under every cap peaked at 402 MiB in the job process ([configuration.md](configuration.md#advisory-data)). The container's memory limit, below, leaves room for the other jobs it runs at the same time.
 
 `/health` and the dashboard read job state from the queue database, so they work the same either way.
+
+#### Its memory limit: `FLEET_JOBS_MEMORY_MB`
+
+Every deploy limits the jobs container to 1536 MiB, with no swap on top (owner decision 2026-12-24). To change it, set the GitHub variable `FLEET_JOBS_MEMORY_MB` and run the workflow; raise it together with `JOB_CONCURRENCY`, since each worker process needs its own. The app container has no limit, and neither do jobs that run inside it.
+
+**See it** on the server: `docker stats --no-stream fleet-cmdb-jobs` shows what is used and the limit (`1.5GiB`).
+
+**When the limit is reached,** the kernel kills the largest process in the container, normally the worker with the large job:
+
+- **The container keeps running.** Solid Queue starts a new worker within seconds, and the every-minute jobs have a worker of their own. The dashboard and the agent API are not touched. If the kernel picks Solid Queue's supervisor instead, the whole container restarts by itself.
+- **The jobs that worker was running are marked failed, not retried:** the kill leaves nobody to retry them. They are on the **Failed jobs** page as `SolidQueue::Processes::ProcessExitError` ("Received unhandled signal 9"), and `/health` has `failed_jobs` failing for 24 hours. After a restart of the whole container it can take up to ten minutes until they are marked, as `ProcessPrunedError`.
+- **An import stays all or nothing.** It is one transaction, so the advisories are as they were before. The next scheduled refresh, at most 6 hours later, tries again, or **Refresh now** on **Data sources**. An uploaded file is given up after an hour: upload it again.
+- **If it happens again,** raise the limit. The kernel's own line is in `journalctl -k | grep -i 'memory cgroup out of memory'` on the server.
+
+**To go back** to no limit, set `FLEET_JOBS_MEMORY_MB` to more than the server's memory, or re-run the Deploy run of an earlier commit.
 
 ### Connection budget
 

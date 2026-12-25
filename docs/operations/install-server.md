@@ -124,7 +124,8 @@ In **Settings > Environments**, create **`production`**. Under **Deployment bran
 | `FLEET_RELEASE_KEY_NEXT` | Variable, optional | `RWQ…` | Second line of `next.pub` |
 | `RAILS_LOG_LEVEL` | Variable, optional | `info` (the default) | |
 | `FLEET_EXTRA_SETTINGS` | Variable, optional | `FLEET_SESSION_IDLE_MINUTES=60` | Any other non-secret setting of [configuration.md](configuration.md), one `NAME=value` per line |
-| `FLEET_JOBS_CONTAINER` | Variable, optional | `false` (the default) | `true` runs background jobs in a second container, `fleet-cmdb-jobs`; only for larger fleets ([scaling.md](scaling.md)) |
+| `FLEET_JOBS_CONTAINER` | Variable, optional | `false` (the default) | `true` runs background jobs in a second container, `fleet-cmdb-jobs`; only for larger fleets, or to keep a large import away from the dashboard ([scaling.md](scaling.md)) |
+| `FLEET_JOBS_MEMORY_MB` | Variable, optional | `1536` (the default) | The memory that container may use, in MiB ([scaling.md](scaling.md#its-memory-limit-fleet_jobs_memory_mb)) |
 | `FLEET_BACKUP_DIR` | Variable, optional | `/var/backups/fleet-cmdb` (the default) | Where the backup sets are kept on the VM: the mount point of the backup location |
 | `FLEET_BACKUP_ALLOW_LOCAL` | Variable, optional | `false` (the default) | `true` lets backups go to a directory that is not a mount point |
 | `FLEET_BACKUP_RETENTION_DAYS` | Variable, optional | `14` (the default) | Days a backup set is kept; the newest 3, and the newest set holding more than the newest one, are always kept |

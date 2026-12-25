@@ -20,7 +20,8 @@
 #
 # Background jobs run inside the app container (SOLID_QUEUE_IN_PUMA). With the variable FLEET_JOBS_CONTAINER set to
 # true they run in a second container instead, fleet-cmdb-jobs, from the same image and settings (#198,
-# docs/operations/scaling.md); unset or false goes back to one container.
+# docs/operations/scaling.md), held to FLEET_JOBS_MEMORY_MB of memory (1536 by default); unset or false goes back to one
+# container, which has no limit.
 name: Deploy
 
 on:
@@ -54,6 +55,7 @@ jobs:
       DEPLOY_DIR: ${{ vars.DEPLOY_DIR || 'fleet-cmdb' }}
       DB_NETWORK: ${{ vars.FLEET_DB_NETWORK }}
       JOBS_CONTAINER: ${{ vars.FLEET_JOBS_CONTAINER || 'false' }}
+      JOBS_MEMORY_MB: ${{ vars.FLEET_JOBS_MEMORY_MB || '1536' }}
       BACKUP_DIR: ${{ vars.FLEET_BACKUP_DIR || '/var/backups/fleet-cmdb' }}
       BACKUP_ALLOW_LOCAL: ${{ vars.FLEET_BACKUP_ALLOW_LOCAL || 'false' }}
       BACKUP_RETENTION_DAYS: ${{ vars.FLEET_BACKUP_RETENTION_DAYS }}
@@ -84,6 +86,10 @@ jobs:
           [[ "$DEPLOY_DIR" =~ ^[A-Za-z0-9._/-]+$ && "$DEPLOY_DIR" != *..* ]] || { echo "::error::DEPLOY_DIR is not a plain path"; exit 1; }
           [[ "$DB_NETWORK" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "::error::set the variable FLEET_DB_NETWORK"; exit 1; }
           [[ "$JOBS_CONTAINER" =~ ^(true|false)$ ]] || { echo "::error::FLEET_JOBS_CONTAINER must be true, false, or unset"; exit 1; }
+          # As ops/deploy/deploy.sh checks it, before anything is shipped.
+          if ! [[ "$JOBS_MEMORY_MB" =~ ^[1-9][0-9]{2,6}$ ]] || (( JOBS_MEMORY_MB < 512 )); then
+            echo "::error::FLEET_JOBS_MEMORY_MB must be a whole number of MiB, at least 512, or unset"; exit 1
+          fi
           [[ "$BACKUP_DIR" =~ ^/[A-Za-z0-9._/-]+$ && "$BACKUP_DIR" != *..* ]] || { echo "::error::FLEET_BACKUP_DIR must be an absolute plain path"; exit 1; }
           [[ "$BACKUP_ALLOW_LOCAL" =~ ^(true|false)$ ]] || { echo "::error::FLEET_BACKUP_ALLOW_LOCAL must be true, false, or unset"; exit 1; }
           [[ "$BACKUP_RETENTION_DAYS" =~ ^([1-9][0-9]*)?$ ]] || { echo "::error::FLEET_BACKUP_RETENTION_DAYS must be a whole number of days, or unset"; exit 1; }
@@ -190,7 +196,7 @@ jobs:
       - name: Build and run on the server
         # ops/deploy/deploy.sh: under the backup lock, waits for a running backup and refuses during a restore.
         run: |
-          ssh -F "$SSH_CONFIG" server "bash '$DEPLOY_DIR/build-$DEPLOY_SHA/ops/deploy/deploy.sh' '$DEPLOY_DIR' '$DEPLOY_SHA' '$DB_NETWORK' '$JOBS_CONTAINER'"
+          ssh -F "$SSH_CONFIG" server "bash '$DEPLOY_DIR/build-$DEPLOY_SHA/ops/deploy/deploy.sh' '$DEPLOY_DIR' '$DEPLOY_SHA' '$DB_NETWORK' '$JOBS_CONTAINER' '$JOBS_MEMORY_MB'"
 
       - name: Take the first backup
         run: |
