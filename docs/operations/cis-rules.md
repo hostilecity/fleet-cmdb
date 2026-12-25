@@ -45,7 +45,7 @@ When a host's os changes (or a rule's `applies_to` is edited), the rows that no 
 
 Or, in the dashboard, open **Rules**, then **Import rules file**: the file is checked as a whole and previewed (what it would add, change, enable or disable, leave unchanged, and the rules it does not list) before anything is written. The server keeps the uploaded file for 15 minutes so **Apply import** applies exactly what was previewed; if any rule changed in the meantime, nothing is applied and the file is previewed again.
 
-Every rule in the file omits `enabled`, so new rules start enabled and a re-import never re-enables a rule you disabled. Importing re-evaluates every host's latest config snapshot; no agent is contacted (P2-S06).
+Every rule in the file omits `enabled`, so new rules start enabled and a re-import never re-enables a rule you disabled. **It does replace an edit you made in the dashboard** to a rule the file lists: the file's version becomes a new version, and yours stays in the rule's history. The preview shows such rules under **Changed**, so look there first. Importing re-evaluates every host's latest config snapshot; no agent is contacted (P2-S06).
 
 The DHCP rule reads one systemd unit, `isc-dhcp-server.service`, and its title names it (another DHCP server, such as Kea or dnsmasq, is not seen). The two SSH forwarding rules read `X11Forwarding` and `AllowTcpForwarding` as `sshd -T` reports them. `DisableForwarding yes` also stops forwarding, but `sshd -T` still reports those two settings, so set them as well. These rules' titles and remediations were made precise in DEB-CIS-WORDING (#397): importing the updated file gives each of them a new version and re-evaluates only them.
 
