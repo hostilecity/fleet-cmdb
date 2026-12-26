@@ -355,7 +355,7 @@ RSpec.describe "Host exposure", :signed_in, type: :request do
 
     allow(VulnerabilityMatchJob).to receive(:perform_later)
     HostVulnerabilityEvaluation.transaction { VulnerabilityTriage::HostFacts.changed!(host.id) }
-    expect(VulnerabilityMatchJob).to have_received(:perform_later).with(host_ids: [ host.id ])
+    expect(VulnerabilityMatchJob).to have_received(:perform_later).with(having_attributes(arguments: [ { host_ids: [ host.id ] } ]))
     expect(statements.()).to eq(quiet)
     expect(note.()).to eq("Tier and points: this host's re-check after its kernel or listeners changed is queued, may read lower.")
     expect(kev_badge.()).to eq("Known exploited badge withheld: this host's findings wait for a re-triage after its kernel or listeners changed")

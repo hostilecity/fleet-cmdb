@@ -28,6 +28,7 @@
         <% end %>
       </div>
       <p class="muted" id="fleet_pass_rate">Fleet pass rate: <strong><%= pass_percent(totals.pass_rate) %></strong>, <%= totals.cis_passed %> of <%= pluralize(totals.cis_counted, "check") %> pass on the <%= pluralize(totals.cis_evaluated, "host") %> evaluated. Each host is counted against the rules for its own distribution.</p>
+      <% if (waiting = cis_pending_words(totals)) %><p class="reason-line" id="cis_pending"><%= waiting %></p><% end %>
     <% end %>
   </section>
   <%= form_with url: compliance_path, method: :get, class: "filters", role: "search", data: { turbo_action: "replace", controller: "keep-edits", action: "turbo:before-morph-element->keep-edits#protect turbo:submit-start->keep-edits#submitted" } do %>

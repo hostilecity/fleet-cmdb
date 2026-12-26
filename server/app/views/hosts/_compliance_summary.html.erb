@@ -8,6 +8,7 @@
       CIS-aligned checks are not evaluated on any of the <%= pluralize(totals.hosts, "active host") %>: none has a pass, fail, or not readable result.
     <% else %>
       <strong><%= totals.cis_failed %></strong> open CIS-aligned check <%= "failure".pluralize(totals.cis_failed) %> (<%= critical_and_high(totals.cis) %>) on <%= totals.cis_evaluated %> of <%= pluralize(totals.hosts, "host") %> evaluated.
+      <% if (waiting = cis_pending_words(totals)) %><span id="cis_pending"><%= waiting %></span><% end %>
     <% end %>
     <% if totals.vulns_evaluated.zero? && totals.vulns_open.zero? %>
       Vulnerabilities are not evaluated on any of the <%= pluralize(totals.hosts, "active host") %> now.

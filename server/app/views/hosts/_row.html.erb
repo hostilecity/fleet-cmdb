@@ -11,8 +11,8 @@
   <td><%= status_lamp(host) %><%= recovery_badge(host) %><%= likely_terminated_badge(host, cutoff: local_assigns[:terminated_cutoff]) %></td>
   <td class="muted"><%= seen_ago(host.last_seen_at) %></td>
   <td><%= distribution_label(host) %><%= baseline_line(host) %></td>
-  <td><%= fleet_cis_cell(host, row, rules_defined) %></td>
-  <%# Their lines wrap (class wraps), so the table fits at 1,280 px whatever qualifiers they carry (review of #437). %>
+  <td class="wraps"><%= fleet_cis_cell(host, row, rules_defined) %></td>
+  <%# These and the CIS cell wrap their lines (class wraps), so the table fits at 1,280 px whatever qualifiers they carry (review of #437). %>
   <td class="wraps"><%= fleet_exposure_cell(host, row, sources: scores[:sources], badges: scores[:badges], package_interval: scores[:package_interval]) %></td>
   <td class="wraps"><%= fleet_work_cell(host, row, badges: scores[:badges], package_interval: scores[:package_interval], advisories_stale: row && scores[:advisories_stale][row.vuln_ecosystem], sources: scores[:sources]) %></td>
   <td class="mono"><%= host.agent_version.presence || tag.span("—", class: "unavailable") %></td>

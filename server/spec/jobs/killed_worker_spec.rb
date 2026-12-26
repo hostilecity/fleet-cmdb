@@ -1,7 +1,8 @@
 require "rails_helper"
 
-# What a host loses with a worker killed at the jobs container's memory limit, and how to get it back, as
-# docs/operations/scaling.md says: with the command there, through the real Solid Queue tables.
+# What a host loses with a worker killed at the jobs container's memory limit, and how it comes back, as
+# docs/operations/scaling.md says: by itself (HostJobSweepJob, #529), or with the command there once that has given up.
+# Through the real Solid Queue tables.
 RSpec.describe "A host's jobs lost with a killed worker" do
   let(:jobs) { [ VulnerabilityMatchJob, CisEvaluationJob ] }
   let(:host) { enrolled_host.first }
@@ -39,7 +40,7 @@ RSpec.describe "A host's jobs lost with a killed worker" do
   def work = claim.last.each(&:perform)
   def evaluated = [ VulnerabilityFinding.exists?(host:), CisResult.exists?(host:) ]
 
-  it "is not made good by the same reports, and is by the documented command" do
+  it "is not made good by the same reports, and once given up is by the documented command, whether it is listed as failed or gone" do
     kill_worker
     lost = SolidQueue::FailedExecution.includes(:job).map { |failed| failed.job.class_name }
     expect(lost.uniq).to match_array(jobs.map(&:name))
@@ -48,11 +49,30 @@ RSpec.describe "A host's jobs lost with a killed worker" do
     expect(SolidQueue::ReadyExecution.count).to eq(0)
     expect(evaluated).to eq([ false, false ])
 
+    HostJobRequest.update_all(attempts: 3, check_at: nil) # given up
+    SolidQueue::Job.where(class_name: "VulnerabilityMatchJob").destroy_all
     other = failed_job.tap { |failed| failed.job.ready_execution&.destroy! }
+    travel(2.days) { HostJobSweepJob.perform_now }
+    expect(SolidQueue::ReadyExecution.count).to eq(0)
     eval(command) # rubocop:disable Security/Eval -- the operator's command, from the guide
+    HostJobSweepJob.perform_now
+    work
+    HostJobSweepJob.perform_now # clears the job that the config report's replaced
     expect(SolidQueue::FailedExecution.all).to eq([ other ])
+    expect(evaluated).to eq([ true, true ])
+  end
+
+  it "is made good by the sweep, for matching and CIS checks" do
+    kill_worker
+    report
+    travel(11.minutes) { HostJobSweepJob.perform_now }
+    # The CIS job its inventory asked for, which the one its config report asked for replaced, stays until the work is done.
+    expect(SolidQueue::FailedExecution.includes(:job).map { |failed| failed.job.class_name }).to eq([ "CisEvaluationJob" ])
     work
     expect(evaluated).to eq([ true, true ])
+    expect(HostJobRequest.count).to eq(0)
+    HostJobSweepJob.perform_now
+    expect(JobHealth).not_to be_failing
   end
 
   it "is made good for matching, not for CIS checks, by vulnerabilities:match" do

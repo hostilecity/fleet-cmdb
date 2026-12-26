@@ -33,8 +33,9 @@
 #   of the rules is enabled and applies. A host none of them applies to is not_applicable (or not_evaluated, or
 #   not_readable) from its operating system and whether it has a snapshot, without reading its facts.
 module CisEvaluation
-  # changed_host_ids: the hosts whose shown compliance changed (a result, or the rule version a failure is counted
-  # under, since its severity comes from that version), for the live refresh (P2-D05).
+  # changed_host_ids: the hosts whose shown compliance changed (a result, the rule version a failure is counted under,
+  # since its severity comes from that version, or whether the results are of the latest config report, #529), for the live
+  # refresh (P2-D05).
   Outcome = Data.define(:hosts, :results, :changes, :changed_host_ids)
 
   DISABLED = "The rule is disabled."
@@ -78,6 +79,9 @@ module CisEvaluation
           locked = Host.lock.in_fleet.where(id: chunk).order(:id).pluck(:id) # FOR UPDATE: waits for config reports in progress
           next if locked.empty?
 
+          # Every rule is evaluated below on what the locked hosts sent, so nothing they asked for waits any more (#529). A rule
+          # change's run does not do that work.
+          HostJobRequest.done!(HostJobRequest::CIS, locked) unless rule_ids
           rules = (rule_ids ? CisRule.where(id: rule_ids) : CisRule.all).includes(:current_version).order(:id).to_a
           next if rules.empty?
 
@@ -130,7 +134,7 @@ module CisEvaluation
 
   # Evaluates the locked hosts with one read of each kind and one write, plus one delete when a rule stopped applying.
   # Returns how many results were written, how many changed, and the hosts whose shown compliance changed: a result,
-  # or the version a failure is counted under.
+  # the version a failure is counted under, or the config snapshot a result is from (the pages say when it is not the latest).
   def evaluate_hosts(host_ids, rules, now)
     os = HostInventory.where(host_id: host_ids).pluck(:host_id, OS).to_h
     superseded = HostEvidence.superseded_configs(host_ids) # a re-enrolled host's previous machine's reports (#430)
@@ -172,7 +176,7 @@ module CisEvaluation
         rows << { host_id:, cis_rule_id: rule.id, cis_rule_version_id: version_id, config_snapshot_id: used_snapshot, result: outcome.result,
                   observed: outcome.observed, reason: outcome.reason, evaluated_at: now, changed_at: changed ? now : before.changed_at,
                   before_reenrollment: (keep(before) if waiting) }
-        shown ||= changed || (outcome.result == "fail" && before.cis_rule_version_id != version_id)
+        shown ||= changed || (outcome.result == "fail" && before.cis_rule_version_id != version_id) || (evaluated && before.config_snapshot_id != used_snapshot)
         next if waiting || !change?(recorded, outcome.result)
 
         changes << { host_id:, cis_rule_id: rule.id, cis_rule_version_id: version_id, config_snapshot_id: used_snapshot, from_result: recorded,

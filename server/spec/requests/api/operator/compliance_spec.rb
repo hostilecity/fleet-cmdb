@@ -315,12 +315,12 @@ RSpec.describe "Operator API compliance", type: :request do
         list.size
       end
       quiet = statements.()
-      expect(quiet).to eq(17) # as before #364: the marker is a column of the host statement's evaluation row (and UB-OSV's refused counts are not read here)
+      expect(quiet).to eq(15) # the marker is a column of the host statement's evaluation row, as the config report that waits is (#529; and UB-OSV's refused counts are not read here)
       expect(json["distribution"]).to eq("id" => "debian", "version_id" => "13", "in_fleet_profile" => true)
       expect(caveats("vulnerabilities")).to eq([])
       allow(VulnerabilityMatchJob).to receive(:perform_later)
       HostVulnerabilityEvaluation.transaction { VulnerabilityTriage::HostFacts.changed!(host.id) }
-      expect(VulnerabilityMatchJob).to have_received(:perform_later).with(host_ids: [ host.id ])
+      expect(VulnerabilityMatchJob).to have_received(:perform_later).with(having_attributes(arguments: [ { host_ids: [ host.id ] } ]))
       expect(statements.()).to eq(quiet)
       expect(json.dig("vulnerabilities", "caveats")).to eq([ { "code" => "retriage_queued", "scope" => "host" } ])
       expect(json["vulnerabilities"]).to include("fix" => 2, "attention" => 1) # the counts are their source's, the caveat beside them

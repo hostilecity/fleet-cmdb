@@ -16,6 +16,9 @@ class HostSummary
   # Why the agent could not tell whether a reboot is required (#503), read in the same statement.
   REBOOT_UNKNOWN = Arel.sql("(SELECT a.reboot_unknown_reason FROM host_applicability a WHERE a.host_id = host_inventories.host_id)").freeze
 
+  # The latest config snapshot, when some results are from an older one (the operator API's config_report_pending).
+  PENDING_CONFIG = Arel.sql("pending_config_snapshot_id(host_configs.host_id)").freeze
+
   attr_reader :cis, :package_set, :vulnerability_evaluation, :open_by_severity, :open_by_bucket, :received, :open_tasks,
               :intervals, :now, :scores, :work_done, :work_cleared, :badges, :pro_fix_count, :baseline
 
@@ -23,6 +26,8 @@ class HostSummary
     @now = now
     @first_seen_at = host.first_seen_at
     @intervals = ReportSchedule.intervals
+    # Before the results, so an evaluation that commits in between never leaves the old ones beside "nothing waits" (#529).
+    config_at, @pending_config_snapshot_id, facts, current, dated_at = HostConfig.where(host_id: host.id).pick(:received_at, PENDING_CONFIG, *BaselineEvaluation.columns("host_configs").map { |sql| Arel.sql(sql) })
     @cis = CisCompliance.for_host(host.id)
     @package_set = HostPackageSet.find_by(host_id: host.id)
     @vulnerability_evaluation = HostVulnerabilityEvaluation.find_by(host_id: host.id)
@@ -32,7 +37,6 @@ class HostSummary
     @open_by_bucket = by_bucket.group_by { |(_, bucket), _| VulnerabilityTriage.bucket_for(bucket) }.transform_values { |rows| rows.sum(&:last) }
     inventory_at, @inventory_distribution, kernel_not_matched, inventoried, @reboot_unknown_reason, *@inventory_os, @reenrolled = HostInventory.where(host_id: host.id)
       .pick(:received_at, INVENTORY_OS.first, Arel.sql(BaselineEvaluation.kernel_sql("host_inventories")), Arel.sql(BaselineEvaluation.current_sql("host_inventories")), REBOOT_UNKNOWN, *INVENTORY_OS.drop(1))
-    config_at, facts, current, dated_at = HostConfig.where(host_id: host.id).pick(:received_at, *BaselineEvaluation.columns("host_configs").map { |sql| Arel.sql(sql) })
     @baseline = baseline_of((facts || {} if current), dated_at:, waiting: host.enrollment_state == "pending" || !inventoried, kernel_not_matched:)
     @received = { "config" => config_at, "packages" => @package_set&.received_at,
                   "inventory" => inventory_at }
@@ -120,6 +124,10 @@ class HostSummary
   # Whether the host's latest package set is not the one its last evaluation matched (review of #352, S1): a new report
   # waits for its match job, so the summary still counts the old set. From the two rows already loaded: no query.
   def report_pending? = vulnerabilities_evaluated? && package_set&.package_set_id != vulnerability_evaluation.package_set_id
+
+  # Whether the host's latest config report is not evaluated in full yet, so some of its CIS-aligned results are from an
+  # earlier one (#529).
+  def config_report_pending? = !@pending_config_snapshot_id.nil?
 
   # When a report changed the host's running kernel or listener evidence and queued its re-triage, which has not run
   # since (#364, the evaluation row's marker; no query), or nil. Kernel and listener re-triages only.

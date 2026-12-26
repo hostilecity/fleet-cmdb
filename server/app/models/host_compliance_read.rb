@@ -71,7 +71,8 @@ class HostComplianceRead
   # index_finding_decisions_active: its findings stay in Low risk by rule O1 until FindingDecisionExpiryJob ends it), and
   # its distribution from its inventory (HostDistribution, UB-API #405: a probe of its unique host_id index), so the os
   # and the distribution are read in the statement that reads the counts.
-  # The kernel check and the baseline's facts are read there too (BaselineEvaluation, UB-DEVIATIONS).
+  # Whether a config report waits is read there too (pending_config_snapshot_id, #529: the test the pages' notices use), before
+  # the results. The kernel check and the baseline's facts are read there too (BaselineEvaluation, UB-DEVIATIONS).
   HOST_SQL = <<~SQL.squish.freeze
     SELECT s.host_id IS NOT NULL, s.vuln_evaluated, s.vuln_fix, s.vuln_attention, s.vuln_low_risk, s.vuln_ignorable, s.vuln_open,
            e.evaluated_at, e.ecosystem, e.package_set_id, COALESCE(e.not_evaluated_count, 0), e.retriage_requested_at IS NOT NULL, p.package_set_id,
@@ -79,6 +80,7 @@ class HostComplianceRead
            #{BaselineEvaluation.kernel_sql("i")}, #{BaselineEvaluation.columns("c").join(", ")},
            EXISTS (SELECT 1 FROM host_compliance_recounts q WHERE q.host_id = :id),
            EXISTS (SELECT 1 FROM finding_decisions d WHERE d.host_id = :id AND d.ended_at IS NULL AND d.kind = 'control' AND d.expires_on < :today),
+           pending_config_snapshot_id(:id) IS NOT NULL,
            #{HostDistribution::COMPLIANCE_SQL}
       FROM (SELECT :id::bigint AS id, :state::text AS state) h
       LEFT JOIN host_compliance_summaries s ON s.host_id = h.id
@@ -118,7 +120,7 @@ class HostComplianceRead
   def load_host
     sql = ApplicationRecord.sanitize_sql_array([ HOST_SQL, { id: @host.id, state: @host.enrollment_state, today: @now.in_time_zone.to_date } ])
     @summary, @vuln_evaluated, fix, attention, low_risk, ignorable, @open, @evaluated_at, @ecosystem, @evaluated_set, @not_checked, @retriage_queued,
-      @package_set, @packages_received_at, @config_received_at, superseded, os, kernel_not_matched, facts, current, dated_at, @queued, @control_lapsed, *distribution = connection.select_all(sql).cast_values.first
+      @package_set, @packages_received_at, @config_received_at, superseded, os, kernel_not_matched, facts, current, dated_at, @queued, @control_lapsed, @config_pending, *distribution = connection.select_all(sql).cast_values.first
     @distribution = HostDistribution.build(*distribution, enrollment_state: @host.enrollment_state)
     @outside_profile = HostDistribution.outside_profile?(@distribution)
     os = JSON.parse(os) if os.is_a?(String)
@@ -160,28 +162,18 @@ class HostComplianceRead
     counted = counts.values_at("passed", "failed", "not_readable").sum
     { "evaluated" => true, **counts, "score" => counted.zero? ? nil : counts["passed"].fdiv(counted),
       "failing_rules" => @rows.filter_map { |rule, result| rule.key if result&.result == "fail" }.sort,
-      "evaluated_at" => iso(stored.map(&:evaluated_at).max || @config_received_at), **base, "caveats" => listed(CIS_CAVEATS, cis_caveats(stored)) }
+      "evaluated_at" => iso(stored.map(&:evaluated_at).max || @config_received_at), **base, "caveats" => listed(CIS_CAVEATS, cis_caveats) }
   end
 
-  def cis_caveats(evaluated)
+  def cis_caveats
     {
       "distribution_not_in_profile" => @outside_profile,
       "config_report_overdue" => ReportSchedule.state(received_at: @config_received_at, interval: @config_interval, first_seen_at: @host.first_seen_at,
                                                       now: @now) == :overdue,
-      "config_report_pending" => config_report_pending?(evaluated),
+      "config_report_pending" => @config_pending,
       "rule_evaluation_pending" => @rules_pending,
       "rule_evaluation_failed" => @rules_failed
     }
-  end
-
-  # Whether any evaluated result comes from a snapshot older than the host's newest config snapshot (review of #360, N2):
-  # a changed config waits for CisEvaluationJob, or a rule change's run has re-evaluated only some rules on it. A host
-  # evaluation names the newest snapshot on every evaluated row, so a host evaluated in full is never pending, and a
-  # snapshot is written only when the config changed, so a report that changed nothing never reads as pending. Read as
-  # CisEvaluation reads snapshots, with rows set aside for a partition move (Partitions.with_set_aside).
-  def config_report_pending?(evaluated)
-    latest = Partitions.with_set_aside(ConfigSnapshot).where(host_id: @host.id).order(CisEvaluation::LATEST_SNAPSHOT).pick(:id)
-    latest.present? && evaluated.any? { |result| result.config_snapshot_id.nil? || result.config_snapshot_id < latest }
   end
 
   # The vulnerability part, from the summary row.

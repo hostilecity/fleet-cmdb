@@ -71,6 +71,10 @@ development:
   summary_distribution_backfill:
     class: SummaryDistributionBackfillJob
     schedule: every day at 4:53am
+  # #529: a host's CIS evaluation or matching job that was lost is queued again (given up after 3 times).
+  host_job_sweep:
+    class: HostJobSweepJob
+    schedule: every 10 minutes
   # P2-D06: uploaded advisory files never imported (a job interrupted or never run) are deleted after an hour.
   advisory_upload_pruning:
     class: AdvisoryUploadPruneJob
@@ -209,6 +213,10 @@ production:
   # row with no progress).
   evaluation_run_watch:
     class: EvaluationRunWatchJob
+    schedule: every 10 minutes
+  # #529: a host's CIS evaluation or matching job that was lost is queued again (given up after 3 times).
+  host_job_sweep:
+    class: HostJobSweepJob
     schedule: every 10 minutes
   # P2-D06: uploaded advisory files never imported (a job interrupted or never run) are deleted after an hour.
   advisory_upload_pruning:

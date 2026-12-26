@@ -156,6 +156,7 @@ RSpec.describe "A rebuilt host in the fleet's counts and filters", :signed_in, t
     evaluate
     pages.call
     expect_said(cis: false, vulns: false)
-    expect(page(root_path).css("#row_host_#{vm.id} td.wraps").map { |cell| cell.text.squish }).to eq([ "Not evaluated#{words}", "Not known" ])
+    # The CIS, exposure and work cells.
+    expect(page(root_path).css("#row_host_#{vm.id} td.wraps").map { |cell| cell.text.squish }).to eq([ "Not evaluated#{words}", "Not evaluated#{words}", "Not known" ])
   end
 end
