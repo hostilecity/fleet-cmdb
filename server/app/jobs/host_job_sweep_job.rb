@@ -63,7 +63,9 @@ class HostJobSweepJob < ApplicationJob
           row.job_id = fresh.last.last.job_id
         end
       end
-      (waiting + again).group_by(&:kind).each { |kind, list| HostJobRequest.where(kind:, host_id: list.map(&:host_id)).update_all(check_at: now + HostJobRequest::GRACE) }
+      # Each row is written once: a second write in one transaction makes PostgreSQL check the foreign key, which waits for the
+      # host's row, and a report or an evaluation holds that while it waits for this one.
+      (waiting + failed.map(&:first)).group_by(&:kind).each { |kind, list| HostJobRequest.where(kind:, host_id: list.map(&:host_id)).update_all(check_at: now + HostJobRequest::GRACE) }
       save(spent + fresh.map(&:first), now)
       totals["waiting"] += waiting.size
       totals["given_up"] += spent.size
@@ -79,7 +81,7 @@ class HostJobSweepJob < ApplicationJob
   # Queues one job (the block) and counts its try; whether it did. The queue has a database of its own, so the two cannot
   # share a transaction. The try is counted while the queue's is open, so no worker sees the job before it is counted:
   # a job that takes the sweep down with its worker is always counted, and is given up in the end. A kill between the two
-  # commits costs this one request a try, and the longer wait, for a job that was not queued.
+  # commits, or a queue commit that fails, costs this one request a try, and the longer wait, for a job that was not queued.
   #
   # One that cannot be queued costs the others nothing: its row went meanwhile (an operator retried or discarded it), or
   # the queue refused, and its request is looked at again after GRACE.

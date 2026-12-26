@@ -56,7 +56,7 @@ The owner does this once, after the change above is deployed. **Never create a n
   docker exec fleet-cmdb bin/rails runner 'require Rails.root.join("db/migrate/20261225529001_create_host_job_requests"); CreateHostJobRequests.new.fill'
   ```
 
-  It looks at every host as the migration did, and changes nothing for a host that needs nothing. Without it, a host whose job the older version lost says on its own pages, in its rows and in the operator API that its report waits. But the Compliance page does not count it, **No open failures** still lists it, a rule's page shows its result with no note, and nothing queues its job until its next changed report. The same holds for any report an older version takes while the migration runs. The deploy removes the older containers first, so on this server there is none.
+  It looks at every host as the migration did, and changes nothing for a host that needs nothing. It can run while agents report. Without it, a host whose job the older version lost says on its own pages, in its rows and in the operator API that its report waits. But the Compliance page does not count it, **No open failures** still lists it, a rule's page shows its result with no note, and nothing queues its job until its next changed report. The same holds for any report an older version takes while the migration runs. The deploy removes the older containers first, so on this server there is none.
 - **To drop both,** run `bin/rails db:migrate:down:primary VERSION=20261225529001` before deploying the older image. The next upgrade then creates and fills them again.
 
 ## Hosts whose reboot state isn't known (#503)

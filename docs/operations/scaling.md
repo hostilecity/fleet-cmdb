@@ -115,17 +115,17 @@ Every job of the killed worker is lost, not only the large one. What comes back:
 
 - **The job is still queued, running or waiting for a retry:** nothing is queued, and it looks again 10 minutes later. A long queue never gets a second job for the same work.
 - **The job failed:** the same job is queued again and leaves **Failed jobs**. **It is gone** (never queued, or the queue's database was restored): a new one is queued.
-- **A job that cannot be queued**, or that the sweep was killed before it reached, costs no try: it looks again 10 minutes later. Each try is counted just before its job can start, so a job that takes the worker and the sweep down with it every time is given up too. A sweep killed at exactly that point can cost one host a try and an hour, for a job that was not queued.
+- **A job that cannot be queued**, or that the sweep was killed before it reached, costs no try: it looks again 10 minutes later. Each try is counted just before its job can start, so a job that takes the worker and the sweep down with it every time is given up too. If the sweep is killed at exactly that point, or the queue's database fails to commit the job, one host loses a try and waits an hour, for a job that was not queued.
 - **A failed job whose work was done since**, by a newer report's job or another way, is removed from **Failed jobs** at the next sweep, so `/health` recovers with it. It stays while the work is still undone, given up included. So does a CIS job that an older version queued: nothing shows whether its work was done, so it counts for its 24 hours.
 - **At most 5,000 jobs are queued a run**, so 100,000 lost jobs come back over about 3½ hours, not at once.
 - **A job that fails every time** is queued again three times: after about 20 minutes, 1 hour and 6 hours. A day after the last one it is given up, with a line in the log that starts `[host jobs]`. Its last failure stays on **Failed jobs**, unless the job itself was lost: then nothing is listed there. The host's pages go on saying that its report waits. The host's next changed report starts afresh; an unchanged one does not.
 
-**What it costs.** Telling whether a host waits takes about 0.1 ms. The Compliance page and the fleet list look at no more than 1,000 waiting hosts for their count, in the statement that reads the totals, so they take at most about 0.1 s longer, whether the fleet has 10,000, 100,000 or 1,000,000 hosts, and nothing when no host waits. Past 1,000 they say "At least". The sweep reads only the requests that are due: about 0.06 ms for each that still waits in the queue, about 7 ms for each job it queues again, so 35 s for 5,000.
+**What it costs.** Telling whether a host waits takes about 0.1 ms. The Compliance page and the fleet list look at no more than 1,000 waiting hosts for their count, in the statement that reads the totals, so they take at most about 0.1 s longer, whether the fleet has 10,000, 100,000 or 1,000,000 hosts, and nothing when no host waits. Past 1,000 they say "At least". The sweep reads only the requests that are due: about 0.06 ms for each that still waits in the queue, 6 to 13 ms for each job it queues again, so 30 to 65 s for 5,000, one at a time on one of the default threads.
 
 **To run jobs that were given up again,** once their cause is fixed:
 
 ```sh
-docker exec fleet-cmdb bin/rails runner 'HostJobRequest.where(check_at: nil).update_all(attempts: 0, check_at: Time.current)'
+docker exec fleet-cmdb bin/rails runner 'HostJobRequest.where(check_at: nil).find_each { |r| r.update_columns(attempts: 0, check_at: Time.current) }'
 ```
 
 The next sweep, within 10 minutes, queues them again, for exactly their hosts, whether **Failed jobs** lists them or not. For matching there is also `docker exec fleet-cmdb bin/rails vulnerabilities:match`, which matches the whole fleet at once, in the app container and so outside this limit.
