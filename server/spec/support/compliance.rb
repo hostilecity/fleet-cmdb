@@ -17,6 +17,7 @@ module ComplianceHelpers
         evaluated_at: now, changed_at: now }
     end
     CisResult.insert_all!(rows) if rows.any?
+    HostJobRequest.done!(HostJobRequest::CIS, [ host.id ])
   end
 
   # The host's current config, so the page knows a report arrived; one that matches Debian's baseline.
@@ -88,5 +89,6 @@ RSpec.configure do |config|
 
     HostComplianceSummary.where.not(host_id: Host.select(:id)).delete_all
     ActiveRecord::Base.connection.execute("DELETE FROM host_compliance_recounts WHERE host_id NOT IN (SELECT id FROM hosts)")
+    HostJobRequest.where.not(host_id: Host.select(:id)).delete_all # and what they asked for (#529)
   end
 end

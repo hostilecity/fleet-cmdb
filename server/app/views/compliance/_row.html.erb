@@ -4,7 +4,7 @@
   <% if row.cis_evaluated? %>
     <%= pass_rate_cell(row) %>
     <% if row.cis_failed.zero? %>
-      <%= none_open_cell(FleetCompliance::CIS_SEVERITIES.size) %>
+      <%= none_open_cell(FleetCompliance::CIS_SEVERITIES.size, pending: row.config_report_pending?) %>
     <% else %>
       <% FleetCompliance::CIS_SEVERITIES.each do |severity| %><%= sevcount_cell(row.cis[severity], severity) %><% end %>
     <% end %>

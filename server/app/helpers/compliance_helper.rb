@@ -36,17 +36,35 @@ module ComplianceHelper
     tag.td(safe_join([ tag.span("Not evaluated", class: "not-eval"), tag.span(reason, class: "reason-line") ]), colspan:)
   end
 
-  def none_open_cell(colspan) = tag.td(tag.span("None open", class: "none-open"), colspan:)
+  # pending: the latest config report is not evaluated yet, so what is open now is not known (#529).
+  def none_open_cell(colspan, pending: false) = tag.td(pending ? tag.span("None open when last evaluated", class: "state-note") : tag.span("None open", class: "none-open"), colspan:)
 
   # One severity's count: grey when zero, bold when critical or high and not zero.
   def sevcount_cell(count, severity)
     tag.td(count, class: [ "sevcount", ("zero" if count.zero?), ("hot" if count.positive? && severity.in?(%w[critical high])) ])
   end
 
-  # The pass rate with its meter, and "passes 33 of 35 checks".
+  # Beside results that are from an earlier config report than the host's latest (#529; the operator API's
+  # config_report_pending). The host's tab says it in full.
+  CONFIG_REPORT_PENDING = "Latest config report not evaluated yet".freeze
+  def config_report_pending_line = tag.span(CONFIG_REPORT_PENDING, class: "reason-line")
+
+  # "2 hosts' latest config reports are not evaluated yet, so their earlier results are counted.", or nil with none. From
+  # FleetCompliance's totals. When more hosts may wait than were looked at (FleetCompliance::PENDING_LIMIT): "At least 2",
+  # or "Some hosts' ... may not be" when none of those looked at does, never silence.
+  def cis_pending_words(totals)
+    count = totals.cis_pending
+    return (totals.cis_pending_more ? "Some hosts' latest config reports may not be evaluated yet, so their earlier results are counted." : nil) if count.zero?
+
+    words = count == 1 ? "1 host's latest config report is not evaluated yet, so its earlier results are counted." : "#{number_with_delimiter(count)} hosts' latest config reports are not evaluated yet, so their earlier results are counted."
+    totals.cis_pending_more ? "At least #{words}" : words
+  end
+
+  # The pass rate with its meter, and "passes 33 of 35 checks", or "passed" and why while its latest config report waits.
   def pass_rate_cell(row)
     tag.td(safe_join([ tag.span(safe_join([ pass_percent(row.pass_rate), share_meter(row.cis_passed, row.cis_counted, "Pass rate") ]), class: "rate"),
-                       tag.span("passes #{row.cis_passed} of #{row.cis_counted} checks", class: "rate-detail") ]))
+                       tag.span("#{row.config_report_pending? ? 'passed' : 'passes'} #{row.cis_passed} of #{row.cis_counted} checks", class: "rate-detail"),
+                       (config_report_pending_line if row.config_report_pending?) ].compact))
   end
 
   # "Config 5 hours ago" and "No package report yet" on two lines, worded as on the host reports tile, or "Never" when
@@ -77,8 +95,10 @@ module ComplianceHelper
       return tag.span(safe_join([ "Not evaluated", tag.span(": #{cis_reason_line(row, rules_defined).downcase_first}", class: "visually-hidden") ]), class: "not-eval")
     end
 
-    detail = row.cis_failed.zero? ? tag.span("None failing", class: "none-open") : [ "#{row.cis_failed} failing", worst_severe(row.cis) ].compact.join(", ")
-    safe_join([ link_to(pass_percent(row.pass_rate), config_host_path(host, anchor: "results")), tag.span(detail, class: "rate-detail") ])
+    pending = row.config_report_pending?
+    none = pending ? "None failing when last evaluated" : tag.span("None failing", class: "none-open")
+    detail = row.cis_failed.zero? ? none : [ "#{row.cis_failed} failing", worst_severe(row.cis) ].compact.join(", ")
+    safe_join([ link_to(pass_percent(row.pass_rate), config_host_path(host, anchor: "results")), tag.span(detail, class: "rate-detail"), (config_report_pending_line if pending) ].compact)
   end
 
   # The fleet list panel's line of bucket totals (VT-SCORES #262, VT-D06; on the Compliance page until #335):

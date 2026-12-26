@@ -328,8 +328,9 @@ RSpec.describe "CIS results only for rules that can apply (UB-CIS-SKIP)", :signe
       # Before UB-CIS-SKIP: tab_rows 4, for_host 2, rule_list 3, rule_results 5, dry_run 7, operator_api 14 (the host os is
       # read once more by tab_rows and for_host; RuleResults reads it with the hosts, the operator API in its host
       # statement; the rules list counts the platforms in its one counting statement; a version page adds one). The operator
-      # API's 17 in its own spec count the request's statements too; this counts the read alone.
-      expect(few).to eq(tab_rows: 5, for_host: 3, rule_list: 3, rule_results: 5, version_derived: 1, dry_run: 7, operator_api: 14)
+      # API's 15 in its own spec count the request's statements too; this counts the read alone (14 until #529 moved whether
+      # a config report waits into its host statement).
+      expect(few).to eq(tab_rows: 5, for_host: 3, rule_list: 3, rule_results: 5, version_derived: 1, dry_run: 7, operator_api: 12)
       3.times { |i| host("more-#{i}", os: ubuntu_os, facts: {}) }
       host("more-debian", facts: {})
       define_cis_rules(*Array.new(3) { |i| cis_rule_hash(key: "debian-more-#{i}") },

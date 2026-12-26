@@ -2,8 +2,11 @@
 <% cis = summary.cis %>
 <div class="glance" role="group" aria-label="Host summary" id="host_summary">
   <% if cis.pass_rate %>
-    <%= glance_tile("CIS-aligned checks", safe_join([ pass_percent(cis.pass_rate), " ", tag.small("pass") ]),
-                    "#{cis.passed} of #{cis.counted} pass · #{cis.failed} fail · #{cis.not_readable} not readable", href: config_host_path(host, anchor: "results"), id: "glance_cis") %>
+    <%# #529: results of an earlier config report are said to be so, and never as the host's now. %>
+    <% pending = summary.config_report_pending? %>
+    <% counts = "#{cis.passed} of #{cis.counted} #{pending ? 'passed' : 'pass'} · #{cis.failed} #{pending ? 'failed' : 'fail'} · #{cis.not_readable} not readable" %>
+    <%= glance_tile("CIS-aligned checks", safe_join([ pass_percent(cis.pass_rate), " ", tag.small(pending ? "passed" : "pass") ]),
+                    pending ? "#{ComplianceHelper::CONFIG_REPORT_PENDING} · #{counts}" : counts, href: config_host_path(host, anchor: "results"), id: "glance_cis") %>
   <% else %>
     <%= glance_tile("CIS-aligned checks", tag.span("Not evaluated", class: "not-eval"),
                     cis.total.zero? ? "No rules are defined" : summary.reenrolled? ? CisEvaluation::REENROLLED : "No check has a pass or fail result yet", href: config_host_path(host, anchor: "results"), id: "glance_cis") %>

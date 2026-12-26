@@ -44,6 +44,14 @@ The owner does this once, after the change above is deployed. **Never create a n
       - **Something is wrong:** choose **Cancel rollout**. The other VMs stay on their version.
 9. Optional: the name on Google's sign-in screen. In the Google Cloud console, open **Google Auth Platform > Branding** (it was "OAuth consent screen") of the project the server's client ID belongs to, and set **App name** to `Fleet Security`. Only the owner can: it is not in this repository, and sign-in works whatever it says.
 
+## Lost CIS and matching jobs come back by themselves (#529)
+
+**No step.** Migration `20261225529001` adds the function `pending_config_snapshot_id` and the table `host_job_requests`, then looks at every host once, in batches of 10,000, and stores a request for each one whose latest report was never evaluated because its job was lost. It took 2 minutes at 1,000,000 hosts, so about 12 s at 100,000 and 1 s at 10,000. If it gives up because a lock was not granted within 3 s, run the deploy again: it starts over safely.
+
+- **After it, some hosts may say that their latest config report is not evaluated yet.** They showed old CIS results before without saying so. Their jobs are queued within 10 minutes, at most 5,000 every 10 minutes.
+- **Reports taken by the older version while the migration runs** store no request. If such a job is lost too, the host's own pages say so, but the Compliance page does not count it and it is not queued again until the host's next changed report.
+- **Rolling back.** The older code ignores both. To drop them, run `bin/rails db:migrate:down:primary VERSION=20261225529001` before deploying the older image.
+
 ## Hosts whose reboot state isn't known (#503)
 
 **No step.** Migration `20261224503001` adds `host_applicability.reboot_unknown_reason`, fills it from the warnings of the inventories already stored, and builds a small partial index concurrently. No table is rewritten. If it gives up because a lock was not granted within 3 s, run the deploy again: it starts over safely.

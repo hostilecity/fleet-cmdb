@@ -8,8 +8,12 @@
   <% if @checks.empty? %>
     <div class="sheet empty"><p><strong>No CIS-aligned rules are defined.</strong></p><p class="muted">Import the starter rules with <%= starter_rule_commands(@host) %>; every host is then checked against them with no agent contact.</p></div>
   <% else %>
+    <%# #529: read before the results (HostSummary), so it is never missing beside old ones. %>
+    <% if @summary.config_report_pending? %>
+      <div class="notice" role="status" id="config_report_pending"><strong>The latest config report is not evaluated yet.</strong><p>Some or all results below are from an earlier report.</p></div>
+    <% end %>
     <% if cis.pass_rate %>
-      <p>This host passes <strong><%= cis.passed %> of <%= cis.counted %></strong> checks (<%= pass_percent(cis.pass_rate) %>). Not applicable and not evaluated checks are not counted. Rules are written in our own words and the numbers point at the CIS benchmark sections they align with.</p>
+      <p>This host <%= @summary.config_report_pending? ? "passed" : "passes" %> <strong><%= cis.passed %> of <%= cis.counted %></strong> checks (<%= pass_percent(cis.pass_rate) %>)<%= " when last evaluated" if @summary.config_report_pending? %>. Not applicable and not evaluated checks are not counted. Rules are written in our own words and the numbers point at the CIS benchmark sections they align with.</p>
     <% else %>
       <p><span class="not-eval">Not evaluated.</span> No check on this host has passed, failed, or been unreadable yet<%= ", because the host has not sent a config report" unless @config %>. Rules are written in our own words and the numbers point at the CIS benchmark sections they align with.</p>
     <% end %>
@@ -106,7 +110,7 @@
             <% if row[:first] %>
               <span class="muted">No earlier results kept</span>
             <% elsif row[:flips].empty? %>
-              <span class="muted">None</span>
+              <span class="muted"><%= snapshot == latest && @summary.config_report_pending? ? "Not evaluated yet" : "None" %></span>
             <% else %>
               <% row[:flips].group_by { |entry| [ entry.from, entry.to, entry.after_reenrollment? ] }.each_with_index do |((from, to, reenrolled), entries), i| %>
                 <%= tag.br if i.positive? %><%= HostConfigsHelper::RESULTS.dig(from, 0) %> &rarr; <%= HostConfigsHelper::RESULTS.dig(to, 0) %>: <%= safe_join(entries.map { |e| tag.code(e.rule_key) }, ", ") %><% if reenrolled %> <span class="state-note"><%= reenrolled_words %></span><% end %>

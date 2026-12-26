@@ -1,7 +1,8 @@
 require "rails_helper"
 
-# What a host loses with a worker killed at the jobs container's memory limit, and how to get it back, as
-# docs/operations/scaling.md says: with the command there, through the real Solid Queue tables.
+# What a host loses with a worker killed at the jobs container's memory limit, and how it comes back, as
+# docs/operations/scaling.md says: by itself (HostJobSweepJob, #529), or with the command there once that has given up.
+# Through the real Solid Queue tables.
 RSpec.describe "A host's jobs lost with a killed worker" do
   let(:jobs) { [ VulnerabilityMatchJob, CisEvaluationJob ] }
   let(:host) { enrolled_host.first }
@@ -53,6 +54,17 @@ RSpec.describe "A host's jobs lost with a killed worker" do
     expect(SolidQueue::FailedExecution.all).to eq([ other ])
     work
     expect(evaluated).to eq([ true, true ])
+  end
+
+  it "is made good by the sweep, for matching and CIS checks" do
+    kill_worker
+    report
+    travel(11.minutes) { HostJobSweepJob.perform_now }
+    # The CIS job its inventory asked for, which the one its config report asked for replaced, stays listed.
+    expect(SolidQueue::FailedExecution.includes(:job).map { |failed| failed.job.class_name }).to eq([ "CisEvaluationJob" ])
+    work
+    expect(evaluated).to eq([ true, true ])
+    expect(HostJobRequest.count).to eq(0)
   end
 
   it "is made good for matching, not for CIS checks, by vulnerabilities:match" do

@@ -55,7 +55,7 @@ RSpec.describe VulnerabilityMatcher do
     expect(waited).to be > 0.2 # the report committed after the transitions
     expect(marker).to be_present # their clear did not cover it
     expect(rule).to eq("K1") # they read the old kernel
-    expect(VulnerabilityMatchJob).to have_received(:perform_later).with(host_ids: [ @host.id ]).at_least(:once)
+    expect(VulnerabilityMatchJob).to have_received(:perform_later).with(having_attributes(arguments: [ { host_ids: [ @host.id ] } ])).at_least(:once)
 
     allow(FindingDecisions::Lifecycle).to receive(:settle!).and_call_original
     described_class.match!([ @host.id ]) # the job the report queued

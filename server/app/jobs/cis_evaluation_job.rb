@@ -10,7 +10,8 @@
 class CisEvaluationJob < ApplicationJob
   queue_as :default
 
-  def self.after_snapshot(host_id) = ActiveRecord.after_all_transactions_commit { perform_later(host_ids: [ host_id ]) }
+  # The request is kept until the host is evaluated, so a job that is lost is queued again (HostJobRequest, #529).
+  def self.after_snapshot(host_id) = HostJobRequest.request!(HostJobRequest::CIS, host_id, new(host_ids: [ host_id ]))
 
   PENDING_RULES = :cis_evaluation_job_pending_rule_ids
 

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_503001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_529001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -606,6 +606,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_503001) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["host_id"], name: "index_host_inventories_on_host_id", unique: true
+  end
+
+  create_table "host_job_requests", primary_key: ["host_id", "kind"], force: :cascade do |t|
+    t.bigint "host_id", null: false
+    t.string "kind", limit: 16, null: false
+    t.uuid "job_id"
+    t.integer "attempts", limit: 2, default: 0, null: false
+    t.datetime "requested_at", null: false
+    t.datetime "check_at"
+    t.index ["check_at"], name: "index_host_job_requests_on_check_at", where: "(check_at IS NOT NULL)"
+    t.check_constraint "kind::text = ANY (ARRAY['cis'::character varying, 'matching'::character varying]::text[])", name: "host_job_requests_kind_valid"
   end
 
   create_table "host_liveness", primary_key: "host_id", id: :bigint, default: nil, force: :cascade, options: "WITH (fillfactor = 50, autovacuum_vacuum_scale_factor = 0.01)" do |t|
@@ -1364,6 +1375,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_503001) do
   add_foreign_key "host_compliance_summaries", "hosts"
   add_foreign_key "host_configs", "hosts"
   add_foreign_key "host_inventories", "hosts"
+  add_foreign_key "host_job_requests", "hosts", on_delete: :cascade
   add_foreign_key "host_liveness", "hosts"
   add_foreign_key "host_package_sets", "hosts"
   add_foreign_key "host_vulnerability_evaluations", "hosts"
@@ -1485,6 +1497,44 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_503001) do
             USING ERRCODE = 'insufficient_privilege';
         END IF;
         RETURN NEW;
+      END;
+      $function$
+  SQL
+
+  create_function :pending_config_snapshot_id, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.pending_config_snapshot_id(host bigint)
+       RETURNS bigint
+       LANGUAGE plpgsql
+       STABLE PARALLEL SAFE
+      AS $function$
+      DECLARE
+        latest bigint;
+        latest_at timestamp;
+        aside record;
+      BEGIN
+        -- The host's newest config snapshot, when some of its CIS results come from an older one, else NULL (#529): a changed
+        -- config waits for CisEvaluationJob, or a rule change's run has re-evaluated only some rules on it. The one test behind
+        -- the operator API's config_report_pending and the notices of the dashboard's pages.
+        --
+        -- A host evaluation names the newest snapshot on every evaluated row, so a host evaluated in full is never pending. A
+        -- snapshot is written only when the config changed, so a report that changed nothing never makes one. A host with no
+        -- evaluated row (no report, re-enrolled, no rule for its operating system) has no result to be behind.
+        --
+        -- The newest is CisEvaluation::LATEST_SNAPSHOT, rows set aside for a partition move (Partitions.with_set_aside) included.
+        SELECT s.id, s.received_at INTO latest, latest_at FROM config_snapshots s WHERE s.host_id = host ORDER BY s.received_at DESC, s.id DESC LIMIT 1;
+        IF to_regclass('public.config_snapshots_default_moving') IS NOT NULL THEN
+          SELECT s.id, s.received_at INTO aside FROM config_snapshots_default_moving s WHERE s.host_id = host ORDER BY s.received_at DESC, s.id DESC LIMIT 1;
+          IF aside.id IS NOT NULL AND (latest IS NULL OR (aside.received_at, aside.id) > (latest_at, latest)) THEN
+            latest := aside.id;
+          END IF;
+        END IF;
+        IF latest IS NULL THEN
+          RETURN NULL;
+        END IF;
+
+        PERFORM 1 FROM cis_results r
+          WHERE r.host_id = host AND r.result <> 'not_evaluated' AND (r.config_snapshot_id IS NULL OR r.config_snapshot_id < latest) LIMIT 1;
+        RETURN CASE WHEN FOUND THEN latest END;
       END;
       $function$
   SQL
