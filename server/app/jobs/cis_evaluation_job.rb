@@ -8,6 +8,8 @@
 # Enqueued once the transaction commits, so the job sees what it was enqueued for. Retries follow
 # ApplicationJob, and evaluation is idempotent, so a retried or duplicated run is safe.
 class CisEvaluationJob < ApplicationJob
+  include HostRequested
+
   queue_as :default
 
   # The request is kept until the host is evaluated, so a job that is lost is queued again (HostJobRequest, #529).

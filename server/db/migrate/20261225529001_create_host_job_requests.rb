@@ -64,16 +64,7 @@ class CreateHostJobRequests < ActiveRecord::Migration[8.1]
     execute "DROP FUNCTION IF EXISTS pending_config_snapshot_id(bigint)"
   end
 
-  private
-
-  # The foreign key locks hosts for a moment: a step that waits longer than 3 s gives up.
-  def step
-    transaction do
-      execute "SET LOCAL lock_timeout = '3s'"
-      yield
-    end
-  end
-
+  # Also run by hand after rolling back and forward again (docs/operations/upgrades.md).
   def fill
     reasons = NO_REPORTS.map { |reason| quote(reason) }.join(", ")
     after = 0
@@ -81,6 +72,16 @@ class CreateHostJobRequests < ActiveRecord::Migration[8.1]
       execute format(CIS, after:, upto:, reasons:)
       execute format(MATCHING, after:, upto:)
       after = upto
+    end
+  end
+
+  private
+
+  # The foreign key locks hosts for a moment: a step that waits longer than 3 s gives up.
+  def step
+    transaction do
+      execute "SET LOCAL lock_timeout = '3s'"
+      yield
     end
   end
 end

@@ -97,7 +97,7 @@ module ComplianceHelper
 
     pending = row.config_report_pending?
     none = pending ? "None failing when last evaluated" : tag.span("None failing", class: "none-open")
-    detail = row.cis_failed.zero? ? none : [ "#{row.cis_failed} failing", worst_severe(row.cis) ].compact.join(", ")
+    detail = row.cis_failed.zero? ? none : [ "#{row.cis_failed} failing#{' when last evaluated' if pending}", worst_severe(row.cis) ].compact.join(", ")
     safe_join([ link_to(pass_percent(row.pass_rate), config_host_path(host, anchor: "results")), tag.span(detail, class: "rate-detail"), (config_report_pending_line if pending) ].compact)
   end
 

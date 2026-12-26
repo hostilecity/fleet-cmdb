@@ -18,7 +18,7 @@ RSpec.describe HostJobSweepJob do
 
   def config(value) = record_config(host, { "sshd.permitrootlogin" => ok_fact(value) })
   def sweep(after: 0) = travel(after) { described_class.perform_now }
-  def outcome(waiting: 0, queued: 0, given_up: 0) = { "waiting" => waiting, "queued" => queued, "given_up" => given_up }
+  def outcome(waiting: 0, queued: 0, given_up: 0, cleared: 0) = { "waiting" => waiting, "queued" => queued, "given_up" => given_up, "cleared" => cleared }
   def job_of(request) = SolidQueue::Job.find_by(active_job_id: request.reload.job_id)
   def request(kind) = HostJobRequest.find_by(host_id: host.id, kind:)
 
@@ -169,6 +169,150 @@ RSpec.describe HostJobSweepJob do
     lost = enrolled_host.first
     HostJobRequest.insert_all!([ { host_id: lost.id, kind: "cis", requested_at: Time.current, check_at: 11.minutes.from_now } ])
     expect(sweep(after: 12.minutes)).to eq(outcome(waiting: 1, queued: 1))
+  end
+
+  describe "when a job cannot be queued" do
+    let(:others) { Array.new(3) { enrolled_host.first } }
+
+    # A lost job of each host: failed for the first ones, gone for the last.
+    def lose!
+      others.each { |h| Host.transaction { CisEvaluationJob.after_snapshot(h.id) } }
+      others.first(2).each { |h| fail!(job_of(HostJobRequest.find_by(host_id: h.id))) }
+      SolidQueue::Job.where(active_job_id: HostJobRequest.find_by(host_id: others.last.id).job_id).destroy_all
+    end
+
+    def requests = HostJobRequest.where(host_id: others.map(&:id)).order(:host_id).to_a
+    def minutes(at) = requests.map { |request| ((request.check_at - at) / 60).round }
+
+    it "queues the others when one failed job goes just before its retry, and that one costs no try" do
+      lose!
+      allow(Rails.logger).to receive(:warn)
+      gone = false
+      allow_any_instance_of(SolidQueue::FailedExecution).to receive(:retry).and_wrap_original do |retry_job|
+        SolidQueue::FailedExecution.where(id: retry_job.receiver.id).delete_all unless gone
+        gone = true
+        retry_job.call
+      end
+      at = 11.minutes.from_now
+      expect(sweep(after: 11.minutes)).to eq(outcome(queued: 2))
+      expect(requests.map(&:attempts).tally).to eq(0 => 1, 1 => 2)
+      expect(minutes(at).sort).to eq([ 10, 60, 60 ])
+      expect(requests.last.attempts).to eq(1) # the new job, after the failed ones
+      expect(Rails.logger).to have_received(:warn).with(/was not queued again \(ActiveRecord::RecordNotFound\)/)
+    end
+
+    it "costs no try and no hour when the sweep is killed after it recorded and before it queued" do
+      lose!
+      killed = true
+      allow_any_instance_of(SolidQueue::FailedExecution).to receive(:retry).and_wrap_original { |retry_job| killed ? raise(SignalException, "KILL") : retry_job.call }
+      at = 11.minutes.from_now
+      expect { sweep(after: 11.minutes) }.to raise_error(SignalException)
+      expect(requests.map(&:attempts)).to eq([ 0, 0, 0 ])
+      expect(minutes(at)).to eq([ 10, 10, 10 ])
+      killed = false
+      expect(sweep(after: 22.minutes)).to eq(outcome(queued: 3))
+      expect(requests.map(&:attempts)).to eq([ 1, 1, 1 ])
+    end
+
+    it "leaves the request of a newer report that arrives meanwhile as that report made it" do
+      config("no")
+      fail!(job_of(cis))
+      allow_any_instance_of(SolidQueue::FailedExecution).to receive(:retry).and_wrap_original { |retry_job| config("yes") && retry_job.call }
+      sweep(after: 11.minutes)
+      expect(cis.reload).to have_attributes(attempts: 0, check_at: be_within(5.seconds).of(21.minutes.from_now))
+    end
+
+    it "leaves the new jobs' requests as they were when the queue refuses them" do
+      lose!
+      allow(ActiveJob).to receive(:perform_all_later).and_raise(ActiveRecord::ConnectionNotEstablished)
+      expect { described_class.new.perform(now: 11.minutes.from_now) }.to raise_error(ActiveRecord::ConnectionNotEstablished)
+      expect(requests.map(&:attempts)).to eq([ 1, 1, 0 ])
+    end
+  end
+
+  describe "a failure whose work was done since (owner decision 2026-12-26)" do
+    before { allow(Rails.logger).to receive(:warn) }
+
+    # A second job of the same host, as a new host's inventory and config report ask for one each.
+    it "is cleared once a newer job has done the work, and not before" do
+      config("no")
+      old = job_of(cis)
+      fail!(old)
+      config("yes")
+      expect(sweep).to eq(outcome)
+      expect(JobHealth).to be_failing
+      work
+      expect(sweep).to eq(outcome(cleared: 1))
+      expect(JobHealth).not_to be_failing
+      expect(SolidQueue::Job.where(id: old.id)).not_to exist
+      expect(Rails.logger).to have_received(:warn).with("[host jobs] 1 failed CIS evaluation and matching jobs cleared: their work was done since")
+    end
+
+    it "is cleared when the work was done another way, of either kind" do
+      config("no")
+      report_packages(host, [ [ "openssl", "3.5.0-1", "openssl" ] ])
+      [ cis, matching ].each { |request| fail!(job_of(request)) }
+      CisEvaluation.evaluate!([ host.id ])
+      expect(sweep).to eq(outcome(cleared: 1))
+      expect(SolidQueue::FailedExecution.includes(:job).map { |failed| failed.job.class_name }).to eq([ "VulnerabilityMatchJob" ])
+      VulnerabilityMatcher.match!([ host.id ])
+      expect(sweep).to eq(outcome(cleared: 1))
+      expect(JobHealth).not_to be_failing
+    end
+
+    it "keeps the marker of a recorded job through its retries" do
+      job = CisEvaluationJob.new(host_ids: [ host.id ]).tap { |j| j.requested = true }
+      expect(ActiveJob::Base.deserialize(job.serialize).serialize).to include("host_request" => true)
+      expect(CisEvaluationJob.new(host_ids: [ host.id ]).serialize).not_to have_key("host_request")
+    end
+
+    it "stays while the request is open, given up included" do
+      config("no")
+      fail!(job_of(cis))
+      cis.update!(attempts: 3, check_at: nil)
+      expect(sweep(after: 2.days)).to eq(outcome)
+      expect(SolidQueue::FailedExecution.count).to eq(1)
+    end
+
+    it "stays for a job of another class, and for a CIS job that was not recorded, whose work nothing shows" do
+      failed_job(class_name: "RetentionPruneJob")
+      failed_job(class_name: "ProProfileMoveJob")
+      failed_job(class_name: "CisEvaluationJob") # and with no arguments that name a host
+      fail!(CisEvaluationJob.perform_later(host_ids: [ host.id ]).then { |job| SolidQueue::Job.find_by(active_job_id: job.job_id) })
+      CisEvaluation.evaluate!([ host.id ])
+      expect(sweep).to eq(outcome)
+      expect(SolidQueue::FailedExecution.count).to eq(4)
+    end
+
+    it "is cleared for matching that was not recorded only once every host was matched after it was queued" do
+      import_advisories(osv_record(id: "DSA-9001-1", package: "openssl"))
+      hosts = [ host, enrolled_host.first ]
+      hosts.last.then { |h| record_inventory(h) }
+      VulnerabilityMatcher.match!(hosts.map(&:id))
+      travel(1.minute)
+      fail!(VulnerabilityMatchJob.perform_later(host_ids: hosts.map(&:id)).then { |job| SolidQueue::Job.find_by(active_job_id: job.job_id) })
+      HostJobRequest.delete_all
+      travel(1.minute)
+      expect(sweep).to eq(outcome) # matched, but before
+      VulnerabilityMatcher.match!([ host.id ])
+      expect(sweep).to eq(outcome)
+      VulnerabilityMatcher.match!([ hosts.last.id ])
+      expect(sweep).to eq(outcome(cleared: 1))
+    end
+
+    it "is cleared for a host retired since" do
+      fail!(CisEvaluationJob.perform_later(host_ids: [ host.id ]).then { |job| SolidQueue::Job.find_by(active_job_id: job.job_id) })
+      Host.where(id: host.id).update_all(enrollment_state: "retired")
+      expect(sweep).to eq(outcome(cleared: 1))
+    end
+
+    it "is left alone when an operator took it meanwhile" do
+      config("no")
+      fail!(job_of(cis))
+      CisEvaluation.evaluate!([ host.id ])
+      allow_any_instance_of(SolidQueue::FailedExecution).to receive(:discard).and_raise(ActiveRecord::RecordNotFound)
+      expect(sweep).to eq(outcome)
+    end
   end
 
   it "forgets what a retired host asked for" do

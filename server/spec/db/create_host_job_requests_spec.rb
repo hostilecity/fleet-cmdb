@@ -66,6 +66,16 @@ RSpec.describe CreateHostJobRequests do
     expect(requests).to eq([])
   end
 
+  it "stores them again with the documented command, after an older version ran in between" do
+    lost = host
+    config(lost, "yes")
+    HostJobRequest.delete_all
+    guide = Rails.root.join("../docs/operations/upgrades.md").read
+    command = guide[/^ *docker exec fleet-cmdb bin\/rails runner '(.+CreateHostJobRequests.+)'$/, 1]
+    ActiveRecord::Migration.suppress_messages { eval(command) } # rubocop:disable Security/Eval -- the operator's command, from the guide
+    expect(HostJobRequest.pluck(:host_id, :kind)).to eq([ [ lost.id, "cis" ] ])
+  end
+
   it "can be undone and run again" do
     ActiveRecord::Migration.suppress_messages do
       described_class.new.migrate(:down)

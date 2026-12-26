@@ -91,9 +91,16 @@ RSpec.describe "A config report that is not evaluated yet", :signed_in, type: :r
     expect(text("#glance_cis")).to eq("CIS-aligned checks100% passed#{line} · 2 of 2 passed · 0 failed · 0 not readable")
     rows = page.css("#snapshot_list tbody tr").map { |row| row.css("td")[2].text.squish }
     expect(rows).to eq([ "Not evaluated yet", "No earlier results kept" ])
+    config(host, "without-password") # a second one, before the first was evaluated
+    get config_host_path(host)
+    results = -> { page.css("#snapshot_list tbody tr").map { |row| row.css("td")[2].text.squish } }
+    expect(results.call).to eq([ "Not evaluated yet", "Not evaluated yet", "No earlier results kept" ])
     CisEvaluation.evaluate!([ host.id ])
     get config_host_path(host)
-    expect(page.at_css("#snapshot_list tbody tr").css("td")[2].text.squish).to eq("Pass → Fail: root-login")
+    expect(results.call).to eq([ "Pass → Fail: root-login", "None recorded", "No earlier results kept" ])
+    config(host, "no") # only what is newer than the last evaluated one waits
+    get config_host_path(host)
+    expect(results.call).to eq([ "Not evaluated yet", "Pass → Fail: root-login", "None recorded", "No earlier results kept" ])
   end
 
   it "never says that nothing is open or failing on it, and leaves it out of No open failures" do
@@ -119,7 +126,7 @@ RSpec.describe "A config report that is not evaluated yet", :signed_in, type: :r
     get compliance_path
     expect(text("#compliance_host_#{host.id}")).to include("passed 1 of 2 checks", line)
     get root_path
-    expect(text("#row_host_#{host.id}")).to include("1 failing", line)
+    expect(text("#row_host_#{host.id}")).to include("1 failing when last evaluated, 1 high", line)
   end
 
   it "says on the rule's page only what is not of the latest report, when a rule change evaluated one rule on it" do

@@ -23,9 +23,9 @@ RSpec.describe HostJobSweepJob do
       end
     end
     held.wait(10)
-    expect(described_class.perform_now).to eq("waiting" => 0, "queued" => 0, "given_up" => 0)
+    expect(described_class.perform_now).to eq("waiting" => 0, "queued" => 0, "given_up" => 0, "cleared" => 0)
     release.count_down
     holder.join
-    expect(described_class.perform_now).to eq("waiting" => 0, "queued" => 1, "given_up" => 0)
+    expect(described_class.perform_now).to eq("waiting" => 0, "queued" => 1, "given_up" => 0, "cleared" => 0)
   end
 end

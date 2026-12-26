@@ -66,7 +66,10 @@ class HostConfigsController < ApplicationController
     # The rows the operator API's compliance read counts too (CisCompliance.tab_rows, OP-COMPLIANCE #348).
     os, * = platform = CisCompliance.platforms([ @host.id ]).fetch(@host.id, [ nil, false, false ])
     @os = os
-    @checks = CisCompliance.tab_rows(@host.id, platform:).map do |rule, result|
+    rows = CisCompliance.tab_rows(@host.id, platform:)
+    # The snapshot every evaluated result is at least as new as (#529): while the latest waits, no newer one is evaluated in full.
+    @evaluated_snapshot_id = rows.filter_map { |_, result| result.config_snapshot_id.to_i if result.is_a?(CisResult) && result.result != "not_evaluated" }.min
+    @checks = rows.map do |rule, result|
       shown = result&.result || "not_evaluated"
       Check.new(rule:, version: result&.cis_rule_version || rule.current_version, result: shown,
                 observed: result&.observed, reason: result ? result.reason : "The rule has not been evaluated on this host yet.",
@@ -121,7 +124,8 @@ class HostConfigsController < ApplicationController
     @snapshots = rows.first(SNAPSHOT_LIMIT).each_with_index.map do |snapshot, i|
       previous = rows[i + 1]
       first = previous.nil? && !@more_snapshots
-      { snapshot:, previous:, first:, diff: (ConfigDiff.between(previous, snapshot) if previous),
+      waiting = @summary.config_report_pending? && !@evaluated_snapshot_id.nil? && snapshot.id > @evaluated_snapshot_id
+      { snapshot:, previous:, first:, waiting:, diff: (ConfigDiff.between(previous, snapshot) if previous),
         flips: Array(changes[snapshot.id]).select { |entry| entry.cause.in?(%i[report first]) && !entry.from.nil? } }
     end
   end

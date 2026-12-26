@@ -24,6 +24,7 @@ class HostJobRequest < ApplicationRecord
   # Records that the host needs the job, and queues it once every transaction has committed.
   def self.request!(kind, host_id, job)
     now = Time.current
+    job.requested = true
     upsert({ host_id:, kind:, job_id: job.job_id, attempts: 0, requested_at: now, check_at: now + GRACE }, unique_by: %i[host_id kind], record_timestamps: false)
     ActiveRecord.after_all_transactions_commit { job.class.perform_later(job) }
   end

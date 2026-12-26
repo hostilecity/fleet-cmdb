@@ -8,11 +8,16 @@
 # - Its job is gone (never queued, deleted, or the queue's database was restored): a new one is queued.
 #
 # At most LIMIT are queued a run, so an outage that lost many comes back in steps. A request queued again ATTEMPTS times
-# is given up and logged: its last job stays on Failed jobs, and the host's pages still say that its report waits.
+# is given up and logged: its last job, if there is one, stays on Failed jobs, and the host's pages still say that its
+# report waits.
 #
 # Rows are locked with SKIP LOCKED and the queue is read while they are held, so two sweeps never queue one request twice,
-# and an evaluation that is finishing is left alone. Jobs are queued after the commit: a sweep killed in between leaves
-# requests that the next look finds.
+# and an evaluation that is finishing is left alone. Jobs are queued after that commit, and only a job that was queued
+# costs its request a try and the longer wait: a sweep killed in between, or a job that cannot be queued, leaves a request
+# that is looked at again after GRACE.
+#
+# Then it clears the failures that no longer say anything (clear_done; owner decision 2026-12-26): a failed job of these two
+# classes whose hosts' work was done since, by a newer report's job or another way, so that it does not hold /health red.
 class HostJobSweepJob < ApplicationJob
   queue_as :default
 
@@ -20,14 +25,18 @@ class HostJobSweepJob < ApplicationJob
   SLICE = 1_000
   JOBS = { HostJobRequest::CIS => CisEvaluationJob, HostJobRequest::MATCHING => VulnerabilityMatchJob }.freeze
 
-  # Returns { "waiting" => n, "queued" => n, "given_up" => n }.
+  # Returns { "waiting" => n, "queued" => n, "given_up" => n, "cleared" => n }.
   def perform(now: Time.current)
-    totals = { "waiting" => 0, "queued" => 0, "given_up" => 0 }
-    while totals["queued"] < LIMIT
-      seen = sweep([ SLICE, LIMIT - totals["queued"] ].min, now, totals)
-      break if seen.zero?
+    totals = { "waiting" => 0, "queued" => 0, "given_up" => 0, "cleared" => 0 }
+    ApplicationRecord.uncached do
+      while totals["queued"] < LIMIT
+        seen = sweep([ SLICE, LIMIT - totals["queued"] ].min, now, totals)
+        break if seen.zero?
+      end
+      JOBS.each { |kind, job| totals["cleared"] += clear_done(kind, job) }
     end
     Rails.logger.warn("[host jobs] #{totals['queued']} lost CIS evaluation and matching jobs queued again") if totals["queued"].positive?
+    Rails.logger.warn("[host jobs] #{totals['cleared']} failed CIS evaluation and matching jobs cleared: their work was done since") if totals["cleared"].positive?
     totals
   end
 
@@ -48,22 +57,45 @@ class HostJobSweepJob < ApplicationJob
       spent.each { |row| give_up(row) }
       again.each do |row|
         if (job = jobs[row.job_id])
-          failed << job
+          failed << [ row, job.failed_execution ]
         else
-          fresh << JOBS.fetch(row.kind).new(host_ids: [ row.host_id ])
-          row.job_id = fresh.last.job_id
+          fresh << [ row, new_job(row) ]
+          row.job_id = fresh.last.last.job_id
         end
-        row.check_at = now + HostJobRequest::WAITS.fetch(row.attempts)
-        row.attempts += 1
       end
-      waiting.group_by(&:kind).each { |kind, list| HostJobRequest.where(kind:, host_id: list.map(&:host_id)).update_all(check_at: now + HostJobRequest::GRACE) }
-      save(lost)
-      { "waiting" => waiting, "queued" => again, "given_up" => spent }.each { |key, list| totals[key] += list.size }
+      (waiting + again).group_by(&:kind).each { |kind, list| HostJobRequest.where(kind:, host_id: list.map(&:host_id)).update_all(check_at: now + HostJobRequest::GRACE) }
+      save(spent + fresh.map(&:first), now)
+      totals["waiting"] += waiting.size
+      totals["given_up"] += spent.size
       rows.size
     end
-    SolidQueue::FailedExecution.where(job_id: failed.map(&:id)).find_each(&:retry)
-    ActiveJob.perform_all_later(fresh)
+    retried = failed.filter_map { |row, execution| row if retried?(row, execution) }
+    totals["queued"] += count_tries(retried, now)
+    ActiveJob.perform_all_later(fresh.map(&:last))
+    totals["queued"] += count_tries(fresh.map(&:first), now)
     seen
+  end
+
+  def new_job(row) = JOBS.fetch(row.kind).new(host_ids: [ row.host_id ]).tap { |job| job.requested = true }
+
+  # Whether the failed job was queued again. One that cannot be costs the others nothing: its row went meanwhile (an operator
+  # retried or discarded it), or the queue refused, and its request is looked at again after GRACE.
+  def retried?(row, execution)
+    execution.retry
+    true
+  rescue StandardError => e
+    Rails.logger.warn("[host jobs] the failed #{JOBS.fetch(row.kind).name} of host #{row.host_id} was not queued again (#{e.class}): looked at again later")
+    false
+  end
+
+  # Counts a try for the requests whose job was just queued, unless the host asked again or its work was done meanwhile.
+  # Returns how many were queued.
+  def count_tries(rows, now)
+    rows.group_by { |row| [ row.kind, row.attempts ] }.each do |(kind, attempts), list|
+      HostJobRequest.where(kind:, host_id: list.map(&:host_id), job_id: list.map(&:job_id))
+                    .update_all(attempts: attempts + 1, check_at: now + HostJobRequest::WAITS.fetch(attempts))
+    end
+    rows.size
   end
 
   def give_up(row)
@@ -71,8 +103,47 @@ class HostJobSweepJob < ApplicationJob
     Rails.logger.error("[host jobs] #{JOBS.fetch(row.kind).name} of host #{row.host_id} was lost or failed after being queued again #{row.attempts} times: given up")
   end
 
-  def save(rows)
-    values = rows.map { |row| row.attributes.slice("host_id", "kind", "job_id", "attempts", "requested_at", "check_at") }
-    HostJobRequest.upsert_all(values, unique_by: %i[host_id kind], update_only: %i[job_id attempts check_at], record_timestamps: false) if values.any?
+  # The given up rows as they are, and the ones with a new job with its id and the short wait.
+  def save(rows, now)
+    values = rows.map do |row|
+      row.attributes.slice("host_id", "kind", "job_id", "attempts", "requested_at").merge("check_at" => row.check_at && (now + HostJobRequest::GRACE))
+    end
+    HostJobRequest.upsert_all(values, unique_by: %i[host_id kind], update_only: %i[job_id check_at], record_timestamps: false) if values.any?
+  end
+
+  # Discards the failed jobs of this class whose work was done since. Returns how many.
+  def clear_done(kind, job)
+    failures = SolidQueue::FailedExecution.where(job_id: SolidQueue::Job.where(class_name: job.name).select(:id))
+    failures.includes(:job).in_batches(of: SLICE).sum do |batch|
+      hosts = batch.to_h { |execution| [ execution, host_ids(execution.job) ] }.compact
+      done(kind, hosts).count { |execution| discarded?(execution) }
+    end
+  end
+
+  def host_ids(job) = job.arguments.is_a?(Hash) ? Array(job.arguments["arguments"]).first.then { |arguments| arguments["host_ids"].presence if arguments.is_a?(Hash) } : nil
+
+  # Which of these failures { execution => host ids } have nothing left to do, read after they were:
+  # - no host of theirs in the fleet has a request open. One that was given up is open too;
+  # - and the job was a recorded one (HostRequested), so a request that is gone was ended by the work, in its transaction;
+  #   or, for a matching job queued without a request (TriageListenerExpiryJob), every host was matched after it was queued.
+  # A CIS evaluation that was not recorded has no such evidence, so its failure stays.
+  def done(kind, hosts)
+    ids = hosts.values.flatten.uniq
+    open = HostJobRequest.where(kind:, host_id: ids).pluck(:host_id).to_set
+    in_fleet = Host.in_fleet.where(id: ids).pluck(:id).to_set
+    matched = kind == HostJobRequest::MATCHING ? HostVulnerabilityEvaluation.where(host_id: ids).pluck(:host_id, :evaluated_at).to_h : {}
+    hosts.select do |execution, host_ids|
+      left = host_ids.select { |id| in_fleet.include?(id) }
+      left.none? { |id| open.include?(id) } &&
+        (execution.job.arguments[HostRequested::KEY] || left.all? { |id| matched[id] && matched[id] > execution.job.created_at })
+    end.keys
+  end
+
+  # false when the row went meanwhile: an operator retried or discarded it.
+  def discarded?(execution)
+    execution.discard
+    true
+  rescue ActiveRecord::RecordNotFound
+    false
   end
 end

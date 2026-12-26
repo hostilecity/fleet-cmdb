@@ -95,7 +95,7 @@ Every deploy limits the jobs container to 1536 MiB, with no swap on top (owner d
 **When the limit is reached,** the kernel kills the largest process in the container, normally the worker with the large job.
 
 - **The container keeps running.** Solid Queue starts a new worker within seconds, and the every-minute jobs have a worker of their own. The dashboard and the agent API are not touched. If the kernel picks Solid Queue's supervisor instead, the whole container restarts by itself.
-- **The jobs that worker was running are marked failed, not retried:** the kill leaves nobody to retry them. They are on the **Failed jobs** page as `SolidQueue::Processes::ProcessExitError` ("Received unhandled signal 9"), and `/health` has `failed_jobs` failing for 24 hours. After a restart of the whole container it can take up to ten minutes until they are marked, as `ProcessPrunedError`.
+- **The jobs that worker was running are marked failed, not retried:** the kill leaves nobody to retry them. They are on the **Failed jobs** page as `SolidQueue::Processes::ProcessExitError` ("Received unhandled signal 9"), and `/health` has `failed_jobs` failing for 24 hours, or until the last of them is queued again or cleared (the last row of the table below). After a restart of the whole container it can take up to ten minutes until they are marked, as `ProcessPrunedError`.
 - **An import stays all or nothing.** The advisories, or the triage, are as they were before.
 - **If it happens again,** raise the limit. The kernel's own line is in `journalctl -k | grep -i 'memory cgroup out of memory'` on the server.
 
@@ -115,19 +115,20 @@ Every job of the killed worker is lost, not only the large one. What comes back:
 
 - **The job is still queued, running or waiting for a retry:** nothing is queued, and it looks again 10 minutes later. A long queue never gets a second job for the same work.
 - **The job failed:** the same job is queued again and leaves **Failed jobs**. **It is gone** (never queued, or the queue's database was restored): a new one is queued.
-- **An older failed job of the same host** that a newer report's job replaced stays on **Failed jobs**. The newer one does its work.
+- **A job that cannot be queued**, or a sweep killed before it queued one, costs no try: it looks again 10 minutes later.
+- **A failed job whose work was done since**, by a newer report's job or another way, is removed from **Failed jobs** at the next sweep, so `/health` recovers with it. It stays while the work is still undone, given up included. So does a CIS job that an older version queued: nothing shows whether its work was done, so it counts for its 24 hours.
 - **At most 5,000 jobs are queued a run**, so 100,000 lost jobs come back over about 3½ hours, not at once.
-- **A job that fails every time** is queued again three times: after about 20 minutes, 1 hour and 6 hours. A day after the last one it is given up, with a line in the log that starts `[host jobs]`. Its last failure stays on **Failed jobs** and the host's pages go on saying that its report waits. The host's next changed report starts afresh.
+- **A job that fails every time** is queued again three times: after about 20 minutes, 1 hour and 6 hours. A day after the last one it is given up, with a line in the log that starts `[host jobs]`. Its last failure stays on **Failed jobs**, unless the job itself was lost: then nothing is listed there. The host's pages go on saying that its report waits. The host's next changed report starts afresh; an unchanged one does not.
 
 **What it costs.** Telling whether a host waits takes about 0.1 ms. The Compliance page and the fleet list look at no more than 1,000 waiting hosts for their count, in the statement that reads the totals, so they take at most about 0.1 s longer, whether the fleet has 10,000, 100,000 or 1,000,000 hosts, and nothing when no host waits. Past 1,000 they say "At least". The sweep reads only the requests that are due: about 0.06 ms for each that still waits in the queue, 5 ms for each failed job it queues again.
 
 **To run jobs that were given up again,** once their cause is fixed:
 
 ```sh
-docker exec fleet-cmdb bin/rails runner 'SolidQueue::FailedExecution.find_each { |f| f.retry if f.job.class_name.in?(%w[VulnerabilityMatchJob CisEvaluationJob]) }'
+docker exec fleet-cmdb bin/rails runner 'HostJobRequest.where(check_at: nil).update_all(attempts: 0, check_at: Time.current)'
 ```
 
-It queues the failed matching and CIS jobs again, for exactly their hosts, and takes them off **Failed jobs**. For matching there is also `docker exec fleet-cmdb bin/rails vulnerabilities:match`, which matches the whole fleet at once, in the app container and so outside this limit.
+The next sweep, within 10 minutes, queues them again, for exactly their hosts, whether **Failed jobs** lists them or not. For matching there is also `docker exec fleet-cmdb bin/rails vulnerabilities:match`, which matches the whole fleet at once, in the app container and so outside this limit.
 
 **A server that cannot apply the limit** (a kernel without the memory or the swap cgroup) deploys all the same. The Deploy run then has a warning with what Docker reports, and jobs run without the part that is missing: with no swap cgroup, the memory limit still holds.
 

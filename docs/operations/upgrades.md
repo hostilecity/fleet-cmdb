@@ -49,8 +49,15 @@ The owner does this once, after the change above is deployed. **Never create a n
 **No step.** Migration `20261225529001` adds the function `pending_config_snapshot_id` and the table `host_job_requests`, then looks at every host once, in batches of 10,000, and stores a request for each one whose latest report was never evaluated because its job was lost. It took 2 minutes at 1,000,000 hosts, so about 12 s at 100,000 and 1 s at 10,000. If it gives up because a lock was not granted within 3 s, run the deploy again: it starts over safely.
 
 - **After it, some hosts may say that their latest config report is not evaluated yet.** They showed old CIS results before without saying so. Their jobs are queued within 10 minutes, at most 5,000 every 10 minutes.
-- **Reports taken by the older version while the migration runs** store no request. If such a job is lost too, the host's own pages say so, but the Compliance page does not count it and it is not queued again until the host's next changed report.
-- **Rolling back.** The older code ignores both. To drop them, run `bin/rails db:migrate:down:primary VERSION=20261225529001` before deploying the older image.
+- **Failed CIS jobs from before the upgrade** stay on **Failed jobs**, and count for `/health` for their 24 hours, even once the host is evaluated: they do not say which request they were for.
+- **Rolling back.** The older code ignores both: leave them. It stores no request for the reports it takes, though, and the migration does not run a second time. **After rolling forward again, run this once:**
+
+  ```sh
+  docker exec fleet-cmdb bin/rails runner 'require Rails.root.join("db/migrate/20261225529001_create_host_job_requests"); CreateHostJobRequests.new.fill'
+  ```
+
+  It looks at every host as the migration did, and changes nothing for a host that needs nothing. Without it, a host whose job the older version lost says on its own pages, in its rows and in the operator API that its report waits. But the Compliance page does not count it, **No open failures** still lists it, a rule's page shows its result with no note, and nothing queues its job until its next changed report. The same holds for any report an older version takes while the migration runs. The deploy removes the older containers first, so on this server there is none.
+- **To drop both,** run `bin/rails db:migrate:down:primary VERSION=20261225529001` before deploying the older image. The next upgrade then creates and fills them again.
 
 ## Hosts whose reboot state isn't known (#503)
 
