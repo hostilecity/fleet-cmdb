@@ -224,9 +224,59 @@ RSpec.describe HostJobSweepJob do
 
     it "leaves the new jobs' requests as they were when the queue refuses them" do
       lose!
-      allow(ActiveJob).to receive(:perform_all_later).and_raise(ActiveRecord::ConnectionNotEstablished)
-      expect { described_class.new.perform(now: 11.minutes.from_now) }.to raise_error(ActiveRecord::ConnectionNotEstablished)
+      allow(Rails.logger).to receive(:warn)
+      allow(SolidQueue::Job).to receive(:enqueue).and_raise(SolidQueue::Job::EnqueueError)
+      expect(sweep(after: 11.minutes)).to eq(outcome(queued: 2))
       expect(requests.map(&:attempts)).to eq([ 1, 1, 0 ])
+      expect(Rails.logger).to have_received(:warn).with(/was not queued again \(SolidQueue::Job::EnqueueError\)/)
+    end
+
+    # The worst case: a job takes its worker's process down, and the sweep with it, as soon as a worker can see it.
+    it "gives a job up in the end that kills the sweep each time it is queued, and costs the others no try" do
+      lose!
+      allow(Rails.logger).to receive(:error)
+      killer, later, gone = requests
+      seen = []
+      allow_any_instance_of(described_class).to receive(:queued?).and_wrap_original do |queued, row, now, &block|
+        queued.call(row, now, &block).tap do
+          next unless row.host_id == killer.host_id
+
+          seen << killer.reload.attempts # what a worker that took the job at once would find
+          raise SignalException, "KILL"
+        end
+      end
+      at = 11.minutes
+      [ 61.minutes, 6.hours + 1.minute, 1.day + 1.minute ].each do |wait|
+        # The others' requests stay due later, so that only the killer's sweep is killed.
+        HostJobRequest.where(host_id: [ later, gone ].map(&:host_id)).update_all(check_at: 1.year.from_now)
+        expect { sweep(after: at) }.to raise_error(SignalException)
+        fail!(job_of(killer))
+        at += wait
+      end
+      expect(seen).to eq([ 1, 2, 3 ])
+      expect(requests.last(2).map(&:attempts)).to eq([ 0, 0 ])
+      expect(sweep(after: at)).to eq(outcome(given_up: 1))
+      expect(killer.reload).to have_attributes(attempts: 3, check_at: nil)
+      expect(SolidQueue::FailedExecution.where(job_id: job_of(killer).id)).to exist
+    end
+
+    it "costs the one request a try, and no other, when the sweep is killed between counting and queueing" do
+      lose!
+      allow_any_instance_of(described_class).to receive(:count_try).and_wrap_original { |count, *args| count.call(*args) && raise(SignalException, "KILL") }
+      expect { sweep(after: 11.minutes) }.to raise_error(SignalException)
+      expect(requests.map(&:attempts).sort).to eq([ 0, 0, 1 ])
+      expect(SolidQueue::ReadyExecution.count).to eq(0)
+      expect(SolidQueue::FailedExecution.count).to eq(2)
+    end
+
+    it "shows no job to a worker before its try is counted, and queues none when the count fails" do
+      lose!
+      allow(Rails.logger).to receive(:warn)
+      allow_any_instance_of(described_class).to receive(:count_try).and_raise(ActiveRecord::QueryCanceled)
+      expect(sweep(after: 11.minutes)).to eq(outcome)
+      expect(SolidQueue::ReadyExecution.count).to eq(0)
+      expect(SolidQueue::FailedExecution.count).to eq(2)
+      expect(requests.map(&:attempts)).to eq([ 0, 0, 0 ])
     end
   end
 

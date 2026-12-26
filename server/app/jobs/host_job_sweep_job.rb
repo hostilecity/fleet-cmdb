@@ -12,9 +12,9 @@
 # report waits.
 #
 # Rows are locked with SKIP LOCKED and the queue is read while they are held, so two sweeps never queue one request twice,
-# and an evaluation that is finishing is left alone. Jobs are queued after that commit, and only a job that was queued
-# costs its request a try and the longer wait: a sweep killed in between, or a job that cannot be queued, leaves a request
-# that is looked at again after GRACE.
+# and an evaluation that is finishing is left alone. Jobs are queued after that commit, one at a time, each with its try
+# (queued?): a sweep killed before it reached a job, or a job that cannot be queued, leaves a request that is looked at
+# again after GRACE and has lost no try.
 #
 # Then it clears the failures that no longer say anything (clear_done; owner decision 2026-12-26): a failed job of these two
 # classes whose hosts' work was done since, by a newer report's job or another way, so that it does not hold /health red.
@@ -69,33 +69,35 @@ class HostJobSweepJob < ApplicationJob
       totals["given_up"] += spent.size
       rows.size
     end
-    retried = failed.filter_map { |row, execution| row if retried?(row, execution) }
-    totals["queued"] += count_tries(retried, now)
-    ActiveJob.perform_all_later(fresh.map(&:last))
-    totals["queued"] += count_tries(fresh.map(&:first), now)
+    failed.each { |row, execution| totals["queued"] += 1 if queued?(row, now) { execution.retry } }
+    fresh.each { |row, job| totals["queued"] += 1 if queued?(row, now) { job.enqueue || raise(job.enqueue_error) } }
     seen
   end
 
   def new_job(row) = JOBS.fetch(row.kind).new(host_ids: [ row.host_id ]).tap { |job| job.requested = true }
 
-  # Whether the failed job was queued again. One that cannot be costs the others nothing: its row went meanwhile (an operator
-  # retried or discarded it), or the queue refused, and its request is looked at again after GRACE.
-  def retried?(row, execution)
-    execution.retry
+  # Queues one job (the block) and counts its try; whether it did. The queue has a database of its own, so the two cannot
+  # share a transaction. The try is counted while the queue's is open, so no worker sees the job before it is counted:
+  # a job that takes the sweep down with its worker is always counted, and is given up in the end. A kill between the two
+  # commits costs this one request a try, and the longer wait, for a job that was not queued.
+  #
+  # One that cannot be queued costs the others nothing: its row went meanwhile (an operator retried or discarded it), or
+  # the queue refused, and its request is looked at again after GRACE.
+  def queued?(row, now)
+    SolidQueue::Record.transaction do
+      yield
+      count_try(row, now)
+    end
     true
   rescue StandardError => e
-    Rails.logger.warn("[host jobs] the failed #{JOBS.fetch(row.kind).name} of host #{row.host_id} was not queued again (#{e.class}): looked at again later")
+    Rails.logger.warn("[host jobs] the #{JOBS.fetch(row.kind).name} of host #{row.host_id} was not queued again (#{e.class}): looked at again later")
     false
   end
 
-  # Counts a try for the requests whose job was just queued, unless the host asked again or its work was done meanwhile.
-  # Returns how many were queued.
-  def count_tries(rows, now)
-    rows.group_by { |row| [ row.kind, row.attempts ] }.each do |(kind, attempts), list|
-      HostJobRequest.where(kind:, host_id: list.map(&:host_id), job_id: list.map(&:job_id))
-                    .update_all(attempts: attempts + 1, check_at: now + HostJobRequest::WAITS.fetch(attempts))
-    end
-    rows.size
+  # Unless the host asked again or its work was done meanwhile.
+  def count_try(row, now)
+    HostJobRequest.where(kind: row.kind, host_id: row.host_id, job_id: row.job_id)
+                  .update_all(attempts: row.attempts + 1, check_at: now + HostJobRequest::WAITS.fetch(row.attempts))
   end
 
   def give_up(row)
